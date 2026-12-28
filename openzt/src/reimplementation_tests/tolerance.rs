@@ -7,17 +7,21 @@
 //!   panel rewrites a script holding a trick it cannot list, so `panels no_show_panel` leaves it closed.
 //! - `report` counts the injected IDs left in each field. Ports on, since some fields live in a port's store.
 //! - `save <file>` and `load <file>` write and read a real `.zoo` file.
+//! - `names <type>` reports a type's name and help IDs and their strings, and `favourite <species>` makes it every guest's
+//!   favourite (`openzt/scripts/symbolic_name_ids.py`).
 
 use std::{
     collections::{BTreeSet, HashSet},
+    mem::offset_of,
     path::PathBuf,
     sync::OnceLock,
 };
 
 use openzt_detour::{
     generated::{
+        bfapp::LOAD_STRING,
         bfentity::GET_TILE,
-        standalone::HIDE_SHOW_PANEL,
+        standalone::{GET_ANIMAL_UNHAPPY_WITH_SCENERY_STRING, HIDE_SHOW_PANEL},
         uilistbox,
         ztmapview::SET_SELECTED_ENTITY_0,
         ztui_general::GET_MAPVIEW,
@@ -31,10 +35,11 @@ use super::{
     tests::string_ids::{create_rubble, first_word_of, live_entities},
 };
 use crate::{
+    bfentitytype::{BFUnitType, ZTSceneryType},
     bfgoal::BFCogGoal,
     globals::globals,
     string_ids,
-    util::{get_from_memory, ref_from_memory, save_to_memory},
+    util::{get_from_memory, get_string_from_memory, ref_from_memory, save_to_memory},
     vanilla_string::{object_bytes, VanillaString},
     ztbuilding::rubble::RUBBLE_SOURCE_TYPE_ID,
 };
@@ -81,6 +86,8 @@ const ENTITY_TYPE: u32 = 0x128;
 const TYPE_NAME: u32 = 0x98;
 const TYPE_SUBTYPE: u32 = 0xa4;
 const TYPE_SLOT_NAME_ID: u32 = 0x20;
+const ENTITY_NAME: u32 = 0x108;
+const FAVOURITE_SPECIES: u32 = 0x31c;
 const ANIMAL_ESCAPED: u32 = 0x3a3;
 /// `ZTGoalCaptureAnimal` and `ZTGoalGawk`, goals that look their target entity up by ID.
 const GOAL_CAPTURE_ANIMAL: i32 = 111;
@@ -666,9 +673,66 @@ fn file_in_trace(name: &str) -> PathBuf {
     }
 }
 
+/// The string the game's `loadString` gives for `id`, empty if none.
+fn game_string(id: u32) -> String {
+    let mut buffer = [0u8; 2048];
+    let app = crate::string_registry::GLOBAL_BFAPP as *const u32;
+    unsafe { LOAD_STRING.hooked()(app, id as *const u32, buffer.as_mut_ptr()) };
+    let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
+    String::from_utf8_lossy(&buffer[..end]).into_owned()
+}
+
+/// Vanilla's "<animal> is unhappy with <the name>", as the animal panel builds it for a scenery type.
+fn unhappy_message(animal: u32, scenery_type: u32) -> String {
+    let mut string = [0u32; 3];
+    let mut rubble_listed = 0u8;
+    unsafe {
+        GET_ANIMAL_UNHAPPY_WITH_SCENERY_STRING.hooked()(
+            string.as_mut_ptr() as *const u32,
+            animal as i32,
+            scenery_type as *const i32,
+            std::ptr::from_mut(&mut rubble_listed) as *const i8,
+        )
+    };
+    let message = String::from_utf8_lossy(&object_bytes(string.as_ptr() as u32)).into_owned();
+    if string[0] != 0 {
+        crate::vanilla_pool::free(string[0], string[2] - string[0]);
+    }
+    message
+}
+
+/// The IDs a type holds, the strings the game serves for them, and what in the world refers to the type.
+fn names(spec: &str) -> Result<String, String> {
+    let entity_type = sim_script::find_entity_type(spec).ok_or_else(|| format!("no type '{spec}'"))?;
+    let is_animal = live_entities(crate::ztanimal::ANIMAL_TYPE_TAG_RVA).into_iter().any(|animal| get_from_memory::<u32>(animal + ENTITY_TYPE) == entity_type);
+    let help_offset = if is_animal { offset_of!(BFUnitType, help_id) } else { offset_of!(ZTSceneryType, help_id) };
+    let (name, help) = (name_id(entity_type), get_from_memory::<u32>(entity_type + help_offset as u32));
+    let animal = *live_entities(crate::ztanimal::ANIMAL_TYPE_TAG_RVA).first().ok_or("the zoo has no animal")?;
+    let animal_name = get_string_from_memory(get_from_memory::<u32>(animal + ENTITY_NAME));
+    Ok(format!(
+        "name_id={name},help_id={help},count={},favourites={},name={},article={},help={},long={},animal={animal_name},unhappy={}",
+        world_entities().into_iter().filter(|&entity| get_from_memory::<u32>(entity + ENTITY_TYPE) == entity_type).count(),
+        guests().into_iter().filter(|&guest| get_from_memory::<u32>(guest + FAVOURITE_SPECIES) == name).count(),
+        game_string(name),
+        game_string(name + 55000),
+        game_string(help),
+        game_string(help + 30000),
+        unhappy_message(animal, entity_type),
+    ))
+}
+
+/// Makes `spec` every guest's favourite species.
+fn set_favourite(spec: &str) -> Result<String, String> {
+    let entity_type = sim_script::find_entity_type(spec).ok_or_else(|| format!("no type '{spec}'"))?;
+    let count = write_all(guests().into_iter().map(|guest| guest + FAVOURITE_SPECIES), name_id(entity_type));
+    Ok(format!("guests={count}"))
+}
+
 /// Runs one `tolerance` action, returning what to log for it.
 pub(super) fn execute(command: &str, argument: &str) -> Result<String, String> {
     match command {
+        "names" => names(argument),
+        "favourite" => set_favourite(argument),
         "inject" => inject(argument),
         "panels" => read_panels(argument != "no_show_panel"),
         "shows" => show_states(),

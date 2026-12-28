@@ -238,15 +238,18 @@ pub fn openzt_full_resource_id_path(base_resource_id: &str, file_type: ZTFileTyp
     format!("{}.{}", base_resource_id, file_type)
 }
 
+/// What an archive turned out to be, and the mod ID if it is an OpenZT mod.
+pub type LoadedMod = (mods::ZtdType, Option<String>);
+
 /// Load an OpenZT mod from a file map (shared implementation)
-fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name: &str, _resource: &Path) -> anyhow::Result<mods::ZtdType> {
+fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name: &str, _resource: &Path) -> anyhow::Result<LoadedMod> {
     let meta_file = file_map.get("meta.toml").ok_or_else(|| anyhow!("meta.toml not found in {}", archive_name))?;
 
     let meta_str = String::from_utf8_lossy(meta_file.as_ref());
     let meta = toml::from_str::<mods::Meta>(&meta_str).with_context(|| format!("Failed to parse meta.toml in {}", archive_name))?;
 
     if meta.ztd_type() == &mods::ZtdType::Legacy {
-        return Ok(mods::ZtdType::Legacy);
+        return Ok((mods::ZtdType::Legacy, None));
     }
 
     let mod_id = meta.mod_id().to_string();
@@ -347,15 +350,15 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
         }
     }
 
-    Ok(meta.ztd_type().clone())
+    Ok((meta.ztd_type().clone(), Some(mod_id)))
 }
 
-pub fn load_open_zt_mod(archive: &mut ZtdArchive, resource: &Path) -> anyhow::Result<mods::ZtdType> {
+pub fn load_open_zt_mod(archive: &mut ZtdArchive, resource: &Path) -> anyhow::Result<LoadedMod> {
     let archive_name = archive.name().to_string();
 
     // Early exit: check if meta.toml exists in the archive
     let Ok(meta_file) = archive.by_name("meta.toml") else {
-        return Ok(mods::ZtdType::Legacy);
+        return Ok((mods::ZtdType::Legacy, None));
     };
 
     // Build file map from archive
@@ -398,7 +401,7 @@ pub fn load_open_zt_mod(archive: &mut ZtdArchive, resource: &Path) -> anyhow::Re
 /// Load an OpenZT mod from an in-memory file map (for testing)
 #[cfg(feature = "integration-tests")]
 pub fn load_open_zt_mod_from_memory(file_map: HashMap<String, Box<[u8]>>, mod_name: &str, resource: &Path) -> anyhow::Result<mods::ZtdType> {
-    load_open_zt_mod_internal(file_map, mod_name, resource)
+    load_open_zt_mod_internal(file_map, mod_name, resource).map(|(ztd_type, _)| ztd_type)
 }
 
 pub enum ResourceType {

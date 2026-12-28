@@ -70,16 +70,17 @@ use super::ztd::ZtdArchive;
 use crate::{
     encoding_utils::decode_game_text,
     mods,
+    string_ids,
     resource_manager::{
         handlers::{get_handlers, RunStage},
-        lazyresourcemap::{add_lazy, check_file_loaded, create_empty_resource, get_file, get_file_names, get_num_resources},
+        lazyresourcemap::{add_lazy, add_ztfile, check_file_loaded, create_empty_resource, get_file, get_file_names, get_num_resources},
         openzt_mods::{
             get_num_mod_ids,
             legacy_attributes::{add_legacy_entity, LegacyEntityAttributes, LegacyEntityType, SubtypeAttributes},
             load_open_zt_mod,
             ztd_registry::ZtdLoadStatus,
         },
-        ztfile::ZTFileType,
+        ztfile::{ZTFile, ZTFileType},
     },
 };
 
@@ -376,7 +377,7 @@ fn handle_ztd(resource: &Path, disabled_ztds: &[String]) -> anyhow::Result<i32> 
     let status = if is_disabled { ZtdLoadStatus::Disabled } else { ZtdLoadStatus::Enabled };
     crate::resource_manager::openzt_mods::ztd_registry::register_ztd(&ztd_filename, status);
 
-    let ztd_type = load_open_zt_mod(&mut zip, resource)?;
+    let (ztd_type, mod_id) = load_open_zt_mod(&mut zip, resource)?;
 
     if ztd_type == mods::ZtdType::Openzt {
         return Ok(0);
@@ -428,11 +429,38 @@ fn handle_ztd(resource: &Path, disabled_ztds: &[String]) -> anyhow::Result<i32> 
                 continue;
             }
 
-            add_lazy(file_name, archive.clone());
+            match mod_id.as_deref().and_then(|mod_id| resolved_mod_config(mod_id, &file_name, &archive)) {
+                Some(ztfile) => add_ztfile(resource, file_name, ztfile)?,
+                None => add_lazy(file_name, archive.clone()),
+            }
             load_count += 1;
         }
         Ok(load_count)
     }
+}
+
+/// A mod's config with its `@name` references resolved, or `None` to load the file from the archive as it is.
+fn resolved_mod_config(mod_id: &str, file_name: &str, archive: &Mutex<ZtdArchive>) -> Option<ZTFile> {
+    if !cfg!(feature = "experimental") || !string_ids::is_config(file_name) {
+        return None;
+    }
+    let mut archive = archive.lock().unwrap();
+    let read = archive.by_name(file_name).and_then(|mut file| {
+        let mut config = vec![0u8; file.size() as usize];
+        file.read_exact(&mut config)?;
+        Ok(config)
+    });
+    let config = match read {
+        Ok(config) => config,
+        Err(e) => {
+            warn!("Could not read {file_name} of mod {mod_id} to resolve its names: {e:#}");
+            return None;
+        }
+    };
+    let resolved = string_ids::resolve_name_references(mod_id, file_name, &config)?;
+    let file_type = ZTFileType::try_from(Path::new(file_name)).ok()?;
+    let length = resolved.len() as u32;
+    Some(ZTFile::RawBytes(resolved.into_boxed_slice(), file_type, length))
 }
 
 /// Handle a ZTD file with explicit disabled status (for /mods/ archives)

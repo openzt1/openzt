@@ -24,6 +24,8 @@ openzt/scripts/*
 !openzt/scripts/vanilla_tolerance.py
 # String IDs must not depend on the launch or the mod load order.
 !openzt/scripts/string_id_determinism.py
+# Mod types that name their strings by key, checked in the live game.
+!openzt/scripts/symbolic_name_ids.py
 # Which ported detours the determinism runs never enter, and why.
 !openzt/scripts/detour_coverage.py
 !openzt/scripts/detour_coverage_groups.tsv

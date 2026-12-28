@@ -2341,7 +2341,7 @@ pub fn apply_patches(
     current_mod_id: &str,
 ) -> anyhow::Result<()> {
     // Route based on error handling mode
-    match patch_meta.on_error {
+    let applied = match patch_meta.on_error {
         ErrorHandling::Continue => {
             // Direct mode - no shadow, patches applied directly
             apply_patches_direct(patch_meta, patches, file_map, current_mod_id)
@@ -2350,7 +2350,27 @@ pub fn apply_patches(
             // Shadow mode - patches applied to shadow, committed on success
             apply_patches_with_shadow(patch_meta, patches, file_map, current_mod_id)
         }
+    };
+    if cfg!(feature = "experimental") && applied.is_ok() {
+        resolve_patched_names(patches, current_mod_id)?;
     }
+    applied
+}
+
+/// Resolves the `@name` references the patches wrote into their target configs.
+fn resolve_patched_names(patches: &indexmap::IndexMap<String, Patch>, current_mod_id: &str) -> anyhow::Result<()> {
+    for target in collect_affected_files(patches).into_iter().filter(|target| string_ids::is_config(target) && check_file(target)) {
+        let Some((_, config)) = get_file(&target) else {
+            continue;
+        };
+        let Some(resolved) = string_ids::resolve_name_references(current_mod_id, &target, &config) else {
+            continue;
+        };
+        let file_type = ZTFileType::try_from(Path::new(&target)).map_err(|e| anyhow::anyhow!("Invalid target file type: {}", e))?;
+        let length = resolved.len() as u32;
+        add_ztfile_from_memory(current_mod_id, target, ZTFile::RawBytes(resolved.into_boxed_slice(), file_type, length))?;
+    }
+    Ok(())
 }
 
 // ============================================================================

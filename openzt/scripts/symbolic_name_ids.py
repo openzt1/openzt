@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Checks that a mod's types can name `cNameID` and `cHelpID` by key (dynamic string IDs, stage 8).
+
+Installs a generated OpenZT mod that redefines two rocks, patches a third and adds an animal (`oztlion`, with the lion's
+graphics), all naming their IDs `@name`, then runs three games through the determinism runner (`reimplementation_tests/sim_trace.rs`):
+
+1. ports on: load the zoo, place the types, make the new animal every guest's favourite, save;
+2. vanilla (every port off): load that save, run it, save and reload half way through, save;
+3. ports on: load the second save.
+
+The configs are copied from the installed game, so nothing of it is committed. `lrock1` names strings with `the` and
+`long` attributes and `srock1` names strings without them. The mod is removed and `openzt.toml` restored afterwards.
+Output goes to `target/tolerance/names/`.
+
+    py openzt/scripts/symbolic_name_ids.py [--no-build] [--zoo "Saved Games/x.zoo"]
+"""
+import argparse
+import configparser
+import re
+import sys
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run_test_shards import GAME, build, install, zoo_running  # noqa: E402
+from sim_trace import preserved_ini  # noqa: E402
+from string_id_determinism import with_order  # noqa: E402
+from vanilla_tolerance import OUT, Failed, actions, run  # noqa: E402
+
+MOD = "openzt_names"
+# {type: (config, name key, help key)}
+TYPES = {
+    "lrock1": ("scenery/other/lrock1.ai", "rock", "rockhelp"),
+    "srock1": ("scenery/other/srock1.ai", "pebble", "pebblehelp"),
+    "oztlion": ("animals/oztlion.ai", "beast", "beasthelp"),
+    "lrocka1": ("scenery/other/lrocka1.ai", "boulder", "boulderhelp"),
+}
+# Given its references by a patch, not by a file of the mod's.
+PATCHED = "lrocka1"
+PATCH = f"""[patch_meta]
+on_error = "abort"
+[patches.boulder]
+operation = "set_keys"
+target = "{TYPES[PATCHED][0]}"
+section = "Characteristics/Integers"
+[patches.boulder.keys]
+cNameID = "@boulder"
+cHelpID = "@boulderhelp"
+"""
+# The stock lion's `cNameID` must stay: the game looks it up by number.
+ANIMAL_SOURCE = "animals/lion.ai"
+ANIMAL_CFG = """[animals]
+oztlion = animals/oztlion.ai
+[oztlion/subtypes]
+m
+f
+y
+"""
+STRINGS = """\
+[strings.rock]
+value = "Oztrock"
+the = "the Oztrock"
+[strings.pebble]
+value = "Oztpebble"
+[strings.rockhelp]
+value = "A rock."
+long = "A rock with much to say."
+[strings.pebblehelp]
+value = "A pebble."
+[strings]
+beast = "Oztlion"
+beasthelp = "A lion."
+boulder = "Oztboulder"
+boulderhelp = "A boulder."
+"""
+# {type: (name, article, help, long help)}
+SERVED = {
+    "lrock1": ("Oztrock", "the Oztrock", "A rock.", "A rock with much to say."),
+    "srock1": ("Oztpebble", "Oztpebble", "A pebble.", "A pebble."),
+    "oztlion": ("Oztlion", "Oztlion", "A lion.", "A lion."),
+    "lrocka1": ("Oztboulder", "Oztboulder", "A boulder.", "A boulder."),
+}
+ROCKS = ("lrock1", "srock1", "lrocka1")
+
+
+def vanilla_config(name):
+    """The bytes of `name` in the archive the game takes it from: the first folder of `zoo.ini`'s resource path."""
+    ini = configparser.ConfigParser(strict=False, interpolation=None, allow_no_value=True)
+    ini.read_string((GAME / "zoo.ini").read_text(encoding="latin-1"))
+    for folder in ini["resource"]["path"].split(";"):
+        for archive in sorted((GAME / folder).glob("*.ztd"), key=lambda path: path.name.lower(), reverse=True):
+            with zipfile.ZipFile(archive) as ztd:
+                for entry in ztd.namelist():
+                    if entry.lower() == name:
+                        return ztd.read(entry)
+    sys.exit(f"{name} is in no archive")
+
+
+def write_mod(path):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as mod:
+        mod.writestr("meta.toml", f'name = "{MOD}"\ndescription = "Name ID test"\nauthors = ["openzt"]\n'
+                                  f'mod_id = "{MOD}"\nversion = "1.0.0"\n')
+        mod.writestr("defs/strings.toml", STRINGS)
+        mod.writestr("defs/patch.toml", PATCH)
+        mod.writestr("animal_openzt_names.cfg", ANIMAL_CFG)
+        for entity, (config, name, help_name) in TYPES.items():
+            if entity == PATCHED:
+                continue
+            if entity in ROCKS:
+                text = vanilla_config(config)
+            else:
+                text, count = re.subn(rb"(?mi)^(Type\s*=\s*)lion", rb"\g<1>" + entity.encode(), vanilla_config(ANIMAL_SOURCE))
+                if count != 1:
+                    sys.exit(f"{ANIMAL_SOURCE} has {count} Type lines")
+            for key, reference in ((b"cNameID", name), (b"cHelpID", help_name)):
+                text, count = re.subn(rb"(?mi)^(\s*" + key + rb"\s*=\s*)\d+", rb"\g<1>@" + reference.encode(), text)
+                if not count:
+                    sys.exit(f"{config} has no {key.decode()}")
+            mod.writestr(config, text)
+
+
+def reports(folder):
+    """[{type: {key: value}}] for each round of `names` actions, and the failed actions of the run."""
+    rounds, failed = [], []
+    for line in (folder / "actions.tsv").read_text().splitlines()[1:]:
+        columns = line.split("\t")
+        words = columns[1].split()
+        if columns[2] != "any" and columns[2] != columns[3]:
+            failed.append(f"{folder.name}: '{columns[1]}' was {columns[3]} ({columns[8]})")
+    for _, values in actions(folder, "names"):
+        if not rounds or len(rounds[-1]) == len(TYPES):
+            rounds.append({})
+        rounds[-1][list(TYPES)[len(rounds[-1])]] = values
+    return rounds, failed
+
+
+def names(tick):
+    return [f"{tick} tolerance names {entity}" for entity in TYPES]
+
+
+def scripts(ticks):
+    place = ["auto_dialog accept", "0 cash 500000"]
+    for entity, tile in zip(TYPES, ("20,20", "26,20", "32,20", "38,20")):
+        place.append(f"0 place {entity} near {tile} radius 40 expect ok")
+    place += ["0 tolerance favourite oztlion", *names(0), "0 tolerance save placed.zoo expect ok"]
+    play = ["auto_dialog accept", *names(0), *names(ticks // 2), f"{ticks // 2} reload expect ok", *names(ticks // 2), *names(ticks),
+            f"{ticks} tolerance save played.zoo expect ok"]
+    check = ["auto_dialog accept", *names(0)]
+    return ["\n".join(lines) + "\n" for lines in (place, play, check)]
+
+
+def check(rounds):
+    """Compares the rounds, in order: placed (ports); loaded, before the reload, reloaded and played (vanilla); loaded
+    again (ports)."""
+    failures = []
+    placed, *vanilla, last = rounds
+    for entity, expected in SERVED.items():
+        first = placed[entity]
+        ids = (first["name_id"], first["help_id"])
+        if not all(1 <= int(value) < 30000 for value in ids) or ids[0] == ids[1]:
+            failures.append(f"{entity}: IDs {ids} are not allocated ones")
+        for label, report in (("placed", first), ("after vanilla", last[entity])):
+            served = tuple(report[key] for key in ("name", "article", "help", "long"))
+            if served != expected:
+                failures.append(f"{entity} {label}: served {served}, expected {expected}")
+            unhappy = report["unhappy"].rstrip(".")
+            if entity in ROCKS and not (unhappy.startswith(report["animal"] + " ") and unhappy.endswith(" " + expected[1])):
+                failures.append(f"{entity} {label}: unhappy message '{report['unhappy']}' does not end with '{expected[1]}'")
+        for number, report in enumerate([*(part[entity] for part in vanilla), last[entity]]):
+            if (report["name_id"], report["help_id"]) != ids:
+                failures.append(f"{entity} round {number + 1}: IDs {report['name_id']}, {report['help_id']}, placed {ids}")
+            if int(report["count"]) < int(first["count"]) or int(first["count"]) == 0:
+                failures.append(f"{entity} round {number + 1}: {report['count']} entities, placed {first['count']}")
+    favourites = [int(part["oztlion"]["favourites"]) for part in rounds]
+    # Vanilla replaces a favourite it doesn't know with a random species on load, so each load must keep the count.
+    loads = [(favourites[0], favourites[1]), (favourites[2], favourites[3]), (favourites[4], favourites[5])]
+    if 0 in favourites or any(saved != loaded for saved, loaded in loads):
+        failures.append(f"guests with the new animal as favourite, by round: {favourites}")
+    return failures
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--zoo", default="Saved Games/reimplementation-test-zoo.zoo", help="a zoo with guests and animals")
+    parser.add_argument("--ticks", type=int, default=400, help="ticks the vanilla run lasts")
+    parser.add_argument("--timeout", type=int, default=900)
+    parser.add_argument("--no-build", action="store_true")
+    args = parser.parse_args()
+    if zoo_running():
+        sys.exit("Zoo Tycoon is already running")
+    if not args.no_build and build(False):
+        sys.exit("build failed")
+    install(False)
+
+    config_path = GAME / "openzt.toml"
+    config = config_path.read_bytes()
+    archive = GAME / "mods" / f"{MOD}.ztd"
+    place, play, check_script = scripts(args.ticks)
+    try:
+        write_mod(archive)
+        with preserved_ini():
+            config_path.write_text(with_order(config.decode("utf-8").replace("\r\n", "\n"), [MOD]), encoding="utf-8")
+            placed = run("names/placed", args.zoo, place, 0, False, 100, args.timeout)
+            played = run("names/played", placed / "placed.zoo", play, args.ticks, True, 100, args.timeout)
+            checked = run("names/checked", played / "played.zoo", check_script, 0, False, 1, args.timeout)
+    except Failed as error:
+        print(error)
+        return 1
+    finally:
+        config_path.write_bytes(config)
+        archive.unlink(missing_ok=True)
+
+    rounds, failures = [], []
+    for folder in (placed, played, checked):
+        part, failed = reports(folder)
+        rounds += part
+        failures += failed
+    if len(rounds) != 6 or any(len(part) != len(TYPES) for part in rounds):
+        failures.append(f"expected 6 complete rounds of reports, got {[len(part) for part in rounds]}")
+    else:
+        failures += check(rounds)
+        for label, part in zip(("placed", "vanilla", "vanilla", "vanilla reloaded", "vanilla played", "checked"), rounds):
+            for entity, report in part.items():
+                print(f"{label:16} {entity}: " + " ".join(f"{key}={value}" for key, value in report.items()))
+    for failure in failures:
+        print(failure)
+    print(f"{OUT / 'names'}: {'FAIL' if failures else 'PASS'}")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

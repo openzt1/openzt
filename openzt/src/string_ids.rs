@@ -303,6 +303,61 @@ pub(crate) fn id_of(key: &str) -> Option<u32> {
     ALLOCATIONS.lock().unwrap().ids.get(key).copied()
 }
 
+/// The config keys that may name a declared string as `@name` or `@name.attribute`.
+const NAME_REFERENCE_KEYS: [&[u8]; 2] = [b"cNameID", b"cHelpID"];
+
+/// `line` with its `@name` value replaced by the ID `id_of` gives that name. `Err` holds a name without one.
+fn resolve_name_reference(line: &[u8], id_of: &impl Fn(&str) -> Option<u32>) -> Option<Result<Vec<u8>, String>> {
+    let equals = line.iter().position(|&byte| byte == b'=')?;
+    let key = line[..equals].trim_ascii();
+    if !NAME_REFERENCE_KEYS.iter().any(|name| key.eq_ignore_ascii_case(name)) {
+        return None;
+    }
+    let at = equals + 1 + line[equals + 1..].iter().position(|byte| !byte.is_ascii_whitespace())?;
+    if line[at] != b'@' {
+        return None;
+    }
+    let end = line[at..].iter().position(|&byte| byte.is_ascii_whitespace() || byte == b';' || byte == b'#').map_or(line.len(), |length| at + length);
+    let name = String::from_utf8_lossy(&line[at + 1..end]);
+    Some(match id_of(&name) {
+        Some(id) => Ok([&line[..at], id.to_string().as_bytes(), &line[end..]].concat()),
+        None => Err(name.into_owned()),
+    })
+}
+
+/// `config` with every resolvable reference replaced (`None` if there was none) and the names that had no ID. Works on
+/// bytes so the file keeps its encoding.
+fn resolve_config(config: &[u8], id_of: impl Fn(&str) -> Option<u32>) -> (Option<Vec<u8>>, Vec<String>) {
+    let (mut resolved, mut unresolved, mut changed) = (Vec::with_capacity(config.len()), Vec::new(), false);
+    for line in config.split_inclusive(|&byte| byte == b'\n') {
+        match resolve_name_reference(line, &id_of) {
+            Some(Ok(replaced)) => {
+                changed = true;
+                resolved.extend(replaced);
+                continue;
+            }
+            Some(Err(name)) => unresolved.push(name),
+            None => {}
+        }
+        resolved.extend_from_slice(line);
+    }
+    (changed.then_some(resolved), unresolved)
+}
+
+/// The config of a mod with its `cNameID = @name` and `cHelpID = @name` references replaced by allocated IDs, or `None`
+/// if nothing changed. A name the mod doesn't declare is logged and left as written.
+pub(crate) fn resolve_name_references(mod_id: &str, file_name: &str, config: &[u8]) -> Option<Vec<u8>> {
+    let id_of_name = |name: &str| {
+        let (name, attribute) = name.split_once('.').map_or((name, None), |(name, attribute)| (name, Some(attribute)));
+        id_of(&string_key(mod_id, name, attribute))
+    };
+    let (resolved, unresolved) = resolve_config(config, id_of_name);
+    for name in unresolved {
+        error!("{file_name} of mod {mod_id}: '@{name}' is not a string the mod declares");
+    }
+    resolved
+}
+
 pub(crate) fn lookup(id: u32) -> Option<String> {
     ALLOCATIONS.lock().unwrap().lookup(id).map(str::to_string)
 }
@@ -451,6 +506,25 @@ mod tests {
         let mut used = HashSet::new();
         add_config_numbers("[animals8]\r\ncNameID = 6002\n ; 7000\n# 7001\n: 7002\nids=1,2 3\ndir0 = x0\ncost = -5.25", &mut used);
         assert_eq!(used, HashSet::from([6002, 1, 2, 3, 5, 25]));
+    }
+
+    #[test]
+    fn name_references_are_replaced_in_the_two_id_keys_only() {
+        let ids = |name: &str| (name == "rock").then_some(123).or((name == "rock.tip").then_some(45));
+        let config = b"[Characteristics/Integers]\r\ncNameID = @rock\r\n cHelpID=@rock.tip ; @rock\r\ncHabitat = @rock\r\n;cNameID = @rock\r\nname = caf\xe9";
+        let (resolved, unresolved) = resolve_config(config, ids);
+        assert_eq!(
+            resolved.unwrap(),
+            b"[Characteristics/Integers]\r\ncNameID = 123\r\n cHelpID=45 ; @rock\r\ncHabitat = @rock\r\n;cNameID = @rock\r\nname = caf\xe9"
+        );
+        assert!(unresolved.is_empty());
+    }
+
+    #[test]
+    fn unknown_names_and_plain_ids_stay() {
+        let (resolved, unresolved) = resolve_config(b"cNameID = @bush\ncHelpID = 9200\ncnameid=@", |_| None);
+        assert_eq!(resolved, None);
+        assert_eq!(unresolved, ["bush", ""]);
     }
 
     #[test]

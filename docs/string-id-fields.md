@@ -38,6 +38,25 @@ value = "{strings.rock}"   # or {strings.rock.tooltip}, {other_mod.strings.name}
 
 `openzt/scripts/string_id_determinism.py` checks that two launches and two load orders give the same IDs.
 
+### `@name` in type definitions
+
+A config can set `cNameID` or `cHelpID` to `@name` (or `@name.attribute`), a string its mod declares. This works in the
+config files of a `combined` mod and in anything a mod's patches write. The number replaces the reference before the game
+parses the file. A name the mod doesn't declare is logged and left as written.
+
+```ini
+[Characteristics/Integers]
+cNameID = @rock       ; `the` of `rock` is the article name of a scenery type
+cHelpID = @rockhelp   ; `long` of `rockhelp` is the long help
+```
+
+Use this for a mod's own types only. The game looks some stock types up by number (the lion's 5006 in
+`ZTHabitat::reviseSpeciesList`, the deer in the cheats and in reproduction), so changing a stock type's `cNameID` breaks
+them; vanilla crashes when the lion's is gone.
+
+`openzt/scripts/symbolic_name_ids.py` checks the strings, and a save round trip through vanilla. There the IDs are kept
+and the names are blank: the animal panel's sentence ends early ("<animal> does not like .") and nothing crashes.
+
 ## ID fields in saves
 
 Addresses are the vanilla save and load functions. "Species", "building" and "keeper" IDs are type IDs (`cNameID`).

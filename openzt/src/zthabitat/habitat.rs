@@ -3726,9 +3726,10 @@ impl ZTHabitat {
         }
 
         let world_ptr = globals().ztworldmgr_ptr() as u32;
-        let kind_of_type = |type_id: i32| -> u32 {
+        // Vanilla dereferences null when a mod has changed one of these stock type IDs; such a kind is never seen.
+        let kind_of_type = |type_id: i32| -> Option<u32> {
             let type_ptr = unsafe { BFWORLDMGR_GET_TYPE.hooked()(world_ptr as *const u32, type_id) } as u32;
-            unsafe { call_entity_vtable_u32_noargs(type_ptr, 0x20) }
+            (type_ptr != 0).then(|| unsafe { call_entity_vtable_u32_noargs(type_ptr, 0x20) })
         };
         let tracked_kinds = [kind_of_type(0x138e), kind_of_type(0x138f), kind_of_type(0x1398)];
         let mut kinds_seen = [false; 3];
@@ -3747,7 +3748,7 @@ impl ZTHabitat {
                 }
                 let kind = unsafe { call_entity_vtable_u32_noargs(entity_type_ptr, 0x20) };
                 for (seen, tracked) in kinds_seen.iter_mut().zip(tracked_kinds) {
-                    *seen |= kind == tracked;
+                    *seen |= Some(kind) == tracked;
                 }
                 found.push(entity_type_ptr);
             }
