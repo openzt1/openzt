@@ -13,7 +13,6 @@ use crate::util::get_from_memory;
 use openzt_detour::generated::{
     bfbehaviorset::SAVE as SET_SAVE,
     bfentity::{LOAD, SAVE},
-    msvc_std_basic_string::ASSIGN_RANGE,
 };
 use std::sync::atomic::Ordering;
 
@@ -36,7 +35,7 @@ fn fill_save_scalars(entity: u32) {
 /// Assigns `name` to the string at `+0x108` and gives the `+0xfc` buffer `extra` as its contents.
 fn fill_buffers(entity: u32, name: &[u8], extra: &[u8]) {
     let range = name.as_ptr_range();
-    unsafe { ASSIGN_RANGE.original()((entity + 0x108) as *const std::ffi::c_void, range.start as *const u32, range.end, std::ptr::null()) };
+    crate::vanilla_string::assign_range(entity + 0x108, range.start as u32, range.end as u32);
     if !extra.is_empty() {
         let buffer = pool_buffer(extra.len() as u32);
         for (i, byte) in extra.iter().enumerate() {

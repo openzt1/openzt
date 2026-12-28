@@ -1,0 +1,29 @@
+# Dinosaurs that preattack, penned together: the preattack sub-goal (ZTGoalPreattack), an egg eaten
+# (ZTAnimal::setDying) and animals starving (ZTAnimal::fRemoveAnimal). Guests are dropped into the pen,
+# and the zoo is saved and reloaded mid-hunt.
+zoo maps/scn25.zoo
+ticks 2400
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+
+2 drag dzbar from 20,20 edge n to 27,20 edge n expect ok
+3 drag dzbar from 27,20 edge e to 27,27 edge e expect ok
+4 drag dzbar from 27,27 edge s to 20,27 edge s expect ok
+5 drag dzbar from 20,27 edge w to 20,20 edge w expect ok
+6 place trex/m at 22,22 expect ok
+7 place velocira/m at 25,22 expect ok
+8 place iguano/m at 22,25 expect ok
+9 place iguano/f at 23,25 expect ok
+10 place stego/m at 25,25 expect ok
+11 place gallim/m at 24,24 expect ok
+12 place trex/egg at 21,26 expect ok
+13 place iguano/egg at 26,21 expect ok
+14 place allo/m at 26,26 expect refused
+
+200 reload expect ok
+600 move entity man 0 near 23,23 radius 3 expect any
+610 move entity man 1 near 24,24 radius 3 expect any
+620 move entity man 2 near 23,24 radius 3 expect any

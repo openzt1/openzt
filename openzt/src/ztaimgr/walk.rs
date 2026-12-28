@@ -55,24 +55,24 @@ pub(super) fn neighbor_scan(first: usize, len: usize) -> std::ops::Range<usize> 
 /// finally to "walk" to its own position. The unit's `+0x20f` guard is set for the duration. The result is
 /// whether a path was started.
 ///
-/// `None` (defer to vanilla) where vanilla divides by zero (a zero random extent or an empty neighbour list)
-/// or hands a null tile to `getNeighbors` (a unit off the map).
-pub unsafe fn f_random_walk(this: u32, unit: u32, ops: &RandomWalkOps) -> Option<bool> {
+/// Vanilla faults on a zero random extent or an empty neighbour list (both divisors) and on a unit off the map
+/// (a null tile for `getNeighbors`). The box step is skipped for a zero extent, the neighbour step for an empty
+/// list, and a unit off the map that has no destination to resume just fails.
+pub unsafe fn f_random_walk(this: u32, unit: u32, ops: &RandomWalkOps) -> bool {
     if unit == 0 || !TargetList::of_unit(unit).is_empty() {
-        return Some(false);
+        return false;
     }
     let map = unsafe { (ops.world)() }.wrapping_add(OFFSET_WORLD_MAP);
     if map == 0 {
-        return Some(false);
+        return false;
     }
     save_to_memory(unit + UNIT_WALKING_GUARD, 1u8);
 
-    let div64 = |v: i32| v.wrapping_add((v >> 31) & 0x3f) >> 6;
     let mut height = get_from_memory::<i32>(unit + UNIT_POS_Z);
     if height < 0 {
         height = height.wrapping_sub(15);
     }
-    let start = [div64(get_from_memory::<i32>(unit + OFFSET_UNIT_POS_X)), div64(get_from_memory::<i32>(unit + OFFSET_UNIT_POS_Y)), height.wrapping_add((height >> 31) & 0xf) >> 4];
+    let start = [crate::util::world_to_tile(get_from_memory::<i32>(unit + OFFSET_UNIT_POS_X)), crate::util::world_to_tile(get_from_memory::<i32>(unit + OFFSET_UNIT_POS_Y)), height.wrapping_add((height >> 31) & 0xf) >> 4];
     let start_tile = map_tile(map, start[0], start[1]);
 
     let mut goal = unsafe { (ops.no_destination)() };
@@ -93,59 +93,54 @@ pub unsafe fn f_random_walk(this: u32, unit: u32, ops: &RandomWalkOps) -> Option
     if !result && start_tile != 0 {
         let range_x = unsafe { vcall1(this, AI_VT_RANDOM_X, unit) } as i32;
         let range_y = unsafe { vcall1(this, AI_VT_RANDOM_Y, unit) } as i32;
-        if range_x == 0 || range_y == 0 {
-            return None;
-        }
-        let half_x = (unsafe { (ops.rand)() } as i32).wrapping_rem(range_x).wrapping_add(1).wrapping_add(get_from_memory::<i32>(this + AI_RANDOM_EXTRA_X));
-        let half_y = (unsafe { (ops.rand)() } as i32).wrapping_rem(range_y).wrapping_add(1).wrapping_add(get_from_memory::<i32>(this + AI_RANDOM_EXTRA_Y));
-        let mut candidates: Vec<u32> = Vec::new();
-        for (dx, dy) in border_offsets(half_x, half_y) {
-            let tile = map_tile(map, start[0].wrapping_add(dx), start[1].wrapping_add(dy));
-            if tile != 0 && unsafe { vcall_walk(unit, tile) } {
-                candidates.push(tile);
+        if range_x != 0 && range_y != 0 {
+            let half_x = (unsafe { (ops.rand)() } as i32).wrapping_rem(range_x).wrapping_add(1).wrapping_add(get_from_memory::<i32>(this + AI_RANDOM_EXTRA_X));
+            let half_y = (unsafe { (ops.rand)() } as i32).wrapping_rem(range_y).wrapping_add(1).wrapping_add(get_from_memory::<i32>(this + AI_RANDOM_EXTRA_Y));
+            let mut candidates: Vec<u32> = Vec::new();
+            for (dx, dy) in border_offsets(half_x, half_y) {
+                let tile = map_tile(map, start[0].wrapping_add(dx), start[1].wrapping_add(dy));
+                if tile != 0 && unsafe { vcall_walk(unit, tile) } {
+                    candidates.push(tile);
+                }
             }
-        }
-        if !candidates.is_empty() {
-            let pick = (unsafe { (ops.rand)() } as i32).wrapping_rem(candidates.len() as i32) as usize;
-            let tile = candidates[pick];
-            if tile != 0 {
-                goal = tile_position(tile);
-                set_destination(&goal);
-                result = unsafe { vcall_path(this, &start, &goal, unit, 0) };
+            if !candidates.is_empty() {
+                let pick = (unsafe { (ops.rand)() } as i32).wrapping_rem(candidates.len() as i32) as usize;
+                let tile = candidates[pick];
+                if tile != 0 {
+                    goal = tile_position(tile);
+                    set_destination(&goal);
+                    result = unsafe { vcall_path(this, &start, &goal, unit, 0) };
+                }
             }
         }
     }
 
-    if !result {
-        if start_tile == 0 {
-            return None;
-        }
+    if !result && start_tile != 0 {
         let neighbors = unsafe { (ops.neighbors)(map, start_tile) };
-        if neighbors.is_empty() {
-            return None;
-        }
-        let first = (unsafe { (ops.rand)() } as i32).wrapping_rem(neighbors.len() as i32) as usize;
-        for index in neighbor_scan(first, neighbors.len()) {
-            let tile = neighbors[index];
-            if unsafe { vcall_walk(unit, tile) } && unsafe { (ops.path_cost)(unit, start_tile, tile) } < unsafe { (ops.path_cost_limit)() } {
-                goal = tile_position(tile);
-                set_destination(&goal);
-                result = unsafe { vcall_path(this, &start, &goal, unit, 0) };
-            }
-            if result {
-                break;
+        if !neighbors.is_empty() {
+            let first = (unsafe { (ops.rand)() } as i32).wrapping_rem(neighbors.len() as i32) as usize;
+            for index in neighbor_scan(first, neighbors.len()) {
+                let tile = neighbors[index];
+                if unsafe { vcall_walk(unit, tile) } && unsafe { (ops.path_cost)(unit, start_tile, tile) } < unsafe { (ops.path_cost_limit)() } {
+                    goal = tile_position(tile);
+                    set_destination(&goal);
+                    result = unsafe { vcall_path(this, &start, &goal, unit, 0) };
+                }
+                if result {
+                    break;
+                }
             }
         }
     }
-    if !result {
+    if !result && start_tile != 0 {
         result = unsafe { vcall_path(this, &start, &start, unit, 0) };
     }
     save_to_memory(unit + UNIT_WALKING_GUARD, 0u8);
-    Some(result)
+    result
 }
 
 pub(super) unsafe fn random_vanilla() -> u32 {
-    unsafe { RAND.original()() }
+    crate::game_rand::rand()
 }
 
 pub(super) unsafe fn world_vanilla() -> u32 {
@@ -154,7 +149,7 @@ pub(super) unsafe fn world_vanilla() -> u32 {
 
 pub(super) unsafe fn neighbors_vanilla(map: u32, tile: u32) -> Vec<u32> {
     let mut header = [0u32; 3];
-    unsafe { BFMAP_GET_NEIGHBORS.original()(map as *const u32, header.as_mut_ptr() as *const u32, tile as i32) };
+    crate::bfmap::write_neighbors(map, header.as_mut_ptr() as u32, tile);
     let (begin, end, cap) = (header[0], header[1], header[2]);
     let list = (begin..end).step_by(4).map(get_from_memory::<u32>).collect();
     if begin != 0 {
@@ -164,7 +159,7 @@ pub(super) unsafe fn neighbors_vanilla(map: u32, tile: u32) -> Vec<u32> {
 }
 
 pub(super) unsafe fn path_cost_vanilla(unit: u32, from: u32, to: u32) -> i32 {
-    (unsafe { BFUNIT_GET_PATH_COST.original()(unit as *const u32, from as i32, to as i32) }) as i32
+    BFUnit(unit).get_path_cost(from, to)
 }
 
 pub(super) unsafe fn path_cost_limit_vanilla() -> i32 {
@@ -186,7 +181,7 @@ pub(super) const RANDOM_WALK_VANILLA: RandomWalkOps = RandomWalkOps {
 };
 
 pub(super) unsafe fn animal_target_building_vanilla(unit: u32) -> bool {
-    unsafe { ZTANIMAL_TARGET_BUILDING.original()(unit as *const u32, true) }
+    unsafe { ZTANIMAL_TARGET_BUILDING.hooked()(unit as *const u32, true) }
 }
 
 pub(super) unsafe fn f_move_vanilla(this: u32, none: u32, unit: u32, done: u32, name: u32, speed: u32, empty: u32) -> bool {
@@ -217,27 +212,43 @@ pub(super) unsafe fn unit_tile_flags_vanilla(unit: u32) -> u8 {
     get_from_memory::<u8>(tile + TILE_WATER_FLAGS_OFFSET)
 }
 
-/// `ZTAIMgr::fPlaySetTerrainF(call, unit)` for the four-parameter form: clears the call's result flag, picks a
-/// set name by the unit's `+0x258` selector (`4` the fourth parameter, `3` the third, otherwise the first on a
-/// land tile and the second on a water tile) and plays it with `play_set(name, unit)`, returning its low byte.
-/// The name is a fresh vanilla string holding a copy of the parameter (vanilla starts from an empty string and
-/// assigns the parameter into it, so the contents match).
-///
-/// `None` (defer to vanilla) for any other parameter count, where vanilla forwards to `BFAIMgr`'s handler, and
-/// for a unit that is null or not a `ZTUnitType`, where vanilla reads the selector through null.
-pub unsafe fn f_play_set_terrain_f(call: u32, unit: u32, tile_flags: unsafe fn(u32) -> u8, play_set: unsafe fn(u32, u32) -> u32) -> Option<bool> {
-    if unsafe { call_param_count(call) } != 4 || !unsafe { unit_is(unit, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTUNITTYPE) } {
-        return None;
+/// `ZTAIMgr::fPlaySetTerrainF(call, unit)`. With four parameters it clears the call's result flag, picks a set
+/// name by the unit's `+0x258` selector (`4` the fourth parameter, `3` the third, otherwise the first on a land
+/// tile and the second on a water tile) and plays it with `play_set(name, unit)`, returning its low byte. The
+/// parameter is passed as is (vanilla plays a copy of it). Any other count is [`base_f_play_set_terrain_f`] on
+/// the unit, or on null for a unit that is not a `ZTUnitType`. Fails for a null unit, which vanilla reads
+/// through.
+pub unsafe fn f_play_set_terrain_f(call: u32, unit: u32, tile_flags: unsafe fn(u32) -> u8, play_set: unsafe fn(u32, u32) -> u32) -> bool {
+    let unit = if unsafe { unit_is(unit, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTUNITTYPE) } { unit } else { 0 };
+    if unsafe { call_param_count(call) } != 4 {
+        return unsafe { base_f_play_set_terrain_f(call, unit, tile_flags, play_set) };
     }
-    save_to_memory(call + CALL_DONE_FLAG_OFFSET, 0u8);
+    if unit == 0 {
+        return false;
+    }
     let index = match get_from_memory::<u32>(unit + UNIT_TANK_SELECTOR_OFFSET) {
         4 => 3,
         3 => 2,
         _ if unsafe { tile_flags(unit) } & 3 == 0 => 0,
         _ => 1,
     };
+    unsafe { play_terrain_set(call, index, unit, play_set) }
+}
+
+/// `BFAIMgr::fPlaySetTerrainF(call, unit)`: with two parameters plays the first set on a land tile and the second
+/// on a water tile; any other count fails without touching the call.
+pub unsafe fn base_f_play_set_terrain_f(call: u32, unit: u32, tile_flags: unsafe fn(u32) -> u8, play_set: unsafe fn(u32, u32) -> u32) -> bool {
+    if unsafe { call_param_count(call) } != 2 || unit == 0 {
+        return false;
+    }
+    let index = u32::from(unsafe { tile_flags(unit) } & 3 != 0);
+    unsafe { play_terrain_set(call, index, unit, play_set) }
+}
+
+unsafe fn play_terrain_set(call: u32, index: u32, unit: u32, play_set: unsafe fn(u32, u32) -> u32) -> bool {
+    save_to_memory(call + CALL_DONE_FLAG_OFFSET, 0u8);
     let name = unsafe { call_params_begin(call) } + index * CALL_PARAM_SIZE;
-    Some(low_byte_bool(unsafe { play_set(name, unit) }))
+    low_byte_bool(unsafe { play_set(name, unit) })
 }
 
 /// `BFAIMgr` vtable slot `convertConstantParam(param, unit)`.

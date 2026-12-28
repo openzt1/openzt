@@ -43,8 +43,8 @@ use crate::ztmarketing::live_support as marketing_live_support;
 use crate::zoostatus::{live_support as zoostatus_live_support, ZooStatus};
 
 /// `ZOOSTATUS_DETOURS_ENABLED` - wiring check: `reimplementation_tests::init()` installs
-/// `zoostatus::init()`, and this asserts all 36 of its detours actually report enabled (see
-/// `zoostatus.rs`'s own `zoostatus_detours` module doc comment for the full list and for the three
+/// `zoostatus::init()`, and this asserts all 38 of its detours actually report enabled (see
+/// `zoostatus.rs`'s own `zoostatus_detours` module doc comment for the full list and for the
 /// addresses deliberately left un-hooked). Without it, a silently-failed `init_detours()` (error
 /// logged, game continues on vanilla) would leave the whole battery green while every hooked
 /// production path runs vanilla - the trampoline-based comparisons below can't distinguish that from
@@ -74,20 +74,19 @@ pub(crate) fn run_zoostatus_detours_enabled_test(failure_log: &mut Option<std::f
 /// `ZOOSTATUS_ORIGINAL_ROUTES_TO_TRAMPOLINE` - debug-only anti-regression for `openzt-detour`'s
 /// hook registry, mirroring `MENUMUSICHANDLER_ORIGINAL_ROUTES_TO_TRAMPOLINE`'s own doc comment:
 /// `FunctionDef::original()` must return the *real vanilla* function (routed through the detour's
-/// trampoline) even for the 36 addresses this battery has itself hooked, not silently re-enter our
+/// trampoline) even for the 38 addresses this battery has itself hooked, not silently re-enter our
 /// own Rust detours. For each of them, asserts the registry holds a trampoline, that `.original()`
 /// returns exactly that pointer value, and that it differs from the raw address (`zoo.exe` has no
 /// ASLR, so an un-routed raw cast would compare equal - pointer equality can't pass vacuously here).
 /// Also asserts zero registry overflows: a full slot array fails open into exactly the raw-cast
 /// behavior this test guards against. Release builds cfg this out (the raw cast is release's
-/// documented `.original()`); the release battery is still run once-off since every existing
-/// `ZOOSTATUS_*` comparison test's vanilla pole goes through `.original()` directly rather than a
-/// `real_*` trampoline (none was needed - see the `crate::zoostatus::init()` call site's own comment).
+/// documented `.original()`); the `ZOOSTATUS_*` comparison tests reach vanilla through `.vanilla()`, which
+/// `HOOK_REGISTRY_ROUTES_VANILLA` checks in every build.
 #[cfg(debug_assertions)]
 pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use openzt_detour::generated::zoostatus as zs;
 
-    /// `.original()`'s return value as a raw pointer value. The pointer is only inspected,
+    /// `.vanilla()`'s return value as a raw pointer value. The pointer is only inspected,
     /// never called.
     fn original_ptr<T>(def: &FunctionDef<T>) -> usize
     where
@@ -98,7 +97,7 @@ pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut
     }
 
     let test_name = "ZOOSTATUS_ORIGINAL_ROUTES_TO_TRAMPOLINE";
-    let hooked: [(&'static str, u32, usize); 36] = [
+    let hooked: [(&'static str, u32, usize); 38] = [
         ("INIT", zs::INIT.address, original_ptr(&zs::INIT)),
         ("OVERRIDE", zs::OVERRIDE.address, original_ptr(&zs::OVERRIDE)),
         ("RESET_FINANCE_INFO", zs::RESET_FINANCE_INFO.address, original_ptr(&zs::RESET_FINANCE_INFO)),
@@ -135,6 +134,8 @@ pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut
         ("INCREASE_ADMISSIONS_INCOME", zs::INCREASE_ADMISSIONS_INCOME.address, original_ptr(&zs::INCREASE_ADMISSIONS_INCOME)),
         ("INCREASE_ADMISSIONS", zs::INCREASE_ADMISSIONS.address, original_ptr(&zs::INCREASE_ADMISSIONS)),
         ("GET_STATUS", zs::GET_STATUS.address, original_ptr(&zs::GET_STATUS)),
+        ("F_CHANCE", zs::F_CHANCE.address, original_ptr(&zs::F_CHANCE)),
+        ("F_CREATE_GUEST", zs::F_CREATE_GUEST.address, original_ptr(&zs::F_CREATE_GUEST)),
     ];
 
     let mut failures: Vec<String> = Vec::new();
@@ -165,12 +166,43 @@ pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut
     finish_test(test_name, failures, failure_log)
 }
 
+/// `ZOOSTATUS_F_CHANCE` - real `fChance` against [`ZooStatus::f_chance`] and the hooked address, over percentages on
+/// both sides of the `0..100` range and several seeds: the answer and the seed left behind must match.
+pub(crate) fn run_zoostatus_f_chance_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::zoostatus::F_CHANCE;
+
+    const SEED_RVA: u32 = 0x0023_8060;
+    let seed_address = get_module_base("zoo.exe") as u32 + SEED_RVA;
+    let saved_seed: u32 = get_from_memory(seed_address);
+    let mut failures: Vec<String> = Vec::new();
+
+    for percent in [i32::MIN, -5, -1, 0, 1, 2, 25, 50, 75, 99, 100, 101, i32::MAX] {
+        for seed in (0u32..64).map(|i| i.wrapping_mul(0x9e37_79b9)) {
+            let run = |call: &dyn Fn() -> bool| {
+                save_to_memory(seed_address, seed);
+                let answer = call();
+                (answer, get_from_memory::<u32>(seed_address))
+            };
+            let real = run(&|| unsafe { F_CHANCE.vanilla()(percent) });
+            let port = run(&|| ZooStatus::f_chance(percent));
+            let hooked = run(&|| unsafe { F_CHANCE.hooked()(percent) });
+            if real != port || real != hooked {
+                failures.push(format!("percent {percent}, seed {seed:#x}: real {real:?}, port {port:?}, hooked {hooked:?}"));
+            }
+        }
+    }
+    save_to_memory(seed_address, saved_seed);
+    failures.truncate(10);
+
+    finish_test("ZOOSTATUS_F_CHANCE", failures, failure_log)
+}
+
 /// `ZOOSTATUS_INIT` - `zoostatus-implementation-plan.md` Stage 2's live comparison: builds two
 /// standalone `ZTGameMgr` blocks (same harness `ZTGAMEMGR_SET_NEW_GAME_DEFAULTS` uses), zeroes each
 /// one's *embedded `ZooStatus` sub-region only* (`+0x10..+0x1190`, matching that test's own
 /// "`ZooStatus::init` reads at least one field before ever writing it" finding -
 /// [`crate::zoostatus::ZooStatus::admission_price`] here specifically, never written before
-/// `setAdultAdmissionPrice` reads it back), then runs real vanilla `ZOOSTATUS_INIT.original()`
+/// `setAdultAdmissionPrice` reads it back), then runs real vanilla `ZOOSTATUS_INIT.vanilla()`
 /// against one and [`ZooStatus::init`] against the other, both with a null config pointer.
 ///
 /// **Null config is deliberately safe, not a shortcut**: `ZooStatus::override`'s decompile
@@ -206,40 +238,90 @@ pub(crate) fn run_zoostatus_init_test(failure_log: &mut Option<std::fs::File>) -
     let zoostatus_size = size_of::<ZooStatus>();
     let real_zoostatus_ptr = (real_mgr_ptr as u32 + 0x10) as *mut ZooStatus;
     let reimpl_zoostatus_ptr = (reimpl_mgr_ptr as u32 + 0x10) as *mut ZooStatus;
-
-    unsafe {
-        std::ptr::write_bytes(real_zoostatus_ptr as *mut u8, 0, zoostatus_size);
-        std::ptr::write_bytes(reimpl_zoostatus_ptr as *mut u8, 0, zoostatus_size);
-
-        ZOOSTATUS_INIT.original()(real_zoostatus_ptr as *const u32, std::ptr::null());
-        (*reimpl_zoostatus_ptr).init(std::ptr::null());
-    }
-
-    let real_bytes = unsafe { std::slice::from_raw_parts(real_zoostatus_ptr as *const u8, zoostatus_size) };
-    let reimpl_bytes = unsafe { std::slice::from_raw_parts(reimpl_zoostatus_ptr as *const u8, zoostatus_size) };
+    let base = get_module_base("zoo.exe") as u32;
+    let baseline_addr = base + crate::zoostatus::globals::raw_globals::ESCAPE_DECAY_BASELINE_RVA;
+    let per_day_addr = base + crate::zoostatus::globals::raw_globals::ESCAPE_DECAY_PER_DAY_RVA;
+    let write_back_addr = base + crate::bfinifile::WRITE_BACK_RVA;
+    let saved_baseline: i32 = get_from_memory(baseline_addr);
+    let saved_per_day: i32 = get_from_memory(per_day_addr);
+    let saved_write_back: u8 = get_from_memory(write_back_addr);
 
     #[allow(clippy::single_range_in_vec_init)]
     let excluded_ranges: [std::ops::Range<usize>; 1] = [0x1178..0x1180];
 
-    let mismatches: Vec<(usize, u8, u8)> = (0..zoostatus_size)
-        .filter(|i| !excluded_ranges.iter().any(|r| r.contains(i)))
-        .filter_map(|i| if real_bytes[i] != reimpl_bytes[i] { Some((i, real_bytes[i], reimpl_bytes[i])) } else { None })
-        .collect();
+    let mut redirected = super::bfinifile::RedirectedPath::new();
+    let cases = [
+        (
+            "present",
+            "[AI]\r\ncEscapedAnimalChange=77\r\ncEscapedAnimalTime=9\r\nmaxGuests=1234\r\n",
+            (77i32, 9i32, 1234i32),
+        ),
+        ("missing", "[other]\r\nfoo=1\r\n", (50, 2, 1000)),
+        (
+            "non_numeric",
+            "[AI]\r\ncEscapedAnimalChange=abc\r\ncEscapedAnimalTime=xyz\r\nmaxGuests=nope\r\n",
+            (50, 2, 1000),
+        ),
+    ];
 
-    let failed = !mismatches.is_empty();
-    if failed {
-        let shown = &mismatches[..mismatches.len().min(32)];
-        error!("{}: {} byte mismatch(es) (offset, real, reimpl), first {}: {:?}", test_name, mismatches.len(), shown.len(), shown);
-        if let Some(log_file) = failure_log {
-            let _ = log_file.write_all(format!("Test Failed {}: {} byte mismatch(es), first {}: {:?}\n", test_name, mismatches.len(), shown.len(), shown).as_bytes());
+    let mut failures = Vec::new();
+    save_to_memory(write_back_addr, 1u8);
+    for (label, contents, expected_values) in cases {
+        let van_file = redirected.point_at(&format!("zoostatus_init_{label}_van"), contents);
+        save_to_memory(baseline_addr, -1i32);
+        save_to_memory(per_day_addr, -1i32);
+        unsafe {
+            std::ptr::write_bytes(real_zoostatus_ptr as *mut u8, 0, zoostatus_size);
         }
-    } else {
-        write_success_line(failure_log, test_name);
+        crate::reimplementation_tests::harness::with_all_ports_off(&[], || unsafe {
+            ZOOSTATUS_INIT.vanilla()(real_zoostatus_ptr as *const u32, std::ptr::null());
+        });
+        let van_globals = (get_from_memory::<i32>(baseline_addr), get_from_memory::<i32>(per_day_addr));
+        let van_written = std::fs::read(&van_file).unwrap_or_default();
+
+        let port_file = redirected.point_at(&format!("zoostatus_init_{label}_port"), contents);
+        save_to_memory(baseline_addr, -1i32);
+        save_to_memory(per_day_addr, -1i32);
+        unsafe {
+            std::ptr::write_bytes(reimpl_zoostatus_ptr as *mut u8, 0, zoostatus_size);
+            (*reimpl_zoostatus_ptr).init(std::ptr::null());
+        }
+        let port_globals = (get_from_memory::<i32>(baseline_addr), get_from_memory::<i32>(per_day_addr));
+        let port_written = std::fs::read(&port_file).unwrap_or_default();
+
+        let real_bytes = unsafe { std::slice::from_raw_parts(real_zoostatus_ptr as *const u8, zoostatus_size) };
+        let reimpl_bytes = unsafe { std::slice::from_raw_parts(reimpl_zoostatus_ptr as *const u8, zoostatus_size) };
+        let mismatches: Vec<(usize, u8, u8)> = (0..zoostatus_size)
+            .filter(|i| !excluded_ranges.iter().any(|r| r.contains(i)))
+            .filter_map(|i| if real_bytes[i] != reimpl_bytes[i] { Some((i, real_bytes[i], reimpl_bytes[i])) } else { None })
+            .collect();
+        if !mismatches.is_empty() {
+            let shown = &mismatches[..mismatches.len().min(16)];
+            failures.push(format!("{label}: {} byte mismatch(es), first {}: {shown:?}", mismatches.len(), shown.len()));
+        }
+        let got_values = (port_globals.0, port_globals.1, unsafe { (*reimpl_zoostatus_ptr).max_guests });
+        if van_globals != port_globals || got_values != expected_values {
+            failures.push(format!(
+                "{label}: values mismatch van_globals={van_globals:?} port_globals={port_globals:?} got={got_values:?} expected={expected_values:?}"
+            ));
+        }
+        if van_written != port_written {
+            failures.push(format!(
+                "{label}: written ini mismatch van={:?} port={:?}",
+                String::from_utf8_lossy(&van_written),
+                String::from_utf8_lossy(&port_written)
+            ));
+        }
     }
+
+    drop(redirected);
+    save_to_memory(baseline_addr, saved_baseline);
+    save_to_memory(per_day_addr, saved_per_day);
+    save_to_memory(write_back_addr, saved_write_back);
 
     gamemgr_live_support::destroy_standalone_mgr(real_mgr_ptr);
     gamemgr_live_support::destroy_standalone_mgr(reimpl_mgr_ptr);
-    failed
+    crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
 }
 
 /// `ZOOSTATUS_ACCUMULATORS` - `zoostatus-implementation-plan.md` Stage 3's live comparison: builds
@@ -250,7 +332,7 @@ pub(crate) fn run_zoostatus_init_test(failure_log: &mut Option<std::fs::File>) -
 /// dynamic `LEA [ECX+EAX*4+<offset>]` index-scaling every one of these 15 methods does, not just the
 /// zero-index case `init`'s own default would otherwise leave untested.
 ///
-/// Runs every one of the 14 "simple accumulator" methods' real `.original()` against one instance and
+/// Runs every one of the 14 "simple accumulator" methods' real `.vanilla()` against one instance and
 /// the matching [`ZooStatus`] method against the other, with the same varied (including negative and
 /// fractional) `f32` amount each time, then [`ZooStatus::change_endowment_members`] three times
 /// (positive/negative/zero delta) to cover its three-way branch - both real
@@ -300,45 +382,45 @@ pub(crate) fn run_zoostatus_accumulators_test(failure_log: &mut Option<std::fs::
             save_to_memory(ptr as u32 + 0x150, 7i32);
         }
 
-        ZOOSTATUS_SPEND_CONSTRUCTION.original()(real_zoostatus_ptr as *const u32, 1234.5);
+        ZOOSTATUS_SPEND_CONSTRUCTION.vanilla()(real_zoostatus_ptr as *const u32, 1234.5);
         (*reimpl_zoostatus_ptr).spend_construction(1234.5);
-        ZOOSTATUS_SPEND_BUILDING_UPKEEP.original()(real_zoostatus_ptr as *const u32, 42.25);
+        ZOOSTATUS_SPEND_BUILDING_UPKEEP.vanilla()(real_zoostatus_ptr as *const u32, 42.25);
         (*reimpl_zoostatus_ptr).spend_building_upkeep(42.25);
-        ZOOSTATUS_SPEND_GUIDE_WAGES.original()(real_zoostatus_ptr as *const u32, 99.0);
+        ZOOSTATUS_SPEND_GUIDE_WAGES.vanilla()(real_zoostatus_ptr as *const u32, 99.0);
         (*reimpl_zoostatus_ptr).spend_guide_wages(99.0);
-        ZOOSTATUS_BUY_ANIMAL.original()(real_zoostatus_ptr as *const u32, 17.5);
+        ZOOSTATUS_BUY_ANIMAL.vanilla()(real_zoostatus_ptr as *const u32, 17.5);
         (*reimpl_zoostatus_ptr).buy_animal(17.5);
-        ZOOSTATUS_HEAL_ANIMAL.original()(real_zoostatus_ptr as *const u32, 8.25);
+        ZOOSTATUS_HEAL_ANIMAL.vanilla()(real_zoostatus_ptr as *const u32, 8.25);
         (*reimpl_zoostatus_ptr).heal_animal(8.25);
-        ZOOSTATUS_PURCHASE_FOOD.original()(real_zoostatus_ptr as *const u32, 4.5);
+        ZOOSTATUS_PURCHASE_FOOD.vanilla()(real_zoostatus_ptr as *const u32, 4.5);
         (*reimpl_zoostatus_ptr).purchase_food(4.5);
-        ZOOSTATUS_INCREASE_ADMISSIONS_INCOME.original()(real_zoostatus_ptr as *const u32, 320.0);
+        ZOOSTATUS_INCREASE_ADMISSIONS_INCOME.vanilla()(real_zoostatus_ptr as *const u32, 320.0);
         (*reimpl_zoostatus_ptr).increase_admissions_income(320.0);
-        ZOOSTATUS_INCREASE_ADMISSIONS.original()(real_zoostatus_ptr as *const u32, 7);
+        ZOOSTATUS_INCREASE_ADMISSIONS.vanilla()(real_zoostatus_ptr as *const u32, 7);
         (*reimpl_zoostatus_ptr).increase_admissions(7);
-        ZOOSTATUS_SPEND_KEEPER_WAGES_1.original()(real_zoostatus_ptr as *const u32, 250.0);
+        ZOOSTATUS_SPEND_KEEPER_WAGES_1.vanilla()(real_zoostatus_ptr as *const u32, 250.0);
         (*reimpl_zoostatus_ptr).spend_keeper_wages_1(250.0);
-        ZOOSTATUS_SPEND_MAINT_WAGES.original()(real_zoostatus_ptr as *const u32, 3.75);
+        ZOOSTATUS_SPEND_MAINT_WAGES.vanilla()(real_zoostatus_ptr as *const u32, 3.75);
         (*reimpl_zoostatus_ptr).spend_maint_wages(3.75);
-        ZOOSTATUS_SPEND_MARKETING.original()(real_zoostatus_ptr as *const u32, 500.0);
+        ZOOSTATUS_SPEND_MARKETING.vanilla()(real_zoostatus_ptr as *const u32, 500.0);
         (*reimpl_zoostatus_ptr).spend_marketing(500.0);
-        ZOOSTATUS_SPEND_RESEARCH.original()(real_zoostatus_ptr as *const u32, 1000.0);
+        ZOOSTATUS_SPEND_RESEARCH.vanilla()(real_zoostatus_ptr as *const u32, 1000.0);
         (*reimpl_zoostatus_ptr).spend_research(1000.0);
-        ZOOSTATUS_REFUND_ANIMAL_COST.original()(real_zoostatus_ptr as *const u32, 60.0);
+        ZOOSTATUS_REFUND_ANIMAL_COST.vanilla()(real_zoostatus_ptr as *const u32, 60.0);
         (*reimpl_zoostatus_ptr).refund_animal_cost(60.0);
-        ZOOSTATUS_REFUND_CONSTRUCTION.original()(real_zoostatus_ptr as *const u32, 80.0);
+        ZOOSTATUS_REFUND_CONSTRUCTION.vanilla()(real_zoostatus_ptr as *const u32, 80.0);
         (*reimpl_zoostatus_ptr).refund_construction(80.0);
-        ZOOSTATUS_INCREASE_DONATIONS.original()(real_zoostatus_ptr as *const u32, 25.0);
+        ZOOSTATUS_INCREASE_DONATIONS.vanilla()(real_zoostatus_ptr as *const u32, 25.0);
         (*reimpl_zoostatus_ptr).increase_donations(25.0);
-        ZOOSTATUS_INCREASE_ENDOWMENT.original()(real_zoostatus_ptr as *const u32, 5000.0);
+        ZOOSTATUS_INCREASE_ENDOWMENT.vanilla()(real_zoostatus_ptr as *const u32, 5000.0);
         (*reimpl_zoostatus_ptr).increase_endowment(5000.0);
-        ZOOSTATUS_INCREASE_SHOW_ADMISSION.original()(real_zoostatus_ptr as *const u32, 12.0);
+        ZOOSTATUS_INCREASE_SHOW_ADMISSION.vanilla()(real_zoostatus_ptr as *const u32, 12.0);
         (*reimpl_zoostatus_ptr).increase_show_admission(12.0);
-        ZOOSTATUS_BUY_PEOPLE_FOOD.original()(real_zoostatus_ptr as *const u32, 6.5);
+        ZOOSTATUS_BUY_PEOPLE_FOOD.vanilla()(real_zoostatus_ptr as *const u32, 6.5);
         (*reimpl_zoostatus_ptr).buy_people_food(6.5);
 
         for delta in [3i32, -4i32, 0i32] {
-            ZOOSTATUS_CHANGE_ENDOWMENT_MEMBERS.original()(real_zoostatus_ptr as *const u32, delta);
+            ZOOSTATUS_CHANGE_ENDOWMENT_MEMBERS.vanilla()(real_zoostatus_ptr as *const u32, delta);
             (*reimpl_zoostatus_ptr).change_endowment_members(delta);
         }
     }
@@ -428,7 +510,7 @@ pub(crate) fn run_zoostatus_get_status_test(failure_log: &mut Option<std::fs::Fi
 
     let mut mismatches: Vec<(i32, i32, i32, f32, f32)> = Vec::new();
     for &(category, when, index) in cases {
-        let real = unsafe { ZOOSTATUS_GET_STATUS.original()(zoostatus_ptr as *const u32, category, when, index) };
+        let real = unsafe { ZOOSTATUS_GET_STATUS.vanilla()(zoostatus_ptr as *const u32, category, when, index) };
         let reimpl = unsafe { (*zoostatus_ptr).get_status(category, when, index) };
         if real != reimpl {
             mismatches.push((category, when, index, real, reimpl));
@@ -451,12 +533,11 @@ pub(crate) fn run_zoostatus_get_status_test(failure_log: &mut Option<std::fs::Fi
 
 /// `ZOOSTATUS_NEWGUEST_CHECKS_SMOKE` - `zoostatus-implementation-plan.md` Stage 4's live coverage for
 /// [`ZooStatus::newguest_checks`]. Upgraded from a crash/hang-only smoke test to a real full-struct
-/// byte comparison against real vanilla `ZOOSTATUS_NEWGUEST_CHECKS.original()`, by forcing
+/// byte comparison against real vanilla `ZOOSTATUS_NEWGUEST_CHECKS.vanilla()`, by forcing
 /// [`Self::guest_type_arrival_multiplier`] to `[0; 5]` on both poles - whichever of the five entries
-/// [`Self::newguest_dispatch`] would otherwise select, this pins `F_CHANCE`'s roll parameter to `0`,
-/// which (per [`Self::newguest_checks`]'s own doc comment on the `& 0xff == 0` masking) deterministically
-/// fails on both poles regardless of the real, shared `fChance` RNG stream's actual draw - so
-/// `F_CREATE_GUEST` (the cross-allocator freelist hazard) and [`Self::admission_message`]'s real UI
+/// [`Self::newguest_dispatch`] would otherwise select, this pins `fChance`'s roll parameter to `0`,
+/// which deterministically fails on both poles without drawing from the shared RNG stream - so
+/// `fCreateGuest` and [`Self::admission_message`]'s real UI
 /// path (the hang this test's earlier smoke-only form was added to guard against - see
 /// `ZOOSTATUS_CHECKS`'s own doc comment for the incident) are both **provably never reached**, on
 /// either pole, independent of live `GLOBAL_ZTHabitatMgr`/`GLOBAL_ZTMarketingMgr`/escaped-animal-list
@@ -496,11 +577,11 @@ pub(crate) fn run_zoostatus_newguest_checks_smoke_test(failure_log: &mut Option<
 
         for ptr in [real_zoostatus_ptr, reimpl_zoostatus_ptr] {
             (*ptr).init(std::ptr::null());
-            // Pins F_CHANCE's roll parameter to 0 - see this function's own doc comment.
+            // Pins fChance's roll parameter to 0 - see this function's own doc comment.
             (*ptr).guest_type_arrival_multiplier = [0; 5];
         }
 
-        ZOOSTATUS_NEWGUEST_CHECKS.original()(real_zoostatus_ptr as *const u32);
+        ZOOSTATUS_NEWGUEST_CHECKS.vanilla()(real_zoostatus_ptr as *const u32);
         (*reimpl_zoostatus_ptr).newguest_checks();
     }
 
@@ -534,12 +615,12 @@ pub(crate) fn run_zoostatus_newguest_checks_smoke_test(failure_log: &mut Option<
 /// values for every field these two methods read (guest/animal counts, message thresholds,
 /// `species_rating_cap`, `field_0x4c`, a past escape timestamp, non-default
 /// `current_month_index`/`current_year_index`), then runs real vanilla
-/// `MESSAGE_CHECKS.original()`/`RATING_CHECKS.original()` against one and
+/// `MESSAGE_CHECKS.vanilla()`/`RATING_CHECKS.vanilla()` against one and
 /// [`ZooStatus::message_checks`]/[`ZooStatus::rating_checks`] against the other, in the same order
 /// vanilla's own `update` would call them.
 ///
 /// `rating_checks` calls [`ZooStatus::calculate_sums`] (native as of Stage 5) - the real pole's
-/// `RATING_CHECKS.original()` calls real vanilla `calculateSums` internally, and the reimpl pole's
+/// `RATING_CHECKS.vanilla()` calls real vanilla `calculateSums` internally, and the reimpl pole's
 /// `rating_checks()` calls the Rust port; since that call only reads live global manager state
 /// (`GLOBAL_ZTWorldMgr`/`GLOBAL_ZTHabitatMgr`/`GLOBAL_ZTResearchMgr`) and never touches anything but
 /// `this`, and both poles read the exact same live globals, the many counters it overwrites
@@ -633,11 +714,11 @@ pub(crate) fn run_zoostatus_checks_test(failure_log: &mut Option<std::fs::File>)
         // three cash-band `fZooMessage` branches - see the seed-value comment above) and restore it
         // afterward, matching the established `with_ztgamemgr_cash` convention.
         marketing_live_support::with_ztgamemgr_cash(50000.0, || {
-            ZOOSTATUS_MESSAGE_CHECKS.original()(real_zoostatus_ptr as *const u32);
+            ZOOSTATUS_MESSAGE_CHECKS.vanilla()(real_zoostatus_ptr as *const u32);
             (*reimpl_zoostatus_ptr).message_checks();
         });
 
-        ZOOSTATUS_RATING_CHECKS.original()(real_zoostatus_ptr as *const u32);
+        ZOOSTATUS_RATING_CHECKS.vanilla()(real_zoostatus_ptr as *const u32);
         (*reimpl_zoostatus_ptr).rating_checks();
     }
 
@@ -685,7 +766,7 @@ pub(crate) fn run_zoostatus_checks_test(failure_log: &mut Option<std::fs::File>)
 /// use), zeroes each one's embedded `ZooStatus` sub-region, seeds `donation_count_this_period`/
 /// `donation_count_bound` on both so the post-increment count (`11.0`) is neither `<= bound` (`3`) nor
 /// exactly `bound + 1` (`4`) - guaranteeing the silent no-op branch and nothing else - then runs real
-/// vanilla `F_GRANT_DONATION.original()` against one and [`ZooStatus::f_grant_donation`] against the
+/// vanilla `F_GRANT_DONATION.vanilla()` against one and [`ZooStatus::f_grant_donation`] against the
 /// other, with a full-struct byte comparison after. No masking needed: this branch touches nothing but
 /// `donation_count_this_period` itself, on `self` - never the live `GLOBAL_ZTGameMgr` singleton.
 pub(crate) fn run_zoostatus_f_grant_donation_no_op_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -721,7 +802,7 @@ pub(crate) fn run_zoostatus_f_grant_donation_no_op_test(failure_log: &mut Option
             status.donation_count_bound = 3;
         }
 
-        ZOOSTATUS_F_GRANT_DONATION.original()(real_zoostatus_ptr as *const u32);
+        ZOOSTATUS_F_GRANT_DONATION.vanilla()(real_zoostatus_ptr as *const u32);
         (*reimpl_zoostatus_ptr).f_grant_donation();
     }
 
@@ -752,7 +833,7 @@ pub(crate) fn run_zoostatus_f_grant_donation_no_op_test(failure_log: &mut Option
 /// [`ZooStatus::set_adult_admission_price`]. Builds two standalone `ZTGameMgr` blocks (same harness
 /// `ZOOSTATUS_INIT`/`ZOOSTATUS_ACCUMULATORS` use), zeroes each one's embedded `ZooStatus` sub-region,
 /// seeds `admission_price_min`/`_max` identically on both, then runs real vanilla
-/// `SET_ADULT_ADMISSION_PRICE.original()` against one and [`ZooStatus::set_adult_admission_price`]
+/// `SET_ADULT_ADMISSION_PRICE.vanilla()` against one and [`ZooStatus::set_adult_admission_price`]
 /// against the other across five representative prices in one sequence (below min, at min, mid-range,
 /// at max, above max - exercising every branch of the clamp), with a full-struct byte comparison
 /// after each call. No masking needed - this method touches nothing but `admission_price` itself.
@@ -790,7 +871,7 @@ pub(crate) fn run_zoostatus_pricing_test(failure_log: &mut Option<std::fs::File>
         }
 
         for price in [1.0f32, 10.0, 55.0, 100.0, 250.0] {
-            ZOOSTATUS_SET_ADULT_ADMISSION_PRICE.original()(real_zoostatus_ptr as *const u32, price);
+            ZOOSTATUS_SET_ADULT_ADMISSION_PRICE.vanilla()(real_zoostatus_ptr as *const u32, price);
             (*reimpl_zoostatus_ptr).set_adult_admission_price(price);
         }
     }
@@ -824,7 +905,7 @@ pub(crate) fn run_zoostatus_pricing_test(failure_log: &mut Option<std::fs::File>
 /// blocks (same harness `ZOOSTATUS_INIT`/`ZOOSTATUS_ACCUMULATORS` use), zeroes each one's embedded
 /// `ZooStatus` sub-region, seeds non-default `current_month_index`/`current_year_index` (`4`/`6`) on
 /// both identically (exercising the dynamic history-slot addressing the same way
-/// `ZOOSTATUS_ACCUMULATORS` does), then runs real vanilla `CALCULATE_SUMS.original()` against one and
+/// `ZOOSTATUS_ACCUMULATORS` does), then runs real vanilla `CALCULATE_SUMS.vanilla()` against one and
 /// [`ZooStatus::calculate_sums`] against the other, with a full-struct byte comparison. No masking
 /// needed: `calculate_sums` only ever reads live global manager state
 /// (`GLOBAL_ZTWorldMgr`/`GLOBAL_ZTHabitatMgr`/`GLOBAL_ZTResearchMgr`) - both poles read the exact
@@ -863,7 +944,7 @@ pub(crate) fn run_zoostatus_calculate_sums_test(failure_log: &mut Option<std::fs
             save_to_memory(ptr as u32 + 0x150, 6i32);
         }
 
-        ZOOSTATUS_CALCULATE_SUMS.original()(real_zoostatus_ptr as *const u32);
+        ZOOSTATUS_CALCULATE_SUMS.vanilla()(real_zoostatus_ptr as *const u32);
         (*reimpl_zoostatus_ptr).calculate_sums();
     }
 
@@ -931,7 +1012,7 @@ pub(crate) fn run_zoostatus_show_prices_smoke_test(failure_log: &mut Option<std:
 /// `ztshowmgr.rs`'s `initShowParams` test already established for `shows.cfg` - see that test's own
 /// doc comment; `economy.cfg`'s filename address comes from `ZTScenarioMgr_commonSetup.c`'s own
 /// `BFConfigFile::attempt` call site, the only other place in the decompile corpus that opens this
-/// file). Runs real vanilla `OVERRIDE.original()` against one `ZooStatus` and
+/// file). Runs real vanilla `OVERRIDE.vanilla()` against one `ZooStatus` and
 /// [`ZooStatus::override_config`] against the other, both reading the *same* live, already-parsed
 /// config object (pure reads - safe to reuse across both calls), then full-struct byte-compares.
 ///
@@ -987,7 +1068,7 @@ pub(crate) fn run_zoostatus_override_test(failure_log: &mut Option<std::fs::File
         std::ptr::write_bytes(real_zoostatus_ptr as *mut u8, 0, zoostatus_size);
         std::ptr::write_bytes(reimpl_zoostatus_ptr as *mut u8, 0, zoostatus_size);
 
-        BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, economy_cfg_filename_ptr as *const u8);
+        BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, economy_cfg_filename_ptr as *const u8);
     }
 
     if get_from_memory::<i32>(config_ptr as u32 + 0x4) == 0 {
@@ -995,7 +1076,7 @@ pub(crate) fn run_zoostatus_override_test(failure_log: &mut Option<std::fs::File
         if let Some(log_file) = failure_log {
             let _ = log_file.write_all(format!("Test Failed {}: economy.cfg failed to load\n", test_name).as_bytes());
         }
-        unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+        unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
         gamemgr_live_support::destroy_standalone_mgr(real_mgr_ptr);
         gamemgr_live_support::destroy_standalone_mgr(reimpl_mgr_ptr);
         return true;
@@ -1012,7 +1093,7 @@ pub(crate) fn run_zoostatus_override_test(failure_log: &mut Option<std::fs::File
     };
 
     unsafe {
-        ZOOSTATUS_OVERRIDE.original()(real_zoostatus_ptr as *const u32, config_ptr);
+        ZOOSTATUS_OVERRIDE.vanilla()(real_zoostatus_ptr as *const u32, config_ptr);
     }
     let real_boundaries = read_price_tier_boundaries();
 
@@ -1022,7 +1103,7 @@ pub(crate) fn run_zoostatus_override_test(failure_log: &mut Option<std::fs::File
     let reimpl_boundaries = read_price_tier_boundaries();
 
     unsafe {
-        BFCONFIGFILE_RELEASE.original()(config_ptr);
+        BFCONFIGFILE_RELEASE.hooked()(config_ptr);
     }
 
     // ~BFConfigFile's inlined dtor tail - see `ztshowmgr.rs`'s `init_show_params` for the same pattern.
@@ -1121,11 +1202,11 @@ fn seed_zoostatus_for_save_load(ptr: *mut ZooStatus) {
 ///
 /// Builds two standalone `ZTGameMgr` blocks (same harness `ZOOSTATUS_INIT`/`ZOOSTATUS_OVERRIDE`
 /// use), zeroes each one's embedded `ZooStatus` sub-region, then seeds both identically via
-/// [`seed_zoostatus_for_save_load`]. Runs real `SAVE.original()` against one and [`ZooStatus::save`]
+/// [`seed_zoostatus_for_save_load`]. Runs real `SAVE.vanilla()` against one and [`ZooStatus::save`]
 /// against the other, both captured via `io_redirect` - the two byte streams must be identical,
 /// since a real-vs-reimpl format difference would otherwise only surface later, indirectly, as a
 /// `load` mismatch. Then builds two more fresh, zeroed standalone blocks and replays each side's
-/// own captured bytes into real `LOAD.original()`/[`ZooStatus::load`] respectively
+/// own captured bytes into real `LOAD.vanilla()`/[`ZooStatus::load`] respectively
 /// (`version = 0x47`, the exact boundary this stage's scope claims to support), and full-struct
 /// byte-compares the results - `load` only ever writes into fields `save` persisted, so a
 /// fresh-zeroed destination needs no masking: every byte either round-trips to its seeded value or
@@ -1163,7 +1244,7 @@ pub(crate) fn run_zoostatus_save_load_test(failure_log: &mut Option<std::fs::Fil
     let dummy_file: u32 = 0;
 
     io_redirect::begin_capture();
-    unsafe { ZOOSTATUS_SAVE.original()(real_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const i8) };
+    unsafe { ZOOSTATUS_SAVE.vanilla()(real_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const i8) };
     let real_bytes = io_redirect::end_capture();
 
     io_redirect::begin_capture();
@@ -1207,7 +1288,7 @@ pub(crate) fn run_zoostatus_save_load_test(failure_log: &mut Option<std::fs::Fil
     const CURRENT_VERSION: u32 = 0x47;
 
     io_redirect::begin_replay(real_bytes.clone());
-    let real_load_ok = unsafe { ZOOSTATUS_LOAD.original()(real_load_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const u8, CURRENT_VERSION) };
+    let real_load_ok = unsafe { ZOOSTATUS_LOAD.vanilla()(real_load_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const u8, CURRENT_VERSION) };
     io_redirect::end_replay();
 
     io_redirect::begin_replay(reimpl_bytes.clone());
@@ -1254,7 +1335,7 @@ pub(crate) fn run_zoostatus_save_load_test(failure_log: &mut Option<std::fs::Fil
 /// `version < 0x26` slots are encoded as raw `i32` (matching that range's genuine `FILD` int->float
 /// conversion); `version >= 0x26` slots are encoded as literal `f32` bytes (matching that range's plain
 /// reinterpreting read) - using the wrong encoding for a given version would make real vanilla's own
-/// `LOAD.original()` interpret the stream differently than intended, so this distinction is load-bearing
+/// `LOAD.vanilla()` interpret the stream differently than intended, so this distinction is load-bearing
 /// for the test's own correctness, not just style.
 fn build_legacy_load_bytes(version: u32, category_count: i32, year_count: i32) -> Vec<u8> {
     let mut buf = Vec::new();
@@ -1342,7 +1423,7 @@ fn build_legacy_load_bytes(version: u32, category_count: i32, year_count: i32) -
 /// exercise every threshold this stage added, plus the `category_count`/`year_count` edge shapes real
 /// old saves could plausibly hit - builds a synthetic byte stream via [`build_legacy_load_bytes`],
 /// replays the identical bytes into a fresh, zeroed-then-identically-seeded standalone `ZooStatus` via
-/// both real `LOAD.original()` and this port's [`ZooStatus::load`], and full-struct byte-compares the
+/// both real `LOAD.vanilla()` and this port's [`ZooStatus::load`], and full-struct byte-compares the
 /// result (masking the escape timestamp for `version < 0x47`, since both sides re-seed it from a live,
 /// non-deterministic [`GET_OLD_DATE`] call rather than reading it from the stream).
 ///
@@ -1414,7 +1495,7 @@ pub(crate) fn run_zoostatus_load_legacy_test(failure_log: &mut Option<std::fs::F
         let bytes = build_legacy_load_bytes(version, category_count, year_count);
 
         io_redirect::begin_replay(bytes.clone());
-        let real_ok = unsafe { ZOOSTATUS_LOAD.original()(real_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const u8, version) };
+        let real_ok = unsafe { ZOOSTATUS_LOAD.vanilla()(real_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const u8, version) };
         io_redirect::end_replay();
 
         io_redirect::begin_replay(bytes);
@@ -1455,4 +1536,299 @@ pub(crate) fn run_zoostatus_load_legacy_test(failure_log: &mut Option<std::fs::F
         write_success_line(failure_log, test_name);
     }
     any_failed
+}
+
+/// `ZOOSTATUS_GET_OLD_DATE_LIVE`: compares `standalone::GET_OLD_DATE` (`0x004c2bb9`) across `.vanilla()`,
+/// `zoostatus::get_old_date()`, and `.hooked()`.
+pub(crate) fn run_zoostatus_get_old_date_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZOOSTATUS_GET_OLD_DATE_LIVE";
+    let vanilla = unsafe { openzt_detour::generated::standalone::GET_OLD_DATE.vanilla()() };
+    let port = crate::zoostatus::get_old_date();
+    let hooked = unsafe { openzt_detour::generated::standalone::GET_OLD_DATE.hooked()() };
+    if vanilla != port || vanilla != hooked {
+        let msg = format!("getOldDate mismatch: vanilla={vanilla:#018x}, port={port:#018x}, hooked={hooked:#018x}");
+        error!("{test_name}: {msg}");
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {test_name}: {msg}\n").as_bytes());
+        }
+        return true;
+    }
+    write_success_line(failure_log, test_name);
+    false
+}
+
+/// `ZOOSTATUS_FINANCE_CHECKS_LIVE`: compares `.vanilla()`, `ZooStatus::finance_checks`, and `.hooked()` on
+/// `ZooStatus::financeChecks` (`0x00483f11`) across:
+/// - normal month rollover (month 3 -> 4) with endowment members (attrition + x87 gift income),
+/// - year rollover (month 12 -> 1, year 5 -> 6),
+/// - year-ring wrap (month 12 -> 1, year 19 -> 0),
+/// - fake staff entities of all 4 kinds (keeper, helicopter, guide, maint) + non-staff + null.
+///
+/// Retries if `time(NULL)` crosses a 1-second boundary across the three poles so every pole sees the exact same seed,
+/// and switches off sibling detours on the `.vanilla()` pole.
+pub(crate) fn run_zoostatus_finance_checks_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{standalone::TIME, zoostatus::FINANCE_CHECKS};
+    use crate::{
+        globals::{get_module_base, globals},
+        reimplementation_tests::{
+            fake_object::{class, FakeObject},
+            harness::finish_test,
+            type_snapshot,
+        },
+        util::{get_from_memory, save_to_memory},
+    };
+
+    const STAFF_WAGE_SLOT: usize = 0x314 / 4;
+    const RAND_SEED_RVA: u32 = 0x0063_8060 - 0x40_0000;
+
+    unsafe extern "thiscall" fn fake_wage(this: u32) -> f32 {
+        get_from_memory::<f32>(this + 0x10)
+    }
+
+    let base = get_module_base("zoo.exe") as u32;
+    let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
+    let live_status_ptr = game_mgr_ptr + 0x10;
+    let world_ptr = globals().ztworldmgr_ptr() as u32;
+    let hab_mgr_ptr = globals().zthabitatmgr_ptr() as u32;
+
+    // Pick real entity types for each staff class + a non-staff class from the live zoo.
+    let mut failures = Vec::new();
+    let snap = type_snapshot::capture();
+    let find_type = |cls: &str| snap.types.iter().find(|r| r.class == cls).map(|r| r.address);
+    let keeper_type = find_type("ZTKeeperType");
+    let guide_type = find_type("ZTGuideType");
+    let maint_type = find_type("ZTMaintType");
+    let heli_type = find_type("ZTHelicopterType");
+    let guest_type = find_type("ZTGuestType");
+    for (cls, found) in [
+        ("ZTKeeperType", keeper_type),
+        ("ZTGuideType", guide_type),
+        ("ZTMaintType", maint_type),
+        ("ZTHelicopterType", heli_type),
+        ("ZTGuestType", guest_type),
+    ] {
+        if found.is_none() {
+            failures.push(format!("missing {cls} in live zoo"));
+        }
+    }
+
+    let mut vtable = [0u32; STAFF_WAGE_SLOT + 1];
+    vtable[STAFF_WAGE_SLOT] = fake_wage as *const () as u32;
+
+    let make_staff = |etype: Option<u32>, wage: f32| -> Option<FakeObject<class::BfEntity>> {
+        let etype = etype?;
+        let mut obj = FakeObject::<class::BfEntity>::new();
+        obj.write(0x0, vtable.as_ptr() as u32);
+        obj.write(0x10, wage);
+        obj.write(0x128, etype);
+        Some(obj)
+    };
+    let staff_objs: Vec<FakeObject<class::BfEntity>> = [
+        make_staff(keeper_type, 250.5),
+        make_staff(guide_type, 175.25),
+        make_staff(maint_type, 120.75),
+        make_staff(heli_type, 400.0),
+        make_staff(guest_type, 999.0),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut entity_ptrs: Vec<u32> = staff_objs.iter().map(|o| o.addr()).collect();
+    entity_ptrs.push(0); // null slot
+
+    // Snapshot live state we temporarily swap or mutate.
+    let saved_cash: u32 = get_from_memory(game_mgr_ptr + 0xc);
+    let saved_status: Vec<u8> = (0..std::mem::size_of::<ZooStatus>() as u32)
+        .map(|o| get_from_memory::<u8>(live_status_ptr + o))
+        .collect();
+    let saved_entities: [u32; 2] = get_from_memory(world_ptr + 0x80);
+    let saved_pending_hab: u32 = get_from_memory(hab_mgr_ptr + 0x18);
+    let saved_habitats: [u32; 2] = get_from_memory(hab_mgr_ptr + 0x1c);
+    let saved_seed: u32 = get_from_memory(base + RAND_SEED_RVA);
+
+    // Snapshot live shows' monthly/engagement state (both ZTShowInfo fields and pending-script nodes)
+    // so each pole starts identically and live shows are not left rolled into a new month 9 times.
+    let live_shows: Vec<u32> = crate::ztshowmgr::ZTShowMgr::registered_show_values()
+        .into_iter()
+        .filter(|&s| s != 0)
+        .collect();
+    let saved_shows: Vec<(u32, [u32; 8], Vec<(u32, [u32; 4])>)> = live_shows
+        .iter()
+        .map(|&show| {
+            let fields = [
+                get_from_memory(show + 0x7c),
+                get_from_memory(show + 0x80),
+                get_from_memory(show + 0x84),
+                get_from_memory(show + 0x88),
+                get_from_memory(show + 0x8c),
+                get_from_memory(show + 0x90),
+                get_from_memory(show + 0x94),
+                get_from_memory(show + 0x98),
+            ];
+            let tree_head: u32 = get_from_memory(show + 0x44);
+            let nodes = if tree_head != 0 {
+                crate::vanilla_rbtree::walk_nodes(tree_head)
+                    .map(|node| {
+                        (
+                            node,
+                            [
+                                get_from_memory(node + 0x28),
+                                get_from_memory(node + 0x2c),
+                                get_from_memory(node + 0x34),
+                                get_from_memory(node + 0x38),
+                            ],
+                        )
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (show, fields, nodes)
+        })
+        .collect();
+    let restore_shows = || {
+        for (show, fields, nodes) in &saved_shows {
+            for (i, &w) in fields.iter().enumerate() {
+                save_to_memory(show + 0x7c + (i as u32) * 4, w);
+            }
+            for &(node, nw) in nodes {
+                save_to_memory(node + 0x28, nw[0]);
+                save_to_memory(node + 0x2c, nw[1]);
+                save_to_memory(node + 0x34, nw[2]);
+                save_to_memory(node + 0x38, nw[3]);
+            }
+        }
+    };
+
+    // Swap in our controlled staff vector, empty exhibit_array (+0x1c), and a fake pending_habitat (+0x18)
+    // (vanilla ZTHabitatMgr::enterNewMonth dereferences pending_habitat_ptr unconditionally without a null check).
+    let fake_pending_hab = FakeObject::<class::ZtHabitat>::new();
+    let ent_begin = entity_ptrs.as_ptr() as u32;
+    let ent_end = ent_begin + (entity_ptrs.len() as u32) * 4;
+    save_to_memory(world_ptr + 0x80, [ent_begin, ent_end]);
+    save_to_memory(hab_mgr_ptr + 0x18, fake_pending_hab.addr());
+    save_to_memory(hab_mgr_ptr + 0x1c, [0u32, 0u32]);
+
+    // Also snapshot live buildings' monthly fields so each pole starts from identical building state.
+    let buildings_list = crate::ztunit::building_list::BuildingList::named_text(b"building");
+    let live_buildings: Vec<u32> = buildings_list.buildings().collect();
+    drop(buildings_list);
+    let saved_buildings: Vec<(u32, [u32; 6])> = live_buildings
+        .iter()
+        .map(|&b| {
+            (
+                b,
+                [
+                    get_from_memory(b + 0x170),
+                    get_from_memory(b + 0x174),
+                    get_from_memory(b + 0x178),
+                    get_from_memory(b + 0x17c),
+                    get_from_memory(b + 0x180),
+                    get_from_memory(b + 0x184),
+                ],
+            )
+        })
+        .collect();
+
+    let restore_buildings = || {
+        for &(b, words) in &saved_buildings {
+            for (i, &w) in words.iter().enumerate() {
+                save_to_memory(b + 0x170 + (i as u32) * 4, w);
+            }
+        }
+    };
+
+    let cases: [(&str, i32, i32, f32, i32, i32, i32, i32); 3] = [
+        ("month_3_endowment", 3, 2, 5.0, 60, 10, 10000, 20000),
+        ("year_rollover_12_to_1", 12, 5, 2.0, 80, 5, 5000, 12000),
+        ("year_wrap_19_to_0", 12, 19, 0.0, 50, 10, 10000, 10000),
+    ];
+
+    for &(label, month, year, members, rating, join_factor, gift_low, gift_high) in &cases {
+        let mut results: Option<[(u32, Vec<u8>, u32); 3]> = None;
+        for _attempt in 0..5 {
+            let t0 = unsafe { TIME.original()(std::ptr::null()) };
+            let mut pole_out: Vec<(u32, Vec<u8>, u32)> = Vec::with_capacity(3);
+            for pole in 0..3u8 {
+                restore_buildings();
+                restore_shows();
+                save_to_memory(game_mgr_ptr + 0xc, 50000.0f32.to_bits());
+                for (i, &byte_val) in saved_status.iter().enumerate() {
+                    save_to_memory(live_status_ptr + i as u32, byte_val);
+                }
+                save_to_memory(live_status_ptr + 0x18, 1u8); // finance_check_pending
+                save_to_memory(live_status_ptr + 0x1c, rating);
+                save_to_memory(live_status_ptr + 0x13c, join_factor);
+                save_to_memory(live_status_ptr + 0x140, gift_low);
+                save_to_memory(live_status_ptr + 0x144, gift_high);
+                save_to_memory(live_status_ptr + 0x14c, month);
+                save_to_memory(live_status_ptr + 0x150, year);
+                save_to_memory(live_status_ptr + 0x10e4, 42.5f32.to_bits());
+                save_to_memory(live_status_ptr + 0x1128, members.to_bits());
+
+                match pole {
+                    0 => crate::reimplementation_tests::harness::with_ports_off(
+                        &["zoostatus", "ztgame", "zthabitat", "ztbuilding", "ztshow", "std_containers", "std_vectors"],
+                        || unsafe { FINANCE_CHECKS.vanilla()(live_status_ptr as *const u32) },
+                    ),
+                    1 => unsafe { crate::util::ref_from_memory::<ZooStatus>(live_status_ptr as *const u32) }.finance_checks(),
+                    _ => unsafe { FINANCE_CHECKS.hooked()(live_status_ptr as *const u32) },
+                }
+
+                let cash_after: u32 = get_from_memory(game_mgr_ptr + 0xc);
+                let status_after: Vec<u8> = (0..std::mem::size_of::<ZooStatus>() as u32)
+                    .map(|o| get_from_memory::<u8>(live_status_ptr + o))
+                    .collect();
+                let seed_after: u32 = get_from_memory(base + RAND_SEED_RVA);
+                pole_out.push((cash_after, status_after, seed_after));
+            }
+            let t1 = unsafe { TIME.original()(std::ptr::null()) };
+            if t0 == t1 {
+                results = Some([
+                    pole_out.remove(0),
+                    pole_out.remove(0),
+                    pole_out.remove(0),
+                ]);
+                break;
+            }
+        }
+        match results {
+            Some([vanilla, port, hooked]) => {
+                for (name, other) in [("Port", &port), ("Hooked", &hooked)] {
+                    if other.0 != vanilla.0 {
+                        failures.push(format!("{label}: {name} cash {:#x} != vanilla {:#x}", other.0, vanilla.0));
+                    }
+                    if other.2 != vanilla.2 {
+                        failures.push(format!("{label}: {name} seed {:#x} != vanilla {:#x}", other.2, vanilla.2));
+                    }
+                    if other.1 != vanilla.1 {
+                        let diff = other
+                            .1
+                            .iter()
+                            .zip(vanilla.1.iter())
+                            .enumerate()
+                            .find(|&(_, (a, b))| a != b)
+                            .map(|(off, (a, b))| format!("offset {off:#x}: {a:#x} != {b:#x}"))
+                            .unwrap_or_default();
+                        failures.push(format!("{label}: {name} ZooStatus mismatch ({diff})"));
+                    }
+                }
+            }
+            None => failures.push(format!("{label}: time(NULL) kept crossing second boundary")),
+        }
+    }
+
+    // Restore all live state.
+    restore_buildings();
+    restore_shows();
+    save_to_memory(world_ptr + 0x80, saved_entities);
+    save_to_memory(hab_mgr_ptr + 0x18, saved_pending_hab);
+    save_to_memory(hab_mgr_ptr + 0x1c, saved_habitats);
+    save_to_memory(game_mgr_ptr + 0xc, saved_cash);
+    for (i, &byte_val) in saved_status.iter().enumerate() {
+        save_to_memory(live_status_ptr + i as u32, byte_val);
+    }
+    save_to_memory(base + RAND_SEED_RVA, saved_seed);
+
+    finish_test("ZOOSTATUS_FINANCE_CHECKS_LIVE", failures, failure_log)
 }

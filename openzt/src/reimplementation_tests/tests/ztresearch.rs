@@ -27,7 +27,7 @@ use crate::reimplementation_tests::NoopFailurePersistence;
 use crate::util::{get_from_memory, ZTBufferString, ZTString};
 use crate::ztmapview::BFTile;
 use crate::ztresearch::research_save_reimplementation::{self, live_support, SaveRecord};
-use crate::ztresearch::{predict_branch_progress, predict_update, ZTResearchBranch, ZTResearchEffectKind, ZTResearchMgr};
+use crate::ztresearch::{predict_branch_progress, predict_update, ZTResearchBranch, ZTResearchMgr};
 use glam::i32::IVec3;
 
 use super::ztmarketing::funding_level_case_strategy;
@@ -1025,23 +1025,25 @@ pub(crate) fn run_ztresearchmgr_lookups_test(failure_log: &mut Option<std::fs::F
 
     match runner.run(&(prop::collection::vec(lookup_branch_case_strategy(), 0..4), any::<i32>()), |(cases, lookup_id)| {
         let branches = lookup_generated_branches(&cases);
-        let (real_branch, real_category, real_program, reimpl_branch, reimpl_category, reimpl_program) =
+        let (real_branch, real_category, real_program, reimpl_branch, reimpl_category, reimpl_program, hooked_program) =
             live_support::with_standalone_mgr(&branches, |mgr| {
                 let mgr_ptr = (mgr as *mut ZTResearchMgr) as *const u32;
                 let real_branch = unsafe { ztresearchmgr::GET_BRANCH.original()(mgr_ptr, lookup_id) } as u32;
                 let real_category = unsafe { ztresearchmgr::GET_CATEGORY.original()(mgr_ptr, lookup_id) } as u32;
-                let real_program = unsafe { ztresearchmgr::GET_PROGRAM.original()(mgr_ptr, lookup_id) } as u32;
+                let real_program = unsafe { ztresearchmgr::GET_PROGRAM.vanilla()(mgr_ptr, lookup_id) } as u32;
 
                 let reimpl_branch = mgr.get_branch(lookup_id).map_or(0u32, |b| b as *const _ as u32);
                 let reimpl_category = mgr.get_category(lookup_id).map_or(0u32, |c| c as *const _ as u32);
                 let reimpl_program = mgr.get_program(lookup_id).map_or(0u32, |p| p as *const _ as u32);
+                let hooked_program = unsafe { ztresearchmgr::GET_PROGRAM.hooked()(mgr_ptr, lookup_id) } as u32;
 
-                (real_branch, real_category, real_program, reimpl_branch, reimpl_category, reimpl_program)
+                (real_branch, real_category, real_program, reimpl_branch, reimpl_category, reimpl_program, hooked_program)
             });
 
         prop_assert_eq!(real_branch, reimpl_branch, "get_branch mismatch for lookup_id={} cases: {:?}", lookup_id, cases);
         prop_assert_eq!(real_category, reimpl_category, "get_category mismatch for lookup_id={} cases: {:?}", lookup_id, cases);
         prop_assert_eq!(real_program, reimpl_program, "get_program mismatch for lookup_id={} cases: {:?}", lookup_id, cases);
+        prop_assert_eq!(real_program, hooked_program, "get_program hooked mismatch for lookup_id={} cases: {:?}", lookup_id, cases);
         Ok(())
     }) {
         Ok(_) => {
@@ -1102,12 +1104,10 @@ pub(crate) fn run_ztresearchmgr_set_effect_discount_test(failure_log: &mut Optio
     match runner.run(
         &(prop::collection::vec(effect_discount_branch_case_strategy(), 0..3), 0i32..=7i32, -50i32..150i32),
         |(cases, kind_raw, discount_pct)| {
-            let kind = ZTResearchEffectKind::try_from(kind_raw).expect("kind_raw generated in 0..=7, always a valid ZTResearchEffectKind");
-
             let real_target_cost_bits = {
                 let branches = effect_discount_generated_branches(&cases);
                 live_support::with_standalone_mgr(&branches, |mgr| {
-                    unsafe { ztresearchmgr::SET_EFFECT_DISCOUNT.original()((mgr as *mut ZTResearchMgr) as *const u32, kind_raw, discount_pct) };
+                    unsafe { ztresearchmgr::SET_EFFECT_DISCOUNT.vanilla()((mgr as *mut ZTResearchMgr) as *const u32, kind_raw, discount_pct) };
                     mgr.branches()
                         .flat_map(|b| b.categories())
                         .flat_map(|c| c.programs())
@@ -1119,7 +1119,7 @@ pub(crate) fn run_ztresearchmgr_set_effect_discount_test(failure_log: &mut Optio
             let reimpl_target_cost_bits = {
                 let branches = effect_discount_generated_branches(&cases);
                 live_support::with_standalone_mgr(&branches, |mgr| {
-                    mgr.set_effect_discount(kind, discount_pct);
+                    mgr.set_effect_discount(kind_raw, discount_pct);
                     mgr.branches()
                         .flat_map(|b| b.categories())
                         .flat_map(|c| c.programs())
@@ -1554,4 +1554,623 @@ pub(crate) fn run_ztresearchmgr_real_zoo_save_roundtrip_live_test(failure_log: &
         let _ = log_file.write_all(format!("Test Failed {}\n", test_name).as_bytes());
     }
     fail_flag
+}
+
+/// ZTRESEARCHMGR_RUST_ALLOCATION_LIFECYCLE: builds one manager through the real `CreateZTResearchMgr` and one through
+/// `ZTResearchMgr::construct` (fed the flag the real one read from `[UI] filterChangesProgram`), and compares the vtable,
+/// the zeroed fields and the flag byte at `+0x18`. The port's manager is then torn down with `destroy_mgr` and freed through
+/// `Box`; the vanilla one goes through its own scalar deleting destructor. The production detours are not installed in the
+/// test build, so the registry-gated wiring is covered by the release play-through instead.
+pub(crate) fn run_ztresearchmgr_rust_allocation_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::ztresearch::research_config_reimplementation::destruction;
+    use crate::ztresearch::ztresearchmgr::ZTResearchMgrAllocation;
+
+    let test_name = "ZTRESEARCHMGR_RUST_ALLOCATION_LIFECYCLE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let real_ptr = unsafe { openzt_detour::generated::standalone::CREATE_ZTRESEARCH_MGR.original()() };
+    if real_ptr.is_null() {
+        failures.push("real CreateZTResearchMgr returned null".to_string());
+    } else {
+        let real_flag = get_from_memory::<u8>(real_ptr as u32 + 0x18) != 0;
+        let rust_ptr = ZTResearchMgr::construct(real_flag) as *const u32;
+        let (real, rust) = unsafe { (std::slice::from_raw_parts(real_ptr as *const u8, 0x19), std::slice::from_raw_parts(rust_ptr as *const u8, 0x19)) };
+        // `elapsed_ticks` (+8) is never written by vanilla (heap leftover), so it is not compared. Byte 4 is a `bool` in a word whose other three bytes vanilla leaves as heap leftover; bytes 0x19.. are padding.
+        let compare = |label: &str, range: std::ops::Range<usize>, failures: &mut Vec<String>| {
+            if real[range.clone()] != rust[range.clone()] {
+                failures.push(format!("{label}: real {:02x?}, port {:02x?}", &real[range.clone()], &rust[range]));
+            }
+        };
+        compare("vtable", 0..4, &mut failures);
+        compare("flag at +4", 4..5, &mut failures);
+        compare("branch array", 0xc..0x18, &mut failures);
+        compare("expansion flag at +0x18", 0x18..0x19, &mut failures);
+
+        unsafe { destruction::destroy_mgr(rust_ptr) };
+        drop(unsafe { Box::from_raw(rust_ptr as *mut ZTResearchMgrAllocation) });
+        unsafe { ztresearchmgr::DESTRUCTOR_0.vanilla()(real_ptr, 1) };
+    }
+
+    if failures.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        for msg in &failures {
+            error!("{}: {}", test_name, msg);
+        }
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: {}\n", test_name, failures.join("; ")).as_bytes());
+        }
+        true
+    }
+}
+
+/// ZTRESEARCHBRANCH_DETOURS_ENABLED: `reimplementation_tests::init()` installs the `pickRandomProgram` detour.
+pub(crate) fn run_ztresearchbranch_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let failures = crate::ztresearch::research_branch_detours::detour_status()
+        .into_iter()
+        .filter(|&(_, enabled)| !enabled)
+        .map(|(name, _)| format!("detour not enabled: {name}"))
+        .collect();
+    crate::reimplementation_tests::harness::finish_test("ZTRESEARCHBRANCH_DETOURS_ENABLED", failures, failure_log)
+}
+
+/// `(enabled, expansion_id, [(target_cost, current_progress, priority)])`
+type PickCategory = (bool, i32, Vec<(f32, f32, u32)>);
+
+fn pick_category_strategy() -> impl Strategy<Value = PickCategory> {
+    let amount = || prop_oneof![Just(-1.0f32), Just(0.0f32), Just(5.0f32), Just(10.0f32), Just(15.0f32), Just(f32::NAN)];
+    let priority = prop_oneof![0u32..4, Just(u32::MAX), Just(i32::MAX as u32)];
+    // Progress is weighted towards untouched so that the random draw is reached often.
+    let progress = prop_oneof![3 => Just(0.0f32), 1 => amount()];
+    (prop::bool::weighted(0.8), 0i32..3, prop::collection::vec((amount(), progress, priority), 0..5))
+}
+
+/// ZTRESEARCHBRANCH_PICK_RANDOM_PROGRAM: real `pickRandomProgram` against `ZTResearchBranch::pick_random_program` and
+/// the hooked address on one synthetic branch, from the same seed. The selection and the seed left behind must match.
+pub(crate) fn run_ztresearchbranch_pick_random_program_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::util::save_to_memory;
+
+    let test_name = "ZTRESEARCHBRANCH_PICK_RANDOM_PROGRAM";
+    let seed_address = crate::globals::get_module_base("zoo.exe") as u32 + 0x0023_8060;
+    let saved_seed: u32 = get_from_memory(seed_address);
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
+        failure_persistence: Some(Box::new(NoopFailurePersistence)),
+        cases: 512,
+        ..ProptestConfig::default()
+    });
+
+    let result = runner.run(&(prop::collection::vec(pick_category_strategy(), 0..4), any::<bool>(), any::<u32>()), |(categories, always_check, seed)| {
+        let spec = live_support::GeneratedBranch {
+            id: 0,
+            current_funding_level: 0,
+            funding_level_count: 0,
+            categories: categories
+                .iter()
+                .map(|(enabled, _, programs)| live_support::GeneratedCategory {
+                    id: 0,
+                    enabled: *enabled as u8,
+                    programs: programs
+                        .iter()
+                        .map(|&(target_cost, current_progress, _)| live_support::GeneratedProgram { id: 0, target_cost, current_progress, effect_kind_raw: -1 })
+                        .collect(),
+                })
+                .collect(),
+        };
+
+        let outcomes = live_support::with_standalone_mgr(&[spec], |mgr| {
+            live_support::with_global_ztresearchmgr_ptr(mgr, |mgr| {
+                save_to_memory(mgr as *mut ZTResearchMgr as u32 + 0x18, always_check as u8);
+                let branch = mgr.branch(0);
+                for (category, (_, expansion_id, programs)) in branch.categories().zip(&categories) {
+                    crate::write_live!(category, expansion_id, *expansion_id);
+                    for (program, &(_, _, priority)) in category.programs().zip(programs) {
+                        crate::write_live!(program, priority, priority);
+                    }
+                }
+
+                let this = branch as *const ZTResearchBranch as u32;
+                let run = |pick: &dyn Fn()| {
+                    save_to_memory(seed_address, seed);
+                    save_to_memory(this + 0x30, 0xdead_0000u32);
+                    save_to_memory(this + 0x34, 0xdead_0004u32);
+                    pick();
+                    (get_from_memory::<u32>(this + 0x30), get_from_memory::<u32>(this + 0x34), get_from_memory::<u32>(seed_address))
+                };
+                [
+                    run(&|| unsafe { ztresearchbranch::PICK_RANDOM_PROGRAM.vanilla()(this as *const u32) }),
+                    run(&|| branch.pick_random_program()),
+                    run(&|| unsafe { ztresearchbranch::PICK_RANDOM_PROGRAM.hooked()(this as *const u32) }),
+                ]
+            })
+        });
+
+        prop_assert_eq!(outcomes[0], outcomes[1], "port: categories={:?}, always_check={}, seed={:#x}", categories, always_check, seed);
+        prop_assert_eq!(outcomes[0], outcomes[2], "hooked: categories={:?}, always_check={}, seed={:#x}", categories, always_check, seed);
+        Ok(())
+    });
+    save_to_memory(seed_address, saved_seed);
+
+    let failures = result.err().map(|e| format!("{e:?}")).into_iter().collect();
+    crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
+}
+
+/// ZTRESEARCHMGR_DESTRUCT_VANILLA_LAYOUT: real `~ZTResearchMgr` against `destruction::destruct_vanilla_layout` on
+/// vanilla-allocated managers with an empty branch array of several capacities.
+pub(crate) fn run_ztresearchmgr_destruct_vanilla_layout_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::util::save_to_memory;
+    use crate::ztresearch::research_config_reimplementation::destruction;
+    use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
+
+    let freelists = crate::globals::get_module_base("zoo.exe") as u32 + 0x0023_8000;
+    let mut failures: Vec<String> = Vec::new();
+
+    for capacity_bytes in [0u32, 4, 16, 0x80, 0x100] {
+        let run = |destroy: &dyn Fn(*const u32)| {
+            let mgr = unsafe { OPERATOR_NEW.original()(0x1c) } as u32;
+            let buffer = match capacity_bytes {
+                0 => 0,
+                1..=0x80 => crate::vanilla_pool::allocate_small(capacity_bytes),
+                _ => (unsafe { OPERATOR_NEW.original()(capacity_bytes) }) as u32,
+            };
+            save_to_memory(mgr, 0u32);
+            save_to_memory(mgr + 8, 77u32);
+            save_to_memory(mgr + 0xc, buffer);
+            save_to_memory(mgr + 0x10, buffer);
+            save_to_memory(mgr + 0x14, buffer + capacity_bytes);
+
+            destroy(mgr as *const u32);
+
+            let array_kept = [0xc, 0x10].map(|offset| get_from_memory::<u32>(mgr + offset) == buffer);
+            let on_freelist = (1..=0x80).contains(&capacity_bytes) && get_from_memory::<u32>(freelists + ((capacity_bytes - 1) >> 3) * 4) == buffer;
+            let outcome = (get_from_memory::<u32>(mgr), get_from_memory::<u32>(mgr + 8), array_kept, on_freelist);
+            unsafe { OPERATOR_DELETE.original()(mgr) };
+            outcome
+        };
+
+        let real = run(&|mgr| {
+            unsafe { ztresearchmgr::DESTRUCTOR_1.vanilla()(mgr) };
+        });
+        let port = run(&|mgr| unsafe { destruction::destruct_vanilla_layout(mgr) });
+        if real != port {
+            failures.push(format!("capacity {capacity_bytes:#x}: real {real:x?}, port {port:x?}"));
+        }
+    }
+
+    crate::reimplementation_tests::harness::finish_test("ZTRESEARCHMGR_DESTRUCT_VANILLA_LAYOUT", failures, failure_log)
+}
+
+/// `(branch id, [(category id, [program id])])` for every branch of a manager.
+type LoadedBranches = Vec<(i32, Vec<(i32, Vec<i32>)>)>;
+
+fn loaded_branches(this: u32) -> LoadedBranches {
+    let mgr = unsafe { crate::util::ref_from_memory::<ZTResearchMgr>(this as *const u32) };
+    mgr.branches()
+        .map(|branch| (branch.id(), branch.categories().map(|category| (category.id(), category.programs().map(|program| program.id()).collect())).collect()))
+        .collect()
+}
+
+/// ZTRESEARCHMGR_LOAD_BRANCHES_PARSE_FAILURE: the port's `loadBranches` against a manifest listing an unreadable branch
+/// file, a branch with no name and a good one, and against an unreadable manifest, each followed by the port's clear and
+/// destroy. Vanilla's loader over the same files says what should load. Every manager is a standalone one, so the zoo's
+/// research data is untouched.
+pub(crate) fn run_ztresearchmgr_load_branches_parse_failure_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::{harness::with_all_ports_off, synthetic_config::SyntheticConfig};
+    use crate::ztresearch::research_config_reimplementation::{destruction, load_branches};
+    use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
+
+    let program = SyntheticConfig::new("[research]\nname = 4201\ncost = 0\n");
+    let category = SyntheticConfig::new(&format!("[category]\nname = 4202\nprogram = {}\n", program.path()));
+    let branch = SyntheticConfig::new(&format!("[branch]\nname = 4203\ncategory = {}\n", category.path()));
+    let nameless = SyntheticConfig::new(&format!("[branch]\ncategory = {}\n", category.path()));
+    let manifest = SyntheticConfig::new(&format!(
+        "[branches]\nbranch = openzt_synth/missing_branch.cfg\nbranch = {}\nbranch = {}\n",
+        nameless.path(),
+        branch.path()
+    ));
+    let cases = [
+        ("skipped branches", manifest.path_cstr(), true, vec![(4203, vec![(4202, vec![4201])])]),
+        ("unreadable manifest", c"openzt_synth/missing_manifest.cfg", false, Vec::new()),
+    ];
+
+    let mut failures = Vec::new();
+    for (label, path, expected_result, expected) in cases {
+        let vanilla = {
+            let mgr = unsafe { OPERATOR_NEW.original()(0x1c) } as u32;
+            unsafe { std::ptr::write_bytes(mgr as *mut u8, 0, 0x1c) };
+            let outcome = with_all_ports_off(&["resource_manager"], || {
+                let result = unsafe { ztresearchmgr::LOAD_BRANCHES.vanilla()(mgr as *const u32, path.as_ptr()) };
+                let loaded = loaded_branches(mgr);
+                unsafe { ztresearchmgr::DESTRUCTOR_1.vanilla()(mgr as *const u32) };
+                (result, loaded)
+            });
+            unsafe { OPERATOR_DELETE.original()(mgr) };
+            outcome
+        };
+        let port = live_support::with_standalone_mgr(&[], |mgr| {
+            let this = mgr as *mut ZTResearchMgr as *const u32;
+            let result = load_branches(this, &path.to_string_lossy());
+            let loaded = loaded_branches(this as u32);
+            unsafe { destruction::destroy_mgr(this) };
+            (result, loaded)
+        });
+        let expected = (expected_result, expected);
+        if vanilla != expected || port != expected {
+            failures.push(format!("{label}: expected {expected:?}, vanilla {vanilla:?}, port {port:?}"));
+        }
+    }
+    crate::reimplementation_tests::harness::finish_test("ZTRESEARCHMGR_LOAD_BRANCHES_PARSE_FAILURE", failures, failure_log)
+}
+
+/// ZTRESEARCHMGR_LOAD_BRANCHES_LIVE: runs vanilla `ZTResearchMgr::loadBranches` (`0x0059064e`) with all ports off
+/// against the game's own manifests (`research.cfg`, `researd.cfg`, `researe.cfg`), runs the Rust loader over the
+/// same manifests, and compares every field and string of every loaded branch, category, funding level and program,
+/// plus availability/type changes, building upgrades and completed-research calls (`reset`/`onCompletion`). Each
+/// manager is freed through its own allocator.
+pub(crate) fn run_ztresearchmgr_load_branches_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::sync::{Mutex, OnceLock};
+
+    use openzt_detour::generated::{
+        standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+        ztui_zoostatus::{ADD_COMPLETED_RESEARCH, REMOVE_COMPLETED_RESEARCH},
+    };
+
+    use crate::{
+        globals::get_module_base,
+        reimplementation_tests::{harness::with_all_ports_off, type_snapshot},
+        util::{get_from_memory, ref_from_memory, save_to_memory},
+        vanilla_string::object_bytes,
+        ztresearch::{
+            research_config_reimplementation::{destruction, load_branches},
+            ZTResearchProgram,
+        },
+    };
+
+    let test_name = "ZTRESEARCHMGR_LOAD_BRANCHES_LIVE";
+    let seed_addr = get_module_base("zoo.exe") as u32 + 0x0023_8060;
+    let saved_seed: u32 = get_from_memory(seed_addr);
+
+    type AddCompletedFn = unsafe extern "cdecl" fn(i32);
+    type RemoveCompletedFn = unsafe extern "cdecl" fn(*const i32);
+    // Tracks the simulated completed-research list `(ptr, id)` plus all `add` calls and all `remove`
+    // pointers. Vanilla's `ZTResearchProgram` constructor calls `reset()` (and thus `removeCompletedResearch`)
+    // once before `loadProgram` reads the `.cfg` and once again after, so comparing the final completed list,
+    // all `add` calls, and whether every loaded program's pointer was touched by `remove`/`add` matches
+    // the observable list semantics without tripping on the constructor's redundant pre-load `remove`.
+    #[derive(Default)]
+    struct CompletedState {
+        list: Vec<(u32, i32)>,
+        added_ids: Vec<i32>,
+        removed_ptrs: std::collections::BTreeSet<u32>,
+    }
+    static COMPLETED_STATE: Mutex<CompletedState> = Mutex::new(CompletedState {
+        list: Vec::new(),
+        added_ids: Vec::new(),
+        removed_ptrs: std::collections::BTreeSet::new(),
+    });
+    static ADD_DETOUR: OnceLock<retour::GenericDetour<AddCompletedFn>> = OnceLock::new();
+    static REM_DETOUR: OnceLock<retour::GenericDetour<RemoveCompletedFn>> = OnceLock::new();
+
+    unsafe extern "cdecl" fn record_add(program: i32) {
+        let ptr = program as u32;
+        let id = if ptr != 0 {
+            unsafe { ref_from_memory::<ZTResearchProgram>(ptr as *const u32) }.id()
+        } else {
+            -1
+        };
+        let mut st = COMPLETED_STATE.lock().unwrap();
+        if !st.list.iter().any(|&(p, _)| p == ptr) {
+            st.list.push((ptr, id));
+        }
+        st.added_ids.push(id);
+    }
+    unsafe extern "cdecl" fn record_remove(program: *const i32) {
+        let ptr = program as u32;
+        let mut st = COMPLETED_STATE.lock().unwrap();
+        st.list.retain(|&(p, _)| p != ptr);
+        st.removed_ptrs.insert(ptr);
+    }
+
+    let add_detour = ADD_DETOUR.get_or_init(|| unsafe {
+        retour::GenericDetour::new(ADD_COMPLETED_RESEARCH.vanilla(), record_add as AddCompletedFn)
+            .expect("detour ADD_COMPLETED_RESEARCH")
+    });
+    let rem_detour = REM_DETOUR.get_or_init(|| unsafe {
+        retour::GenericDetour::new(REMOVE_COMPLETED_RESEARCH.vanilla(), record_remove as RemoveCompletedFn)
+            .expect("detour REMOVE_COMPLETED_RESEARCH")
+    });
+
+    #[derive(Debug, PartialEq)]
+    struct ProgramDump {
+        id: i32,
+        cached_name: String,
+        desc_id: i32,
+        cached_desc: String,
+        icon: Option<String>,
+        entity_icon: Option<String>,
+        target_cost: u32,
+        current_progress: u32,
+        priority: u32,
+        target_id: i32,
+        effect_kind_raw: i32,
+        effect_params: (i32, i32, i32),
+        help_id: i32,
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct CategoryDump {
+        id: i32,
+        cached_name: String,
+        cached_desc: String,
+        icon: Option<String>,
+        help_id: i32,
+        expansion_id: i32,
+        enabled: u8,
+        programs: Vec<ProgramDump>,
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct BranchDump {
+        id: i32,
+        cached_name: String,
+        cached_desc: String,
+        icon: Option<String>,
+        noprogicon: Option<String>,
+        current_funding_level: i32,
+        current_category_id: Option<i32>,
+        current_program_id: Option<i32>,
+        funding: Vec<(i32, u32, u32)>,
+        categories: Vec<CategoryDump>,
+    }
+
+    #[derive(Debug, PartialEq, Clone)]
+    struct UpgradeEntry {
+        id: i32,
+        icon: Vec<u8>,
+        upkeep: i32,
+        adult_change: i32,
+        child_change: i32,
+    }
+
+    let dump_mgr = |ptr: u32| -> Vec<BranchDump> {
+        let mgr = unsafe { ref_from_memory::<ZTResearchMgr>(ptr as *const u32) };
+        mgr.branches()
+            .map(|b| BranchDump {
+                id: b.id(),
+                cached_name: b.cached_name(),
+                cached_desc: b.desc(),
+                icon: b.icon(),
+                noprogicon: b.noprogicon(),
+                current_funding_level: b.current_funding_level(),
+                current_category_id: b.current_category().map(|c| c.id()),
+                current_program_id: b.current_program().map(|p| p.id()),
+                funding: b.funding_levels().iter().map(|f| (f.name_id(), f.rate().to_bits(), f.cost().to_bits())).collect(),
+                categories: b
+                    .categories()
+                    .map(|c| CategoryDump {
+                        id: c.id(),
+                        cached_name: c.cached_name(),
+                        cached_desc: c.desc(),
+                        icon: c.icon(),
+                        help_id: c.help_id(),
+                        expansion_id: c.expansion_id(),
+                        enabled: c.enabled,
+                        programs: c
+                            .programs()
+                            .map(|p| ProgramDump {
+                                id: p.id(),
+                                cached_name: p.cached_name(),
+                                desc_id: p.desc_id,
+                                cached_desc: p.cached_desc(),
+                                icon: p.icon(),
+                                entity_icon: p.entity_icon(),
+                                target_cost: p.target_cost().to_bits(),
+                                current_progress: p.current_progress().to_bits(),
+                                priority: p.priority(),
+                                target_id: p.target_id(),
+                                effect_kind_raw: p.effect_kind_raw,
+                                effect_params: p.effect_params(),
+                                help_id: p.help_id(),
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect()
+    };
+
+    let read_upgrades = |building_type: u32| -> Vec<UpgradeEntry> {
+        let mut out = Vec::new();
+        let mut idx = 0i32;
+        loop {
+            let entry = unsafe { crate::ztscenerytype::get_upgrade(building_type, idx) };
+            if entry == 0 {
+                break;
+            }
+            out.push(UpgradeEntry {
+                id: get_from_memory(entry + 0x0c),
+                icon: object_bytes(entry),
+                upkeep: get_from_memory(entry + 0x10),
+                adult_change: get_from_memory(entry + 0x14),
+                child_change: get_from_memory(entry + 0x18),
+            });
+            idx += 1;
+        }
+        out
+    };
+
+    // Snapshot every loaded entity type's bytes (skipping ZTBuildingType's +0x168..+0x170 list header)
+    // and every ZTBuildingType's upgrade list so we can compare and restore side effects cleanly.
+    let types: Vec<(&'static str, u32, u32)> = type_snapshot::capture()
+        .types
+        .iter()
+        .map(|r| (r.class, r.address, r.size))
+        .collect();
+    let baseline_bytes: Vec<Vec<u8>> = types
+        .iter()
+        .map(|&(_, addr, size)| (0..size).map(|o| get_from_memory::<u8>(addr + o)).collect())
+        .collect();
+    let building_types: Vec<u32> = types
+        .iter()
+        .filter(|&&(cls, _, _)| cls == "ZTBuildingType")
+        .map(|&(_, addr, _)| addr)
+        .collect();
+    let baseline_upgrades: Vec<(u32, Vec<UpgradeEntry>)> = building_types
+        .iter()
+        .map(|&addr| (addr, read_upgrades(addr)))
+        .collect();
+
+    let take_and_restore_type_side_effects = || -> (Vec<(u32, u8)>, Vec<(u32, Vec<UpgradeEntry>)>) {
+        let mut byte_diffs = Vec::new();
+        for (&(cls, addr, _), before) in types.iter().zip(&baseline_bytes) {
+            for (offset, &old) in before.iter().enumerate() {
+                if cls == "ZTBuildingType" && (0x168..0x170).contains(&offset) {
+                    continue;
+                }
+                let at = addr + offset as u32;
+                let new: u8 = get_from_memory(at);
+                if new != old {
+                    byte_diffs.push((at, new));
+                    save_to_memory(at, old);
+                }
+            }
+        }
+        let mut upgrade_diffs = Vec::new();
+        for (addr, before) in &baseline_upgrades {
+            let after = read_upgrades(*addr);
+            if after != *before {
+                upgrade_diffs.push((*addr, after.clone()));
+                // Restore upgrades via remove_upgrade / add_upgrade so pool nodes are never leaked or dangling.
+                for u in &after {
+                    if !before.iter().any(|b| b.id == u.id) {
+                        crate::ztscenerytype::remove_upgrade(*addr, u.id as u32);
+                    }
+                }
+                for b in before {
+                    if !after.iter().any(|u| u.id == b.id) {
+                        let mut icon = b.icon.clone();
+                        icon.push(0);
+                        unsafe {
+                            crate::ztscenerytype::add_upgrade(
+                                *addr,
+                                b.id,
+                                icon.as_ptr() as u32,
+                                b.upkeep,
+                                b.adult_change,
+                                b.child_change,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        (byte_diffs, upgrade_diffs)
+    };
+
+    let manifests: [&std::ffi::CStr; 3] = [c"research.cfg", c"researd.cfg", c"researe.cfg"];
+
+    unsafe {
+        add_detour.enable().expect("enable ADD_COMPLETED_RESEARCH");
+        rem_detour.enable().expect("enable REMOVE_COMPLETED_RESEARCH");
+    }
+
+    let take_completed = |mgr: u32| -> (Vec<i32>, Vec<i32>, usize) {
+        let st = std::mem::take(&mut *COMPLETED_STATE.lock().unwrap());
+        let list_ids = st.list.into_iter().map(|(_, id)| id).collect();
+        let mgr_ref = unsafe { ref_from_memory::<ZTResearchMgr>(mgr as *const u32) };
+        let incomplete_removed = mgr_ref
+            .branches()
+            .flat_map(|b| b.categories())
+            .flat_map(|c| c.programs())
+            .filter(|p| p.target_cost() > 0.0 && st.removed_ptrs.contains(&(*p as *const ZTResearchProgram as u32)))
+            .count();
+        (list_ids, st.added_ids, incomplete_removed)
+    };
+
+    // Vanilla pole: all ports off, vanilla-allocated ZTResearchMgr freed with vanilla destructor.
+    {
+        let _ = std::mem::take(&mut *COMPLETED_STATE.lock().unwrap());
+    }
+    save_to_memory(seed_addr, 0x1234_5678u32);
+    let (van_oks, van_branches, van_completed) = {
+        let mgr = unsafe { OPERATOR_NEW.original()(0x1c) } as u32;
+        unsafe { std::ptr::write_bytes(mgr as *mut u8, 0, 0x1c) };
+        let outcome = with_all_ports_off(&[], || {
+            let oks: Vec<bool> = manifests
+                .iter()
+                .map(|m| unsafe { ztresearchmgr::LOAD_BRANCHES.vanilla()(mgr as *const u32, m.as_ptr()) })
+                .collect();
+            let dump = dump_mgr(mgr);
+            let completed = take_completed(mgr);
+            unsafe { ztresearchmgr::DESTRUCTOR_1.vanilla()(mgr as *const u32) };
+            (oks, dump, completed)
+        });
+        unsafe { OPERATOR_DELETE.original()(mgr) };
+        outcome
+    };
+    let (van_byte_diffs, van_upgrade_diffs) = take_and_restore_type_side_effects();
+
+    // Rust pole: Rust-allocated ZTResearchMgr freed with Rust allocator.
+    {
+        let _ = std::mem::take(&mut *COMPLETED_STATE.lock().unwrap());
+    }
+    save_to_memory(seed_addr, 0x1234_5678u32);
+    let (rust_oks, rust_branches, rust_completed) = {
+        let mgr = ZTResearchMgr::construct(false);
+        let this = mgr as *const u32;
+        let oks: Vec<bool> = manifests
+            .iter()
+            .map(|m| load_branches(this, &m.to_string_lossy()))
+            .collect();
+        let dump = dump_mgr(this as u32);
+        let completed = take_completed(this as u32);
+        unsafe { destruction::destroy_mgr(this) };
+        drop(unsafe { Box::from_raw(mgr) });
+        (oks, dump, completed)
+    };
+    let (rust_byte_diffs, rust_upgrade_diffs) = take_and_restore_type_side_effects();
+
+    unsafe {
+        add_detour.disable().expect("disable ADD_COMPLETED_RESEARCH");
+        rem_detour.disable().expect("disable REMOVE_COMPLETED_RESEARCH");
+    }
+    save_to_memory(seed_addr, saved_seed);
+
+    let mut failures = Vec::new();
+    if van_branches.is_empty() {
+        failures.push("vanilla loaded 0 branches from game manifests".to_string());
+    }
+    if van_completed.1.is_empty() {
+        failures.push("vanilla added 0 completed research programs during loadBranches".to_string());
+    }
+    if rust_oks != van_oks {
+        failures.push(format!("load ok mismatch: rust={rust_oks:?} vs vanilla={van_oks:?}"));
+    }
+    if rust_branches.len() != van_branches.len() {
+        failures.push(format!("branch count mismatch: rust={} vs vanilla={}", rust_branches.len(), van_branches.len()));
+    } else {
+        for (i, (rb, vb)) in rust_branches.iter().zip(&van_branches).enumerate() {
+            if rb != vb {
+                failures.push(format!("branch[{i}] (id={}) mismatch: rust={rb:?} vs vanilla={vb:?}", vb.id));
+            }
+        }
+    }
+    if rust_completed != van_completed {
+        failures.push(format!(
+            "completed-research mismatch (list_ids, added_ids, distinct_removed): rust={rust_completed:?} vs vanilla={van_completed:?}"
+        ));
+    }
+    if rust_byte_diffs != van_byte_diffs {
+        failures.push(format!(
+            "entity-type side-effect byte diffs mismatch: rust={} vs vanilla={}",
+            rust_byte_diffs.len(),
+            van_byte_diffs.len()
+        ));
+    }
+    if rust_upgrade_diffs != van_upgrade_diffs {
+        failures.push(format!(
+            "building-upgrade side-effect diffs mismatch: rust={rust_upgrade_diffs:?} vs vanilla={van_upgrade_diffs:?}"
+        ));
+    }
+    crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
 }

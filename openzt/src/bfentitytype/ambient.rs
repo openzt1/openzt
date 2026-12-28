@@ -5,6 +5,7 @@ use getset::{Getters, Setters};
 
 use super::base::EntityType;
 use super::items::BFOverlayType;
+use crate::util::ZTBufferString;
 
 // ------------ ZTAmbientType, Implementation, and Related Functions ------------ //
 
@@ -18,8 +19,23 @@ pub struct ZTAmbientType {
     pub speed: i32,     // 0x108
     pub frequency: i32, // 0x10C
     pub sound_loop: bool, // 0x110
-                        // pub sound_name: i32, // 0x111 TODO: implement string ptr with ZTString
+    pad_111: [u8; 3],     // 0x111
+    /// `0x114`, the config path `ZTAmbient::initStatusVars` hands to `Ambients::Ambients`. The constructor builds it
+    /// as `""` and nothing in the class, or in the macOS build, ever stores a value: `loadCharacteristics_noargs`
+    /// reads `cSoundName` into a stack buffer and drops it.
+    pub sound_name: ZTBufferString,
+    #[getset(skip)]
+    #[skip_field]
+    pub _live: crate::util::LiveMemory,
 }
+
+const _: () = {
+    assert!(std::mem::offset_of!(ZTAmbientType, name_id) == 0x100);
+    assert!(std::mem::offset_of!(ZTAmbientType, speed) == 0x108);
+    assert!(std::mem::offset_of!(ZTAmbientType, sound_loop) == 0x110);
+    assert!(std::mem::offset_of!(ZTAmbientType, sound_name) == 0x114);
+    assert!(std::mem::size_of::<ZTAmbientType>() == 0x120);
+};
 
 impl EntityType for ZTAmbientType {
     fn print_config_integers(&self) -> String {

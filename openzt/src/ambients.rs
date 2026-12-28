@@ -1,5 +1,4 @@
-//! `Ambients`/`AmbientsGroup` reimplementation, per
-//! `openzt/plans/ztsoundscape-ambients-full-port-plan.md`. `Ambients` is a config-driven collection of
+//! `Ambients`/`AmbientsGroup` reimplementation. `Ambients` is a config-driven collection of
 //! `AmbientsGroup` level bands plus a world position that `ztsoundscape.rs`'s `update` jitters each tick
 //! before [`Ambients::play`] forwards to whichever band contains the caller's level - owned by
 //! `ZTSoundscape` (`crowd_ambients`/`world_ambients`, `ztsoundscape.rs`) and,
@@ -15,7 +14,7 @@
 //! and forwards to the first band that contains the caller's level.
 //!
 //! **Two `AmbientsGroup` construction paths, deliberately kept side by side**: [`AmbientsGroup::construct`]
-//! reads its config through a real vanilla `BFConfigFile*` (`GET_INT`/`GET_STRING_LIST`/`GET_INT_LIST`) -
+//! reads its config through a vanilla `BFConfigFile*` (`bfconfigfile::{get_int, get_string_list, get_int_list}`) -
 //! this is what stays hooked onto the raw `ambientsgroup::CONSTRUCTOR` address, since any caller
 //! reaching that address (the live battery's own real-vanilla-pole trampoline included) hands it an
 //! already-open real config object with no recoverable filename to re-derive anything else from.
@@ -56,40 +55,29 @@
 //! `cap == end` state is a legitimate one vanilla's own growth can also land on exactly, and no code
 //! anywhere distinguishes "grown to fit" from "allocated to fit".
 //!
-//! `generated.rs`'s `bfconfigfile::GET_STRING_LIST`/`GET_INT_LIST` take a caller-owned 3-dword
-//! `begin`/`end`/`cap` output-vector buffer as their second argument, per `Ambients_Ambients.asm`'s own
-//! call site.
+//! `bfconfigfile::get_string_list`/`get_int_list` construct into a caller-owned 3-dword
+//! `begin`/`end`/`cap` output-vector buffer, per `Ambients_Ambients.asm`'s own call site.
 
 use std::ffi::CStr;
 
 use openzt_configparser::ini::Ini;
-use openzt_detour::generated::bfconfigfile::RELEASE as CONFIG_RELEASE;
-use openzt_detour::generated::bfconfigfile::{GET_INT, GET_INT_LIST, GET_STRING_LIST};
 use openzt_detour::generated::bfsndmgr::NEW_SOUND_GROUP;
-use openzt_detour::generated::msvc_std_vectorint::{VECTORINT_0, VECTORINT_1};
-/// Vanilla's actual `AmbientsGroup::AmbientsGroup`-site free for its own `sound`/`prob`
-/// `getStringList`/`getIntList` result buffers - a 1-arg thiscall taking the whole 3-dword vector
-/// struct's own address, confirmed by all four call sites in `AmbientsGroup_AmbientsGroup.asm`
-/// loading the struct's address into ECX with zero pushed stack args before the `CALL`. Distinct
-/// from [`DEALLOCATE_VECTOR`] (the unrelated free path for `Ambients::Ambients`'s own
-/// `"ambientlevels"` list buffers - see that constant's doc comment).
-use openzt_detour::generated::msvc_std_vector_t_4::VECTOR_T_4;
 /// Frees the `vector<T>` result buffers a real `GET_STRING_LIST`/`GET_INT_LIST` call over the
 /// `"ambientlevels"` name/range lists allocates - confirmed against `Ambients_Ambients.c`'s own
 /// `FUN_004012f3(apuStack_c[0], (dStack_4-apuStack_c[0])>>2)` call sites. Production code no longer
 /// makes that real call (see [`Ambients::build_groups_from_ini`]); only
 /// [`live_support::first_ambient_level`]'s own real-config test helper still does, for the same two
-/// keys. **Not** what real vanilla uses to free [`AmbientsGroup::construct`]'s own `sound`/`prob`
-/// list buffers - see [`VECTOR_T_4`]'s doc comment for that one.
+/// keys. **Not** what vanilla uses to free [`AmbientsGroup::construct`]'s own `sound`/`prob` list
+/// buffers, which go through [`std_vectors::free_buffer`].
 #[cfg(feature = "reimplementation-tests")]
 use openzt_detour::generated::poolalloc::DEALLOCATE_N_4 as DEALLOCATE_VECTOR;
-use openzt_detour::generated::soundgroup::PLAY as SOUNDGROUP_PLAY;
 use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
 use openzt_detour_macro::detour_mod;
 use tracing::{error, warn};
 
 use crate::bfconfigfile;
 use crate::globals::get_module_base;
+use crate::std_vectors;
 #[cfg(feature = "reimplementation-tests")]
 use crate::util::ZTArray;
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory, write_live_ptr};
@@ -110,13 +98,6 @@ const VALUE_SECTION_RVA: u32 = 0x0063_914c - 0x400000; // "value" - getIntList's
 /// SAR EAX,3; MOV EAX,[EAX*4+0x638000]; MOV [ECX],EAX; MOV [EAX*4... ]` - the same per-bucket
 /// singly-linked push). RVA = `0x00638000 - 0x400000`.
 const RVA_GROUP_ARRAY_FREELIST_BUCKETS: u32 = 0x0023_8000;
-
-/// The shared small-object freelist head (`DAT_0063800c`) that a local scratch `BFConfigFile`'s
-/// inlined `~BFConfigFile` tail returns its tree-root node to (see [`Ambients::construct`]'s doc
-/// comment) - the same freelist `ztshowmgr.rs`'s `CONFIG_FREELIST_HEAD_RVA` already documents and uses
-/// for the identical pattern. Note this is a *different* head from [`RVA_GROUP_ARRAY_FREELIST_BUCKETS`]
-/// above - matching free idiom, different size class.
-const CONFIG_FREELIST_HEAD_RVA: u32 = 0x0063800c - 0x400000;
 
 /// The group-pointer array's shared-freelist bucket index for a given byte capacity, per
 /// `Ambients_~Ambients.asm`'s `(byte_capacity - 1) >> 3` - split out as a pure function so the bucketing
@@ -194,27 +175,11 @@ fn group_matches_level(range_lo: i32, range_hi: i32, level: i32) -> bool {
     level >= range_lo && level <= range_hi
 }
 
-/// Releases a local scratch `BFConfigFile` (already `CONFIG_RELEASE`-releasable, whether or not it was
-/// ever successfully `attempt`-ed) via the real vanilla `RELEASE` call followed by vanilla's own
-/// inlined `~BFConfigFile` tail - handing the tree-root node back to the shared small-object freelist
-/// it was popped from (`DAT_0063800c`, plain `*node = head; head = node` - the same freelist
-/// `ztshowmgr.rs`'s `CONFIG_FREELIST_HEAD_RVA` already documents and uses for this identical
-/// local-scratch-config pattern). Skipping this would leak one node per call. Factored out of
-/// [`Ambients::construct`] so [`live_support`]'s own standalone-`AmbientsGroup` test helper can build
-/// and tear down a scratch config the identical way.
+/// Releases and destroys a local scratch `BFConfigFile`, whether or not it was ever successfully `attempt`-ed, as
+/// vanilla's inlined `~BFConfigFile` does. Skipping this would leak the tree's head node.
 fn release_scratch_config(config_ptr: *const u32) {
-    unsafe { CONFIG_RELEASE.original()(config_ptr) };
-
-    let tree_root: u32 = get_from_memory(config_ptr as u32);
-    if tree_root != 0 {
-        let base = get_module_base("zoo.exe") as u32;
-        let freelist_head = (base + CONFIG_FREELIST_HEAD_RVA) as *mut u32;
-        unsafe {
-            let head = *freelist_head;
-            *(tree_root as *mut u32) = head;
-            *freelist_head = tree_root;
-        }
-    }
+    crate::bfconfigfile::release(config_ptr as u32);
+    crate::bfconfigfile::destroy_sections(config_ptr as u32);
 }
 
 impl Ambients {
@@ -337,6 +302,10 @@ impl Ambients {
     /// A miss (empty vector, or no band contains `level`) is a silent no-op, vanilla-faithfully; no null
     /// guard on the group pointer either, matching the `.asm`'s unconditional `[ESI]` deref.
     pub fn play(&self, delta: i32, level: i32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if live_support::play_is_silenced() {
+            return;
+        }
         let mut p = self.groups_begin;
         while p != self.groups_end {
             let group = unsafe { &*(get_from_memory::<u32>(p) as *const AmbientsGroup) };
@@ -388,11 +357,8 @@ impl AmbientsGroup {
     /// trampoline - see the module doc comment's "two construction paths" section for
     /// [`Self::construct_from_ini`], the path `Ambients::build_groups_from_ini` actually calls.
     ///
-    /// `sound_buf`/`prob_buf` (the `getStringList`/`getIntList` result vectors) are freed at the tail
-    /// via [`VECTOR_T_4`], not [`DEALLOCATE_VECTOR`] - real vanilla frees these two specifically through
-    /// a different function than it uses for `Ambients::Ambients`'s own `"ambientlevels"` list buffers
-    /// (see both constants' doc comments); the `VECTORINT_0`/`VECTORINT_1` copies built from
-    /// them are deliberately never freed here, matching vanilla (absorbed by `NEW_SOUND_GROUP` by value).
+    /// `sound_buf`/`prob_buf` (the `getStringList`/`getIntList` result vectors) are freed at the tail; the
+    /// copies built from them are never freed here, matching vanilla (`NEW_SOUND_GROUP` takes them by value).
     pub fn construct(&self, config: *const u32, name: *const u8, range_lo: i32, range_hi: i32) {
         write_live!(self, range_lo, range_lo);
         write_live!(self, range_hi, range_hi);
@@ -409,23 +375,19 @@ impl AmbientsGroup {
         // reproduced; `0` is this port's default instead, matching the all-absent config case the
         // plan document's live capture actually observed (chance == 0 alongside every other field null).
         let mut chance: i32 = 0;
-        unsafe { GET_INT.original()(config, name_section as u32, base + CHANCE_KEY_RVA, &raw mut chance as *const u32) };
+        bfconfigfile::get_int(config as u32, name_section as u32, base + CHANCE_KEY_RVA, &raw mut chance as u32);
 
         let mut sound_buf = [0u32; 3];
         let mut prob_buf = [0u32; 3];
-        unsafe {
-            GET_STRING_LIST.original()(config, sound_buf.as_mut_ptr(), name_section, (base + SOUND_KEY_RVA) as *const i8);
-            GET_INT_LIST.original()(config, prob_buf.as_mut_ptr(), name_section, (base + PROB_KEY_RVA) as *const i8);
-        }
+        bfconfigfile::get_string_list(config as u32, sound_buf.as_mut_ptr() as u32, name_section as u32, base + SOUND_KEY_RVA);
+        bfconfigfile::get_int_list(config as u32, prob_buf.as_mut_ptr() as u32, name_section as u32, base + PROB_KEY_RVA);
         // `NEW_SOUND_GROUP` takes fresh copies of both lists - vanilla's own transient `sound_buf`/
         // `prob_buf` above get freed right after this call, unconditionally (below) - built via the
         // same `vector<int>`-copy-constructor calls vanilla makes, into scratch this function owns.
         let mut sound_copy = [0u32; 3];
         let mut prob_copy = [0u32; 3];
-        unsafe {
-            VECTORINT_0.original()(sound_copy.as_mut_ptr() as *const i32, sound_buf.as_ptr() as *const i32);
-            VECTORINT_1.original()(prob_copy.as_mut_ptr() as *const i32, prob_buf.as_ptr() as *const i32);
-        }
+        std_vectors::word_copy_construct(prob_copy.as_mut_ptr() as u32, prob_buf.as_ptr() as u32);
+        std_vectors::word_copy_construct(sound_copy.as_mut_ptr() as u32, sound_buf.as_ptr() as u32);
 
         let sndmgr: u32 = get_from_memory(base + GLOBAL_DX8SNDMGR_RVA);
         let sound_group = unsafe {
@@ -442,14 +404,10 @@ impl AmbientsGroup {
         };
         write_live!(self, sound_group, sound_group);
 
-        // Real vanilla frees `sound_buf`/`prob_buf` unconditionally here, prob first then sound
-        // (`AmbientsGroup_AmbientsGroup.asm`'s own tail) - not `DEALLOCATE_VECTOR`, and not guarded by
-        // a non-null check: `VECTOR_T_4` is a self-checking destructor-shaped free that no-ops safely
-        // on an all-zero (never-populated) struct.
-        unsafe {
-            VECTOR_T_4.original()(prob_buf.as_ptr());
-            VECTOR_T_4.original()(sound_buf.as_ptr());
-        }
+        // Vanilla frees `sound_buf`/`prob_buf` unconditionally here, prob first then sound; an all-zero
+        // vector is a no-op.
+        std_vectors::free_buffer(prob_buf.as_ptr() as u32, std_vectors::WORD_SIZE);
+        std_vectors::free_buffer(sound_buf.as_ptr() as u32, std_vectors::WORD_SIZE);
     }
 
     /// `Ini`-backed counterpart to [`Self::construct`], used only by
@@ -469,8 +427,8 @@ impl AmbientsGroup {
     /// once every group in the file has been built, which would be a use-after-free if `newSoundGroup`
     /// kept them - so it is equally safe to free ours once the call returns. The array buffers
     /// themselves need no explicit free on the success path: `NEW_SOUND_GROUP`'s own internal
-    /// `vector_t_4` destructors consume them by value, exactly as they do the `VECTORINT_0`/
-    /// `VECTORINT_1` copies [`Self::construct`] builds.
+    /// `vector_t_4` destructors consume them by value, exactly as they do the copies
+    /// [`Self::construct`] builds.
     pub fn construct_from_ini(&self, ini: &Ini, name: &str, range_lo: i32, range_hi: i32) {
         write_live!(self, range_lo, range_lo);
         write_live!(self, range_hi, range_hi);
@@ -525,7 +483,7 @@ impl AmbientsGroup {
     /// level it range-matched on). Not yet detoured; real vanilla callers still reach vanilla through
     /// `ambientsgroup::PLAY.original()` today.
     pub fn play(&self, delta: i32, position: *const i32) {
-        unsafe { SOUNDGROUP_PLAY.original()(self.sound_group as *const u32, delta, position as u32) };
+        crate::sound::sound_group_play(self.sound_group, delta, position as u32);
     }
 }
 
@@ -705,9 +663,35 @@ pub fn init() {
 /// Live-comparison test support for `reimplementation_tests`.
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
-    use std::ffi::c_void;
+    use std::{
+        ffi::c_void,
+        sync::atomic::{AtomicBool, Ordering},
+    };
 
     use super::*;
+
+    static PLAY_SILENCED: AtomicBool = AtomicBool::new(false);
+
+    pub(super) fn play_is_silenced() -> bool {
+        PLAY_SILENCED.load(Ordering::Relaxed)
+    }
+
+    /// Makes [`Ambients::play`] do nothing until the guard drops. Playing an ambient reaches the sound manager, whose
+    /// random draws depend on what the audio device is doing at that moment, so a real-vs-port comparison of anything
+    /// that updates a viewing area with guests cannot be bit-for-bit while ambients play.
+    pub(crate) struct SilencedAmbients(bool);
+
+    impl SilencedAmbients {
+        pub(crate) fn new() -> Self {
+            Self(PLAY_SILENCED.swap(true, Ordering::Relaxed))
+        }
+    }
+
+    impl Drop for SilencedAmbients {
+        fn drop(&mut self) {
+            PLAY_SILENCED.store(self.0, Ordering::Relaxed);
+        }
+    }
 
     /// `(name, is_enabled)` per detour - see `ambients_detours::status`.
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
@@ -799,26 +783,24 @@ pub(crate) mod live_support {
     }
 
     /// Reads the first `"ambientlevels"` entry (name pointer, `range_lo`, `range_hi`) off an
-    /// already-successfully-`attempt`-ed `BFConfigFile` via the same real `GET_STRING_LIST`/
-    /// `GET_INT_LIST` calls real vanilla `Ambients::Ambients` makes over the `"group"`/`"value"`
+    /// already-successfully-`attempt`-ed `BFConfigFile` via the same `getStringList`/
+    /// `getIntList` lookups vanilla's `Ambients::Ambients` makes over the `"group"`/`"value"`
     /// sections (production code reads this same data through `bfconfigfile::ini_compat` instead - see
     /// [`Ambients::build_groups_from_ini`] - this test helper stays real-`BFConfigFile`-based since its
     /// caller in `reimplementation_tests` needs a real config to feed [`AmbientsGroup::construct`]'s own
     /// real-vanilla-pole comparison), reading only the first entry rather than building every group.
     /// `None` if the config has no `"ambientlevels"` entries at all.
     /// The returned name pointer aliases the config's own live tree-node memory (not owned by the
-    /// caller); the `GET_STRING_LIST`/`GET_INT_LIST` output-vector buffers themselves are freed here via
+    /// caller); the two output-vector buffers themselves are freed here via
     /// [`DEALLOCATE_VECTOR`], which does not free the strings/ints the name pointer and range values
     /// point at.
     pub(crate) fn first_ambient_level(config_ptr: *const u32) -> Option<(*const u8, i32, i32)> {
         let mut string_buf = [0u32; 3];
         let mut int_buf = [0u32; 3];
-        unsafe {
-            let base = get_module_base("zoo.exe") as u32;
-            let key = (base + AMBIENTLEVELS_KEY_RVA) as *const i8;
-            GET_STRING_LIST.original()(config_ptr, string_buf.as_mut_ptr(), key, (base + GROUP_SECTION_RVA) as *const i8);
-            GET_INT_LIST.original()(config_ptr, int_buf.as_mut_ptr(), key, (base + VALUE_SECTION_RVA) as *const i8);
-        }
+        let base = get_module_base("zoo.exe") as u32;
+        let key = base + AMBIENTLEVELS_KEY_RVA;
+        crate::bfconfigfile::get_string_list(config_ptr as u32, string_buf.as_mut_ptr() as u32, key, base + GROUP_SECTION_RVA);
+        crate::bfconfigfile::get_int_list(config_ptr as u32, int_buf.as_mut_ptr() as u32, key, base + VALUE_SECTION_RVA);
         let names = ZTArray::<u32>::from_raw_parts(string_buf[0], string_buf[1], string_buf[2]);
         let ranges = ZTArray::<u32>::from_raw_parts(int_buf[0], int_buf[1], int_buf[2]);
         let count = names.len();

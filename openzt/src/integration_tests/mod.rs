@@ -11,6 +11,7 @@ pub mod disabled_ztd;
 pub mod extensions;
 pub mod legacy_attributes;
 pub mod loading_order;
+pub mod localisation;
 pub mod patch_conditions;
 pub mod patch_rollback;
 pub mod patch_source_resolution;
@@ -148,6 +149,10 @@ fn load_test_mod() -> anyhow::Result<()> {
     let file_map = loading_order::create_test_mod_file_map();
     load_open_zt_mod_from_memory(file_map, "loading-order-test", Path::new(""))?;
 
+    info!("Loading embedded test mod: localisation-test");
+    crate::localisation::game::set_locale_for_tests(localisation::LOCALE);
+    load_open_zt_mod_from_memory(localisation::create_test_mod_file_map(), "localisation-test", Path::new(""))?;
+
     info!("Test mod loaded successfully");
     Ok(())
 }
@@ -163,7 +168,7 @@ mod detour_zoo_main {
     use std::io::Write as IoWrite;
 
     #[detour(LOAD_LANG_DLLS)]
-    unsafe extern "thiscall" fn detour_target(_this: u32) -> u32 {
+    unsafe extern "thiscall" fn detour_target(_this: *const u32) -> u32 {
         info!("Integration tests starting...");
 
         // Clear load order tracker
@@ -265,6 +270,22 @@ mod detour_zoo_main {
         let loading_results = super::loading_order::run_all_tests();
 
         for result in &loading_results {
+            if result.passed {
+                write_log(&format!("  ✓ {}", result.name));
+                total_passed += 1;
+            } else {
+                write_log(&format!("  ✗ {} - {}", result.name, result.error.as_ref().unwrap_or(&"Unknown error".to_string())));
+                total_failed += 1;
+            }
+        }
+
+        write_log("");
+
+        // Run localisation tests
+        write_log("Running localisation tests...");
+        let localisation_results = super::localisation::run_all_tests();
+
+        for result in &localisation_results {
             if result.passed {
                 write_log(&format!("  ✓ {}", result.name));
                 total_passed += 1;

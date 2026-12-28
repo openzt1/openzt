@@ -2,6 +2,9 @@ use crate::globals::get_module_base;
 use super::thought::ZTThought;
 use super::mgr::ztthoughtmgr::{ZTThoughtMgr, THOUGHT_STORES};
 
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) use super::mgr::detour_status;
+
 /// A persistent-list node: 8 bytes of intrusive links followed by the `ZTThought` payload at `+0x8`.
 /// The sentinel node vanilla allocates at startup shares this same link layout (its `data` is never
 /// read). Test-only: no production code walks this layout.

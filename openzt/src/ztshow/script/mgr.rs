@@ -3,21 +3,123 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
-use openzt_detour::generated::standalone::WRITE_BYTES_TO_FILE;
+use openzt_detour::generated::standalone::{OPERATOR_DELETE, WRITE_BYTES_TO_FILE};
+
+use crate::{
+    globals::{get_module_base, globals},
+    util::{get_from_memory, save_to_memory},
+    vanilla_list::{self, WORD_NODE_SIZE},
+    vanilla_rbtree::rb_tree_destroy,
+};
 
 use super::{
-    item::{GET_ITEM_BY_TRICK_ID_POOL, GET_ITEM_POOL, ItemSnapshot, ShowScriptItem, ZTShowScriptItemRaw},
+    item::{release_item, GET_ITEM_BY_TRICK_ID_POOL, GET_ITEM_POOL, ItemSnapshot, ShowScriptItem, ZTShowScriptItemRaw},
     script::{
         encode_script, next_script_id, read_script, synthetic_script_handle, MAX_SCRIPT_COUNT,
         ShowScriptData,
     },
 };
 
-#[derive(Default)]
+const RVA_SHOW_SCRIPT_VTABLE: u32 = 0x0023_55e4;
+const RVA_SHOW_SCRIPT_MGR_VTABLE: u32 = 0x0023_0d28;
+/// Node size of the script manager's (empty, vanilla-layout) id map.
+const SCRIPT_MAP_NODE_SIZE: u32 = 0x18;
+
+/// Ports `ZTShowScript`'s constructor (`0x0059f837`) over the `0x14`-byte object at `this`: no id, the unit type,
+/// an empty item list, and registration with the show manager when `register` is set and one exists. Items live
+/// in the Rust store, so the list stays empty.
+pub fn construct_script(this: u32, script_type: u32, register: bool) -> u32 {
+    save_to_memory(this + 0x4, 0u16);
+    save_to_memory(this + 0x8, 0xffff_ffffu32);
+    save_to_memory(this + 0xc, script_type);
+    vanilla_list::construct(this + 0x10, WORD_NODE_SIZE);
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_SCRIPT_VTABLE);
+    if register && !globals().ztshowmgr_ptr().is_null() {
+        register_script_object(this);
+    }
+    this
+}
+
+/// `ZTShowScript::init` (`0x0061c812`, vtable `+0x0`): no id, no show-info id and no unit type. The items stay.
+pub fn init_script(this: u32) -> bool {
+    save_to_memory(this + 0x4, 0u16);
+    save_to_memory(this + 0x8, 0xffff_ffffu32);
+    save_to_memory(this + 0xc, 0u32);
+    let mut state = STATE.lock().unwrap();
+    if let Some(id) = resolve(&state, this)
+        && let Some(script) = state.scripts.get_mut(&id)
+    {
+        script.script_type = 0;
+    }
+    true
+}
+
+/// Ports `ZTShowScript::~ZTShowScript` (`0x00472f62`): unregisters the script from the show manager, if one
+/// exists, then deletes each item in the list at `+0x10` and frees the list. Returns `this`; vanilla leaves `EAX`
+/// unspecified.
+pub fn destruct_script(this: u32) -> u32 {
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_SCRIPT_VTABLE);
+    if !globals().ztshowmgr_ptr().is_null() {
+        unregister_script(this);
+    }
+    for node in vanilla_list::nodes(get_from_memory(this + 0x10)) {
+        let item = vanilla_list::value(node);
+        if item != 0 {
+            release_item(item);
+            unsafe { OPERATOR_DELETE.original()(item) };
+            save_to_memory(node + vanilla_list::NODE_VALUE_OFFSET, 0u32);
+        }
+    }
+    vanilla_list::destroy(this + 0x10, WORD_NODE_SIZE);
+    this
+}
+
+/// `ZTShowScriptMgr::registerScript` over a script object: assigns the next id, writes it to the object's `+0x4`
+/// and returns `1`, or `0` for a null object.
+pub fn register_script_object(script: u32) -> u32 {
+    if script == 0 {
+        return 0;
+    }
+    match register_script(script, get_from_memory(script + 0xc)) {
+        Some(id) => {
+            save_to_memory::<u16>(script + 4, id);
+            1
+        }
+        None => 0,
+    }
+}
+
+/// `ZTShowScriptMgr::ZTShowScriptMgr` (`0x0051f7b7`) over the `0x10`-byte object at `this`: an empty id map. Returns
+/// `this`.
+pub(crate) fn construct_script_mgr(this: u32) -> u32 {
+    // The comparator byte is the top byte of `this`, left on vanilla's stack.
+    crate::std_trees::construct_tree24(this + 0x4, (this >> 24) as u8);
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_SCRIPT_MGR_VTABLE);
+    this
+}
+
+/// Ports `~ZTShowScriptMgr` (`0x0057dd6c`) over a vanilla-layout manager at `this`: empties the script store, then
+/// releases the id map's nodes and head.
+pub fn destruct_script_mgr(this: u32) {
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_SCRIPT_MGR_VTABLE);
+    clear_all_scripts();
+    rb_tree_destroy(this + 0x4, SCRIPT_MAP_NODE_SIZE);
+}
+
 pub(crate) struct ShowScriptMgrState {
     pub(crate) scripts: BTreeMap<u16, ShowScriptData>,
     pub(crate) aliases: HashMap<u32, u16>,
     pub(crate) next_id_counter: u16,
+}
+
+/// The initial value of vanilla's id counter (`DAT_0063e484`). Saves of version `0x60` and older do not carry it, so
+/// it is written back out by the next save.
+const FIRST_ID_COUNTER: u16 = 2000;
+
+impl Default for ShowScriptMgrState {
+    fn default() -> Self {
+        Self { scripts: BTreeMap::new(), aliases: HashMap::new(), next_id_counter: FIRST_ID_COUNTER }
+    }
 }
 
 pub(crate) static STATE: LazyLock<Mutex<ShowScriptMgrState>> =
@@ -123,6 +225,53 @@ pub fn item_snapshot_by_id(id: u16, index: u16) -> Option<ItemSnapshot> {
     Some(ItemSnapshot { id: item.id, item_type: item.sentinel, satisfaction: item.satisfaction, satisfaction_mirror: item.satisfaction_mirror })
 }
 
+/// The "return to keeper" trick's id.
+pub(crate) const RETURN_TO_KEEPER_TRICK_ID: u16 = 0x2c23;
+
+/// `ZTUI::showpanel::recalcShowStats` (`0x00474826`) over a script's items: sets each item's current satisfaction and
+/// returns their total. A trick's first item starts at its full satisfaction; every third item of it, or one straight
+/// after another, loses its delta. Each time the complexity reaches `budget` the unit type's "return to keeper" trick,
+/// the vanilla item at `keeper_trick`, is counted the same way (without the back-to-back rule).
+fn recalc_items(items: &mut [ShowScriptItem], keeper_trick: Option<u32>, budget: i32) -> i32 {
+    let mut uses: HashMap<u16, u32> = HashMap::new();
+    let mut previous = 0u16;
+    let (mut complexity, mut total) = (0i32, 0i32);
+    for item in items {
+        let count = uses.entry(item.id).or_insert(0);
+        *count += 1;
+        if *count == 1 {
+            item.satisfaction_mirror = item.satisfaction;
+        } else if count.is_multiple_of(3) || previous == item.id {
+            item.satisfaction_mirror = item.satisfaction_mirror.wrapping_sub(item.satisfaction_delta);
+        }
+        previous = item.id;
+        complexity = complexity.wrapping_add(item.complexity as i32);
+        total = total.wrapping_add(item.satisfaction_mirror as i32);
+        if budget > complexity {
+            continue;
+        }
+        complexity = 0;
+        let Some(keeper) = keeper_trick else { continue };
+        let [satisfaction, delta, current]: [u32; 3] = get_from_memory(keeper + 0x4c);
+        let count = uses.entry(RETURN_TO_KEEPER_TRICK_ID).or_insert(0);
+        *count += 1;
+        let current = match *count {
+            1 => satisfaction,
+            count if count.is_multiple_of(3) => current.wrapping_sub(delta),
+            _ => current,
+        };
+        save_to_memory(keeper + 0x54, current);
+        total = total.wrapping_add(current as i32);
+    }
+    total
+}
+
+/// [`recalc_items`] over script `id`. Returns the total and the number of items.
+pub(crate) fn recalc_satisfaction(id: u16, keeper_trick: Option<u32>, budget: i32) -> (i32, usize) {
+    let mut state = STATE.lock().unwrap();
+    state.scripts.get_mut(&id).map_or((0, 0), |script| (recalc_items(&mut script.items, keeper_trick, budget), script.items.len()))
+}
+
 pub fn script_item_count_by_id(id: u16) -> usize {
     STATE.lock().unwrap().scripts.get(&id).map(|s| s.items.len()).unwrap_or(0)
 }
@@ -187,11 +336,11 @@ pub fn save_script(this_ptr: u32, file: *const u32) -> bool {
 
 pub fn load_mgr(file: *const u32, version: u32) -> bool {
     let mut state = STATE.lock().unwrap();
-    state.scripts.clear();
-    state.aliases.clear();
     if version <= 0x58 {
         return true;
     }
+    state.scripts.clear();
+    state.aliases.clear();
     let Some(count) = super::script::read_u32(file) else {
         return false;
     };

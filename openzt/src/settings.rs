@@ -1,7 +1,5 @@
 use crate::command_console::CommandError;
 use crate::lua_fn;
-use openzt_detour_macro::detour_mod;
-use tracing::error;
 
 mod ai;
 mod debug;
@@ -54,20 +52,6 @@ fn command_list_settings(args: Vec<&str>) -> Result<String, CommandError> {
     Ok(categories.to_string())
 }
 
-#[detour_mod]
-mod zoo_ini_loading {
-    use openzt_detour::generated::standalone::LOAD_INI_DEBUG_SETTINGS;
-    use tracing::info;
-
-    #[detour(LOAD_INI_DEBUG_SETTINGS)]
-    // unsafe extern "cdecl" fn load_debug_settings_from_ini_detour() -> u32 {
-    unsafe extern "stdcall" fn load_debug_settings_from_ini_detour() -> u32 {
-        let result = unsafe { LOAD_INI_DEBUG_SETTINGS_DETOUR.call() };
-        info!("######################LoadDebugSettingsFromIniHook: {}", result);
-        result
-    }
-}
-
 pub fn init() {
     // get_setting(section, key) - two string args
     lua_fn!("get_setting", "Gets a setting value", "get_setting(section, key)", |section: String, key: String| {
@@ -108,8 +92,4 @@ pub fn init() {
             }
         }
     );
-
-    if unsafe { zoo_ini_loading::init_detours() }.is_err() {
-        error!("Error initialising load ini detours");
-    };
 }

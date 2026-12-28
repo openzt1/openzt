@@ -1,0 +1,87 @@
+# Stage 7 script: tanks — build a tank, set height (panel + ZTTankHeightMode drag) and base,
+# set salinity, fill and drain, filters, merge tanks, portals (adjacent show tank), and marine animals.
+zoo Saved Games/two-empty-exhibits.zoo
+ticks 1100
+dt 500
+save_every 50
+
+0 cash 500000
+
+# Build regular Tank A at (26..31, 35..40) with tankwal1 (starts filled, h=5, base=-4)
+5 drag tankwal1 from 26,35 edge n to 31,35 edge n expect ok
+6 drag tankwal1 from 31,35 edge e to 31,40 edge e expect ok
+7 drag tankwal1 from 31,40 edge s to 26,40 edge s expect ok
+8 drag tankwal1 from 26,40 edge w to 26,35 edge w dialog ok expect ok
+
+# Refused tank wall drag (out of zoo)
+9 drag tankwal1 from 0,0 edge n to 2,0 edge n expect refused
+
+# Adjust tank height via panel (ZTUI::tankmodify::adjustTankHeight) + refused on non-tank
+10 tank_height 2 at 28,37 expect ok
+11 tank_height -1 at 28,37 expect ok
+12 tank_height 1 at 20,20 expect refused
+
+# Adjust tank height via interactive wall drag (ZTTankHeightMode)
+13 tank_drag_height fence 28,35 n 1 expect ok
+14 tank_drag_height fence 28,35 n -1 expect ok
+
+# Adjust tank floor base elevation (ZTUI::tankmodify::adjustTankBase) + refused on non-tank
+16 tank_base -1 at 28,37 expect ok
+17 tank_base 1 at 28,37 expect ok
+18 tank_base 1 at 20,20 expect refused
+
+# Already-filled fill refused -> drain -> already-drained drain refused -> non-tank drain refused
+20 tank_fill fresh at 28,37 expect refused
+21 tank_drain at 28,37 expect ok
+22 tank_drain at 28,37 expect refused
+23 tank_drain at 20,20 expect refused
+
+# Wait for water_level to drain to 0, test unaffordable fill refused, then fill fresh -> drain -> fill salt
+30 cash 5
+30 tank_fill fresh at 28,37 expect refused
+30 cash 500000
+31 tank_fill fresh at 28,37 expect ok
+32 tank_fill salt at 28,37 expect refused
+33 tank_drain at 28,37 expect ok
+40 tank_fill salt at 28,37 expect ok
+
+# Place tank filter (valid, refused second filter on same tank, refused away from any tank)
+42 place filter1 at 28,34 expect ok
+43 place filter1 at 29,34 expect refused
+44 place filter1 at 20,20 expect refused
+
+# Build adjacent Tank B at (32..36, 35..40) with all 4 walls (west wall first), match height 6
+48 drag tankwal1 from 32,40 edge w to 32,35 edge w expect ok
+49 drag tankwal1 from 32,35 edge n to 36,35 edge n expect ok
+50 drag tankwal1 from 36,35 edge e to 36,40 edge e expect ok
+51 drag tankwal1 from 36,40 edge s to 32,40 edge s dialog ok,ok expect ok
+52 tank_height 1 at 34,37 expect ok
+
+# Merge Tank A and Tank B by bulldozing the shared wall (refused dialog no, then accepted dialog yes)
+55 bulldoze fence 31,37 e dialog no expect refused
+57 bulldoze fence 31,37 e dialog yes expect ok
+
+# Build adjacent Show Tank C at (37..42, 35..40) with all 4 tankwal3 walls (starts h=9, base=-8, top=+1),
+# then raise Show Tank C to h=10 (top=+2) to match Tank A+B (h=6, base=-4, top=+2) and form a portal
+60 drag tankwal3 from 37,40 edge w to 37,35 edge w expect ok
+61 drag tankwal3 from 37,35 edge n to 42,35 edge n expect ok
+62 drag tankwal3 from 42,35 edge e to 42,40 edge e expect ok
+63 drag tankwal3 from 42,40 edge s to 37,40 edge s dialog ok expect ok
+64 tank_height 1 at 39,37 expect ok
+66 place filter1 at 39,34 expect ok
+
+# Place marine animals, tank foliage, refused placements, and refused drain with animals
+70 place dolphin/m near 30,37 radius 3 expect ok
+71 place dolphin/f near 30,37 radius 3 expect ok
+72 place sealion/m near 28,38 radius 3 expect ok
+73 place kelp near 28,37 radius 3 expect ok
+74 place cupcoral near 31,38 radius 3 expect ok
+74 place fircoral near 34,38 radius 3 expect ok
+75 place lion/m at 30,37 expect refused
+76 place dolphin/m at 20,20 expect refused
+78 tank_drain at 30,37 expect refused
+
+# Hire marine specialist (trainer) and maintenance worker for tank feeding/cleaning and filter repair
+80 place trainer near 30,33 radius 5 expect ok
+81 place maint near 30,33 radius 5 expect ok
+82 assign_habitat entity trainer -1 at 30,37 expect ok

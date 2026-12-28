@@ -9,7 +9,7 @@ pub mod zoostatus;
 pub use zoostatus::*;
 
 use std::ffi::c_void;
-use openzt_detour::generated::zoostatus::*;
+use openzt_detour::generated::{standalone::GET_OLD_DATE, zoostatus::*};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 use crate::{
@@ -17,13 +17,11 @@ use crate::{
     util::ref_from_memory,
 };
 
-/// Stage 8 (extended by Stage 10) of the implementation plan: real detours for 36 of `zoostatus`'s 39
+/// Stage 8 (extended by Stage 10) of the implementation plan: real detours for 38 of `zoostatus`'s 39
 /// post-macOS-regen `generated.rs` addresses this file has a Rust port for, each routed onto the
 /// `impl ZooStatus` method (or free function, for [`F_ZOO_MESSAGE`]'s this-less helper) of the same
-/// name. Deliberately left un-hooked: the three addresses the plan's Status header documents as
-/// real-vanilla call-throughs ([`FINANCE_CHECKS`]/[`F_CREATE_GUEST`]/[`F_CHANCE`] - blocked on
-/// `ZTWorldMgr`/`ZTBuilding` reimplementation or on shared-RNG-stream parity, see [`ZooStatus::update`]'s
-/// own doc comment). Stage 10 added the last five real Windows methods a fresh Ghidra pass recovered from
+/// name. Deliberately left un-hooked: the real-vanilla call-through [`FINANCE_CHECKS`] (blocked on
+/// `ZTWorldMgr`/`ZTBuilding` reimplementation, see [`ZooStatus::update`]'s own doc comment). Stage 10 added the last five real Windows methods a fresh Ghidra pass recovered from
 /// the macOS-only corpus (`GET_STATUS`/`HEAL_ANIMAL`/`PURCHASE_FOOD`/`INCREASE_ADMISSIONS`/
 /// `INCREASE_ADMISSIONS_INCOME`) and renamed [`BUY_ANIMAL`]'s detour function from its old, partly-wrong
 /// Stage 3 name (`spend_keeper_wages_0`) to [`ZooStatus::buy_animal`] - see that method's own doc comment
@@ -154,6 +152,11 @@ mod zoostatus_detours {
         unsafe { ref_from_memory::<ZooStatus>(this) }.rating_checks();
     }
 
+    #[detour(F_CHANCE)]
+    unsafe extern "stdcall" fn f_chance(percent: i32) -> bool {
+        ZooStatus::f_chance(percent)
+    }
+
     #[detour(F_GRANT_DONATION)]
     unsafe extern "thiscall" fn f_grant_donation(this: *const u32) {
         unsafe { ref_from_memory::<ZooStatus>(this) }.f_grant_donation();
@@ -208,6 +211,11 @@ mod zoostatus_detours {
         unsafe { ref_from_memory::<ZooStatus>(this) }.load(file as *const u32, version) != 0
     }
 
+    #[detour(F_CREATE_GUEST)]
+    unsafe extern "thiscall" fn f_create_guest(this: *const u32) {
+        unsafe { ref_from_memory::<ZooStatus>(this) }.create_guest();
+    }
+
     #[detour(HEAL_ANIMAL)]
     unsafe extern "thiscall" fn heal_animal(this: *const u32, amount: f32) {
         unsafe { ref_from_memory::<ZooStatus>(this) }.heal_animal(amount);
@@ -232,9 +240,19 @@ mod zoostatus_detours {
     unsafe extern "thiscall" fn get_status(this: *const u32, category: i32, when: i32, index: i32) -> f32 {
         unsafe { ref_from_memory::<ZooStatus>(this) }.get_status(category, when, index)
     }
+
+    #[detour(GET_OLD_DATE)]
+    unsafe extern "stdcall" fn get_old_date_detour() -> i64 {
+        get_old_date()
+    }
+
+    #[detour(FINANCE_CHECKS)]
+    unsafe extern "thiscall" fn finance_checks(this: *const u32) {
+        unsafe { ref_from_memory::<ZooStatus>(this) }.finance_checks();
+    }
 }
 
-/// Registers this module's 36 live detours (see [`zoostatus_detours`]'s own doc comment for what's
+/// Registers this module's 38 live detours (see [`zoostatus_detours`]'s own doc comment for what's
 /// deliberately excluded).
 pub fn init() {
     if let Err(e) = unsafe { zoostatus_detours::init_detours() } {

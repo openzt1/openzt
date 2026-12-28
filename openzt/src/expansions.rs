@@ -11,6 +11,7 @@ use anyhow::{anyhow, Context};
 use maplit::hashset;
 use openzt_configparser::ini::Ini;
 use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
+use openzt_detour::generated::ztui_expansionselect::SET_EXPANSION_ID;
 use openzt_detour_macro::detour_mod;
 use std::sync::LazyLock;
 use tracing::{debug, error, info, warn};
@@ -21,6 +22,7 @@ use crate::{
     command_console::CommandError,
     lua_fn,
     resource_manager::{Handler, OPENZT_DIR0, RunStage, add_handler, lazyresourcemap, mod_config::get_openzt_config, modify_ztfile_as_animation, modify_ztfile_as_ini},
+    string_ids,
     string_registry::{add_string_to_registry, get_string_from_registry},
     util::{get_from_memory, get_string_from_memory, get_string_from_memory_bounded, save_to_memory},
     ztui::{BuyTab, Sex, get_random_sex, get_selected_sex},
@@ -129,6 +131,7 @@ static OFFICIAL_FILESET: LazyLock<HashSet<&str>> = LazyLock::new(|| {
     }
 });
 
+const CUSTOM_CONTENT_EXPANSION_NAME: &str = "Custom Content";
 const CUSTOM_CONTENT_EXPANSION_STRING_PREFIX: &str = "openzt_";
 const CUSTOM_CONTENT_EXPANSION_STRING_ALL: &str = "all";
 const CUSTOM_CONTENT_EXPANSION_STRING_SUBDIR: &str = "subdir_";
@@ -221,9 +224,8 @@ fn expansion_name_exists(expansion_name: &str) -> Option<String> {
     let expansions = EXPANSION_ARRAY.lock().unwrap();
 
     for expansion in expansions.iter() {
-        // Check if this expansion has a string_id in the OpenZT registry (>= 100000)
-        if expansion.name_id >= 100_000
-            && let Ok(existing_name) = get_string_from_registry(expansion.name_id)
+        // Only OpenZT's expansions have a name in the registry; the official ones use language DLL strings.
+        if let Some(existing_name) = get_string_from_registry(expansion.name_id)
             && existing_name == expansion_name
         {
             return Some(existing_name);
@@ -375,8 +377,39 @@ fn read_current_expansion() -> Option<Expansion> {
     }
 }
 
-fn save_current_expansion(expansion_id: u32) {
+pub(crate) fn set_current(expansion_id: u32) {
     save_to_memory(EXPANSION_CURRENT, expansion_id);
+}
+
+/// The current expansion's ID and allocation key, if it is one OpenZT added.
+pub(crate) fn selected_custom() -> Option<(u32, String)> {
+    let id = get_from_memory(EXPANSION_CURRENT);
+    let name_id = get_expansion(id)?.name_id;
+    let prefix = string_ids::expansion_key("");
+    let key = string_ids::allocations().into_iter().find(|(key, allocated)| *allocated == name_id && key.starts_with(&prefix))?.0;
+    Some((id, key))
+}
+
+/// The ID of the expansion whose name has the allocation key `key`.
+pub(crate) fn custom_id(key: &str) -> Option<u32> {
+    let name_id = string_ids::id_of(key)?;
+    EXPANSION_ARRAY.lock().unwrap().iter().find(|expansion| expansion.name_id == name_id).map(|expansion| expansion.expansion_id)
+}
+
+/// Selects an expansion as loading a save does, updating the expansion list box.
+pub(crate) fn select(expansion_id: u32) {
+    unsafe { SET_EXPANSION_ID.hooked()(expansion_id as i32) };
+    // `setExpansionID` falls back to the first entry for one vanilla's list doesn't hold.
+    set_current(expansion_id);
+}
+
+/// Adds a custom expansion the game is not told of, or removes it again, for the save tests.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn set_test_expansion(expansion_id: u32, name: Option<&str>) {
+    EXPANSION_ARRAY.lock().unwrap().retain(|expansion| expansion.expansion_id != expansion_id);
+    if let Some(name) = name {
+        add_expansion_with_string_value(expansion_id, name.to_string(), name.to_string(), false);
+    }
 }
 
 fn save_expansion_list_to_memory(expansion_list: ExpansionList) {
@@ -407,7 +440,6 @@ impl Display for ExpansionList {
 
 #[detour_mod]
 pub mod custom_expansion {
-    use tracing::error;
     // use openzt_detour::{ZTUI_GENERAL_ENTITY_TYPE_IS_DISPLAYED, ZTUI_EXPANSIONSELECT_SETUP};
     use openzt_detour::generated::ztui_expansionselect::SETUP;
     use openzt_detour::generated::ztui_general::ENTITY_TYPE_IS_DISPLAYED;
@@ -415,11 +447,9 @@ pub mod custom_expansion {
     use super::{initialise_expansions, read_current_expansion};
     use crate::{bfentitytype::read_zt_entity_type_from_memory, ztui::get_current_buy_tab};
 
+    /// Replaces vanilla's filter, which knows nothing of the custom expansions.
     #[detour(ENTITY_TYPE_IS_DISPLAYED)]
-    pub unsafe extern "cdecl" fn ztui_general_entity_type_is_displayed(bf_entity: *const i32, param_1: *const i8, param_2: *const i8) -> bool {
-        // TODO: Put this call and subsequent log behind OpenZT debug flag)
-        let result = unsafe { ENTITY_TYPE_IS_DISPLAYED_DETOUR.call(bf_entity, param_1, param_2) };
-
+    pub unsafe extern "cdecl" fn ztui_general_entity_type_is_displayed(bf_entity: *const i32, _param_1: *const i8, _param_2: *const i8) -> bool {
         let Some(current_expansion) = read_current_expansion() else {
             return false;
         };
@@ -430,14 +460,7 @@ pub mod custom_expansion {
             return false;
         };
 
-        let reimplemented_result = super::filter_entity_type(&current_buy_tab, &current_expansion, &entity);
-
-        // TODO: Put this log behind OpenZT debug flag (and ignore if a custom expansion is selected)
-        if result != reimplemented_result {
-            error!("Filtering mismatch {} {} ({} vs {})", entity, current_buy_tab, result, reimplemented_result);
-        }
-
-        reimplemented_result
+        super::filter_entity_type(&current_buy_tab, &current_expansion, &entity)
     }
 
     #[detour(SETUP)]
@@ -525,14 +548,27 @@ fn create_custom_expansions() {
     info!("create_custom_expansions() - finished");
 }
 
+/// Allocates the expansion names' IDs in sorted order, so they don't depend on the order in `openzt.toml`.
+fn register_expansion_names() {
+    let mut names: Vec<String> = get_openzt_config().expansions.custom.keys().cloned().collect();
+    names.push(CUSTOM_CONTENT_EXPANSION_NAME.to_string());
+    names.sort();
+    for name in names {
+        add_string_to_registry(&string_ids::expansion_key(&name), name);
+    }
+}
+
 fn initialise_expansions() {
     info!("initialise_expansions() - starting");
+    if cfg!(feature = "experimental") {
+        register_expansion_names();
+    }
     info!("initialise_expansions() - adding 'all' expansion");
     add_expansion_with_string_id(0x0, "all".to_string(), 0x5974, false);
     info!("initialise_expansions() - checking for custom content members");
     if let Some(member_hash) = get_members(&get_cc_expansion_name_all()) && !member_hash.is_empty() {
         info!("initialise_expansions() - adding 'Custom Content' expansion");
-        add_expansion_with_string_value(0x4, get_cc_expansion_name_all(), "Custom Content".to_string(), false);
+        add_expansion_with_string_value(0x4, get_cc_expansion_name_all(), CUSTOM_CONTENT_EXPANSION_NAME.to_string(), false);
     }
 
     // Add custom expansions from config
@@ -552,7 +588,7 @@ fn initialise_expansions() {
     }
 
     info!("initialise_expansions() - setting current expansion to 0x0");
-    save_current_expansion(0x0);
+    set_current(0x0);
     info!("initialise_expansions() - finished");
 }
 
@@ -757,7 +793,10 @@ fn add_expansion_with_string_value(expansion_id: u32, name: String, string_value
     };
     let name_string_start_ptr = name_string_c_string.into_raw() as u32;
     let name_string_end_ptr = name_string_start_ptr + name_len as u32 + 1;
-    let name_id = add_string_to_registry(string_value.clone());
+    let Some(name_id) = add_string_to_registry(&string_ids::expansion_key(&string_value), string_value.clone()) else {
+        error!("No free string ID for expansion {}", string_value);
+        return;
+    };
     if let Err(err) = add_expansion(
         Expansion {
             expansion_id,

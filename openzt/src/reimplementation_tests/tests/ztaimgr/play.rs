@@ -1,6 +1,7 @@
 //! `fPlaySpecial`, `fPlayF` and `fFlyF`.
 
 use super::*;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 
 /// `ZTAIMGR_F_PLAY_SPECIAL`: port only, over a fake unit and recording stand-ins. Covers the special-mode
 /// gate, the not-stopped path, the animation and sound resolution (including the default-animation fallback
@@ -61,12 +62,12 @@ pub(crate) fn run_ztaimgr_f_play_special_test(failure_log: &mut Option<std::fs::
 
     let mut vtable = Box::new([0u32; 0x80]);
     vtable[0x8c / 4] = v_default_anim as *const () as usize as u32;
-    let mut block = Box::new([0u32; 0x200]);
+    let mut block = FakeObject::<class::AnyUnit>::new();
     block[0] = vtable.as_ptr() as u32;
     block[0x128 / 4] = 1;
     let unit = block.as_ptr() as u32;
-    let set_byte = |block: &mut Box<[u32; 0x200]>, offset: usize, value: u8| unsafe { *((block.as_ptr() as usize + offset) as *mut u8) = value };
-    let byte = |block: &Box<[u32; 0x200]>, offset: usize| unsafe { *((block.as_ptr() as usize + offset) as *const u8) };
+    let set_byte = |block: &mut FakeObject<class::AnyUnit>, offset: usize, value: u8| unsafe { *((block.as_ptr() as usize + offset) as *mut u8) = value };
+    let byte = |block: &FakeObject<class::AnyUnit>, offset: usize| unsafe { *((block.as_ptr() as usize + offset) as *const u8) };
 
     // Strings are `{id, id (same end means empty), cap}`; a non-empty name has end != begin.
     let none = Box::new([1u32, 1, 0]);
@@ -78,7 +79,7 @@ pub(crate) fn run_ztaimgr_f_play_special_test(failure_log: &mut Option<std::fs::
     let empty_sound = Box::new([30u32, 30, 0]);
     let none_ptr = none.as_ptr() as u32;
     let _ = &none_nonempty;
-    let mut this_block = Box::new([0u32; 0x80]);
+    let mut this_block = FakeObject::<class::ZtAiMgr>::new();
     this_block[0xd0 / 4] = 0xdef0;
     let this = this_block.as_ptr() as u32;
     let mut done = Box::new(0xaau8);
@@ -215,12 +216,12 @@ pub(crate) fn run_ztaimgr_f_play_f_test(failure_log: &mut Option<std::fs::File>)
 
     let mut vtable = Box::new([0u32; 0x80]);
     vtable[0x8c / 4] = v_default_anim as *const () as usize as u32;
-    let mut block = Box::new([0u32; 0x200]);
+    let mut block = FakeObject::<class::AnyUnit>::new();
     block[0] = vtable.as_ptr() as u32;
     let unit = block.as_ptr() as u32;
-    let set_byte = |block: &mut Box<[u32; 0x200]>, offset: usize, value: u8| unsafe { *((block.as_ptr() as usize + offset) as *mut u8) = value };
-    let byte = |block: &Box<[u32; 0x200]>, offset: usize| unsafe { *((block.as_ptr() as usize + offset) as *const u8) };
-    let mut this_block = Box::new([0u32; 0x80]);
+    let set_byte = |block: &mut FakeObject<class::AnyUnit>, offset: usize, value: u8| unsafe { *((block.as_ptr() as usize + offset) as *mut u8) = value };
+    let byte = |block: &FakeObject<class::AnyUnit>, offset: usize| unsafe { *((block.as_ptr() as usize + offset) as *const u8) };
+    let mut this_block = FakeObject::<class::ZtAiMgr>::new();
     let this = this_block.as_ptr() as u32;
 
     // `Call::new` strings hold bytes, so the animation id is carried by overwriting each parameter's begin word
@@ -235,7 +236,7 @@ pub(crate) fn run_ztaimgr_f_play_f_test(failure_log: &mut Option<std::fs::File>)
         }
         call
     };
-    let reset = |block: &mut Box<[u32; 0x200]>, stopped: u8, moving: u8| {
+    let reset = |block: &mut FakeObject<class::AnyUnit>, stopped: u8, moving: u8| {
         set_byte(block, 0xf8, moving);
         set_byte(block, 0xf9, stopped);
         block[0x128 / 4] = 1;

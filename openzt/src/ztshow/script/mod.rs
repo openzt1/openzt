@@ -16,7 +16,7 @@ pub fn init() {
 mod ztshowscriptmgr_detours {
     use openzt_detour::generated::{
         ztshowscript::SAVE as SAVE_SCRIPT_OLD,
-        ztshowscriptmgr::{CLEAR_ALL_SCRIPTS, GET_SCRIPT, LOAD, REGISTER_SCRIPT, SAVE, UNREGISTER_SCRIPT},
+        ztshowscriptmgr::{CLEAR_ALL_SCRIPTS, DESTRUCTOR, GET_SCRIPT, LOAD, REGISTER_SCRIPT, SAVE, UNREGISTER_SCRIPT},
     };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
@@ -27,17 +27,13 @@ mod ztshowscriptmgr_detours {
 
         #[detour(REGISTER_SCRIPT)]
         unsafe extern "thiscall" fn register_script(_this: *const u32, script: *const u32) -> u32 {
-            if script.is_null() {
-                return 0;
-            }
-            let script_type = crate::util::get_from_memory::<u32>(script as u32 + 0xc);
-            match super::super::mgr::register_script(script as u32, script_type) {
-                Some(id) => {
-                    crate::util::save_to_memory::<u16>(script as u32 + 4, id);
-                    1
-                }
-                None => 0,
-            }
+            super::super::mgr::register_script_object(script as u32)
+        }
+
+        #[detour(DESTRUCTOR)]
+        unsafe extern "thiscall" fn destructor(this: *const u32) -> *const u32 {
+            super::super::mgr::destruct_script_mgr(this as u32);
+            this
         }
 
         #[detour(SAVE)]
@@ -52,6 +48,10 @@ mod ztshowscriptmgr_detours {
 
         #[detour(GET_SCRIPT)]
         unsafe extern "thiscall" fn get_script(_this: *const u32, id: u16) -> u32 {
+            #[cfg(feature = "reimplementation-tests")]
+            if let Some(object) = super::super::live_support::script_object(id) {
+                return object;
+            }
             super::super::mgr::get_script(id)
         }
 
@@ -76,16 +76,77 @@ mod ztshowscriptmgr_detours {
             error!("Failed to initialise ztshowscriptmgr detours: {e:?}");
         }
     }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(super) fn detour_status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
 }
 
 mod ztshowscript_detours {
-    use openzt_detour::generated::ztshowscript::{ADD_ITEM, CLEAR_ALL, GET_ITEM, GET_ITEM_BY_TRICK_ID, LOAD, REMOVE_ITEM, SIZE};
+    use openzt_detour::generated::ztshowscript::{ADD_ITEM, CLEAR_ALL, CONSTRUCTOR, DESTRUCTOR, GET_ITEM, GET_ITEM_BY_TRICK_ID, INIT, LOAD, REMOVE_ITEM, SIZE};
+    use openzt_detour::generated::{
+        ztshowscriptitem::{CONSTRUCTOR_0 as ITEM_CONSTRUCTOR, CONSTRUCTOR_1 as ITEM_COPY_CONSTRUCTOR, LOAD_1 as ITEM_LOAD},
+        ztshowscriptmgr::GET_SHOW_SCRIPT_ITEMS as SCRIPT_MGR_GET_SHOW_SCRIPT_ITEMS,
+        ztunittype::GET_TRICK_LIST,
+    };
+    use crate::ztshow::script::{ITEM_INIT, SHOW_MGR_GET_SHOW_SCRIPT_ITEMS};
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
     #[detour_mod]
     mod detours {
         use super::*;
+
+        #[detour(GET_TRICK_LIST)]
+        unsafe extern "thiscall" fn get_trick_list(this: *const u32, out: *const i32) {
+            super::super::item::unit_type_trick_list(this as u32, out as u32);
+        }
+
+        #[detour(SCRIPT_MGR_GET_SHOW_SCRIPT_ITEMS)]
+        unsafe extern "stdcall" fn get_show_script_items(out: *const u32, type_id: u32) {
+            super::super::item::show_script_items(out as u32, type_id);
+        }
+
+        #[detour(SHOW_MGR_GET_SHOW_SCRIPT_ITEMS)]
+        unsafe extern "thiscall" fn show_mgr_get_show_script_items(_this: *const u32, out: *const u32, type_id: u32) {
+            super::super::item::show_script_items(out as u32, type_id);
+        }
+
+        #[detour(ITEM_CONSTRUCTOR)]
+        unsafe extern "thiscall" fn item_constructor(this: *const u32, item_type: u32) -> *const u32 {
+            super::super::item::construct_item(this as u32, item_type) as *const u32
+        }
+
+        #[detour(ITEM_COPY_CONSTRUCTOR)]
+        unsafe extern "thiscall" fn item_copy_constructor(this: *const u32, source: u32) -> *const u32 {
+            super::super::item::copy_item(this as u32, source) as *const u32
+        }
+
+        #[detour(CONSTRUCTOR)]
+        unsafe extern "thiscall" fn constructor(this: *const u32, script_type: u32, register: bool) -> *const u32 {
+            super::super::mgr::construct_script(this as u32, script_type, register) as *const u32
+        }
+
+        #[detour(DESTRUCTOR)]
+        unsafe extern "thiscall" fn destructor(this: *const u32) -> *const u32 {
+            super::super::mgr::destruct_script(this as u32) as *const u32
+        }
+
+        #[detour(INIT)]
+        unsafe extern "thiscall" fn init_script(this: *const u32) -> u32 {
+            u32::from(super::super::mgr::init_script(this as u32))
+        }
+
+        #[detour(ITEM_INIT)]
+        unsafe extern "thiscall" fn init_item(this: *const u32) -> bool {
+            super::super::item::init_item(this as u32)
+        }
+
+        #[detour(ITEM_LOAD)]
+        unsafe extern "thiscall" fn load_item(this: *const u32, config: *const u32, section: *const i8) -> bool {
+            super::super::item::load_item(this as u32, config as u32, section as u32)
+        }
 
         #[detour(SIZE)]
         unsafe extern "thiscall" fn size(this: *const u32) -> i32 {
@@ -135,19 +196,65 @@ mod ztshowscript_detours {
             error!("Failed to initialise ztshowscript detours: {e:?}");
         }
     }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(super) fn detour_status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
 }
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     use super::*;
 
+    /// Objects the `GET_SCRIPT` hook answers with in place of the synthetic handle, by script id. Vanilla bodies walk
+    /// the item list at `+0x10` of what `getScript` returns, so a vanilla side needs a real object there.
+    pub(crate) static SCRIPT_OBJECTS: std::sync::Mutex<Vec<(u16, u32)>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn script_object(id: u16) -> Option<u32> {
+        SCRIPT_OBJECTS.lock().unwrap().iter().find(|(script, _)| *script == id).map(|&(_, object)| object)
+    }
+
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        let mut status = super::ztshowscriptmgr_detours::detour_status();
+        status.extend(super::ztshowscript_detours::detour_status());
+        status
+    }
+
     pub(crate) fn reset_state() {
         clear_all_scripts();
         STATE.lock().unwrap().next_id_counter = 0;
     }
 
+    pub(crate) fn fresh_encoded() -> Vec<u8> {
+        mgr::encode_mgr(&mgr::ShowScriptMgrState::default())
+    }
+
     pub(crate) fn registered_script_count() -> usize {
         STATE.lock().unwrap().scripts.len()
+    }
+
+    pub(crate) fn edit_script(id: u16, edit: impl FnOnce(&mut super::script::ShowScriptData)) {
+        if let Some(script) = STATE.lock().unwrap().scripts.get_mut(&id) {
+            edit(script);
+        }
+    }
+
+    /// `(trick id, current satisfaction)` of each item of script `id`.
+    pub(crate) fn item_satisfaction(id: u16) -> Vec<(u16, u32)> {
+        STATE.lock().unwrap().scripts.get(&id).map_or_else(Vec::new, |script| script.items.iter().map(|item| (item.id, item.satisfaction_mirror)).collect())
+    }
+
+    pub(crate) fn snapshot_script(id: u16) -> Option<super::script::ShowScriptData> {
+        STATE.lock().unwrap().scripts.get(&id).cloned()
+    }
+
+    pub(crate) fn restore_script(id: u16, script: Option<super::script::ShowScriptData>) {
+        let mut state = STATE.lock().unwrap();
+        match script {
+            Some(script) => state.scripts.insert(id, script),
+            None => state.scripts.remove(&id),
+        };
     }
 
     pub(crate) fn all_script_ids() -> Vec<u16> {
@@ -222,6 +329,18 @@ mod tests {
         assert_eq!(size(0x1000), 0);
         assert!(unregister_script(0x1000));
         assert_eq!(get_script(id), 0, "unregistered id should no longer resolve via getScript");
+    }
+
+    #[test]
+    fn init_script_resets_the_object_and_its_stored_type() {
+        let _guard = SHOW_SCRIPT_STORE_TEST_LOCK.lock().unwrap();
+        reset_store_for_test();
+        let mut object = [0xcccc_ccccu32; 5];
+        let this = object.as_mut_ptr() as u32;
+        let id = register_script(this, 42).unwrap();
+        assert!(init_script(this));
+        assert_eq!(&crate::util::get_from_memory::<[u32; 3]>(this + 4), &[0xcccc_0000, 0xffff_ffff, 0]);
+        assert_eq!(script_type_by_id(id), Some(0));
     }
 
     #[test]

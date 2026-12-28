@@ -11,7 +11,7 @@
 ///
 /// - A `Patcher`, modifies a target in-memory.
 /// - A `Trampoline`, generates a callable address to the target.
-pub use self::detour::Detour;
+pub use self::detour::{make_range_writable, Detour};
 
 use cfg_if::cfg_if;
 

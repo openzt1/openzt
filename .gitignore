@@ -5,10 +5,55 @@
 .idea
 .openzt-build-state
 private/
+/orchestrator/
 .claude/plans/
 .temp/
-openzt/plans/
-openzt/scripts/
+openzt/scripts/*
+# The build-gate audits are tracked; openzt.bat runs them.
+!openzt/scripts/check_detour_reentry.py
+!openzt/scripts/check-detour-reentry.sh
+!openzt/scripts/check-live-memory-mut.sh
+!openzt/scripts/check_test_self_compare.py
+# The vanilla call analyzer and the helpers it imports.
+!openzt/scripts/coverage_audit.py
+!openzt/scripts/vanilla_call_opportunities.py
+!openzt/scripts/vanilla_call_stats.py
+# The determinism runner's random script generator.
+!openzt/scripts/random_scripts.py
+# The vanilla tolerance checks, which run through the determinism runner.
+!openzt/scripts/vanilla_tolerance.py
+# String IDs must not depend on the launch or the mod load order.
+!openzt/scripts/string_id_determinism.py
+# Mod types that name their strings by key, checked in the live game.
+!openzt/scripts/symbolic_name_ids.py
+!openzt/scripts/save_trailer_file.py
+# Saves made before a mod dropped its hand-picked string IDs, checked in the live game.
+!openzt/scripts/migration_aliases.py
+# The mod or ztd each entity type is recorded against, checked in the live game.
+!openzt/scripts/type_provenance.py
+# A save named on the command line, checked in the live game.
+!openzt/scripts/command_line_load.py
+# Which ported detours the determinism runs never enter, and why.
+!openzt/scripts/detour_coverage.py
+!openzt/scripts/detour_coverage_groups.tsv
+!openzt/scripts/dump_detoured_addresses.py
+# Regenerates the caller table in docs/loadstring-limits.md.
+!openzt/scripts/ghidra/
+openzt/scripts/ghidra/*
+!openzt/scripts/ghidra/FindLoadStringBuffers.java
 orchestrator.bat
 scratchpad
 crash_capture_output.txt
+# Profiling output and ad-hoc debug captures in the repo root
+/trial*.etl
+/trial*.etl.NGENPDB/
+/*.tracerpt.csv
+/trial*_profile.csv
+/report.xsl
+/cc*.txt
+/*_debug_play.txt
+/debug_play_output.txt
+/*_pageheap.txt
+/stage*_play.txt
+/stage*_panic.txt
+/gxlle_bench_*.txt

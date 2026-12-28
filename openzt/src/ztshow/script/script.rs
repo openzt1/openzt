@@ -1,6 +1,7 @@
 use openzt_detour::generated::standalone::DEALLOCATE;
 
 use crate::encoding_utils::{decode_game_text, encode_to_ansi};
+use crate::save_trailer;
 #[cfg(test)]
 use crate::util::ZTBufferString;
 use super::item::ShowScriptItem;
@@ -66,6 +67,9 @@ pub(crate) fn write_string(buf: &mut Vec<u8>, s: &str) {
 }
 
 pub(crate) fn encode_item(item: &ShowScriptItem) -> Vec<u8> {
+    for id in [u32::from(item.id), item.item_type, item.building, item.normal_help_id, item.grayed_help_id] {
+        save_trailer::note(id);
+    }
     let mut buf = Vec::new();
     buf.push(item.default_available as u8);
     buf.push(item.visible as u8);
@@ -91,6 +95,7 @@ pub(crate) fn encode_item(item: &ShowScriptItem) -> Vec<u8> {
 }
 
 pub(crate) fn encode_script(id: u16, script: &ShowScriptData) -> Vec<u8> {
+    save_trailer::note(script.script_type);
     let mut buf = Vec::new();
     buf.extend_from_slice(&id.to_le_bytes());
     buf.extend_from_slice(&script.sentinel.to_le_bytes());
@@ -138,14 +143,14 @@ pub(crate) fn read_item(file: *const u32, version: u32) -> Option<ShowScriptItem
     if version > 0x58 {
         item.default_available = read_u8(file)? != 0;
         item.visible = read_u8(file)? != 0;
-        item.id = read_u16(file)?;
-        item.item_type = read_u32(file)?;
+        item.id = save_trailer::remap(u32::from(read_u16(file)?)) as u16;
+        item.item_type = save_trailer::remap(read_u32(file)?);
         item.sentinel = read_u32(file)?;
         item.name = read_string(file)?;
         item.anim = read_string(file)?;
         item.keeper_pre_trick = read_string(file)?;
         item.keeper_post_trick = read_string(file)?;
-        item.building = read_u32(file)?;
+        item.building = save_trailer::remap(read_u32(file)?);
         item.complexity = read_u32(file)?;
         item.return_to_keeper = read_u8(file)? != 0;
         item.satisfaction = read_u32(file)?;
@@ -154,8 +159,8 @@ pub(crate) fn read_item(file: *const u32, version: u32) -> Option<ShowScriptItem
         item.minimum_depth = read_u32(file)?;
     }
     if version > 0x66 {
-        item.normal_help_id = read_u32(file)?;
-        item.grayed_help_id = read_u32(file)?;
+        item.normal_help_id = save_trailer::remap(read_u32(file)?);
+        item.grayed_help_id = save_trailer::remap(read_u32(file)?);
         item.normal_icon = read_string(file)?;
         item.grayed_icon = read_string(file)?;
     }
@@ -168,14 +173,18 @@ pub(crate) fn read_script(file: *const u32, version: u32) -> Option<(u16, ShowSc
     }
     let id = read_u16(file)?;
     let sentinel = read_u32(file)?;
-    let script_type = read_u32(file)?;
+    let script_type = save_trailer::remap(read_u32(file)?);
     let count = read_u32(file)?;
     if count > MAX_SCRIPT_ITEM_COUNT {
         return None;
     }
     let mut items = Vec::with_capacity(count as usize);
     for _ in 0..count {
-        items.push(read_item(file, version)?);
+        let item = read_item(file, version)?;
+        // Vanilla loads through `addItem`, which takes only items of the script's species.
+        if item.item_type == script_type {
+            items.push(item);
+        }
     }
     Some((id, ShowScriptData { sentinel, script_type, items }))
 }

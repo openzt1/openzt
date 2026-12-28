@@ -3,17 +3,24 @@ use std::{path::Path, sync::Mutex};
 use openzt_detour::generated::bfapp::LOAD_STRING;
 use openzt_detour_macro::detour_mod;
 use std::collections::{BTreeSet, HashMap};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use tracing::{info, warn};
 
-use crate::lua_fn;
+use crate::{
+    lua_fn,
+    string_ids::{self, KeyedString},
+};
 
+/// Where the registry counts from without the `experimental` allocator.
 const STRING_REGISTRY_ID_OFFSET: u32 = 100_000;
 
 pub(crate) const GLOBAL_BFAPP: u32 = 0x00638148;
 
 static STRING_REGISTRY: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 static LANGUAGE_STRINGS: LazyLock<Mutex<Vec<Option<String>>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+/// The language of the game's own string table, from the first language DLL that names one (`lang0.dll`).
+static GAME_LANGUAGE: OnceLock<u16> = OnceLock::new();
 
 static STRING_OVERRIDES: LazyLock<Mutex<HashMap<u32, String>>> =
     LazyLock::new(|| Mutex::new(DEFAULT_OVERRIDES.iter().map(|(id, string_override)| (*id, string_override.to_string())).collect()));
@@ -23,6 +30,8 @@ const DEFAULT_OVERRIDES: &[(u32, &str)] = &[(3383, "Swamp"), (33383, "Swampy ter
 const RT_STRING: u32 = 6;
 const IMAGE_DIRECTORY_ENTRY_RESOURCE: usize = 2;
 const LOAD_STRING_BUFFER_SIZE: usize = 2048;
+/// What `BFApp::loadString` may write, NUL included (`docs/loadstring-limits.md`).
+pub(crate) const LOAD_STRING_CAPACITY: usize = 0x200;
 
 pub fn add_override_string_to_registry(string_id: u32, string_val: String) {
     let mut data_mutex = STRING_OVERRIDES.lock().unwrap();
@@ -36,13 +45,21 @@ pub fn get_override_string_from_registry(string_id: u32) -> Option<String> {
     data_mutex.get(&string_id).cloned()
 }
 
+/// The IDs OpenZT serves an override string for.
+pub(crate) fn override_string_ids() -> Vec<u32> {
+    STRING_OVERRIDES.lock().unwrap().keys().copied().collect()
+}
+
 pub fn load_language_dll_strings() {
     let paths = crate::dll_dependencies::language_dll_paths();
     let mut loaded_count = 0usize;
 
     for path in paths {
         match load_strings_from_pe(path) {
-            Ok(strings) => {
+            Ok(PeStrings { language, strings }) => {
+                if let Some(language) = language {
+                    let _ = GAME_LANGUAGE.set(language);
+                }
                 loaded_count += strings.len();
                 let mut cache = LANGUAGE_STRINGS.lock().unwrap();
                 for (id, value) in strings {
@@ -59,26 +76,36 @@ pub fn load_language_dll_strings() {
     info!("Loaded {} strings from {} language DLL files", loaded_count, paths.len());
 }
 
+/// The Windows language ID of the game's strings, once the language DLLs are loaded.
+pub(crate) fn game_language() -> Option<u16> {
+    GAME_LANGUAGE.get().copied()
+}
+
 pub fn get_language_string(string_id: u32) -> Option<String> {
     LANGUAGE_STRINGS.lock().unwrap().get(string_id as usize).cloned().flatten()
 }
 
+/// Runs `run` with `string_id` missing from the language-DLL cache, so `loadString` asks the real function for it.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn without_cached_language_string<T>(string_id: u32, run: impl FnOnce() -> T) -> T {
+    let cached = LANGUAGE_STRINGS.lock().unwrap().get_mut(string_id as usize).and_then(Option::take);
+    let result = run();
+    if let Some(string) = cached {
+        LANGUAGE_STRINGS.lock().unwrap()[string_id as usize] = Some(string);
+    }
+    result
+}
+
 pub(crate) fn load_string_by_id(string_id: u32) -> Option<String> {
-    if string_id >= STRING_REGISTRY_ID_OFFSET
-        && let Ok(string) = get_string_from_registry(string_id)
-    {
-        return Some(string);
-    }
+    own_string(string_id).or_else(|| load_string_from_game(string_id))
+}
 
-    if let Some(string) = get_override_string_from_registry(string_id) {
-        return Some(string);
-    }
-
-    if let Some(string) = get_language_string(string_id) {
-        return Some(string);
-    }
-
-    load_string_from_game(string_id)
+/// The string OpenZT answers `string_id` with itself. The language DLLs hold placeholders at some user-type IDs,
+/// where the game reads the user type's own name instead.
+fn own_string(string_id: u32) -> Option<String> {
+    get_string_from_registry(string_id)
+        .or_else(|| get_override_string_from_registry(string_id))
+        .or_else(|| get_language_string(string_id).filter(|_| !is_user_type_id(string_id)))
 }
 
 fn find_strings_containing(substring: &str) -> Vec<(u32, String)> {
@@ -100,10 +127,7 @@ fn find_strings_containing(substring: &str) -> Vec<(u32, String)> {
         string_ids.extend(overrides.keys().copied());
     }
 
-    {
-        let registry = STRING_REGISTRY.lock().unwrap();
-        string_ids.extend((0..registry.len()).map(|index| STRING_REGISTRY_ID_OFFSET + index as u32));
-    }
+    string_ids.extend(registered_ids());
 
     string_ids
         .into_iter()
@@ -112,40 +136,49 @@ fn find_strings_containing(substring: &str) -> Vec<(u32, String)> {
         .collect()
 }
 
-pub fn add_string_to_registry(string_val: String) -> u32 {
-    let mut data_mutex = STRING_REGISTRY.lock().unwrap();
-    info!(
-        "Added string to registry: {} -> {}",
-        string_val.clone(),
-        data_mutex.len() as u32 + STRING_REGISTRY_ID_OFFSET
-    );
-    data_mutex.push(string_val);
-    data_mutex.len() as u32 + STRING_REGISTRY_ID_OFFSET - 1
-}
-
-pub fn get_string_from_registry(string_id: u32) -> Result<String, &'static str> {
-    info!("Getting string from registry: {}", string_id);
-    let string = {
-        let data_mutex = STRING_REGISTRY.lock().unwrap();
-        data_mutex.get((string_id - STRING_REGISTRY_ID_OFFSET) as usize).cloned()
-    };
-    match string {
-        Some(string) => Ok(string),
-        None => {
-            info!("String not found");
-            Err("String not found")
-        }
+/// The ID of a string OpenZT adds to the game: allocated to `key`, or the next in load order without `experimental`.
+pub fn add_string_to_registry(key: &str, string_val: String) -> Option<u32> {
+    if cfg!(feature = "experimental") {
+        return string_ids::register(key, KeyedString::plain(string_val));
     }
+    let mut data_mutex = STRING_REGISTRY.lock().unwrap();
+    let string_id = data_mutex.len() as u32 + STRING_REGISTRY_ID_OFFSET;
+    info!("Added string to registry: {} -> {}", string_val, string_id);
+    data_mutex.push(string_val);
+    Some(string_id)
 }
 
-fn load_strings_from_pe(path: &Path) -> Result<Vec<(u32, String)>, String> {
+/// The string OpenZT added as `string_id`, including an allocated ID's long help and article name.
+pub fn get_string_from_registry(string_id: u32) -> Option<String> {
+    if cfg!(feature = "experimental") {
+        return string_ids::lookup(string_id);
+    }
+    let index = string_id.checked_sub(STRING_REGISTRY_ID_OFFSET)?;
+    STRING_REGISTRY.lock().unwrap().get(index as usize).cloned()
+}
+
+fn registered_ids() -> Vec<u32> {
+    if cfg!(feature = "experimental") {
+        return string_ids::allocations().into_iter().map(|(_, id)| id).collect();
+    }
+    (0..STRING_REGISTRY.lock().unwrap().len() as u32).map(|index| STRING_REGISTRY_ID_OFFSET + index).collect()
+}
+
+pub(crate) struct PeStrings {
+    /// The language ID most of the string blocks are tagged with, neutral ones aside.
+    pub language: Option<u16>,
+    pub strings: Vec<(u32, String)>,
+}
+
+pub(crate) fn load_strings_from_pe(path: &Path) -> Result<PeStrings, String> {
     let bytes = std::fs::read(path).map_err(|err| err.to_string())?;
     let pe = PeFile::parse(&bytes)?;
     let Some(resource) = pe.resource_section() else {
-        return Ok(Vec::new());
+        return Ok(PeStrings { language: None, strings: Vec::new() });
     };
 
     let mut strings = Vec::new();
+    let mut languages: HashMap<u16, usize> = HashMap::new();
     for type_entry in resource.entries(0)? {
         if type_entry.id() != Some(RT_STRING) {
             continue;
@@ -167,12 +200,17 @@ fn load_strings_from_pe(path: &Path) -> Result<Vec<(u32, String)>, String> {
                     .get(data_offset..data_offset + data_size)
                     .ok_or("String resource data is outside file bounds")?;
 
+                // Neutral, "user default" and "system default" have no primary language.
+                if let Some(language) = lang_entry.id().map(|id| id as u16).filter(|id| id & 0x3ff != 0) {
+                    *languages.entry(language).or_default() += 1;
+                }
                 strings.extend(parse_string_block(block_id, data));
             }
         }
     }
 
-    Ok(strings)
+    let language = languages.into_iter().max_by_key(|&(language, blocks)| (blocks, std::cmp::Reverse(language))).map(|(language, _)| language);
+    Ok(PeStrings { language, strings })
 }
 
 fn parse_string_block(block_id: u32, data: &[u8]) -> Vec<(u32, String)> {
@@ -347,11 +385,10 @@ fn is_user_type_id(param_1: u32) -> bool {
     (19000..=21999).contains(&param_1) || (49000..=51999).contains(&param_1) || (74000..=76999).contains(&param_1)
 }
 
-/// Last-resort fallback of `load_string_by_id`'s resolution chain (registry -> overrides ->
-/// language-DLL cache -> game): goes straight to the real `BFApp::loadString` body via `.hooked()`.
-/// `LOAD_STRING` is itself detoured by `zoo_string` below, but every check that detour makes has
-/// already missed by the time this fallback runs, so re-entering it would only redo the same misses
-/// before falling through to the same vanilla body.
+/// Last-resort fallback of `load_string_by_id`, after `own_string`: goes to `BFApp::loadString` via
+/// `.hooked()`. `LOAD_STRING` is itself detoured by `zoo_string` below, but every check that detour
+/// makes has already missed by the time this fallback runs, so re-entering it only redoes the same
+/// misses before falling through to the same vanilla body.
 fn load_string_from_game(string_id: u32) -> Option<String> {
     let mut buffer = [0u8; LOAD_STRING_BUFFER_SIZE];
     let length = unsafe { LOAD_STRING.hooked()(GLOBAL_BFAPP as *const u32, string_id as *const u32, buffer.as_mut_ptr() as *const u8) };
@@ -377,8 +414,8 @@ pub mod zoo_string {
     use openzt_detour::generated::bfapp::LOAD_STRING;
     use tracing::info;
 
-    use super::{get_language_string, get_override_string_from_registry, is_user_type_id, STRING_REGISTRY_ID_OFFSET};
-    use crate::{string_registry::get_string_from_registry, util::{save_string_to_memory, Addr}};
+    use super::{is_user_type_id, own_string, LOAD_STRING_CAPACITY};
+    use crate::util::{save_string_to_memory_bounded, Addr};
 
     #[detour(LOAD_STRING)]
     unsafe extern "thiscall" fn bf_app_load_string(this_ptr: *const u32, string_id: *const u32, string_buffer: *const u8) -> u32 {
@@ -386,21 +423,10 @@ pub mod zoo_string {
         if is_user_type_id(string_id_val) {
             info!("BFApp::loadString {:#x} {} {:#x}", Addr::of(this_ptr), string_id_val, Addr::of(string_buffer));
         }
-        if string_id_val >= STRING_REGISTRY_ID_OFFSET
-            && let Ok(string) = get_string_from_registry(string_id_val) {
-                info!("BFApp::loadString string_id: {}, override: {} -> {}", string_id_val, string, string.len());
-                save_string_to_memory(string_buffer, &string);
-                return string.len() as u32 + 1;
-            }
-        if let Some(override_string) = get_override_string_from_registry(string_id_val) {
-            save_string_to_memory(string_buffer, &override_string);
-            return override_string.len() as u32 + 1;
+        match own_string(string_id_val) {
+            Some(string) => save_string_to_memory_bounded(string_buffer, &string, LOAD_STRING_CAPACITY),
+            None => unsafe { LOAD_STRING_DETOUR.call(this_ptr, string_id, string_buffer) },
         }
-        if let Some(language_string) = get_language_string(string_id_val) {
-            save_string_to_memory(string_buffer, &language_string);
-            return language_string.len() as u32 + 1;
-        }
-        unsafe { LOAD_STRING_DETOUR.call(this_ptr, string_id, string_buffer) }
     }
 
     // #[hook(unsafe extern "thiscall" BFWorldMgr_unknown, offset = 0x00010d48)]
@@ -427,6 +453,11 @@ pub mod zoo_string {
     //     );
     //     return_value
     // }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+    zoo_string::status()
 }
 
 pub fn init() {

@@ -22,15 +22,14 @@ pub unsafe fn f_face_direction_f(call: u32) -> bool {
     unsafe { call_param_count(call) == 1 && !(*(call_params_begin(call) as *const RawCallString)).bytes().is_empty() }
 }
 
-/// `fHaltF(call, unit)`: stops the unit's movement and finishes. `None` (defer to vanilla) for a null unit,
-/// where vanilla calls `setMoving` on null. Returns `1`, the low byte vanilla leaves in `AL`.
-pub unsafe fn f_halt_f(call: u32, unit: u32) -> Option<u8> {
-    if unit == 0 {
-        return None;
+/// `BFAIMgr::fHaltF(call, unit)` (`0x00601da3`): stops the unit's movement and finishes. A null unit only finishes,
+/// where vanilla calls `setMoving` on null. Returns `true`.
+pub unsafe fn f_halt_f(call: u32, unit: u32) -> bool {
+    if unit != 0 {
+        crate::bfunit::BFUnit(unit).set_moving(0, 0);
     }
-    unsafe { crate::bfunit::set_moving(unit, 0, 0) };
     unsafe { set_done(call_done_flag(call)) };
-    Some(1)
+    true
 }
 
 /// Unit fields read by `fMoveEntitySpecialF`: facing direction and tile-fraction position pair.
@@ -42,8 +41,8 @@ pub(super) const OFFSET_UNIT_MOVE_FLAG: u32 = 0x20d;
 /// `GLOBAL_ZTWorldMgr`'s embedded `BFMap` sits at `+8`.
 pub(super) const OFFSET_WORLD_MAP: u32 = 8;
 
-pub(super) unsafe fn move_entity_delta_vanilla(map: u32, unit: u32, delta: *const [i32; 3]) {
-    unsafe { BFMAP_MOVE_ENTITY_DELTA.original()(map as *const u32, unit as *const u32, delta as *const i32) };
+pub(super) unsafe fn move_unit_by(_map: u32, unit: u32, delta: *const [i32; 3]) {
+    crate::bfmap::occupancy::move_entity_delta(unit, delta as u32);
 }
 
 /// The three call parameters converted through the manager's `convertConstantParam` virtual, in order, or
@@ -58,13 +57,13 @@ pub(super) unsafe fn convert_three_params(this: u32, call: u32, unit: u32) -> Op
 }
 
 /// `fMoveEntityDeltaF(call, unit)`: clears the unit's mixer (and, on a `ZTUnitType` unit, its `+0x20d` byte),
-/// then with exactly three parameters moves the unit by that delta. Returns `0` or `1`. `None` (defer) for a
-/// null unit, where vanilla faults inside `clearAll`.
+/// then with exactly three parameters moves the unit by that delta. Returns `0` or `1`; `0` for a null unit,
+/// where vanilla faults inside `clearAll`.
 pub unsafe fn f_move_entity_delta_f(
     this: u32, call: u32, unit: u32, clear_all: unsafe fn(u32), move_delta: unsafe fn(u32, u32, *const [i32; 3]),
-) -> Option<u8> {
+) -> u8 {
     if unit == 0 {
-        return None;
+        return 0;
     }
     if unsafe { unit_is(unit, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTUNITTYPE) } {
         save_to_memory(unit + OFFSET_UNIT_MOVE_FLAG, 0u8);
@@ -72,13 +71,13 @@ pub unsafe fn f_move_entity_delta_f(
     unsafe { clear_all(unit + 0x74) };
     let map = read_global_pointer(RVA_GLOBAL_WORLD_MGR).wrapping_add(OFFSET_WORLD_MAP);
     if map == 0 {
-        return Some(0);
+        return 0;
     }
     let Some(delta) = (unsafe { convert_three_params(this, call, unit) }) else {
-        return Some(0);
+        return 0;
     };
     unsafe { move_delta(map, unit, &delta) };
-    Some(1)
+    1
 }
 
 /// The delta `fMoveEntitySpecialF` passes to `moveEntityDelta`: the first two parameters rotated by the
@@ -96,19 +95,15 @@ pub fn special_move_delta(params: [i32; 3], direction: i32, pos_x: i32, pos_y: i
 }
 
 /// `fMoveEntitySpecialF(call, unit)`: with exactly three parameters, moves the unit by `special_move_delta`.
-/// Returns `0` or `1`. `None` (defer) for a null unit when the move would run (vanilla reads the unit's fields).
-pub unsafe fn f_move_entity_special_f(this: u32, call: u32, unit: u32, move_delta: unsafe fn(u32, u32, *const [i32; 3])) -> Option<u8> {
-    if unsafe { call_param_count(call) } != 3 {
-        return Some(0);
-    }
+/// Returns `0` or `1`; `0` for a null unit, whose fields vanilla reads.
+pub unsafe fn f_move_entity_special_f(this: u32, call: u32, unit: u32, move_delta: unsafe fn(u32, u32, *const [i32; 3])) -> u8 {
     let map = read_global_pointer(RVA_GLOBAL_WORLD_MGR).wrapping_add(OFFSET_WORLD_MAP);
-    if map == 0 {
-        return Some(0);
+    if map == 0 || unit == 0 {
+        return 0;
     }
-    if unit == 0 {
-        return None;
-    }
-    let params = unsafe { convert_three_params(this, call, unit) }?;
+    let Some(params) = (unsafe { convert_three_params(this, call, unit) }) else {
+        return 0;
+    };
     let delta = special_move_delta(
         params,
         get_from_memory::<i32>(unit + OFFSET_UNIT_DIRECTION),
@@ -116,7 +111,7 @@ pub unsafe fn f_move_entity_special_f(this: u32, call: u32, unit: u32, move_delt
         get_from_memory::<i32>(unit + OFFSET_UNIT_POS_Y),
     );
     unsafe { move_delta(map, unit, &delta) };
-    Some(1)
+    1
 }
 
 pub(super) unsafe fn clear_mixer_vanilla(mixer: u32) {
@@ -133,7 +128,8 @@ pub unsafe fn f_play_set_f(call: u32, unit: u32, play_set: unsafe fn(u32, u32) -
     unsafe { play_set(call_params_begin(call), unit) }
 }
 
-/// `fPlayStopAtEndF`'s first step: tells the unit to stop at the animation's end. `false` (defer) for a null unit.
+/// `fPlayStopAtEndF`'s first step: tells the unit to stop at the animation's end. `false`, and the handler fails,
+/// for a null unit, which vanilla calls through.
 pub unsafe fn f_play_stop_at_end_prepare(unit: u32) -> bool {
     if unit == 0 {
         return false;
@@ -204,17 +200,14 @@ pub struct PlaySpecialFOps {
 /// - neither set, sound named, anim named: `fPlayWithSound(anim, sound)`;
 /// - neither set, sound named, anim "none": the second flag is set when special is `ModeB` and `fPlaySpecial`
 ///   runs with no duration or count.
+///
 /// Anything else is `fPlaySpecial(anim, sound, seconds, count, special)`.
 ///
-/// `None` (defer to vanilla) for a call with fewer than five parameters and a clear flag, where vanilla reads
-/// past the parameter vector.
-pub unsafe fn f_play_special_f(this: u32, call: u32, unit: u32, ops: &PlaySpecialFOps) -> Option<bool> {
+/// A call with fewer than five parameters fails; with a clear flag vanilla reads past the parameter vector.
+pub unsafe fn f_play_special_f(this: u32, call: u32, unit: u32, ops: &PlaySpecialFOps) -> bool {
     let count = unsafe { call_param_count(call) };
-    if count != 5 && get_from_memory::<u8>(call + CALL_DONE_FLAG_OFFSET) != 0 {
-        return Some(false);
-    }
-    if count < 5 {
-        return None;
+    if count < 5 || (count != 5 && get_from_memory::<u8>(call + CALL_DONE_FLAG_OFFSET) != 0) {
+        return false;
     }
     let begin = unsafe { call_params_begin(call) };
     let param = |index: u32| begin + index * CALL_PARAM_SIZE;
@@ -255,13 +248,13 @@ pub unsafe fn f_play_special_f(this: u32, call: u32, unit: u32, ops: &PlaySpecia
         special_ping_pong: is(SpecialString::PingPong, &special),
     };
     match decide_play_special_f(facts) {
-        PlaySpecialFAction::Fail => Some(false),
-        PlaySpecialFAction::PlaySpecial { use_seconds, use_repeat } => Some(play_special(if use_seconds { seconds } else { 0 }, if use_repeat { repeat } else { 0 })),
+        PlaySpecialFAction::Fail => false,
+        PlaySpecialFAction::PlaySpecial { use_seconds, use_repeat } => play_special(if use_seconds { seconds } else { 0 }, if use_repeat { repeat } else { 0 }),
         PlaySpecialFAction::PlayTime { second_flag } => {
             unsafe { (ops.replace_params)(call, &[anim.as_ptr() as u32, duration_text.as_ptr() as u32]) };
             unsafe { (ops.set_name)(call, b"fPlayTime") };
             save_to_memory(call + CALL_FLAG_B_OFFSET, u8::from(second_flag));
-            Some(unsafe { (ops.forward)(SpecialHandler::PlayTime, this, call, unit) })
+            unsafe { (ops.forward)(SpecialHandler::PlayTime, this, call, unit) }
         }
         PlaySpecialFAction::NoSound(kind) => {
             unsafe { (ops.replace_params)(call, &[anim.as_ptr() as u32]) };
@@ -277,12 +270,12 @@ pub unsafe fn f_play_special_f(this: u32, call: u32, unit: u32, ops: &PlaySpecia
                 NoSoundPlay::PingPong => unsafe { (ops.set_name)(call, b"fPlayPingPong") },
                 NoSoundPlay::Other => {}
             }
-            Some(unsafe { (ops.forward)(SpecialHandler::PlayPingPong, this, call, unit) })
+            unsafe { (ops.forward)(SpecialHandler::PlayPingPong, this, call, unit) }
         }
-        PlaySpecialFAction::PlayWithSound => Some(rewrite(&[anim.as_ptr() as u32, sound.as_ptr() as u32], b"fPlayWithSound", SpecialHandler::PlayWithSound)),
+        PlaySpecialFAction::PlayWithSound => rewrite(&[anim.as_ptr() as u32, sound.as_ptr() as u32], b"fPlayWithSound", SpecialHandler::PlayWithSound),
         PlaySpecialFAction::PlaySpecialNoAnim { second_flag } => {
             save_to_memory(call + CALL_FLAG_B_OFFSET, u8::from(second_flag));
-            Some(play_special(0, 0))
+            play_special(0, 0)
         }
     }
 }

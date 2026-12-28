@@ -1,0 +1,47 @@
+# A crowded pen of penguins and sea lions on grass: very unhappy animals trample it to dirt
+# (ZTAnimal::isOnGrass, changeToDirt) and some starve (fRemoveAnimal).
+zoo maps/default.zoo
+ticks 2000
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+
+2 drag chainlnk from 26,35 edge n to 33,35 edge n expect ok
+3 drag chainlnk from 33,35 edge e to 33,42 edge e expect ok
+4 drag chainlnk from 33,42 edge s to 26,42 edge s expect ok
+5 drag chainlnk from 26,42 edge w to 26,35 edge w expect ok
+6 place emppeng/m near 29,38 radius 4 expect ok
+7 place emppeng/f near 29,38 radius 4 expect ok
+8 place sealion/m near 29,38 radius 4 expect ok
+9 place sealion/f near 29,38 radius 4 expect ok
+10 place emppeng/m near 29,38 radius 4 expect ok
+11 place emppeng/f near 29,38 radius 4 expect ok
+12 place sealion/m near 29,38 radius 4 expect ok
+13 place sealion/f near 29,38 radius 4 expect ok
+14 place emppeng/m near 29,38 radius 4 expect ok
+15 place emppeng/f near 29,38 radius 4 expect ok
+16 place sealion/m near 29,38 radius 4 expect ok
+17 place sealion/f near 29,38 radius 4 expect ok
+18 place emppeng/m near 29,38 radius 4 expect ok
+19 place emppeng/f near 29,38 radius 4 expect ok
+20 place sealion/m near 29,38 radius 4 expect ok
+21 place sealion/f near 29,38 radius 4 expect ok
+22 place emppeng/m near 29,38 radius 4 expect ok
+23 place emppeng/f near 29,38 radius 4 expect ok
+24 place sealion/m near 29,38 radius 4 expect ok
+25 place sealion/f near 29,38 radius 4 expect ok
+26 place emppeng/m near 29,38 radius 4 expect ok
+27 place emppeng/f near 29,38 radius 4 expect ok
+28 place sealion/m near 29,38 radius 4 expect ok
+29 place sealion/f near 29,38 radius 4 expect ok
+30 place emppeng/m near 29,38 radius 4 expect ok
+31 place emppeng/f near 29,38 radius 4 expect ok
+32 place sealion/m near 29,38 radius 4 expect ok
+33 place sealion/f near 29,38 radius 4 expect ok
+34 place emppeng/m near 29,38 radius 4 expect ok
+35 place emppeng/f near 29,38 radius 4 expect ok
+36 place sealion/m near 29,38 radius 4 expect ok
+37 place sealion/f near 29,38 radius 4 expect ok
+40 place emppeng/m at 0,0 expect refused

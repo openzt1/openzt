@@ -45,6 +45,46 @@ pub(crate) fn run_ztsoundscape_detours_enabled_test(failure_log: &mut Option<std
     }
 }
 
+/// `ZTSOUNDSCAPE_RUST_ALLOCATION_LIFECYCLE` - `ztsoundscape::create` registers a constructed block that
+/// matches a vanilla-constructed one in every byte the constructor writes, and `destroy` releases it. A
+/// vanilla-allocated soundscape given to `destroy` is never registered and is freed by vanilla.
+pub(crate) fn run_ztsoundscape_rust_allocation_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::ztsoundscape::SOUNDSCAPE_ALLOCATIONS;
+
+    let test_name = "ZTSOUNDSCAPE_RUST_ALLOCATION_LIFECYCLE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let vanilla = soundscape_live_support::allocate_uninitialized();
+    if vanilla.is_null() {
+        failures.push("vanilla allocation returned null".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    unsafe { std::ptr::write_bytes(vanilla as *mut u8, 0, size_of::<ZTSoundscape>()) };
+    soundscape_live_support::real_constructor(vanilla as *const c_void);
+
+    let port = crate::ztsoundscape::create();
+    if !SOUNDSCAPE_ALLOCATIONS.owns(port as *const u32) {
+        failures.push("create() did not register its soundscape".to_string());
+    }
+    let (real, rust) = unsafe {
+        (
+            std::slice::from_raw_parts(vanilla as *const u8, size_of::<ZTSoundscape>()),
+            std::slice::from_raw_parts(port as *const u8, size_of::<ZTSoundscape>()),
+        )
+    };
+    if real != rust {
+        failures.push(format!("real {real:02x?}, port {rust:02x?}"));
+    }
+
+    crate::ztsoundscape::destroy(port);
+    if SOUNDSCAPE_ALLOCATIONS.owns(port as *const u32) {
+        failures.push("destroy() left the soundscape registered".to_string());
+    }
+    crate::ztsoundscape::destroy(vanilla as u32);
+
+    finish_test(test_name, failures, failure_log)
+}
+
 /// `ZTSOUNDSCAPE_ORIGINAL_ROUTES_TO_TRAMPOLINE` - debug-only anti-regression for
 /// `openzt-detour`'s hook registry, same shape as
 /// [`run_menumusichandler_original_routes_to_trampoline_test`] over this class's three hooked
@@ -301,10 +341,10 @@ pub(crate) fn run_ztsoundscape_init_test(failure_log: &mut Option<std::fs::File>
     }
 
     // Capture the four getter results once; both poles get exactly these.
-    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
-    let world_config = unsafe { GET_WORLD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
+    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_config = unsafe { GET_WORLD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
 
     let real_ptr = soundscape_live_support::allocate_uninitialized();
     let reimpl_ptr = soundscape_live_support::allocate_uninitialized();
@@ -569,10 +609,10 @@ pub(crate) fn run_ztsoundscape_update_test(failure_log: &mut Option<std::fs::Fil
     }
 
     // Capture the four getter results once; all three poles get exactly these.
-    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
-    let world_config = unsafe { GET_WORLD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
+    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_config = unsafe { GET_WORLD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
 
     let vanilla_a = soundscape_live_support::allocate_uninitialized();
     let reimpl_b = soundscape_live_support::allocate_uninitialized();
@@ -828,10 +868,10 @@ pub(crate) fn run_ztsoundscape_update_attempt_failure_test(failure_log: &mut Opt
         return false;
     }
 
-    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
-    let world_config = unsafe { GET_WORLD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
+    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_config = unsafe { GET_WORLD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
 
     let vanilla_a = soundscape_live_support::allocate_uninitialized();
     let reimpl_b = soundscape_live_support::allocate_uninitialized();
@@ -975,10 +1015,7 @@ pub(crate) fn run_ztsoundscape_update_attempt_failure_test(failure_log: &mut Opt
 const SNDSOUNDBASE_VTABLE: u32 = 0x00635268;
 
 /// `ZTSOUNDSCAPE_DESTRUCT` - verifies the ported [`ZTSoundscape::destruct`] against the real vanilla
-/// destructor. Unlike every other vanilla pole in the `ZTSOUNDSCAPE_*` tests, this one needs no
-/// trampoline dance: `ztsoundscape::DESTRUCTOR` (`0x005003e2`) is deliberately un-detoured (see
-/// `ztsoundscape.rs`'s module doc), so a plain `.original()` on it is the real vanilla body in
-/// **every** profile - the release-build raw-cast re-entry trap only applies to hooked addresses.
+/// destructor.
 ///
 /// Gate/skip like `ZTSOUNDSCAPE_INIT` (the four `GLOBAL_ZTScenarioMgr` getter captures need the live
 /// zoo-loaded registry); no `GLOBAL_ZTGameMgr` gate - neither `init` nor `destruct` reads the guest
@@ -1023,10 +1060,10 @@ pub(crate) fn run_ztsoundscape_destruct_test(failure_log: &mut Option<std::fs::F
         return false;
     }
 
-    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
-    let world_config = unsafe { GET_WORLD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
+    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_config = unsafe { GET_WORLD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
 
     let struct_size = size_of::<ZTSoundscape>();
     let dword = |bytes: &[u8], off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
@@ -1083,9 +1120,8 @@ pub(crate) fn run_ztsoundscape_destruct_test(failure_log: &mut Option<std::fs::F
             save_to_memory(vanilla_a as u32 + off, v);
         }
 
-        // Vanilla pole first (plain .original() - un-detoured, real vanilla in every profile; see
-        // this test's doc comment), then the Rust pole.
-        DESTRUCTOR.original()(vanilla_a as *const c_void);
+        // Vanilla pole first, then the Rust pole.
+        DESTRUCTOR.vanilla()(vanilla_a as *const c_void);
         (*reimpl_b).destruct();
 
         // Full byte-diff masking only the two dangling Ambients pointers (null-ness parity below).

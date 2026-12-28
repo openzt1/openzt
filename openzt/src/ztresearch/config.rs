@@ -404,7 +404,11 @@ pub(crate) mod research_config_reimplementation {
                 _live: Default::default(),
             });
             let ptr = Box::into_raw(program);
-            unsafe { (*ptr).reset() };
+            if 0.0 < reimpl.cost {
+                unsafe { (*ptr).reset() };
+            } else {
+                unsafe { (*ptr).on_completion() };
+            }
             ptr
         }
 
@@ -496,16 +500,15 @@ pub(crate) mod research_config_reimplementation {
             branch.pick_random_program();
         }
 
+        /// `None` only if the manifest itself cannot be read. As in vanilla, a branch file that cannot be read or names
+        /// no branch is skipped and the others still load.
         pub(super) fn parse_manifest(manifest_path: &str) -> Option<Vec<ReimplementedBranch>> {
             let manifest_ini = read_cfg(manifest_path)?;
-            let paths = load_manifest(&manifest_ini);
-
-            let mut parsed = Vec::with_capacity(paths.len());
-            for path in &paths {
-                let ini = read_cfg(path)?;
-                parsed.push(load_branch(&ini));
-            }
-            Some(parsed)
+            let branches = load_manifest(&manifest_ini).into_iter().filter_map(|path| {
+                let ini = read_cfg(&path)?;
+                crate::bfconfigfile::ini_compat::get_int(&ini, "branch", "name", &mut 0).then(|| load_branch(&ini))
+            });
+            Some(branches.collect())
         }
 
         pub(super) fn apply_all(mgr: &mut ZTResearchMgr, parsed: &[ReimplementedBranch]) {
@@ -518,6 +521,10 @@ pub(crate) mod research_config_reimplementation {
     #[cfg(not(feature = "vanilla-research-config"))]
     pub(crate) mod destruction {
         use super::{raw_mem::*, *};
+        use crate::ztresearch::mgr::ztresearchmgr::ZTRESEARCHMGR_VTABLE;
+        use crate::util::save_to_memory;
+
+        const BFMGR_VTABLE: u32 = 0x0063_55c0;
 
         fn destroy_each_ptr<T>(start_ptr: u32, end_ptr: u32, mut destroy: impl FnMut(*mut T)) {
             let mut addr = start_ptr;
@@ -600,6 +607,28 @@ pub(crate) mod research_config_reimplementation {
             free_buffer_string(&branch.cached_desc);
             free_buffer_string(&branch.cached_name);
             drop(unsafe { Box::from_raw(ptr) });
+        }
+
+        /// The destructor body (`0x504d55`) for a manager whose branch array this module allocated: destroys every
+        /// branch, then frees the array buffer itself (which vanilla's own destructor would hand to its freelist) and
+        /// leaves the array empty.
+        pub(crate) unsafe fn destroy_mgr(this: *const u32) {
+            let mgr = unsafe { crate::util::mut_from_memory::<ZTResearchMgr>(this) };
+            clear_branches(mgr);
+            free_ptr_array(&mgr.branch_array);
+            mgr.branch_array = ZTArray::from_raw_parts(0, 0, 0);
+        }
+
+        /// The destructor body (`0x504d55`) for a manager this module did not build: destroys every branch, hands the
+        /// branch array buffer to vanilla's allocator and leaves `BFMgr`'s vtable behind, as vanilla does.
+        pub(crate) unsafe fn destruct_vanilla_layout(this: *const u32) {
+            let vtable = this as u32;
+            save_to_memory(vtable, ZTRESEARCHMGR_VTABLE);
+            let mgr = unsafe { crate::util::mut_from_memory::<ZTResearchMgr>(this) };
+            clear_branches(mgr);
+            let (start, _, buffer_end) = mgr.branch_array.raw_parts();
+            crate::vanilla_pool::free(start, (buffer_end - start) & !3);
+            save_to_memory(vtable, BFMGR_VTABLE);
         }
 
         pub(super) fn clear_branches(mgr: &mut ZTResearchMgr) {
@@ -874,6 +903,33 @@ pub(crate) mod research_config_reimplementation {
         }
     }
 
+    /// Ports `ZTResearchMgr::loadBranches` over the manager at `this`. A manifest that cannot be read loads nothing.
+    /// Vanilla's loader must never run here: the clear and destroy ports would free what it built through Rust's
+    /// allocator.
+    #[cfg(not(feature = "vanilla-research-config"))]
+    pub(crate) fn load_branches(this: *const u32, manifest_path: &str) -> bool {
+        use std::panic::AssertUnwindSafe;
+
+        let parsed = match std::panic::catch_unwind(AssertUnwindSafe(|| construction::parse_manifest(manifest_path))) {
+            Ok(Some(parsed)) => parsed,
+            Ok(None) | Err(_) => {
+                error!("research-config-reimplementation: failed to parse '{manifest_path}', no research loaded from it");
+                return false;
+            }
+        };
+
+        let mgr = unsafe { crate::util::mut_from_memory::<ZTResearchMgr>(this) };
+        let branch_count = parsed.len();
+        if std::panic::catch_unwind(AssertUnwindSafe(|| construction::apply_all(mgr, &parsed))).is_err() {
+            error!("research-config-reimplementation: panic while applying '{manifest_path}'; branch_array may be partially updated");
+        } else if branch_count > 0 {
+            info!("research-config-reimplementation: replaced loadBranches(\"{manifest_path}\") natively ({branch_count} branches in manifest)");
+        } else {
+            debug!("research-config-reimplementation: replaced loadBranches(\"{manifest_path}\") natively (0 branches in manifest)");
+        }
+        true
+    }
+
     #[cfg(not(feature = "vanilla-research-config"))]
     #[detour_mod]
     pub(crate) mod detours {
@@ -893,25 +949,7 @@ pub(crate) mod research_config_reimplementation {
         unsafe extern "thiscall" fn load_branches(this: *const u32, manifest_path: *const i8) -> bool {
             let manifest_path_str = unsafe { CStr::from_ptr(manifest_path) }.to_string_lossy().into_owned();
             debug!("research-config-reimplementation: loadBranches(\"{manifest_path_str}\") called, this={:#x}", this as u32);
-
-            let parsed = match std::panic::catch_unwind(AssertUnwindSafe(|| super::construction::parse_manifest(&manifest_path_str))) {
-                Ok(Some(parsed)) => parsed,
-                Ok(None) | Err(_) => {
-                    error!("research-config-reimplementation: failed to parse '{manifest_path_str}', falling back to vanilla");
-                    return unsafe { LOAD_BRANCHES_DETOUR.call(this, manifest_path) };
-                }
-            };
-
-            let mgr = unsafe { mut_from_memory::<ZTResearchMgr>(this) };
-            let branch_count = parsed.len();
-            if std::panic::catch_unwind(AssertUnwindSafe(|| super::construction::apply_all(mgr, &parsed))).is_err() {
-                error!("research-config-reimplementation: panic while applying '{manifest_path_str}'; branch_array may be partially updated, not falling back");
-            } else if branch_count > 0 {
-                info!("research-config-reimplementation: replaced loadBranches(\"{manifest_path_str}\") natively ({branch_count} branches in manifest)");
-            } else {
-                debug!("research-config-reimplementation: replaced loadBranches(\"{manifest_path_str}\") natively (0 branches in manifest)");
-            }
-            true
+            super::load_branches(this, &manifest_path_str)
         }
 
         #[detour(CLEAR_BRANCHES)]

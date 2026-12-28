@@ -21,6 +21,7 @@ use crate::{
         },
         ztfile::{modify_ztfile_as_animation, ZTFile, ZTFileType},
     },
+    provenance, string_ids,
     string_registry::get_string_from_registry,
 };
 
@@ -43,6 +44,7 @@ struct ParsedVariable {
     var_type: VariableType,
     mod_id: Option<String>, // None = current mod
     identifier: String,
+    attribute: Option<String>, // Only for declared strings
     legacy_parts: Option<LegacyVariableParts>, // NEW: For legacy entity attributes
 }
 
@@ -73,6 +75,7 @@ pub struct SubstitutionContext {
 /// * "habitats.swamp" → ParsedVariable { var_type: Habitat, mod_id: None, identifier: "swamp" }
 /// * "lunar.locations.moon" → ParsedVariable { var_type: Location, mod_id: Some("lunar"), identifier: "moon" }
 /// * "string.9500" → ParsedVariable { var_type: String, mod_id: None, identifier: "9500" }
+/// * "strings.tree.tooltip", "lunar.strings.tree.tooltip" → an attribute of a declared string
 fn parse_variable(var_str: &str) -> anyhow::Result<ParsedVariable> {
     let parts: Vec<&str> = var_str.split('.').collect();
 
@@ -90,6 +93,7 @@ fn parse_variable(var_str: &str) -> anyhow::Result<ParsedVariable> {
                 var_type,
                 mod_id: None,
                 identifier: parts[1].to_string(),
+                attribute: None,
                 legacy_parts: None,
             })
         }
@@ -101,12 +105,21 @@ fn parse_variable(var_str: &str) -> anyhow::Result<ParsedVariable> {
                     var_type: VariableType::Legacy,
                     mod_id: None,
                     identifier: parts[2].to_string(),
+                    attribute: None,
                     legacy_parts: Some(LegacyVariableParts {
                         entity_type,
                         entity_name: parts[2].to_string(),
                         subtype: None, // Will use default
                         attribute: "name_id".to_string(),
                     }),
+                })
+            } else if parts[0] == "strings" {
+                Ok(ParsedVariable {
+                    var_type: VariableType::Strings,
+                    mod_id: None,
+                    identifier: parts[1].to_string(),
+                    attribute: Some(parts[2].to_string()),
+                    legacy_parts: None,
                 })
             } else {
                 // Cross-mod reference: {mod.type.identifier}
@@ -121,6 +134,7 @@ fn parse_variable(var_str: &str) -> anyhow::Result<ParsedVariable> {
                     var_type,
                     mod_id: Some(parts[0].to_string()),
                     identifier: parts[2].to_string(),
+                    attribute: None,
                     legacy_parts: None,
                 })
             }
@@ -137,6 +151,7 @@ fn parse_variable(var_str: &str) -> anyhow::Result<ParsedVariable> {
                         var_type: VariableType::Legacy,
                         mod_id: None,
                         identifier: parts[2].to_string(),
+                        attribute: None,
                         legacy_parts: Some(LegacyVariableParts {
                             entity_type,
                             entity_name: parts[2].to_string(),
@@ -151,6 +166,14 @@ fn parse_variable(var_str: &str) -> anyhow::Result<ParsedVariable> {
                         var_str
                     )
                 }
+            } else if parts[1] == "strings" {
+                Ok(ParsedVariable {
+                    var_type: VariableType::Strings,
+                    mod_id: Some(parts[0].to_string()),
+                    identifier: parts[2].to_string(),
+                    attribute: Some(parts[3].to_string()),
+                    legacy_parts: None,
+                })
             } else {
                 anyhow::bail!("Invalid variable syntax")
             }
@@ -163,6 +186,7 @@ fn parse_variable(var_str: &str) -> anyhow::Result<ParsedVariable> {
                     var_type: VariableType::Legacy,
                     mod_id: None,
                     identifier: parts[2].to_string(),
+                    attribute: None,
                     legacy_parts: Some(LegacyVariableParts {
                         entity_type,
                         entity_name: parts[2].to_string(),
@@ -230,14 +254,21 @@ fn resolve_variable(var: &ParsedVariable, context: &SubstitutionContext) -> anyh
                 }
             }
         }
-        VariableType::Strings => {
-            let string_id: u32 = var
-                .identifier
-                .parse()
-                .with_context(|| format!("Invalid string ID '{}': must be a number", var.identifier))?;
-
-            get_string_from_registry(string_id).map_err(|_| anyhow::anyhow!("String ID {} not found in registry", string_id))
-        }
+        // A declared name resolves to its allocated ID; a number is an ID in the registry and resolves to its text.
+        VariableType::Strings => match var.identifier.parse::<u32>() {
+            Ok(string_id) => get_string_from_registry(string_id).ok_or_else(|| anyhow::anyhow!("String ID {} not found in registry", string_id)),
+            Err(_) => {
+                let mod_id = var.mod_id.as_deref().unwrap_or(&context.current_mod_id);
+                let attribute = var.attribute.as_deref();
+                anyhow::ensure!(
+                    !matches!(attribute, Some("the" | "long")),
+                    "The `the` and `long` attributes have no ID of their own: reference '{}'",
+                    var.identifier
+                );
+                let key = string_ids::string_key(mod_id, &var.identifier, attribute);
+                string_ids::id_of(&key).map(|id| id.to_string()).with_context(|| format!("No enabled mod declares the string '{key}'"))
+            }
+        },
         VariableType::Legacy => {
             // NEW: Resolve legacy entity attribute
             let parts = var.legacy_parts.as_ref().ok_or_else(|| anyhow::anyhow!("Legacy variable missing parts"))?;
@@ -2310,7 +2341,7 @@ pub fn apply_patches(
     current_mod_id: &str,
 ) -> anyhow::Result<()> {
     // Route based on error handling mode
-    match patch_meta.on_error {
+    let applied = match patch_meta.on_error {
         ErrorHandling::Continue => {
             // Direct mode - no shadow, patches applied directly
             apply_patches_direct(patch_meta, patches, file_map, current_mod_id)
@@ -2319,7 +2350,36 @@ pub fn apply_patches(
             // Shadow mode - patches applied to shadow, committed on success
             apply_patches_with_shadow(patch_meta, patches, file_map, current_mod_id)
         }
+    };
+    if cfg!(feature = "experimental") && applied.is_ok() {
+        resolve_patched_names(patches, current_mod_id)?;
     }
+    applied
+}
+
+/// Records what a mod's patches left in the type manifests they target, so the types they add are the mod's.
+pub(crate) fn declare_patched_types(patches: &indexmap::IndexMap<String, Patch>, source: &provenance::Source) {
+    for target in collect_affected_files(patches).into_iter().filter(|target| provenance::is_manifest(target) && check_file(target)) {
+        if let Some((_, config)) = get_file(&target) {
+            provenance::declare(&target, &config, source);
+        }
+    }
+}
+
+/// Resolves the `@name` references the patches wrote into their target configs.
+fn resolve_patched_names(patches: &indexmap::IndexMap<String, Patch>, current_mod_id: &str) -> anyhow::Result<()> {
+    for target in collect_affected_files(patches).into_iter().filter(|target| string_ids::is_config(target) && check_file(target)) {
+        let Some((_, config)) = get_file(&target) else {
+            continue;
+        };
+        let Some(resolved) = string_ids::resolve_name_references(current_mod_id, &target, &config) else {
+            continue;
+        };
+        let file_type = ZTFileType::try_from(Path::new(&target)).map_err(|e| anyhow::anyhow!("Invalid target file type: {}", e))?;
+        let length = resolved.len() as u32;
+        add_ztfile_from_memory(current_mod_id, target, ZTFile::RawBytes(resolved.into_boxed_slice(), file_type, length))?;
+    }
+    Ok(())
 }
 
 // ============================================================================
@@ -2368,6 +2428,27 @@ mod tests {
         assert_eq!(result.var_type, VariableType::Locations);
         assert_eq!(result.mod_id, Some("lunar".to_string()));
         assert_eq!(result.identifier, "moon");
+    }
+
+    #[test]
+    fn test_parse_variable_string_attributes() {
+        let own = parse_variable("strings.tree.tooltip").unwrap();
+        assert_eq!((own.var_type, own.mod_id, own.identifier.as_str(), own.attribute.as_deref()), (VariableType::Strings, None, "tree", Some("tooltip")));
+        let other = parse_variable("lunar.strings.tree.tooltip").unwrap();
+        assert_eq!((other.mod_id.as_deref(), other.identifier.as_str(), other.attribute.as_deref()), (Some("lunar"), "tree", Some("tooltip")));
+        assert_eq!(parse_variable("lunar.strings.tree").unwrap().attribute, None);
+    }
+
+    #[test]
+    fn test_declared_strings_resolve_to_their_ids() {
+        let own = string_ids::register(&string_ids::string_key("patch_vars", "tree", None), string_ids::KeyedString::plain("Tree")).unwrap();
+        let other = string_ids::register(&string_ids::string_key("patch_vars_other", "tree", Some("tip")), string_ids::KeyedString::plain("Tip")).unwrap();
+        let context = SubstitutionContext { current_mod_id: "patch_vars".to_string() };
+        let substituted = substitute_variables("{strings.tree} {patch_vars_other.strings.tree.tip}", &context).unwrap();
+        assert_eq!(substituted, format!("{own} {other}"));
+        for missing in ["{strings.bush}", "{strings.tree.tip}", "{strings.tree.the}", "{nobody.strings.tree}"] {
+            assert!(substitute_variables(missing, &context).is_err(), "{missing}");
+        }
     }
 
     #[test]

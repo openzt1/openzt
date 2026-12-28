@@ -69,17 +69,19 @@ pub fn is_archive_permitted_for_file(archive_name: &str, filename: &str) -> bool
 use super::ztd::ZtdArchive;
 use crate::{
     encoding_utils::decode_game_text,
-    mods,
+    localisation, mods,
+    provenance::{self, Source},
+    string_ids,
     resource_manager::{
         handlers::{get_handlers, RunStage},
-        lazyresourcemap::{add_lazy, check_file_loaded, create_empty_resource, get_file, get_file_names, get_num_resources},
+        lazyresourcemap::{add_lazy, add_ztfile, check_file_loaded, create_empty_resource, get_file, get_file_names, get_num_resources},
         openzt_mods::{
             get_num_mod_ids,
             legacy_attributes::{add_legacy_entity, LegacyEntityAttributes, LegacyEntityType, SubtypeAttributes},
-            load_open_zt_mod,
+            load_open_zt_mod, mod_source,
             ztd_registry::ZtdLoadStatus,
         },
-        ztfile::ZTFileType,
+        ztfile::{ZTFile, ZTFileType},
     },
 };
 
@@ -140,7 +142,7 @@ where
 }
 
 // Note: We are excluding ztat* files until we need to override anything inside them, as they have a rediculous amount of files
-fn get_ztd_resources(dir: &Path, recursive: bool) -> Vec<PathBuf> {
+pub(super) fn get_ztd_resources(dir: &Path, recursive: bool) -> Vec<PathBuf> {
     let mut resources = Vec::new();
     if !dir.is_dir() {
         return resources;
@@ -178,6 +180,10 @@ pub fn load_resources(
 
     let now = Instant::now();
     let mut resource_count = 0;
+
+    if cfg!(feature = "experimental") {
+        super::string_prepass::run(&paths, discovered_mods, disabled_mods, disabled_ztds);
+    }
 
     // Build a mapping from mod_id to .ztd file path for OpenZT mods
     let mut mod_to_path: HashMap<String, PathBuf> = HashMap::new();
@@ -252,6 +258,7 @@ pub fn load_resources(
                 Ok(count) => resource_count += count,
                 Err(err) => {
                     error!("Error loading vanilla legacy ZTD '{}': {:#}", file_name_lower, err);
+                    declare_unloaded(resource);
                 }
             }
         });
@@ -274,6 +281,7 @@ pub fn load_resources(
                     Ok(count) => resource_count += count,
                     Err(err) => {
                         error!("Error loading pure legacy ZTD '{}': {:#}", entry, err);
+                        declare_unloaded(path);
                     }
                 }
             } else {
@@ -285,6 +293,7 @@ pub fn load_resources(
                 // Skip if mod is disabled
                 if disabled_mods.contains(entry) {
                     info!("Skipping disabled OpenZT mod: {} (from {})", entry, path.display());
+                    declare_unloaded(path);
                     continue;
                 }
 
@@ -292,6 +301,7 @@ pub fn load_resources(
                     Ok(count) => resource_count += count,
                     Err(err) => {
                         error!("Error loading OpenZT mod '{}': {:#}", entry, err);
+                        declare_unloaded(path);
                     }
                 }
             } else {
@@ -372,7 +382,7 @@ fn handle_ztd(resource: &Path, disabled_ztds: &[String]) -> anyhow::Result<i32> 
     let status = if is_disabled { ZtdLoadStatus::Disabled } else { ZtdLoadStatus::Enabled };
     crate::resource_manager::openzt_mods::ztd_registry::register_ztd(&ztd_filename, status);
 
-    let ztd_type = load_open_zt_mod(&mut zip, resource)?;
+    let (ztd_type, mod_source) = load_open_zt_mod(&mut zip, resource)?;
 
     if ztd_type == mods::ZtdType::Openzt {
         return Ok(0);
@@ -386,6 +396,7 @@ fn handle_ztd(resource: &Path, disabled_ztds: &[String]) -> anyhow::Result<i32> 
 
     if is_disabled {
         info!("Processing DISABLED ZTD '{}'", ztd_filename);
+        declare_unloaded(resource);
         let (added_count, skipped_count) = process_disabled_archive_files(
             || archive.lock().unwrap().file_names().filter(|s| !s.ends_with("/")).map(|s| s.to_string()).next(),
             &ztd_filename
@@ -424,11 +435,76 @@ fn handle_ztd(resource: &Path, disabled_ztds: &[String]) -> anyhow::Result<i32> 
                 continue;
             }
 
-            add_lazy(file_name, archive.clone());
+            let mod_id = match &mod_source {
+                Some(Source::Mod { mod_id, .. }) => Some(mod_id),
+                _ => None,
+            };
+            // A mod's Fluent files are not game resources.
+            if mod_id.is_some() && localisation::is_locale_file(&file_name) {
+                continue;
+            }
+            if cfg!(feature = "experimental") && provenance::is_manifest(&file_name) {
+                let source = mod_source.clone().unwrap_or_else(|| Source::Ztd(ztd_filename.clone()));
+                match read_entry(&archive, &file_name) {
+                    Ok(config) => provenance::declare(&file_name, &config, &source),
+                    Err(e) => warn!("Could not read {file_name} to record the types it declares: {e:#}"),
+                }
+            }
+
+            match mod_id.and_then(|mod_id| resolved_mod_config(mod_id, &file_name, &archive)) {
+                Some(ztfile) => add_ztfile(resource, file_name, ztfile)?,
+                None => add_lazy(file_name, archive.clone()),
+            }
             load_count += 1;
         }
         Ok(load_count)
     }
+}
+
+/// The game lists the files of every archive, loaded or not, and makes a type from a user-content file's name alone.
+fn declare_unloaded(resource: &Path) {
+    if !cfg!(feature = "experimental") {
+        return;
+    }
+    let archive = match ZtdArchive::new(resource) {
+        Ok(archive) => archive,
+        Err(e) => {
+            warn!("Could not record the types {} declares: {e:#}", resource.display());
+            return;
+        }
+    };
+    let ztd_filename = resource.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_lowercase();
+    let source = mod_source(resource).unwrap_or(Source::Ztd(ztd_filename));
+    for file_name in archive.file_names().filter(|name| provenance::is_manifest(name) && !name.to_ascii_lowercase().ends_with(".cfg")) {
+        provenance::declare(&file_name, &[], &source);
+    }
+}
+
+/// The bytes of `file_name` in `archive`.
+fn read_entry(archive: &Mutex<ZtdArchive>, file_name: &str) -> anyhow::Result<Vec<u8>> {
+    let mut archive = archive.lock().unwrap();
+    let mut file = archive.by_name(file_name)?;
+    let mut bytes = vec![0u8; file.size() as usize];
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// A mod's config with its `@name` references resolved, or `None` to load the file from the archive as it is.
+fn resolved_mod_config(mod_id: &str, file_name: &str, archive: &Mutex<ZtdArchive>) -> Option<ZTFile> {
+    if !cfg!(feature = "experimental") || !string_ids::is_config(file_name) {
+        return None;
+    }
+    let config = match read_entry(archive, file_name) {
+        Ok(config) => config,
+        Err(e) => {
+            warn!("Could not read {file_name} of mod {mod_id} to resolve its names: {e:#}");
+            return None;
+        }
+    };
+    let resolved = string_ids::resolve_name_references(mod_id, file_name, &config)?;
+    let file_type = ZTFileType::try_from(Path::new(file_name)).ok()?;
+    let length = resolved.len() as u32;
+    Some(ZTFile::RawBytes(resolved.into_boxed_slice(), file_type, length))
 }
 
 /// Handle a ZTD file with explicit disabled status (for /mods/ archives)
@@ -445,6 +521,7 @@ fn handle_ztd_with_status(resource: &Path, is_disabled: bool) -> anyhow::Result<
 
     if is_disabled {
         info!("Processing DISABLED pure legacy ZTD '{}'", ztd_filename);
+        declare_unloaded(resource);
         let zip = ZtdArchive::new(resource)?;
         let archive = Arc::new(Mutex::new(zip));
 

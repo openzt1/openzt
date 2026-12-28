@@ -1,6 +1,7 @@
 //! The move wrappers and `fMove`.
 
 use super::*;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 
 /// `ZTAIMGR_F_MOVE_SPEED_F`: port only, over a recording `fMove` stand-in. Covers the gates of
 /// `fMoveSlowF`/`fMoveMediumF`/`fMoveFastF` (null unit, parameter count, empty first parameter, non-`ZTUnitType`
@@ -268,7 +269,7 @@ pub(crate) fn run_ztaimgr_f_move_test(failure_log: &mut Option<std::fs::File>) -
     cog_vtable[0] = c_valid as *const () as usize as u32;
     cog_vtable[0xc / 4] = c_clear as *const () as usize as u32;
     cog_vtable[0x1c / 4] = c_clear_sub as *const () as usize as u32;
-    let mut block = Box::new([0u32; 0x200]);
+    let mut block = FakeObject::<class::AnyUnit>::new();
     block[0] = unit_vtable.as_ptr() as u32;
     block[0x15c / 4] = cog_vtable.as_ptr() as u32;
     let unit = block.as_ptr() as u32;
@@ -276,14 +277,14 @@ pub(crate) fn run_ztaimgr_f_move_test(failure_log: &mut Option<std::fs::File>) -
     // A ring of `n` nodes around a sentinel (node 0); `+0x154` points at the sentinel.
     let mut ring = vec![[0u32; 2]; 8];
     let sentinel = ring.as_ptr() as u32;
-    let set_list = |ring: &mut Vec<[u32; 2]>, block: &mut Box<[u32; 0x200]>, n: usize| {
+    let set_list = |ring: &mut Vec<[u32; 2]>, block: &mut FakeObject<class::AnyUnit>, n: usize| {
         for i in 0..=n {
             ring[i][0] = if i == n { sentinel } else { sentinel + (i as u32 + 1) * 8 };
         }
         block[0x154 / 4] = sentinel;
     };
-    let byte = |block: &Box<[u32; 0x200]>, offset: usize| unsafe { *((block.as_ptr() as usize + offset) as *const u8) };
-    let set_byte = |block: &mut Box<[u32; 0x200]>, offset: usize, value: u8| unsafe { *((block.as_ptr() as usize + offset) as *mut u8) = value };
+    let byte = |block: &FakeObject<class::AnyUnit>, offset: usize| unsafe { *((block.as_ptr() as usize + offset) as *const u8) };
+    let set_byte = |block: &mut FakeObject<class::AnyUnit>, offset: usize, value: u8| unsafe { *((block.as_ptr() as usize + offset) as *mut u8) = value };
 
     let empty_extra = Box::new([0x1000u32, 0x1000, 0x1000]);
     let text_extra = Box::new([0x2000u32, 0x2003, 0x2004]);

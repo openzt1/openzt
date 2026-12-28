@@ -15,7 +15,7 @@ use tracing::{error, info};
 use openzt_detour::generated::bfapp::GET_INSTALLED_EXPANSION as BFAPP_GET_INSTALLED_EXPANSION;
 use openzt_detour::generated::standalone;
 use openzt_detour::generated::ztshowmgr::{
-    CONSTRUCTOR as ZTSHOWMGR_CONSTRUCTOR, ENTER_NEW_MONTH as ZTSHOWMGR_ENTER_NEW_MONTH, GET_SCRIPT as ZTSHOWMGR_GET_SCRIPT,
+    CONSTRUCTOR as ZTSHOWMGR_CONSTRUCTOR, DESTRUCTOR as ZTSHOWMGR_DESTRUCTOR, ENTER_NEW_MONTH as ZTSHOWMGR_ENTER_NEW_MONTH, GET_SCRIPT as ZTSHOWMGR_GET_SCRIPT,
     GET_SCRIPT_ID as ZTSHOWMGR_GET_SCRIPT_ID, GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO, IS_DOING_SHOW as ZTSHOWMGR_IS_DOING_SHOW,
     IS_SHOW_SCRIPT_DONE as ZTSHOWMGR_IS_SHOW_SCRIPT_DONE, LOAD as ZTSHOWMGR_LOAD, REGISTER_SCRIPT as ZTSHOWMGR_REGISTER_SCRIPT,
     REGISTER_SHOW as ZTSHOWMGR_REGISTER_SHOW, SAVE as ZTSHOWMGR_SAVE, UNREGISTER_SCRIPT as ZTSHOWMGR_UNREGISTER_SCRIPT,
@@ -53,13 +53,9 @@ use super::ztshowscriptmgr::make_registered_show_script;
 /// byte, and both map sizes. Also asserts the Rust registered-shows store stays empty (standalone
 /// construction must never touch it).
 ///
-/// Pole note: `ztshowmgr::CONSTRUCTOR` is deliberately never detoured (see `ztshowmgr.rs`'s module
-/// doc comment), so `.original()` reaches real vanilla in every build profile. If that ever changes,
-/// this test needs the `*_DETOUR.call` trampoline treatment instead - see
-/// `ZTSOUNDSCAPE_STANDALONE_ROUNDTRIP`'s own doc comment for that exact failure mode. Since stage 2,
-/// though, the real ctor's *internal* tail-call into `initShowParams` now lands in the stage-2 Rust
-/// detour (the address itself is patched, in every profile) - harmless here because everything that
-/// detour writes (the eight threshold fields) is excluded from the byte-compare groups below and
+/// Pole note: the real constructor's *internal* call into `initShowParams` lands in its Rust
+/// detour - harmless here because everything `initShowParams`
+/// writes (the eight threshold fields) is excluded from the byte-compare groups below and
 /// identical to what vanilla's own `initShowParams` would have written; noted so the exclusion isn't
 /// mistaken for a vanilla-vs-vanilla guarantee. Teardown is
 /// leak-only: the real-ctor side owns freelist nodes with no safe Rust-side return path (see
@@ -89,7 +85,7 @@ pub(crate) fn run_ztshowmgr_standalone_roundtrip_test(failure_log: &mut Option<s
         std::ptr::write_bytes(real_ptr as *mut u8, 0, struct_size);
         std::ptr::write_bytes(reimpl_ptr as *mut u8, 0, struct_size);
 
-        ZTSHOWMGR_CONSTRUCTOR.original()(real_ptr as *const u32);
+        crate::reimplementation_tests::harness::with_ports_off(&["ztshow::mgr::lifecycle_detours"], || ZTSHOWMGR_CONSTRUCTOR.vanilla()(real_ptr as *const u32));
         (*reimpl_ptr).construct();
 
         // Byte-identical regions: everything except the three exclusion groups above.
@@ -228,7 +224,7 @@ pub(crate) fn run_ztshowmgr_init_show_params_test(failure_log: &mut Option<std::
     // no-shared-consts convention.
     let global_ztapp_rva: u32 = 0x00638154 - 0x400000;
     let ztapp_ptr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + global_ztapp_rva);
-    let expansion_2_installed = ztapp_ptr != 0 && unsafe { BFAPP_GET_INSTALLED_EXPANSION.original()(ztapp_ptr as *const u32, 2) };
+    let expansion_2_installed = ztapp_ptr != 0 && unsafe { BFAPP_GET_INSTALLED_EXPANSION.vanilla()(ztapp_ptr as *const u32, 2) };
     let threshold_names = [
         ("badTrick", 0x8),
         ("goodTrick", 0xc),
@@ -337,7 +333,7 @@ pub(crate) fn run_ztshowmgr_register_unregister_show_test(failure_log: &mut Opti
 
     unsafe {
         std::ptr::write_bytes(mgr as *mut u8, 0, size_of::<ZTShowMgr>());
-        ZTSHOWMGR_CONSTRUCTOR.original()(mgr as *const u32);
+        ZTSHOWMGR_CONSTRUCTOR.vanilla()(mgr as *const u32);
     }
 
     let show_a = ztshow_live_support::build_standalone_show_info();
@@ -690,7 +686,7 @@ pub(crate) fn run_ztshowmgr_get_show_info_get_script_id_test(failure_log: &mut O
 
     unsafe {
         std::ptr::write_bytes(mgr as *mut u8, 0, size_of::<ZTShowMgr>());
-        ZTSHOWMGR_CONSTRUCTOR.original()(mgr as *const u32);
+        ZTSHOWMGR_CONSTRUCTOR.vanilla()(mgr as *const u32);
     }
 
     let show_a = ztshow_live_support::build_standalone_show_info();
@@ -928,7 +924,7 @@ pub(crate) fn run_ztshowmgr_enter_new_month_test(failure_log: &mut Option<std::f
 
     unsafe {
         std::ptr::write_bytes(mgr as *mut u8, 0, size_of::<ZTShowMgr>());
-        ZTSHOWMGR_CONSTRUCTOR.original()(mgr as *const u32);
+        ZTSHOWMGR_CONSTRUCTOR.vanilla()(mgr as *const u32);
     }
 
     // Distinct seeds per show so a copy from the wrong show can never pass; `+0x90`'s explicit
@@ -1093,7 +1089,7 @@ pub(crate) fn run_ztshowmgr_update_test(failure_log: &mut Option<std::fs::File>)
 
     unsafe {
         std::ptr::write_bytes(mgr as *mut u8, 0, size_of::<ZTShowMgr>());
-        ZTSHOWMGR_CONSTRUCTOR.original()(mgr as *const u32);
+        ZTSHOWMGR_CONSTRUCTOR.vanilla()(mgr as *const u32);
     }
 
     let show_a = ztshow_live_support::build_standalone_show_info();
@@ -1261,7 +1257,7 @@ pub(crate) fn run_ztshowmgr_save_load_test(failure_log: &mut Option<std::fs::Fil
     }
     unsafe {
         std::ptr::write_bytes(mgr as *mut u8, 0, size_of::<ZTShowMgr>());
-        ZTSHOWMGR_CONSTRUCTOR.original()(mgr as *const u32);
+        ZTSHOWMGR_CONSTRUCTOR.vanilla()(mgr as *const u32);
     }
 
     let counter_addr = showmgr_live_support::show_id_counter_addr();
@@ -1512,7 +1508,7 @@ pub(crate) fn run_ztshowmgr_is_doing_show_test(failure_log: &mut Option<std::fs:
 
     unsafe {
         std::ptr::write_bytes(mgr as *mut u8, 0, size_of::<ZTShowMgr>());
-        ZTSHOWMGR_CONSTRUCTOR.original()(mgr as *const u32);
+        ZTSHOWMGR_CONSTRUCTOR.vanilla()(mgr as *const u32);
     }
 
     // show_a carries the seeded state (unit UNIT_A -> a non-null script-state pointer) inside
@@ -1634,7 +1630,7 @@ pub(crate) fn run_ztshowmgr_is_show_script_done_test(failure_log: &mut Option<st
 
     unsafe {
         std::ptr::write_bytes(mgr as *mut u8, 0, size_of::<ZTShowMgr>());
-        ZTSHOWMGR_CONSTRUCTOR.original()(mgr as *const u32);
+        ZTSHOWMGR_CONSTRUCTOR.vanilla()(mgr as *const u32);
     }
 
     // show_a carries the seeded state (unit UNIT_A -> a script-state stand-in whose +0x13 done
@@ -1715,8 +1711,9 @@ pub(crate) fn run_ztshowmgr_is_show_script_done_test(failure_log: &mut Option<st
 /// no Rust-owned behavior for it to reach (see the implementation plan doc's "Composition with
 /// ZTShowScriptMgr" section).
 ///
-/// These three outer addresses are never detoured anywhere in the repo, so `.original()` on them
-/// is always safe here and correctly routes through vanilla into the (hooked) inner address.
+/// `UNREGISTER_SCRIPT` and `GET_SCRIPT` are not detoured, so `.original()` on them routes through vanilla into
+/// the (hooked) inner address. `REGISTER_SCRIPT` is, so its vanilla body is reached with `.vanilla()` and the port
+/// with `.hooked()`.
 pub(crate) fn run_ztshowmgr_register_unregister_get_script_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSHOWMGR_REGISTER_UNREGISTER_GET_SCRIPT";
 
@@ -1735,22 +1732,33 @@ pub(crate) fn run_ztshowmgr_register_unregister_get_script_test(failure_log: &mu
 
     unsafe {
         std::ptr::write_bytes(mgr as *mut u8, 0, size_of::<ZTShowMgr>());
-        ZTSHOWMGR_CONSTRUCTOR.original()(mgr as *const u32);
+        ZTSHOWMGR_CONSTRUCTOR.vanilla()(mgr as *const u32);
     }
 
     const SCRIPT_TYPE: u32 = 0x1357;
     let alloc = unsafe { standalone::OPERATOR_NEW.original()(0x14) } as u32;
-    let script_ptr = unsafe { ZTSHOWSCRIPT_CONSTRUCTOR.original()(alloc as *const u32, SCRIPT_TYPE, false) } as u32;
+    let script_ptr = unsafe { ZTSHOWSCRIPT_CONSTRUCTOR.vanilla()(alloc as *const u32, SCRIPT_TYPE, false) } as u32;
     if script_ptr == 0 {
         failures.push("ZTShowScript CONSTRUCTOR returned null".to_string());
     }
 
     // Null-show register: rejected before it ever reaches the embedded sub-object.
-    if unsafe { ZTSHOWMGR_REGISTER_SCRIPT.original()(mgr as *const u32, std::ptr::null()) } != 0 {
+    if unsafe { ZTSHOWMGR_REGISTER_SCRIPT.vanilla()(mgr as *const u32, std::ptr::null()) } != 0
+        || unsafe { ZTSHOWMGR_REGISTER_SCRIPT.hooked()(mgr as *const u32, std::ptr::null()) } != 0
+    {
         failures.push("REGISTER_SCRIPT(mgr, null) should return 0".to_string());
     }
 
-    if unsafe { ZTSHOWMGR_REGISTER_SCRIPT.original()(mgr as *const u32, script_ptr as *const u32) } != 1 {
+    if unsafe { ZTSHOWMGR_REGISTER_SCRIPT.hooked()(mgr as *const u32, script_ptr as *const u32) } != 1 {
+        failures.push("port REGISTER_SCRIPT(mgr, script) should return 1".to_string());
+    }
+    if unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.hooked()(mgr as *const u32, script_ptr as *const u32) } != 1 {
+        failures.push("port UNREGISTER_SCRIPT(mgr, script) should return 1".to_string());
+    }
+    if unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.hooked()(mgr as *const u32, script_ptr as *const u32) } != 0 {
+        failures.push("port double UNREGISTER_SCRIPT(mgr, script) should return 0".to_string());
+    }
+    if unsafe { ZTSHOWMGR_REGISTER_SCRIPT.vanilla()(mgr as *const u32, script_ptr as *const u32) } != 1 {
         failures.push("REGISTER_SCRIPT(mgr, script) should return 1".to_string());
     }
 
@@ -1767,7 +1775,7 @@ pub(crate) fn run_ztshowmgr_register_unregister_get_script_test(failure_log: &mu
         ));
     }
 
-    if unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.original()(mgr as *const u32, script_ptr as *const u32) } != 1 {
+    if unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.vanilla()(mgr as *const u32, script_ptr as *const u32) } != 1 {
         failures.push("UNREGISTER_SCRIPT(mgr, script) should return 1".to_string());
     }
     if ztshowscriptmgr::script_exists_by_id(assigned_id) {
@@ -1777,7 +1785,7 @@ pub(crate) fn run_ztshowmgr_register_unregister_get_script_test(failure_log: &mu
         failures.push(format!("GET_SCRIPT(mgr, {assigned_id:#06x}) should return 0 after unregister"));
     }
 
-    if unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.original()(mgr as *const u32, script_ptr as *const u32) } != 0 {
+    if unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.vanilla()(mgr as *const u32, script_ptr as *const u32) } != 0 {
         failures.push("double UNREGISTER_SCRIPT(mgr, script) should return 0".to_string());
     }
 
@@ -1848,4 +1856,68 @@ pub(crate) fn run_ztshowmgr_real_zoo_store_consistency_live_test(failure_log: &m
         let _ = log_file.write_all(format!("Test Failed {}\n", test_name).as_bytes());
     }
     fail_flag
+}
+
+/// `ZTSHOWMGR_RUST_ALLOCATION_LIFECYCLE`: builds one manager through the real `CreateZTShowMgr` (`.vanilla()`) and one through
+/// the installed create detour (`.hooked()`, so the registry wiring runs), and compares the vtables, `+4`, the eight threshold
+/// fields (both ran `initShowParams` against the same `shows.cfg` and expansion state) and both map sizes. Both maps' headers must
+/// be self-linked empty `_Tree` headers on both sides; the tag bytes (`+0x30`/`+0x40`) are vanilla stack leftover and are not
+/// compared. Then checks the registry: the detour-built manager is owned, the vanilla one is not; the vanilla manager goes
+/// through the real destructor (`.vanilla()`), the detour-built one through the installed destructor detour (`.hooked()`),
+/// and ends released.
+pub(crate) fn run_ztshowmgr_rust_allocation_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSHOWMGR_RUST_ALLOCATION_LIFECYCLE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let real_ptr = crate::reimplementation_tests::harness::with_ports_off(&["ztshow::mgr::lifecycle_detours"], || unsafe { standalone::CREATE_ZTSHOW_MGR.vanilla()() });
+    let rust_ptr = unsafe { standalone::CREATE_ZTSHOW_MGR.hooked()() };
+    let rust_addr = rust_ptr as u32;
+
+    if real_ptr.is_null() || rust_ptr.is_null() {
+        failures.push(format!("a create returned null (real {real_ptr:?}, port {rust_ptr:?})"));
+        return finish_test(test_name, failures, failure_log);
+    }
+    let real_addr = real_ptr as u32;
+
+    if !ztshowmgr::SHOW_MGR_ALLOCATIONS.owns(rust_ptr) {
+        failures.push("the create detour did not register its manager".to_string());
+    }
+    if ztshowmgr::SHOW_MGR_ALLOCATIONS.owns(real_ptr) {
+        failures.push("the vanilla manager is registered as Rust-owned".to_string());
+    }
+
+    let (real, rust) = unsafe { (std::slice::from_raw_parts(real_ptr as *const u8, 0x44), std::slice::from_raw_parts(rust_ptr as *const u8, 0x44)) };
+    for (label, range) in [
+        ("vtable", 0x00..0x04),
+        ("flag at +4", 0x04..0x05),
+        ("thresholds and lengths", 0x08..0x28),
+        ("show map size", 0x2c..0x30),
+        ("script mgr vtable", 0x34..0x38),
+        ("script map size", 0x3c..0x40),
+    ] {
+        if real[range.clone()] != rust[range.clone()] {
+            failures.push(format!("{label}: real {:02x?}, port {:02x?}", &real[range.clone()], &rust[range]));
+        }
+    }
+    for (addr, who) in [(real_addr, "real"), (rust_addr, "port")] {
+        for (offset, name) in [(0x28, "show map"), (0x38, "script map")] {
+            let header = get_from_memory::<u32>(addr + offset);
+            if header == 0
+                || get_from_memory::<u8>(header) != 0
+                || get_from_memory::<u32>(header + 4) != 0
+                || get_from_memory::<u32>(header + 8) != header
+                || get_from_memory::<u32>(header + 0xc) != header
+            {
+                failures.push(format!("{who} {name} header {header:#x} is not a self-linked empty _Tree header"));
+            }
+        }
+    }
+
+    unsafe { ZTSHOWMGR_DESTRUCTOR.vanilla()(real_ptr, 1) };
+    unsafe { ZTSHOWMGR_DESTRUCTOR.hooked()(rust_ptr, 1) };
+    if ztshowmgr::SHOW_MGR_ALLOCATIONS.owns(rust_ptr) {
+        failures.push("the destructor detour left its manager registered".to_string());
+    }
+
+    finish_test(test_name, failures, failure_log)
 }

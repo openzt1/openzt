@@ -9,6 +9,7 @@
 //! unknown call names make 0. The tests compare `*out`, the entity's post-parse slot calls and all other state
 //! between poles, and also check each pole's `*out` agrees with whether that slot was called.
 
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::io::Write;
 use std::sync::{
     atomic::{AtomicU32, AtomicU8, Ordering},
@@ -27,7 +28,8 @@ use crate::bfbehaviorset::live_support::{self as bfbehaviorset_live_support, Set
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::bfscriptmgr::live_support as call_support;
 use crate::reimplementation_tests::io_redirect;
-use crate::util::{get_from_memory, save_to_memory};
+use crate::reimplementation_tests::tests::load_equivalence::strict_pointer;
+use crate::util::{get_from_memory};
 use crate::vanilla_string::VanillaString;
 
 use bfbehaviorset_live_support::real;
@@ -185,7 +187,7 @@ pub(crate) fn run_bfbehaviorset_destructor_test(failure_log: &mut Option<std::fs
         }
         for offset in (0..0x60u32).step_by(4) {
             let (r, p) = (get_from_memory::<u32>(real_set + offset), get_from_memory::<u32>(port_set + offset));
-            if r != p && !(r >= 0x0100_0000 && p >= 0x0100_0000) {
+            if r != p && !(strict_pointer(r) && strict_pointer(p)) {
                 failures.push(format!("{label}: +{offset:#x} real={r:#x} port={p:#x}"));
             }
         }
@@ -345,24 +347,16 @@ extern "thiscall" fn fake_execute_call(_this: u32, call: u32, _entity: u32, done
 
 /// Points `GLOBAL_ZTAIMgr` at a fake manager until dropped.
 struct FakeManagerGuard {
-    previous: u32,
+    _installed: GlobalOverride,
 }
 
 impl FakeManagerGuard {
     fn install() -> Self {
         let vtable = Box::leak(vec![0u32; 0x20].into_boxed_slice());
         vtable[0xc / 4] = fake_execute_call as *const () as usize as u32;
-        let manager = Box::leak(vec![0u32; 4].into_boxed_slice());
+        let manager = FakeObject::<class::ZtAiMgr>::new().leak_words();
         manager[0] = vtable.as_ptr() as u32;
-        let previous = get_from_memory::<u32>(GLOBAL_ZTAIMGR);
-        save_to_memory(GLOBAL_ZTAIMGR, manager.as_ptr() as u32);
-        Self { previous }
-    }
-}
-
-impl Drop for FakeManagerGuard {
-    fn drop(&mut self) {
-        save_to_memory(GLOBAL_ZTAIMGR, self.previous);
+        Self { _installed: GlobalOverride::install_addr(global::ZT_AI_MGR, manager.as_ptr() as u32) }
     }
 }
 

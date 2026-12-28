@@ -119,7 +119,7 @@ pub trait Handlers {
 
 /// The vanilla handlers. A handler this crate has ported is reached through its wrapper address (`hooked()`,
 /// what a vanilla caller would run), so its own deferral to vanilla for faulting inputs still applies; the rest
-/// call the real wrappers.
+/// call the real wrappers. `PlaySetTankF` calls its port directly.
 pub(super) struct VanillaHandlers;
 
 impl Handlers for VanillaHandlers {
@@ -150,15 +150,12 @@ impl Handlers for VanillaHandlers {
                 Handler::HatchF => F_HATCH_F.hooked()(ci, ui) as u32,
                 Handler::EndTrickF => F_END_TRICK_F.hooked()(ci, ui) as u32,
                 Handler::ReturnToBuildingF => F_RETURN_TO_BUILDING_F.hooked()(ci, ui) as u32,
-                Handler::PlaySetTankF => match f_play_set_tank(call, unit, play_set_vanilla) {
-                    Some(result) => result,
-                    None => F_PLAY_SET_TANK_F.original()(ci, unit as *const c_void),
-                },
+                Handler::PlaySetTankF => f_play_set_tank_f(call, unit),
                 Handler::PlayF => F_PLAY_F.hooked()(t, c, u, trailing[0] as i8, trailing[1] as i8) as u32,
                 Handler::SetBaseF => F_SET_BASE_F.hooked()(t, c, u) as u32,
                 Handler::PlayWithBaseF => F_PLAY_WITH_BASE_F.hooked()(t, c, u, trailing[0] as i8, trailing[1] as i8) as u32,
-                Handler::MoveEntityDeltaF => F_MOVE_ENTITY_DELTA_F.hooked()(t, c, u) as u32,
-                Handler::MoveEntitySpecialF => F_MOVE_ENTITY_SPECIAL_F.hooked()(t, c, u) as u32,
+                Handler::MoveEntityDeltaF => F_MOVE_ENTITY_DELTA_F.hooked()(t, c, u),
+                Handler::MoveEntitySpecialF => F_MOVE_ENTITY_SPECIAL_F.hooked()(t, c, u),
                 Handler::PlayTimeF => F_PLAY_TIME_F.hooked()(t, c, u) as u32,
                 Handler::PlaySoundF => F_PLAY_SOUND_F.hooked()(t, c, u) as u32,
                 Handler::PlaySpecialF => F_PLAY_SPECIAL_F.hooked()(t, c, u) as u32,
@@ -174,10 +171,7 @@ impl Handlers for VanillaHandlers {
                 Handler::FaceDirectionF => F_FACE_DIRECTION_F.hooked()(c, u) as u32,
                 Handler::FlyF => F_FLY_F.hooked()(t, c, u, trailing[0] as i8) as u32,
                 Handler::FlyReverseF => F_FLY_REVERSE_F.hooked()(t, c, u) as u32,
-                Handler::HaltF => match f_halt_f(call, unit) {
-                    Some(result) => u32::from(result),
-                    None => F_HALT_F.original()(c, u) as u32,
-                },
+                Handler::HaltF => F_HALT_F.hooked()(c, u) as u32,
             }
         }
     }

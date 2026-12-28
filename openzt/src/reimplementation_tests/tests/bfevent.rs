@@ -11,11 +11,13 @@ use tracing::error;
 use openzt_detour::generated::bfevent::{CONSTRUCTOR, INIT, LOAD, SAVE};
 
 use crate::bfevent::{live_support as bfevent_live_support, BFEVENT_SIZE};
-use crate::reimplementation_tests::harness::{finish_test, write_success_line};
+use crate::reimplementation_tests::harness::{finish_test, with_ports_off, write_success_line};
 use crate::reimplementation_tests::io_redirect;
 use crate::util::{get_from_memory, save_to_memory};
 
 const WORDS: u32 = BFEVENT_SIZE / 4;
+/// Vanilla's `BFEvent::init` tail-jumps into the detoured `BFEventInfo::init`.
+const PORTS: &[&str] = &["bfevent"];
 
 fn snapshot(buf: u32) -> [u32; WORDS as usize] {
     let mut out = [0u32; WORDS as usize];
@@ -81,7 +83,7 @@ pub(crate) fn run_bfevent_construct_init_test(failure_log: &mut Option<std::fs::
         poison(real, seed);
         poison(port, seed);
 
-        let real_ret = bfevent_live_support::real_constructor(real as *const u32) as u32;
+        let real_ret = with_ports_off(PORTS, || bfevent_live_support::real_constructor(real as *const u32)) as u32;
         let port_ret = unsafe { CONSTRUCTOR.hooked()(port as *const u32) } as u32;
         if real_ret != real {
             failures.push(format!("seed {seed:#x}: real constructor returned {real_ret:#x}, expected this {real:#x}"));
@@ -99,7 +101,7 @@ pub(crate) fn run_bfevent_construct_init_test(failure_log: &mut Option<std::fs::
         save_to_memory(port, real_vtables.0);
         save_to_memory(port + 4, real_vtables.1);
 
-        bfevent_live_support::real_init(real as *const u32);
+        with_ports_off(PORTS, || bfevent_live_support::real_init(real as *const u32));
         unsafe { INIT.hooked()(port as *const u32) };
         let (real_after, port_after) = (snapshot(real), snapshot(port));
         diff(&format!("init seed {seed:#x}"), &real_after, &port_after, &mut failures);

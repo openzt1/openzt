@@ -3,7 +3,7 @@
 //! `isRightSalinity`/`update`/`setTankHeight` tests predate this file and live in `zthabitatmgr.rs`.
 
 use crate::globals::{get_module_base, globals};
-use crate::reimplementation_tests::harness::finish_test;
+use crate::reimplementation_tests::{battery::detour_zoo_main::run_load_live_zoo, harness::finish_test};
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory};
 use crate::zthabitatmgr::tank_exhibit::detours;
 use crate::zthabitatmgr::{ZTHabitat, ZTTankExhibit};
@@ -176,6 +176,90 @@ pub(crate) fn run_zthabitatmgr_do_show_check_dispatches_tank_overrides_live_test
     finish_test(&label, failures, failure_log)
 }
 
+/// A tank tile's flags, two guard bytes and owner back-pointer (`+0x85..0x8c`), and its ownership-grid cell.
+#[derive(Debug, PartialEq)]
+struct TileOwnership {
+    tile: u32,
+    bytes: [u8; 7],
+    owner: u32,
+}
+
+fn owned_tile_ptrs(tank_ptr: u32) -> Vec<u32> {
+    let habitat = unsafe { ref_from_memory::<ZTHabitat>(tank_ptr) };
+    crate::zthabitatmgr::walk_tile_list(*habitat.owned_tiles_ptr()).map(|node| get_from_memory::<u32>(node + 0x8)).collect()
+}
+
+fn tile_ownership(tiles: &[u32]) -> Vec<TileOwnership> {
+    let habitat_mgr = globals().zthabitatmgr();
+    tiles
+        .iter()
+        .map(|&tile| TileOwnership { tile, bytes: get_from_memory(tile + 0x85), owner: habitat_mgr.get_habitat_ptr(get_from_memory(tile + 0x34), get_from_memory(tile + 0x38)) })
+        .collect()
+}
+
+/// Puts values in the guard bytes and back-pointer that neither method writes, so a missed write shows.
+fn poison_tank_tiles(tiles: &[u32]) {
+    for &tile in tiles {
+        save_to_memory(tile + 0x86, [0x55u8, 0x55]);
+        save_to_memory(tile + 0x88, 0x1111_1111u32);
+    }
+}
+
+/// `ZTTankExhibit::removeHabitatTiles`/`addHabitatTiles` against vanilla on every live tank: remove, then add back from
+/// the first owned tile, as `ZTHabitat::resize` does. The tile bytes are put back after each pole.
+pub(crate) fn run_tankexhibit_habitat_tiles_match_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::harness::with_ports_off;
+    use openzt_detour::generated::zttankexhibit::{ADD_HABITAT_TILES, REMOVE_HABITAT_TILES};
+
+    let test_name = "ZTTANKEXHIBIT_HABITAT_TILES_MATCH_REAL_LIVE";
+    let mut failures: Vec<String> = detours::status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| format!("detour not enabled: {name}")).collect();
+    let tanks = live_tank_ptrs();
+    if tanks.is_empty() {
+        failures.push("no tank exhibits found in the loaded save".to_string());
+    }
+    let mut total_tiles = 0;
+    for &tank_ptr in &tanks {
+        let this = tank_ptr as *const u32;
+        let tiles = owned_tile_ptrs(tank_ptr);
+        let Some(&seed) = tiles.first() else { continue };
+        total_tiles += tiles.len();
+        let saved: Vec<[u8; 7]> = tiles.iter().map(|&tile| get_from_memory(tile + 0x85)).collect();
+        let pole = |port: bool| {
+            let remove = unsafe { if port { REMOVE_HABITAT_TILES.hooked() } else { REMOVE_HABITAT_TILES.vanilla() } };
+            let add = unsafe { if port { ADD_HABITAT_TILES.hooked() } else { ADD_HABITAT_TILES.vanilla() } };
+            poison_tank_tiles(&tiles);
+            unsafe { remove(this) };
+            let removed = (owned_tile_ptrs(tank_ptr).len(), tile_ownership(&tiles));
+            poison_tank_tiles(&tiles);
+            unsafe { add(this, seed as *const u32, this) };
+            let mut reclaimed = owned_tile_ptrs(tank_ptr);
+            reclaimed.sort_unstable();
+            let added = (reclaimed, tile_ownership(&tiles));
+            for (&tile, &bytes) in tiles.iter().zip(&saved) {
+                save_to_memory(tile + 0x85, bytes);
+            }
+            (removed, added)
+        };
+        let (real_removed, real_added) = with_ports_off(&["zthabitat"], || pole(false));
+        let (port_removed, port_added) = pole(true);
+        if real_removed != port_removed {
+            let first = real_removed.1.iter().zip(&port_removed.1).find(|(real, port)| real != port);
+            failures.push(format!("tank {tank_ptr:#010x} removeHabitatTiles: list length {} / {}, first differing tile {first:x?}", real_removed.0, port_removed.0));
+        }
+        if real_added != port_added {
+            let first = real_added.1.iter().zip(&port_added.1).find(|(real, port)| real != port);
+            failures.push(format!("tank {tank_ptr:#010x} addHabitatTiles: {} / {} tiles, first differing tile {first:x?}", real_added.0.len(), port_added.0.len()));
+        }
+        let mut expected = tiles.clone();
+        expected.sort_unstable();
+        if real_removed.0 != 0 || real_added.0 != expected {
+            failures.push(format!("tank {tank_ptr:#010x}: vanilla left {} tiles after removing and {} of {} after adding", real_removed.0, real_added.0.len(), expected.len()));
+        }
+    }
+    let label = format!("{test_name} (tanks: {}, tiles: {total_tiles})", tanks.len());
+    finish_test(&label, failures, failure_log)
+}
+
 const TANK_CURRENT_WATER_TYPE_OFFSET: u32 = 0x18c;
 const TANK_IS_FILLED_OFFSET: u32 = 0x198;
 const TANK_COST_FIELDS_OFFSET: u32 = 0x19c;
@@ -243,6 +327,8 @@ pub(crate) fn run_tankexhibit_costs_match_real_live_test(failure_log: &mut Optio
                 failures.push(format!("tank {tank_ptr:#010x} water_type={water_type}: updateAdjustmentCosts fields real={real:x?}, port={port:x?}"));
             }
             compare_cost_to_change_height(tank_ptr, &format!("water_type={water_type}"), &mut failures);
+            save_to_memory(tank_ptr + TANK_COST_FIELDS_OFFSET, [0.35_f32, 1.1, 0.0]);
+            compare_cost_to_change_height(tank_ptr, &format!("water_type={water_type} fractional rates"), &mut failures);
         }
 
         save_to_memory(tank_ptr + TANK_CURRENT_WATER_TYPE_OFFSET, original_water_type);
@@ -1168,11 +1254,10 @@ fn wall_states(tank_ptr: u32) -> Vec<(i32, u8)> {
 }
 
 fn set_all_wall_heights(tank_ptr: u32, height: i32) {
-    use openzt_detour::generated::zttankwall::SET_WALL_HEIGHT;
     for id in read_id_vector(tank_ptr + TANK_WALL_IDS_OFFSET) {
         let wall = resolve_entity(id);
         if wall != 0 {
-            unsafe { SET_WALL_HEIGHT.original()(wall as *const u32, height) };
+            crate::zttankwall::test_real::set_wall_height(wall, height);
         }
     }
 }
@@ -1704,11 +1789,10 @@ fn wall_fence_types(tank_ptr: u32) -> Vec<u32> {
 }
 
 fn reset_walls_to_middle_fence(tank_ptr: u32) {
-    use openzt_detour::generated::zttankwall::SET_MIDDLE_FENCE;
     for id in read_id_vector(tank_ptr + TANK_WALL_IDS_OFFSET) {
         let wall = resolve_entity(id);
         if wall != 0 {
-            unsafe { SET_MIDDLE_FENCE.original()(wall as *const u32) };
+            crate::zttankwall::test_real::set_middle_fence(wall);
         }
     }
 }
@@ -1812,15 +1896,97 @@ pub(crate) fn run_tankexhibit_update_tank_info_matches_real_live_test(failure_lo
 
 /// `ZTTANKEXHIBIT_DESTRUCTOR_REACHED`: the `~ZTTankExhibit` port ([`ZTTankExhibit::destruct`]) has no
 /// standalone-fixture comparison (it tears the tank and its tiles down), so this guards against the
-/// detour silently never firing: vanilla's own habitat removal earlier in the battery must have run it.
+/// detour silently never firing: vanilla's own habitat teardown must have run it. The battery's habitat
+/// removal tests do that; if none has run, reloading the zoo does.
 pub(crate) fn run_tankexhibit_destructor_reached_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTTANKEXHIBIT_DESTRUCTOR_REACHED";
-    let calls = crate::zthabitat::tank_exhibit::DESTRUCT_CALLS.load(std::sync::atomic::Ordering::Relaxed);
+    let destruct_calls = || crate::zthabitat::tank_exhibit::DESTRUCT_CALLS.load(std::sync::atomic::Ordering::Relaxed);
     let mut failures = Vec::new();
-    if calls == 0 {
+    if destruct_calls() == 0 && !run_load_live_zoo(&mut None) {
+        failures.push("the test zoo did not reload".to_string());
+    }
+    if destruct_calls() == 0 {
         failures.push("ZTTankExhibit::destruct never ran during the battery".to_string());
     }
-    finish_test(&format!("{test_name} (destruct ran {calls} time(s))"), failures, failure_log)
+    finish_test(test_name, failures, failure_log)
+}
+
+/// The `resetUnitAI` (`+0x34`) slot of the tank and base habitat vtables, and the vtables the objects reaching it had.
+mod reset_unit_ai_probe {
+    use std::sync::{
+        atomic::{AtomicU32, Ordering},
+        Mutex,
+    };
+
+    use windows::Win32::System::Memory::{VirtualProtect, PAGE_PROTECTION_FLAGS, PAGE_READWRITE};
+
+    use crate::util::{get_from_memory, save_to_memory};
+
+    const VTABLES: [u32; 2] = [0x0063_12bc, 0x0063_2100];
+    const SLOT: u32 = 0x34;
+    static ORIGINALS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+    static SEEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+    unsafe extern "thiscall" fn probe(this: u32) -> u32 {
+        let vtable: u32 = get_from_memory(this);
+        SEEN.lock().unwrap().push(vtable);
+        let original = ORIGINALS[usize::from(vtable != VTABLES[0])].load(Ordering::Relaxed);
+        let original: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { std::mem::transmute(original) };
+        unsafe { original(this) }
+    }
+
+    fn write_slot(address: u32, value: u32) {
+        let mut protection = PAGE_PROTECTION_FLAGS(0);
+        let mut ignored = PAGE_PROTECTION_FLAGS(0);
+        unsafe {
+            VirtualProtect(address as *const _, 4, PAGE_READWRITE, &mut protection).expect("make the vtable slot writable");
+            save_to_memory(address, value);
+            VirtualProtect(address as *const _, 4, protection, &mut ignored).expect("restore the vtable protection");
+        }
+    }
+
+    /// How often each vtable reached `resetUnitAI` while `body` ran, sorted by vtable.
+    pub(super) fn record(body: impl FnOnce()) -> Vec<(u32, usize)> {
+        SEEN.lock().unwrap().clear();
+        for (vtable, original) in VTABLES.iter().zip(&ORIGINALS) {
+            original.store(get_from_memory(vtable + SLOT), Ordering::Relaxed);
+            write_slot(vtable + SLOT, probe as *const () as u32);
+        }
+        body();
+        for (vtable, original) in VTABLES.iter().zip(&ORIGINALS) {
+            write_slot(vtable + SLOT, original.load(Ordering::Relaxed));
+        }
+        let mut counts = std::collections::BTreeMap::new();
+        for &vtable in SEEN.lock().unwrap().iter() {
+            *counts.entry(vtable).or_insert(0usize) += 1;
+        }
+        counts.into_iter().collect()
+    }
+}
+
+/// `ZTTANKEXHIBIT_DESTRUCTOR_VTABLE_LIVE`: `~ZTTankExhibit` drains the tank while the object still has the tank's
+/// vtable, so the tank's animals are revalidated as animals in an empty tank. Reloading the zoo destroys every tank,
+/// once with the port's destructor and once with vanilla's, and the vtables reaching `resetUnitAI` must agree.
+pub(crate) fn run_tankexhibit_destructor_vtable_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTTANKEXHIBIT_DESTRUCTOR_VTABLE_LIVE";
+    let mut failures = Vec::new();
+    let mut loaded = run_load_live_zoo(&mut None);
+    let tanks = live_tank_ptrs().len();
+    let port = reset_unit_ai_probe::record(|| loaded &= run_load_live_zoo(&mut None));
+    let vanilla = crate::detour_toggles::with_disabled(
+        |module, name| module.contains("tank_exhibit") && name.starts_with("ZTTANKEXHIBIT_DESTRUCTOR"),
+        || reset_unit_ai_probe::record(|| loaded &= run_load_live_zoo(&mut None)),
+    );
+    if !loaded {
+        failures.push("the test zoo did not reload".to_string());
+    }
+    if tanks == 0 {
+        failures.push("the test zoo has no tank".to_string());
+    }
+    if port != vanilla {
+        failures.push(format!("(vtable, resetUnitAI calls) during a reload: vanilla {vanilla:x?}, port {port:x?}"));
+    }
+    finish_test(test_name, failures, failure_log)
 }
 
 /// `ZTTANKEXHIBIT_CONSTRUCTOR_REACHED`: as above for [`ZTTankExhibit::construct`], which builds a tank
@@ -1832,7 +1998,7 @@ pub(crate) fn run_tankexhibit_constructor_reached_test(failure_log: &mut Option<
     if calls == 0 {
         failures.push("ZTTankExhibit::construct never ran during the battery".to_string());
     }
-    finish_test(&format!("{test_name} (construct ran {calls} time(s))"), failures, failure_log)
+    finish_test(test_name, failures, failure_log)
 }
 
 /// `setTankHeight` against real vanilla on every live tank: a no-op height, one step up and down, and

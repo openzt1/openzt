@@ -1,0 +1,79 @@
+# Stage 6 script: terrain painting (multiple biomes, fresh & salt water), elevation
+# terraforming (raise, lower, flatten in smooth & cliff modes), brush sizes 1/2/3/5,
+# strokes inside habitats, under paths, and under entities, canceled strokes, and
+# refused/unaffordable strokes.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 1100
+dt 500
+save_every 50
+
+0 cash 500000
+
+# Place a reference path, bench, and building in a known area so under-path and
+# under-entity actions are always resolved deterministically.
+1 drag asphpath from 15,65 to 17,65 expect ok
+2 place bench near entrance radius 15 expect ok
+3 place bgrstnd near entrance radius 20 expect ok
+
+# --- Paint: multiple terrain types and brush sizes (1, 2, 3, 5), single click and drag ---
+# Terrain IDs are resolved from ZTAdvTerrainMgr's BFTerrainTypeInfo array at runtime.
+# Paint inside habitats (lion habitat, polar bear habitat)
+5 paint 2 brush 2 at entity lion 0 expect ok
+6 paint 3 brush 1 at entity lion 0 expect ok
+7 paint 3 brush 3 at entity polarbr 0 expect ok
+8 paint water brush 2 at entity polarbr 0 expect ok
+9 paint salt_water brush 1 at 12,58 expect ok
+
+# Paint strokes (drag from..to) at brush sizes 2 and 5
+10 paint 1 brush 2 from 10,55 to 14,55 expect ok
+11 paint 4 brush 5 from 15,55 to 18,55 expect ok
+12 paint water brush 3 from 10,60 to 13,60 expect ok
+
+# Paint under a path and under entities (land ok, water refused on paths and non-swimming entities)
+13 paint 3 brush 1 at entity asphpath -1 expect ok
+14 paint 3 brush 1 at entity bench -1 expect ok
+15 paint 4 brush 1 at entity bgrstnd -1 expect ok
+16 paint water brush 1 at entity asphpath -1 expect refused
+17 paint water brush 1 at entity lion 0 expect refused
+18 paint water brush 1 at entity bgrstnd -1 expect refused
+
+# Refused paint: out-of-zoo and painting identical terrain onto an already-painted tile
+19 paint 2 brush 1 at 0,0 expect refused
+20 paint 1 brush 1 at 12,55 expect refused
+
+# Canceled paint stroke (exercises ZTMapView::cancelTerraform / BFMap::restoreTerrain)
+21 paint 8 brush 3 at 12,55 cancel expect ok
+
+# --- Terraform: raise, lower, flatten (smooth and cliff) at brush sizes 1, 2, 3, 5 ---
+# Raise smooth (brush 2, steps 2) and cliff (brush 1, steps 3)
+22 terraform raise smooth brush 2 steps 2 at 20,55 expect ok
+23 terraform raise cliff brush 1 steps 3 at 25,55 expect ok
+
+# Raise inside a habitat, under a path, and under entities
+24 terraform raise smooth brush 2 steps 1 at entity lion 0 expect ok
+25 terraform raise smooth brush 1 steps 1 at entity asphpath -1 expect ok
+26 terraform raise cliff brush 1 steps 1 at entity bench -1 expect ok
+27 terraform raise smooth brush 2 steps 1 at entity bgrstnd -1 expect ok
+
+# Lower smooth (brush 3, steps 2) and cliff (brush 1, steps 2), including under path & entity
+28 terraform lower smooth brush 3 steps 2 at 20,60 expect ok
+29 terraform lower cliff brush 1 steps 2 at 25,60 expect ok
+30 terraform lower cliff brush 1 steps 1 at entity asphpath -1 expect ok
+31 terraform lower smooth brush 1 steps 1 at entity bench -1 expect ok
+
+# Flatten (smooth stroke and cliff single-click)
+32 terraform flatten smooth brush 3 from 18,55 to 22,55 expect ok
+33 terraform flatten cliff brush 2 at 25,55 expect ok
+
+# Canceled terraform raise
+34 terraform raise smooth brush 2 steps 2 at 20,58 cancel expect ok
+
+# Refused terraform: out-of-zoo and flatten on already-flat area
+36 terraform raise smooth brush 1 steps 2 at 0,0 expect refused
+37 terraform lower cliff brush 1 steps 2 at 0,0 expect refused
+
+# --- Unaffordable strokes (exercises commitIfPossible -> cancelTerraform + 0xd23) ---
+40 cash 5
+41 paint water brush 5 from 10,55 to 15,55 expect refused
+42 terraform raise smooth brush 5 steps 3 at 20,55 expect refused
+43 cash 500000

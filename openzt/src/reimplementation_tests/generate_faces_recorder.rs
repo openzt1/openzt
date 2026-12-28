@@ -9,12 +9,6 @@
 
 use std::cell::{Cell, RefCell};
 
-use openzt_detour::generated::{
-    ztanimal::ADD_FACE as ZTANIMAL_ADD_FACE,
-    ztworldmgr::{PLAY_FROWN_SOUND_0, PLAY_FROWN_SOUND_1, PLAY_SMILE_SOUND_0, PLAY_SMILE_SOUND_1},
-};
-use openzt_detour_macro::detour_mod;
-
 /// Vanilla `afterEntityChange` reaches the world manager's sounds through its own inline thunks
 /// (`MOV EAX,[ECX+0x1e0]; ADD ECX,0x1e0; JMP [EAX+0x2c]` and the `+0x1e8` twin) rather than through
 /// `ZTWorldMgr::playSmileSound`/`playFrownSound` (`0x004dbf90`/`0x005acf8a`), which have the same bodies at
@@ -34,6 +28,13 @@ thread_local! {
     static ANIMAL_FACE_CAPTURE_ACTIVE: Cell<bool> = const { Cell::new(false) };
     static RECORDED: RefCell<Vec<Recorded>> = const { RefCell::new(Vec::new()) };
     static SCRIPTED_TRUE_RESULTS: Cell<bool> = const { Cell::new(false) };
+    static PROBE: RefCell<Option<Box<dyn FnMut(u32)>>> = const { RefCell::new(None) };
+}
+
+/// Runs `probe` with the habitat of every captured `generateFaces` request, so a test can look at the state the caller
+/// was in when it asked. `None` removes it.
+pub fn set_probe(probe: Option<Box<dyn FnMut(u32)>>) {
+    PROBE.with(|p| *p.borrow_mut() = probe);
 }
 
 /// The value a captured `generateFaces` call returns when scripted-true results are on (otherwise always
@@ -72,65 +73,49 @@ pub fn intercept(habitat: u32, species_type: u32, smile: bool) -> Option<bool> {
         return None;
     }
     record(Recorded::GenerateFaces { habitat, species_type, smile });
+    PROBE.with(|p| {
+        if let Some(probe) = p.borrow_mut().as_mut() {
+            probe(habitat);
+        }
+    });
     Some(SCRIPTED_TRUE_RESULTS.with(|s| s.get()) && scripted_result(species_type, smile))
+}
+
+/// Called first by `ZTAnimal::add_face` (the production `addFace` port): while an animal-face capture window is open,
+/// records the request and returns `true` so the face is not added.
+pub fn intercept_animal_face(animal: u32, smile: bool) -> bool {
+    if !ANIMAL_FACE_CAPTURE_ACTIVE.with(|a| a.get()) {
+        return false;
+    }
+    record(Recorded::AnimalFace { animal, smile });
+    true
+}
+
+/// Called first by `ZTWorldMgr::play_smile_sound` (the production `playSmileSound` port): while a
+/// capture window is open, records the request and returns `true` so the sound is not played.
+pub fn intercept_smile_sound(world: u32) -> bool {
+    if !REDIRECT_ACTIVE.with(|a| a.get()) {
+        return false;
+    }
+    record(Recorded::SmileSound { world });
+    true
+}
+
+/// Called first by `ZTWorldMgr::play_frown_sound` (the production `playFrownSound` port): while a
+/// capture window is open, records the request and returns `true` so the sound is not played.
+pub fn intercept_frown_sound(world: u32) -> bool {
+    if !REDIRECT_ACTIVE.with(|a| a.get()) {
+        return false;
+    }
+    record(Recorded::FrownSound { world });
+    true
 }
 
 fn record(event: Recorded) {
     RECORDED.with(|r| r.borrow_mut().push(event));
 }
 
-#[detour_mod]
-mod detours {
-    use super::*;
-
-    #[detour(ZTANIMAL_ADD_FACE)]
-    unsafe extern "thiscall" fn animal_show_face(this: *const u32, smile: bool) {
-        if ANIMAL_FACE_CAPTURE_ACTIVE.with(|a| a.get()) {
-            record(Recorded::AnimalFace { animal: this as u32, smile });
-            return;
-        }
-        unsafe { ZTANIMAL_ADD_FACE_DETOUR.call(this, smile) }
-    }
-
-    #[detour(PLAY_SMILE_SOUND_1)]
-    unsafe extern "thiscall" fn play_smile_sound(this: *const u32) {
-        if REDIRECT_ACTIVE.with(|a| a.get()) {
-            record(Recorded::SmileSound { world: this as u32 });
-            return;
-        }
-        unsafe { PLAY_SMILE_SOUND_1_DETOUR.call(this) }
-    }
-
-    #[detour(PLAY_FROWN_SOUND_1)]
-    unsafe extern "thiscall" fn play_frown_sound(this: *const u32) {
-        if REDIRECT_ACTIVE.with(|a| a.get()) {
-            record(Recorded::FrownSound { world: this as u32 });
-            return;
-        }
-        unsafe { PLAY_FROWN_SOUND_1_DETOUR.call(this) }
-    }
-
-    #[detour(PLAY_SMILE_SOUND_0)]
-    unsafe extern "thiscall" fn after_entity_change_smile_thunk(this: *const u32) {
-        if REDIRECT_ACTIVE.with(|a| a.get()) {
-            record(Recorded::SmileSound { world: this as u32 });
-            return;
-        }
-        unsafe { PLAY_SMILE_SOUND_0_DETOUR.call(this) }
-    }
-
-    #[detour(PLAY_FROWN_SOUND_0)]
-    unsafe extern "thiscall" fn after_entity_change_frown_thunk(this: *const u32) {
-        if REDIRECT_ACTIVE.with(|a| a.get()) {
-            record(Recorded::FrownSound { world: this as u32 });
-            return;
-        }
-        unsafe { PLAY_FROWN_SOUND_0_DETOUR.call(this) }
-    }
-}
-
 pub fn init() {
-    if let Err(e) = unsafe { detours::init_detours() } {
-        tracing::error!("Failed to initialise generate_faces_recorder detours: {e:?}");
-    }
+    // All four `ZTWorldMgr::playSmileSound`/`playFrownSound` addresses are detoured by
+    // `ztworld::mgr::update_and_events`, which calls `intercept_smile_sound`/`intercept_frown_sound`.
 }

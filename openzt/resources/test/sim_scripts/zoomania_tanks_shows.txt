@@ -1,0 +1,66 @@
+# Zoomania: tanks and shows of a full zoo: tank height, base, drain and fill on stocked tanks; marine animals, filters
+# and toys; show schedule, price and tricks on the big show tank; save and reload; merge two tanks.
+zoo Saved Games/Zoomania 85e.zoo
+ticks 1150
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+
+# Show schedule, admission and tricks on the existing show tank
+2 show_frequency never at 67,83 expect ok
+3 show_frequency continuous at 67,83 expect ok
+4 show_admission 6.00 dolphin at 67,83 expect ok
+5 show_admission 8.00 orca at 67,83 expect ok
+6 show_trick add 1 dolphin at 67,83 expect ok
+7 show_trick up 1 dolphin at 67,83 expect ok
+8 show_trick remove 0 dolphin at 67,83 expect ok
+9 show_trick add 1 orca at 67,83 expect ok
+10 show_frequency continuous at 73,124 expect refused
+
+# Tank panel on stocked tanks
+12 tank_fill fresh at 74,69 expect refused
+13 tank_drain at 74,69 expect refused
+14 tank_height 1 at 74,69 expect ok
+15 tank_height -1 at 42,53 expect ok
+16 tank_base -1 at 46,82 expect ok
+17 tank_height 1 at 46,82 expect ok
+18 tank_height 1 at 73,124 expect refused
+19 tank_drain at 73,124 expect refused
+21 tank_drag_height fence 50,51 s 1 expect ok
+21 tank_drag_height fence 46,82 e -1 expect ok
+
+# Marine animals, a filter, show toys and a trainer
+22 place dolphin/m near 67,69 radius 6 expect ok
+23 place orca/f near 74,69 radius 6 expect ok
+24 place tuna/m near 47,82 radius 6 expect ok
+25 bulldoze at 74,59 type filter1 expect ok
+25 bulldoze at 75,59 type filter1 expect ok
+26 place dolball near 67,83 radius 8 expect ok
+27 place showhoop near 67,83 radius 8 expect ok
+28 place trainer near 60,60 radius 20 expect ok
+29 assign_habitat entity trainer -1 at 74,69 expect ok
+30 assign_habitat entity trainer -1 at 67,83 expect ok
+31 place kelp near 42,53 radius 5 expect ok
+
+# Move and sell marine animals
+34 move entity dolphin -1 near 74,69 radius 6 expect ok
+35 move entity tuna -1 to 73,124 expect refused
+36 remove entity tuna -1 dialog no expect refused
+37 remove entity tuna -1 dialog yes expect ok
+39 tank_drain at 67,83 expect ok
+40 tank_fill salt at 67,83 expect refused
+52 tank_fill salt at 67,83 expect ok
+
+# Save and reload with shows and trainers mid-goal
+60 reload expect ok
+62 show_frequency frequent at 67,83 expect ok
+63 show_admission inc dolphin at 67,83 expect ok
+64 tank_height -1 at 74,69 expect ok
+
+# Merge two neighbouring tanks by removing the shared wall
+80 bulldoze fence 50,51 s dialog yes expect ok
+82 bulldoze fence 50,66 e dialog yes expect ok
+84 bulldoze fence 46,82 e dialog yes expect ok
+86 bulldoze fence 61,69 e dialog yes expect ok

@@ -1,0 +1,21 @@
+# Stage 4 script B: deleting a habitat with animals in it (refused and accepted
+# confirmation dialogs), opening a gap so animals escape, and running long enough
+# for keepers to detect and recapture the escaped animals.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 1050
+dt 500
+save_every 50
+
+0 cash 200000
+
+# Hire a keeper right outside the lion habitat so recapture runs promptly
+5 place keeper near 21,53 radius 6 expect ok
+
+# Refuse deleting the occupied lion habitat
+8 bulldoze fence 20,53 e dialog no expect refused
+
+# Delete the occupied lion habitat / open a gap in the perimeter fence
+10 bulldoze fence 20,53 e dialog yes expect ok
+
+# Widen the gap (habitat is already removed, so no confirmation dialog is raised)
+12 bulldoze fence 20,52 e expect ok

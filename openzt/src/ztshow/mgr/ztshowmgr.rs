@@ -1,3 +1,4 @@
+use crate::util::function_at;
 use std::{
     collections::BTreeMap,
     sync::{LazyLock, Mutex, MutexGuard, PoisonError},
@@ -5,17 +6,24 @@ use std::{
 
 use crate::bfconfigfile;
 use crate::globals::get_module_base;
-use crate::util::get_from_memory;
+use crate::std_trees;
+use crate::util::{get_from_memory, ref_from_memory, save_to_memory};
 use crate::write_live;
-use openzt_detour::generated::bfapp::GET_INSTALLED_EXPANSION;
-use openzt_detour::generated::standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE};
-use openzt_detour::generated::ztshow::CLEAR_SHOW_SCRIPT_STATES;
-use openzt_detour::generated::ztshowscriptmgr::{LOAD as ZTSHOWSCRIPTMGR_LOAD, SAVE as ZTSHOWSCRIPTMGR_SAVE};
+use openzt_detour::generated::standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE};
+use crate::vanilla_rbtree::rb_tree_destroy;
+use openzt_detour::generated::ztshowscriptmgr::SAVE as ZTSHOWSCRIPTMGR_SAVE;
 
 pub(crate) const GLOBAL_ZTAPP_RVA: u32 = 0x00638154 - 0x400000;
 pub(crate) const SHOW_ID_COUNTER_RVA: u32 = 0x0063e480 - 0x400000;
 pub(crate) const ZTSHOWMGR_VTABLE_RVA: u32 = 0x00635120 - 0x400000;
 pub(crate) const ZTSHOWSCRIPTMGR_VTABLE_RVA: u32 = 0x00630d28 - 0x400000;
+/// Node size of the manager's (empty, vanilla-layout) registered-show map.
+const SHOW_MAP_NODE_SIZE: u32 = 0x18;
+/// The embedded `ZTShowScriptMgr`.
+const SCRIPT_MGR: u32 = 0x34;
+
+/// Every manager the Rust `create` detour built; its destructor detour frees only these through `Box`.
+pub(crate) static SHOW_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTShowMgr");
 
 #[repr(C)]
 pub struct ZTShowScriptMgrSlot {
@@ -78,6 +86,59 @@ impl ZTShowMgr {
         self
     }
 
+    /// `ZTShowMgr::ZTShowMgr` (`0x51f73a`) over the `0x44`-byte object at `this`: an empty registered-show map, the
+    /// embedded script manager and `initShowParams`. Returns `this`. [`Self::construct`] is the same without the two
+    /// map heads and `initShowParams`.
+    pub(crate) fn construct_at(this: u32) -> u32 {
+        save_to_memory(this + 0x4, 0u8);
+        crate::bfmgr::destruct(this);
+        std_trees::construct_tree24(this + 0x28, (this >> 24) as u8);
+        crate::ztshow::script::mgr::construct_script_mgr(this + SCRIPT_MGR);
+        save_to_memory(this, get_module_base("zoo.exe") as u32 + ZTSHOWMGR_VTABLE_RVA);
+        unsafe { ref_from_memory::<ZTShowMgr>(this as *const u32) }.init_show_params();
+        this
+    }
+
+    /// Ports `CreateZTShowMgr` (`0x51f79e`) onto `Box`. The two map heads come from vanilla's pool, as the
+    /// constructor's always do.
+    pub(crate) fn construct_boxed() -> *mut ZTShowMgr {
+        let ptr = Box::into_raw(Box::new(unsafe { std::mem::zeroed::<ZTShowMgr>() }));
+        Self::construct_at(ptr as u32);
+        ptr
+    }
+
+    /// [`Self::destruct_vanilla_layout`] for a manager that stays allocated, with the freed map heads zeroed so that a
+    /// second call does nothing.
+    pub(crate) fn destruct(&self) {
+        Self::destruct_vanilla_layout(self as *const ZTShowMgr as u32, 0);
+        write_live!(self.show_script_mgr, tree_header, 0);
+        write_live!(self.show_script_mgr, tree_size, 0);
+        write_live!(self, tree_header, 0);
+        write_live!(self, tree_size, 0);
+    }
+
+    /// `~ZTShowMgr` (`0x57dd9d`): the embedded `ZTShowScriptMgr`, this manager's map, `BFMgr`'s vtable, and
+    /// `operator delete` when `delete_flag & 1`.
+    pub(crate) fn destruct_vanilla_layout(this: u32, delete_flag: u32) {
+        save_to_memory(this, get_module_base("zoo.exe") as u32 + ZTSHOWMGR_VTABLE_RVA);
+        crate::ztshow::script::mgr::destruct_script_mgr(this + SCRIPT_MGR);
+        rb_tree_destroy(this + 0x28, SHOW_MAP_NODE_SIZE);
+        crate::bfmgr::destruct(this);
+        if delete_flag & 1 != 0 {
+            unsafe { OPERATOR_DELETE.original()(this) };
+        }
+    }
+
+    /// `ZTShowMgr::registerScript` (`0x46e89c`), which forwards to the embedded `ZTShowScriptMgr`.
+    pub fn register_script(script: u32) -> u32 {
+        crate::ztshow::script::mgr::register_script_object(script)
+    }
+
+    /// `ZTShowMgr::unregisterScript` (`0x473120`), which forwards to the embedded `ZTShowScriptMgr`.
+    pub fn unregister_script(script: u32) -> u32 {
+        crate::ztshow::script::mgr::unregister_script(script) as u32
+    }
+
     pub fn init_show_params(&self) -> u32 {
         write_live!(self, threshold_a, 0);
         write_live!(self, threshold_b, 3);
@@ -90,7 +151,7 @@ impl ZTShowMgr {
 
         let base = get_module_base("zoo.exe") as u32;
         let ztapp_ptr: u32 = get_from_memory(base + GLOBAL_ZTAPP_RVA);
-        let expansion_2_installed = ztapp_ptr != 0 && unsafe { GET_INSTALLED_EXPANSION.original()(ztapp_ptr as *const u32, 2) };
+        let expansion_2_installed = ztapp_ptr != 0 && crate::leaf_queries::installed_expansion(ztapp_ptr, 2);
 
         if expansion_2_installed
             && let Some(ini) = bfconfigfile::ini_compat::read_cfg("shows.cfg")
@@ -150,7 +211,7 @@ impl ZTShowMgr {
         if clear {
             let target = if id != 0 { Self::get_show_info(id) } else { show as u32 };
             if target != 0 {
-                unsafe { CLEAR_SHOW_SCRIPT_STATES.hooked()((target + 0x4) as *const u32) };
+                crate::ztshow::clear_show_script_states(target + 0x4);
             }
         }
         lock_show_store().registered_shows.remove(&effective_id);
@@ -187,7 +248,7 @@ impl ZTShowMgr {
             if show != 0 {
                 let vtable: u32 = get_from_memory(show);
                 let slot: u32 = get_from_memory(vtable + 0x20);
-                let update_fn: unsafe extern "thiscall" fn(*const u32) = unsafe { std::mem::transmute(slot) };
+                let update_fn: unsafe extern "thiscall" fn(*const u32) = unsafe { function_at(slot) };
                 unsafe { update_fn(show as *const u32) };
             }
         }
@@ -203,7 +264,7 @@ impl ZTShowMgr {
 
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn load(&self, file: *const u32, version: u32) -> u32 {
-        let mut ok = unsafe { ZTSHOWSCRIPTMGR_LOAD.hooked()(&raw const self.show_script_mgr as *const u32, file, version) };
+        let mut ok = crate::ztshow::script::load_mgr(file, version);
         if version > 0x60 {
             let mut counter: u16 = 0;
             let read_ok =
@@ -240,7 +301,7 @@ impl ZTShowMgr {
         }
     }
 
-    fn registered_show_values() -> Vec<u32> {
+    pub(crate) fn registered_show_values() -> Vec<u32> {
         lock_show_store().registered_shows.values().copied().collect()
     }
 }

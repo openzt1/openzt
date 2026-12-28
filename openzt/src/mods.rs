@@ -51,6 +51,8 @@ pub struct Meta {
     link: Option<String>,
     #[serde(default = "default_empty_dependencies", deserialize_with = "deserialize_dependencies")]
     dependencies: Vec<Dependencies>,
+    /// The locale of the mod's `locales/` to fall back to; en-US if unset.
+    default_locale: Option<String>,
 }
 
 fn default_empty_dependencies() -> Vec<Dependencies> {
@@ -331,6 +333,10 @@ pub struct ModDefinition {
     #[serde(default)]
     items: Option<HashMap<String, EntityExtension>>,
 
+    /// Strings the mod declares by key, referenced in patches as `{strings.<name>}`
+    #[serde(default)]
+    strings: Option<IndexMap<String, StringDef>>,
+
     // Patch system - split into metadata and patches
     patch_meta: Option<PatchMeta>,
     patches: Option<IndexMap<String, Patch>>, // MUST use IndexMap for order preservation
@@ -418,6 +424,9 @@ impl ModDefinition {
         if let Some(locations) = &self.locations {
             len += locations.len();
         }
+        if let Some(strings) = &self.strings {
+            len += strings.len();
+        }
         // Count all entity type extensions
         if let Some(ref ext) = self.scenery {
             len += ext.len();
@@ -451,6 +460,16 @@ impl ModDefinition {
         }
         len
     }
+}
+
+/// A declared string: its text alone, or a table of the text (`value`) and its attributes. The `the` attribute is the
+/// article form of a scenery name and `long` the long help of a help string. `previous_id` is the number saves know the
+/// string by from before it had a key. Any other attribute is a string of its own.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(untagged)]
+pub enum StringDef {
+    Text(String),
+    Attributes(IndexMap<String, Value>),
 }
 
 #[derive(Deserialize, Debug, Getters)]
@@ -755,6 +774,27 @@ pub struct RemoveSectionPatch {
     pub condition: Option<PatchCondition>,
 }
 
+impl Patch {
+    /// The values the patch writes into its target.
+    pub fn written_values(&self) -> Vec<&String> {
+        match self {
+            Patch::SetKey(patch) => vec![&patch.value],
+            Patch::SetKeys(patch) => patch.keys.values().collect(),
+            Patch::AppendValue(patch) => vec![&patch.value],
+            Patch::AppendValues(patch) => patch.values.iter().collect(),
+            Patch::AddSection(patch) => patch.keys.values().collect(),
+            Patch::Replace(_)
+            | Patch::Merge(_)
+            | Patch::Delete(_)
+            | Patch::SetPalette(_)
+            | Patch::RemoveKey(_)
+            | Patch::RemoveKeys(_)
+            | Patch::ClearSection(_)
+            | Patch::RemoveSection(_) => Vec::new(),
+        }
+    }
+}
+
 // Test helpers for creating test instances
 #[cfg(test)]
 impl IconDefinition {
@@ -790,6 +830,7 @@ impl ModDefinition {
             staff: None,
             guests: None,
             items: None,
+            strings: None,
             patch_meta,
             patches,
         }

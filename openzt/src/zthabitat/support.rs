@@ -1,17 +1,9 @@
+pub(crate) use crate::game_rand::next as next_game_random;
+use crate::sound::{sndsound, SoundManager};
+use crate::util::function_at;
 use openzt_detour::{
     generated::{
         bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
-        bfmap::WORLD_TO_VIRTUAL_0,
-        bfsndmgr::ACQUIRE as BFSNDMGR_ACQUIRE,
-        msvc_std_listuint::INSERT as MSVC_LIST_UINT_INSERT,
-        msvc_std_mapint_float::{
-            CLEAR_0 as MSVC_MAP_INT_FLOAT_CLEAR, OPERATOR_INDEX as MSVC_MAP_INT_FLOAT_OPERATOR_INDEX, TREE as MSVC_MAP_INT_FLOAT_TREE,
-        },
-        msvc_std_mapint_habitatsuitability::{
-            OPERATOR_ASSIGN as MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_ASSIGN,
-            OPERATOR_INDEX as MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_INDEX, TREE as MSVC_MAP_INT_HABITATSUITABILITY_TREE,
-            TREE_DTOR as MSVC_MAP_INT_HABITATSUITABILITY_TREE_DTOR,
-        },
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
     },
@@ -24,6 +16,7 @@ use std::{
 
 use crate::{
     globals::get_module_base,
+    std_trees,
     util::{get_from_memory, save_to_memory},
     ztmapview::BFTile,
     ztmegatilemgr::entity_type_matches,
@@ -156,16 +149,8 @@ pub const TILE_LIST_NODE_FREELIST_HEAD_RVA: u32 = RVA_EVENT_VECTOR_FREELIST_BUCK
 pub const GLOBAL_ZTAPP_RVA: u32 = 0x00638154 - 0x400000;
 
 /// The shared game RNG state (`DAT_00638060`) [`ZTHabitat::update`] rerolls its two lazy-recalculate
-/// timers through - the same dword LCG state `ztsoundscape.rs`'s own `GAME_RNG_RVA`/`lcg_next`
-/// document and advance for their own, unrelated purpose (ambient position jitter); duplicated locally
-/// per this codebase's existing per-file convention (see e.g. this file's own `GLOBAL_DX8SNDMGR_RVA`).
+/// timers through, drawn with [`next_game_random`].
 pub const GAME_RNG_RVA: u32 = 0x00638060 - 0x400000;
-
-/// One MSVC LCG advance over the shared game RNG state: `state = state * 0x343fd + 0x269ec3` with full
-/// 32-bit wrap - see `ztsoundscape.rs`'s own `lcg_next` for the identical formula/derivation.
-pub fn lcg_next(state: u32) -> u32 {
-    state.wrapping_mul(0x343fd).wrapping_add(0x269ec3)
-}
 
 /// Biome predicates shared by the `add*Tiles`/`get*Tiles`/`getNum*Tiles`/`getRandom*Tile` families: a tile
 /// is land when `+0x85 & 0x20` is set, water when the water-class flags `+0x83 & 3` are set, and underwater
@@ -191,15 +176,6 @@ pub fn tile_is_unoccupied(tile: u32) -> bool {
     }
     let list_head: u32 = get_from_memory(tile);
     get_from_memory::<u32>(list_head) == list_head
-}
-
-/// Advances the shared game RNG and returns the 15-bit draw vanilla's `rand()`-style call sites take: `(state >> 16) & 0x7fff`
-/// of the new state. Callers reduce it with `% count`; consumption order is observable, so each call advances exactly once.
-pub fn next_game_random() -> u32 {
-    let rng_addr = get_module_base("zoo.exe") as u32 + GAME_RNG_RVA;
-    let state = lcg_next(get_from_memory::<u32>(rng_addr));
-    save_to_memory(rng_addr, state);
-    (state >> 0x10) & 0x7fff
 }
 
 /// The per-habitat field rotation [`ZTHabitatMgr::enter_new_month`] applies identically to every
@@ -270,13 +246,12 @@ pub fn reset_unit_ai_for_tile_occupants(tile: u32) {
 /// family. RVA = `0x00638660 - 0x400000`.
 pub const RVA_FENCE_TYPE_CHECK_ARG: u32 = 0x0023_8660;
 
-/// `isCastClass` type-tag constant (`&DAT_00638720`) used alongside tank-specific checks throughout the
-/// decompile corpus (`ZTTankExhibit_updateTankInfo.c`, `_setIsShowExhibit.c`, `_addWaterRipples.c`,
-/// `_updateAdjustmentCosts.c`) - most likely `ZTTankWallType`'s own tag, distinguishing a tank wall from
-/// the broader fence/wall family [`RVA_FENCE_TYPE_CHECK_ARG`] already covers. Not independently confirmed
-/// against a named symbol (no vtable/mac-lookup evidence for this specific address), only inferred from
-/// convergent call-site context - see [`ZTHabitatMgr::replace_fence_with_gate`]'s own use. RVA =
-/// `0x00638720 - 0x400000`.
+/// `isCastClass` type-tag constant (`&TANKWALL_CLASS_NAME`, `0x00638720`) used alongside tank-specific
+/// checks throughout the decompile corpus (`ZTTankExhibit_updateTankInfo.c`, `_setIsShowExhibit.c`,
+/// `_addWaterRipples.c`, `_updateAdjustmentCosts.c`). It is `ZTTankWallType`'s class-name string
+/// (`"tankwall"`, initialised at `0x00575dc5`; `ZTTankWallType::isClass` compares against it), which
+/// distinguishes a tank wall from the broader fence/wall family [`RVA_FENCE_TYPE_CHECK_ARG`] covers. See
+/// [`ZTHabitatMgr::replace_fence_with_gate`]'s own use. RVA = `0x00638720 - 0x400000`.
 pub const RVA_TANK_WALL_TYPE_CHECK_ARG: u32 = 0x0023_8720;
 
 /// `isCastClass` type-tag constant for `ZTKeeper` - `ZTHabitat::blockService`'s own leading guard uses it
@@ -301,9 +276,8 @@ pub const RVA_BUILDING_TYPE_CHECK_ARG: u32 = 0x0023_8680;
 /// habitat's persistent species-suitability cache (handle = `habitat + 0x148`) and the function-local scratch
 /// maps `ZTHabitat::recalculateCharacteristics` and `additionalScenerySuitabilityChange` fill (handle = the
 /// caller's stack header address, registered by [`init_suitability_scratch_tree`]). The vanilla header at
-/// `habitat + 0x148` is never read or written after construction: it stays the empty sentinel vanilla's
-/// constructor made and `~ZTHabitat` frees, since no un-ported vanilla code reads the cache (see
-/// `plans/zthabitat-suitability-getters-plan.md` Stage 3).
+/// `habitat + 0x148` is never read or written after construction: it stays the empty sentinel the
+/// constructor made and the destructor frees, since no un-ported vanilla code reads the cache.
 ///
 /// Records are `Box`ed so an address returned by [`map_int_habitatsuitability_find_or_insert`] stays valid
 /// across later inserts into the same map, as a vanilla tree node did. A record is `0x70` bytes of plain
@@ -363,12 +337,10 @@ pub(crate) fn with_vanilla_suitability_maps<R>(f: impl FnOnce() -> R) -> R {
 /// decompile's field-declaration order, which does not track true layout for a couple of these fields.
 ///
 /// A persistent habitat handle with no entry yet is created empty, as vanilla's constructor leaves the cache
-/// empty. Under [`with_vanilla_suitability_maps`] this delegates to real vanilla's `map::operator[]`
-/// (`OPERATOR_INDEX`) instead; a hand-rolled lower-bound-walk-then-`INSERT_WRAPPER` crashed inside vanilla's
-/// generic tree insert, so vanilla's own single entry point is used.
+/// empty. Under [`with_vanilla_suitability_maps`] this works on the vanilla-layout tree at `map_ptr` instead.
 pub fn map_int_habitatsuitability_find_or_insert(map_ptr: u32, key: i32) -> u32 {
     if vanilla_backend() {
-        return (unsafe { MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_INDEX.original()(map_ptr as *const i32, &key as *const i32) }) as u32;
+        return std_trees::suitability_map_value(map_ptr, key);
     }
     let mut maps = suitability_maps();
     let record = maps.entry(map_ptr).or_default().entry(key).or_insert_with(|| Box::new([0u32; 0x1c]));
@@ -382,11 +354,7 @@ pub fn map_int_habitatsuitability_find_or_insert(map_ptr: u32, key: i32) -> u32 
 /// map header in place instead (`header_ptr` needs 12 bytes; a `[u32; 4]` is the convention).
 pub fn init_suitability_scratch_tree(header_ptr: u32) {
     if vanilla_backend() {
-        let dummy_comparator: i32 = 0;
-        let dummy_allocator: i8 = 0;
-        unsafe {
-            MSVC_MAP_INT_HABITATSUITABILITY_TREE.original()(header_ptr as *const i32, &dummy_comparator as *const i32, &dummy_allocator as *const i8);
-        }
+        std_trees::construct_suitability_map(header_ptr, 0);
         return;
     }
     suitability_maps().insert(header_ptr, SuitabilityMap::new());
@@ -397,7 +365,7 @@ pub fn init_suitability_scratch_tree(header_ptr: u32) {
 /// rules).
 pub fn destroy_suitability_scratch_tree(header_ptr: u32) {
     if vanilla_backend() {
-        unsafe { MSVC_MAP_INT_HABITATSUITABILITY_TREE_DTOR.original()(header_ptr as *const i32) };
+        crate::vanilla_rbtree::rb_tree_destroy(header_ptr, std_trees::SUITABILITY_NODE_SIZE);
         return;
     }
     suitability_maps().remove(&header_ptr);
@@ -408,7 +376,7 @@ pub fn destroy_suitability_scratch_tree(header_ptr: u32) {
 /// invalidated, as the freed vanilla nodes were.
 pub fn assign_suitability_tree(dest_header_ptr: u32, source_header_ptr: u32) {
     if vanilla_backend() {
-        unsafe { MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_ASSIGN.original()(dest_header_ptr as *const i32, source_header_ptr as *const i32) };
+        std_trees::assign_suitability_map(dest_header_ptr, source_header_ptr);
         return;
     }
     let mut maps = suitability_maps();
@@ -445,12 +413,8 @@ pub fn suitability_store_handles() -> Vec<u32> {
     suitability_maps().keys().copied().collect()
 }
 
-/// Finds (or default-inserts, `0.0`) the value for `key` in a real vanilla `msvc_std::map<int, float>` at
-/// `map_ptr`, returning the value's own address - real vanilla's `OPERATOR_INDEX`
-/// (`msvc_std_mapint_float::OPERATOR_INDEX`), the same "don't hand-roll the find/insert dance" precedent
-/// [`map_int_habitatsuitability_find_or_insert`]'s own doc comment already established (same shared
-/// `FIND`/`ITERATOR_ASSIGN` navigation primitives underneath - `generated.rs`'s `msvc_std_tree` module -
-/// confirmed via disassembly to be reused, value-type-agnostic, across both map instantiations).
+/// Finds (or default-inserts, `0.0`) the value for `key` in a vanilla-layout `map<int, float>` at `map_ptr`, returning
+/// the value's own address.
 ///
 /// `ZTHabitat::recalculateCharacteristics` builds two of these (`local_c30`/`local_bc0`, the plan's own
 /// Stage 7 "five distinct passes" breakdown step (3)) but - per that same breakdown's step (5) - they are
@@ -458,33 +422,22 @@ pub fn suitability_store_handles() -> Vec<u32> {
 /// `GET_SURROUNDING_ANIMALS` scan (confirmed via disassembly this session) does not touch either despite
 /// initially looking like it might.
 pub fn map_int_float_find_or_insert(map_ptr: u32, key: i32) -> u32 {
-    (unsafe { MSVC_MAP_INT_FLOAT_OPERATOR_INDEX.original()(map_ptr as *const std::ffi::c_void, &key as *const i32) }) as u32
+    std_trees::int_map_value(map_ptr, key)
 }
 
-/// Constructs a real vanilla `msvc_std::map<int, float>` header in place at `header_ptr` - same
+/// Constructs a vanilla-layout `map<int, float>` header in place at `header_ptr` - same
 /// stack-local-buffer convention as [`init_suitability_scratch_tree`] (a `[u32; 4]`/16-byte caller-owned
 /// buffer), confirmed via disassembly at `0x004452ab`-`0x004452d2` (real vanilla constructs two of these
 /// back-to-back, `local_c30` then `local_bc0`, right after step (2)'s own `local_c1c`/`local_c10` arrays).
-/// Unlike the habitat-suitability tree's own 3-argument ctor, `msvc_std_mapint_float::TREE` takes only one
-/// extra argument (the comparator/allocator functor, `std::less<int>` - stateless, dead in practice, same
-/// caveat as `init_suitability_scratch_tree`'s own dummy arguments).
-///
 /// Tear it down with [`clear_float_scratch_tree`].
 pub fn init_float_scratch_tree(header_ptr: u32) {
-    // `msvc_std_mapint_float::TREE` (`0x00404b91`) ends in `RET 8`: two stack arguments, both dead. The
-    // `generated.rs` entry declares one, so the address is called with its real shape here.
-    let dummy_a: i8 = 0;
-    let dummy_b: i8 = 0;
-    let ctor: unsafe extern "thiscall" fn(*const std::ffi::c_void, *const i8, *const i8) -> *const u32 =
-        unsafe { std::mem::transmute(MSVC_MAP_INT_FLOAT_TREE.address) };
-    unsafe { ctor(header_ptr as *const std::ffi::c_void, &dummy_a, &dummy_b) };
+    std_trees::construct_int_float_map(header_ptr, 0);
 }
 
-/// Frees every node of a tree built by [`init_float_scratch_tree`] through real vanilla's own
-/// `map<int, float>::clear` (`0x0041e7f6`), exactly as `recalculateCharacteristics`'s own teardown does.
-/// Like vanilla, this leaves the tree's sentinel node allocated.
+/// `map<int, float>::clear` on a tree built by [`init_float_scratch_tree`], as `recalculateCharacteristics`'s own
+/// teardown does. Like vanilla, this leaves the tree's sentinel node allocated.
 pub fn clear_float_scratch_tree(header_ptr: u32) {
-    unsafe { MSVC_MAP_INT_FLOAT_CLEAR.original()(header_ptr as *const std::ffi::c_void) };
+    crate::vanilla_rbtree::rb_tree_clear(header_ptr, crate::vanilla_rbtree::MAP_NODE_SIZE);
 }
 
 /// `DAT_006393c8`'s RVA - a shared, stateless scratch dword `ZTHabitat::recalculateCharacteristics`
@@ -654,24 +607,18 @@ pub fn swap_fence_positions(world_map_ptr: u32, fence_a: u32, fence_b: u32) {
     let fence_b_pos = get_from_memory::<IVec3>(fence_b + 0x114);
     let fence_b_rotation: i32 = get_from_memory(fence_b + 0x12c);
 
-    let mut virtual_pos_for_b = [0i32; 3];
-    unsafe {
-        WORLD_TO_VIRTUAL_0.original()(world_map_ptr as *const u32, virtual_pos_for_b.as_mut_ptr() as *const i32, &fence_a_pos as *const IVec3 as *const i32)
-    };
+    let virtual_pos_for_b = crate::bfmap::world_to_virtual(world_map_ptr, fence_a_pos.to_array());
     save_to_memory(fence_b + 0xb4, virtual_pos_for_b[0]);
     save_to_memory(fence_b + 0xb8, virtual_pos_for_b[1]);
     save_to_memory(fence_b + 0xbc, virtual_pos_for_b[2]);
-    unsafe { BFENTITY_SET_WORLD_POS.original()(fence_b as *const u32, &fence_a_pos as *const IVec3) };
+    unsafe { BFENTITY_SET_WORLD_POS.hooked()(fence_b as *const u32, &fence_a_pos as *const IVec3) };
     save_to_memory(fence_b + 0x12c, fence_a_rotation);
 
-    let mut virtual_pos_for_a = [0i32; 3];
-    unsafe {
-        WORLD_TO_VIRTUAL_0.original()(world_map_ptr as *const u32, virtual_pos_for_a.as_mut_ptr() as *const i32, &fence_b_pos as *const IVec3 as *const i32)
-    };
+    let virtual_pos_for_a = crate::bfmap::world_to_virtual(world_map_ptr, fence_b_pos.to_array());
     save_to_memory(fence_a + 0xb4, virtual_pos_for_a[0]);
     save_to_memory(fence_a + 0xb8, virtual_pos_for_a[1]);
     save_to_memory(fence_a + 0xbc, virtual_pos_for_a[2]);
-    unsafe { BFENTITY_SET_WORLD_POS.original()(fence_a as *const u32, &fence_b_pos as *const IVec3) };
+    unsafe { BFENTITY_SET_WORLD_POS.hooked()(fence_a as *const u32, &fence_b_pos as *const IVec3) };
     save_to_memory(fence_a + 0x12c, fence_b_rotation);
 
     unsafe {
@@ -841,20 +788,12 @@ pub fn pathfinding_frontier(world: &ZTWorldMgr, tile_ptr: u32) -> impl Iterator<
 }
 
 /// Splices a new [`TileListNode`] holding `tile_ptr` in immediately before the list's current head
-/// (`sentinel`'s own `next`) - real vanilla's own `msvc_std::list<uint>::insert(&out, head, &value)`
-/// (`generated.rs`'s `msvc_std_listuint::INSERT`), called through rather than reimplemented: it
-/// internally allocates the node from the exact same shared small-object freelist/bump-arena
-/// [`TILE_LIST_NODE_FREELIST_HEAD_RVA`]'s own doc comment documents, so calling through keeps allocation
-/// byte-identical to vanilla instead of hand-rolling the bump-arena chunk-carving path - see `CLAUDE.md`'s
-/// own cross-allocator safety note (this stays consistent with it: nothing here is ever `Box`-allocated,
-/// matching [`ZTHabitat::remove_habitat_tiles`]'s own free-side of the same pool).
+/// (`sentinel`'s own `next`), the way `msvc_std::list<uint>::insert(&out, head, &value)` does: the node comes from
+/// the shared small-object freelist [`TILE_LIST_NODE_FREELIST_HEAD_RVA`]'s own doc comment documents
+/// ([`crate::vanilla_pool::allocate_small`]), never from `Box`, matching [`ZTHabitat::remove_habitat_tiles`]'s own
+/// free-side of the same pool.
 pub fn insert_tile_list_node(sentinel: u32, tile_ptr: u32) {
-    let head: u32 = get_from_memory(sentinel);
-    let mut out_result: i32 = 0;
-    let value: i32 = tile_ptr as i32;
-    unsafe {
-        MSVC_LIST_UINT_INSERT.original()(&mut out_result as *mut i32 as *const i32, head as i32, &value as *const i32);
-    }
+    crate::vanilla_list::push_front(sentinel, tile_ptr);
 }
 
 /// Claims `tile_ptr` for `target` if it isn't already: splices it into `sentinel`'s list
@@ -967,11 +906,6 @@ pub const SHOWPANEL_CURRENT_HABITAT_RVA: u32 = 0x0063_e44c - 0x400000;
 /// already document, duplicated locally per this codebase's existing per-file convention.
 pub const GLOBAL_DX8SNDMGR_RVA: u32 = 0x0063_80a8 - 0x400000;
 
-/// Real vanilla `SNDSound`'s static vtable (`SNDSound__vtable_00630bc0`, confirmed directly in
-/// `ZTHabitat_setIsShowExhibit.c`'s `param2->vftptr_0x0 = &SNDSound__vtable_00630bc0` assignment) - a
-/// data address, RVA'd like every other non-code address in this codebase.
-pub const SNDSOUND_VTABLE_RVA: u32 = 0x0063_0bc0 - 0x400000;
-
 /// The 3-word (`begin`, `end`, `cap_end`) vanilla `std::vector`-shaped out-param `ZTHabitat::getEvents`
 /// (still real vanilla - not yet ported) RVO-constructs into, mirroring `zoostatus.rs`'s
 /// `VanillaFloatVector` for the same MSVC out-param convention.
@@ -1077,52 +1011,15 @@ fn vector_push_pool_alloc4_with_dealloc(vector_ptr: u32, value: u32, dealloc_old
     crate::vanilla_vector::push_word(vector_ptr, value, dealloc_old_buffer);
 }
 
-/// Allocates and constructs a real vanilla `SNDSound` (`operator_new(8)`, `mbr_0x4 = 0`, real vanilla
-/// vtable pointer - see [`SNDSOUND_VTABLE_RVA`]'s doc comment for why the second of
-/// `ZTHabitat_setIsShowExhibit.c`'s two identical-shaped allocations, decompiled as a
-/// `cls_0x405ec9::~cls_0x405ec9` *destructor* call, is treated as the same construction here: both
-/// allocations are 8 bytes and both get acquired through the identical `BFSndMgr::acquire` call
-/// immediately after, and the first (unambiguous) allocation explicitly writes `SNDSound`'s own vtable -
-/// this reads as the same OOAnalyzer ctor/dtor mislabeling this vtable doc's own "+0x18 slot" correction
-/// and `ztshowstate.rs`'s `CONSTRUCTOR` bug both document elsewhere in this codebase, not a genuinely
-/// different class), then acquires it by name through `dx8_sndmgr`. Returns `0` (matching vanilla's own
-/// null-on-allocation-failure behavior) if `operator_new` fails.
-/// Whether `[sounds] startSound`/`endSound` (`DAT_0063e49c`/`DAT_0063e4a0`) genuinely holds a
-/// real, `BFConfigFile::getString`-populated name rather than uninitialized memory. Real vanilla's own
-/// check is a bare `DAT_... != 0` (first 4 bytes nonzero) - safe in actual gameplay, where
-/// `ZTUI::showpanel::init` (which alone ever writes these buffers, and only when expansion 2's gate is
-/// open) always runs during normal game boot, long before any save can be loaded. This reimplementation-
-/// tests harness's own stripped init sequence never calls it, though, and the memory left there wasn't
-/// zero either - live-bisecting a real hang (see this module's own history in
-/// `zthabitatmgr-implementation-plan.md`) found genuinely non-printable garbage bytes there, which
-/// vanilla's bare nonzero check can't distinguish from a real name and which then hung real vanilla
-/// `BFSndMgr::acquire` indefinitely. A real config-loaded name is always a short, printable filename;
-/// garbage memory essentially never is - scanning for a null terminator within a generous bound and
-/// requiring every byte before it be printable ASCII reliably tells the two apart without changing
-/// behavior for any real, correctly-booted game (where this always finds a real name or a clean empty
-/// string).
-pub fn looks_like_configured_sound_name(addr: u32) -> bool {
-pub const MAX_LEN: u32 = 64;
-    for i in 0..MAX_LEN {
-        let byte = get_from_memory::<u8>(addr + i);
-        if byte == 0 {
-            return i > 0;
-        }
-        if !(0x20..=0x7e).contains(&byte) {
-            return false;
-        }
-    }
-    false
-}
-
+/// Allocates an `SNDSound` and has the sound manager load the file `name_ptr` names into it, as
+/// `ZTHabitat::setIsShowExhibit` does for each of its two sounds. Returns `0` when the allocation fails.
 pub fn construct_and_acquire_sound(dx8_sndmgr: u32, name_ptr: u32) -> u32 {
     let sound = unsafe { OPERATOR_NEW.original()(8) } as u32;
     if sound == 0 {
         return 0;
     }
-    save_to_memory(sound, 0u32);
-    save_to_memory(sound + 4, get_module_base("zoo.exe") as u32 + SNDSOUND_VTABLE_RVA);
-    unsafe { BFSNDMGR_ACQUIRE.original()(dx8_sndmgr as *const u32, sound as *const u32, name_ptr as *const i8) };
+    sndsound::construct(sound);
+    SoundManager(dx8_sndmgr).acquire(sound, name_ptr as *const i8);
     sound
 }
 
@@ -1132,7 +1029,7 @@ pub fn construct_and_acquire_sound(dx8_sndmgr: u32, name_ptr: u32) -> u32 {
 pub unsafe fn call_vtable_slot_noargs(entity_ptr: u32, slot_offset: u32) {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32)>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32)>(target) };
     f(entity_ptr);
 }
 
@@ -1144,7 +1041,7 @@ pub unsafe fn call_vtable_slot_noargs(entity_ptr: u32, slot_offset: u32) {
 pub unsafe fn call_vtable_slot_noargs_ret_bool(entity_ptr: u32, slot_offset: u32) -> bool {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> bool>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32) -> bool>(target) };
     f(entity_ptr)
 }
 
@@ -1154,7 +1051,7 @@ pub unsafe fn call_vtable_slot_noargs_ret_bool(entity_ptr: u32, slot_offset: u32
 pub unsafe fn call_vtable_slot_with_u8(entity_ptr: u32, slot_offset: u32, arg: u8) {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u8)>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u8)>(target) };
     f(entity_ptr, arg);
 }
 
@@ -1165,7 +1062,7 @@ pub unsafe fn call_vtable_slot_with_u8(entity_ptr: u32, slot_offset: u32, arg: u
 pub unsafe fn call_vtable_slot_with_u8_u8(entity_ptr: u32, slot_offset: u32, arg1: u8, arg2: u8) {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u8, u8)>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u8, u8)>(target) };
     f(entity_ptr, arg1, arg2);
 }
 
@@ -1177,7 +1074,7 @@ pub unsafe fn call_vtable_slot_with_u8_u8(entity_ptr: u32, slot_offset: u32, arg
 pub unsafe fn call_vtable_slot_with_ptr(entity_ptr: u32, slot_offset: u32, arg: u32) {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32)>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u32)>(target) };
     f(entity_ptr, arg);
 }
 
@@ -1189,7 +1086,7 @@ pub unsafe fn call_vtable_slot_with_ptr(entity_ptr: u32, slot_offset: u32, arg: 
 pub unsafe fn call_vtable_slot_with_ptr_ptr(entity_ptr: u32, slot_offset: u32, arg1: u32, arg2: u32) {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32)>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u32, u32)>(target) };
     f(entity_ptr, arg1, arg2);
 }
 
@@ -1199,7 +1096,7 @@ pub unsafe fn call_vtable_slot_with_ptr_ptr(entity_ptr: u32, slot_offset: u32, a
 pub unsafe fn call_vtable_slot_with_ptr_ret_bool(entity_ptr: u32, slot_offset: u32, arg: u32) -> bool {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(target) };
     f(entity_ptr, arg)
 }
 
@@ -1214,7 +1111,7 @@ pub unsafe fn call_vtable_slot_with_ptr_ret_bool(entity_ptr: u32, slot_offset: u
 pub unsafe fn call_vtable_slot_ptr_ptr_ptr_u32_ret_bool(this_ptr: u32, slot_offset: u32, arg1: u32, arg2: u32, arg3: u32, arg4: u32) -> bool {
     let vtable = get_from_memory::<u32>(this_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32, u32) -> bool>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u32, u32, u32, u32) -> bool>(target) };
     f(this_ptr, arg1, arg2, arg3, arg4)
 }
 
@@ -1226,7 +1123,7 @@ pub unsafe fn call_vtable_slot_ptr_ptr_ptr_u32_ret_bool(this_ptr: u32, slot_offs
 pub unsafe fn call_type_vtable_slot_u8_ret_u32(type_ptr: u32, slot_offset: u32, arg: u8) -> u32 {
     let vtable = get_from_memory::<u32>(type_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> u32>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> u32>(target) };
     f(type_ptr, arg as u32)
 }
 
@@ -1240,7 +1137,7 @@ pub unsafe fn call_type_vtable_slot_u8_ret_u32(type_ptr: u32, slot_offset: u32, 
 pub unsafe fn call_bfunit_tile_cost_vtable_slot(unit_ptr: u32, tile_ptr: u32) -> i32 {
     let vtable = get_from_memory::<u32>(unit_ptr);
     let target = get_from_memory::<u32>(vtable + 0x164);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> i32>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> i32>(target) };
     f(unit_ptr, tile_ptr)
 }
 
@@ -1256,7 +1153,7 @@ pub unsafe fn call_bfunit_tile_cost_vtable_slot(unit_ptr: u32, tile_ptr: u32) ->
 pub unsafe fn call_entity_type_create(entity_type_ptr: u32) -> u32 {
     let vtable = get_from_memory::<u32>(entity_type_ptr);
     let target = get_from_memory::<u32>(vtable + 0x24);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u8) -> u32>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u8) -> u32>(target) };
     f(entity_type_ptr, 0)
 }
 
@@ -1299,7 +1196,7 @@ pub fn write_raw_bytes(ptr: u32, len: u32, file: *const i8) -> bool {
 pub unsafe fn call_save_vtable_slot(entity_ptr: u32, file: *const i8) -> bool {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + 0x1c);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, *const i8) -> u8>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, *const i8) -> u8>(target) };
     f(entity_ptr, file) != 0
 }
 
@@ -1380,22 +1277,9 @@ pub(super) mod test_fixtures {
 #[cfg(test)]
 mod tests {
     use super::test_fixtures::{leak_neighbor_set, leak_tile_list, leak_tile_node, leak_tree_node};
-    use super::{lcg_next, rotate_cardinal_direction, walk_tile_list};
+    use super::{rotate_cardinal_direction, walk_tile_list};
     use crate::vanilla_rbtree::walk_nodes as walk_neighbor_tree;
     use crate::util::get_from_memory;
-
-    #[test]
-    fn lcg_next_known_sequence() {
-        assert_eq!(lcg_next(0), 0x269ec3);
-        assert_eq!(lcg_next(0x269ec3), 0x269ec3u32.wrapping_mul(0x343fd).wrapping_add(0x269ec3));
-        assert_eq!(lcg_next(1), 0x343fd + 0x269ec3);
-    }
-
-    #[test]
-    fn lcg_next_wraps_at_u32_max() {
-        // u32::MAX * 0x343fd == -0x343fd (mod 2^32), so the result is 0x269ec3 - 0x343fd.
-        assert_eq!(lcg_next(u32::MAX), 0x269ec3u32.wrapping_sub(0x343fd));
-    }
 
     #[test]
     fn walk_tile_list_empty_yields_nothing() {

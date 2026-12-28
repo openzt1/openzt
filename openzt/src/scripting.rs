@@ -139,7 +139,8 @@ pub fn init() {
     // Register the continue() function
     lua_fn!("click_continue", "Clicks the continue button", "continue()", || {
         unsafe {
-            openzt_detour::generated::ztui::CLICK_CONTINUE.original()();
+            // Through the detour, which checks the save for missing content.
+            openzt_detour::generated::ztui::CLICK_CONTINUE.hooked()();
         }
         Ok(())
     });
@@ -565,6 +566,36 @@ pub fn init() {
         Ok("pong".to_string())
     });
 
+    #[cfg(feature = "perf-stats")]
+    {
+        lua_fn!(
+            "perf_stats",
+            "Table of detour call counts and timings since start or the last reset, by self time",
+            "perf_stats([top])",
+            |top: Option<usize>| {
+                match crate::perf_stats::report(top.unwrap_or(40)) {
+                    Ok(table) => Ok((table, None::<String>)),
+                    Err(e) => Ok((String::new(), Some(e))),
+                }
+            }
+        );
+        lua_fn!(
+            "perf_stats_save",
+            "Write every called detour's timings to a CSV file (for diffing builds)",
+            "perf_stats_save(path)",
+            |path: String| {
+                match crate::perf_stats::csv().and_then(|csv| std::fs::write(&path, csv).map_err(|e| e.to_string())) {
+                    Ok(()) => Ok((format!("Wrote {}", path), None::<String>)),
+                    Err(e) => Ok((String::new(), Some(e))),
+                }
+            }
+        );
+        lua_fn!("perf_stats_reset", "Zero all detour timing counters", "perf_stats_reset()", || {
+            crate::perf_stats::reset();
+            Ok("Reset".to_string())
+        });
+    }
+
     lua_fn!(
         "load_game",
         "Load a .zoo save file into the running game (same fopen/loadFile/fclose sequence as the load-game UI, minus the dialog)",
@@ -583,7 +614,7 @@ pub fn init() {
             if file_ptr.is_null() {
                 return Ok((String::new(), Some(format!("fopen failed for {:?}", path))));
             }
-            let load_result = unsafe { LOAD_FILE.original()(file_ptr as *const u8) };
+            let load_result = unsafe { LOAD_FILE.hooked()(file_ptr as *const u8) };
             unsafe { FCLOSE.original()(file_ptr) };
 
             if (load_result & 0xff) != 0 {

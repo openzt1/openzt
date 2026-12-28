@@ -1,0 +1,13 @@
+# Random seed 14: a new exhibit's animal count is uninitialised, so vanilla sends maintenance cleanup events for it at
+# tick 67; the determinism poison did not reach the port's allocations.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 200
+dt 500
+save_every 50
+auto_dialog accept
+
+58 move entity dolphin -1 near 45,56 radius 4 expect any
+64 drag concrete from 17,54 edge n to 22,54 edge n expect any
+65 drag concrete from 22,54 edge e to 22,58 edge e expect any
+66 drag concrete from 22,58 edge s to 17,58 edge s expect any
+67 drag concrete from 17,58 edge w to 17,54 edge w expect any

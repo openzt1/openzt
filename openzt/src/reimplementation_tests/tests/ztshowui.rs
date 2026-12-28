@@ -7,15 +7,139 @@ use std::io::Write;
 
 use tracing::{error, info};
 
-use openzt_detour::generated::bfworldmgr::GET_TYPE as BFWORLDMGR_GET_TYPE;
+use openzt_detour::generated::{bfworldmgr::GET_TYPE as BFWORLDMGR_GET_TYPE, standalone::COPY_LIST_TO_SCRIPT, ztui_showpanel::RECALC_SHOW_STATS};
 
 use crate::globals::globals;
 use crate::reimplementation_tests::harness::write_success_line;
-use crate::util::get_from_memory;
+use crate::util::{get_from_memory, save_to_memory};
 use crate::ztshow::live_support as ztshow_live_support;
+use crate::ztshow::script::live_support as ztshowscriptmgr_live_support;
 use crate::ztshowui;
 
 use super::ztshow::{find_real_show_tank_habitat, find_real_trick_eligible_unit};
+/// The unit type of the first species the show has a script for, `0` when it has none.
+fn show_unit_type(show_info_ptr: u32) -> u32 {
+    let unit_type_id = ztshow_live_support::collect_pending_script_nodes(show_info_ptr)
+        .iter()
+        .map(|&node| get_from_memory::<u32>(node + 0x10))
+        .find(|&id| id != 0 && id != 0x2550)
+        .unwrap_or(0);
+    if unit_type_id == 0 {
+        return 0;
+    }
+    let world = globals().ztworldmgr_ptr() as *const u32;
+    unsafe { BFWORLDMGR_GET_TYPE.hooked()(world, unit_type_id as i32) as u32 }
+}
+
+/// `ZTSHOWUI_COPY_LIST_SATISFACTION_LIVE`: the current satisfaction `copyListToScript` leaves in each script item, in
+/// the "return to keeper" trick and in the happiness bonus label, against vanilla `recalcShowStats` over a real script
+/// object holding the same items. The trick list repeats tricks back to back and a third time, and crosses the
+/// "return to keeper" budget several times.
+pub(crate) fn run_ztshowui_copy_list_satisfaction_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    const TEST: &str = "ZTSHOWUI_COPY_LIST_SATISFACTION_LIVE";
+    const KEEPER_TRICK: u16 = 0x2c23;
+    const BUDGET: u32 = 0x0063_e4ac;
+    const COMPLEXITY: u32 = 0x44;
+    const SATISFACTION: u32 = 0x4c;
+    const CURRENT: u32 = 0x54;
+
+    let fail = |failure_log: &mut Option<std::fs::File>, message: &str| {
+        error!("{TEST}: {message}");
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {TEST}: {message}\n").as_bytes());
+        }
+        true
+    };
+
+    let Some((habitat_ptr, show_info_ptr)) = find_real_show_tank_habitat() else {
+        return fail(failure_log, "no show tank habitat in the test zoo");
+    };
+    let unit_type_ptr = show_unit_type(show_info_ptr);
+    if unit_type_ptr == 0 {
+        return fail(failure_log, "the show has no species with a script");
+    }
+    if !ztshowui::live_support::ui_elements_present() {
+        return fail(failure_log, "the show editor's list boxes do not exist");
+    }
+    let id_of = |item: u32| get_from_memory::<u16>(item + 0x6);
+    let tricks = ztshowui::live_support::trick_items(unit_type_ptr);
+    let plain: Vec<u16> = tricks.iter().map(|&item| id_of(item)).filter(|&id| id != KEEPER_TRICK).collect();
+    let keeper = tricks.iter().copied().find(|&item| id_of(item) == KEEPER_TRICK);
+    let (Some(keeper), [a, b, ..]) = (keeper, plain.as_slice()) else {
+        return fail(failure_log, "the unit type needs two tricks and a return-to-keeper trick");
+    };
+    let (a, b) = (*a, *b);
+    let assigned = [a, a, b, a, b, b, b, a, a];
+
+    let saved: Vec<[u32; 5]> = tricks.iter().map(|&item| get_from_memory(item + COMPLEXITY)).collect();
+    let saved_fields: Vec<[u32; 4]> = tricks.iter().map(|&item| get_from_memory(item + SATISFACTION)).collect();
+    let saved_budget: u32 = get_from_memory(BUDGET);
+    let seed = || {
+        for (index, &item) in tricks.iter().enumerate() {
+            save_to_memory(item + COMPLEXITY, 1u32);
+            save_to_memory(item + SATISFACTION, 20 + index as u32);
+            save_to_memory(item + SATISFACTION + 4, 3u32);
+            save_to_memory(item + CURRENT, 77u32);
+        }
+        save_to_memory(BUDGET, 3u32);
+    };
+
+    ztshowui::live_support::set_selection(habitat_ptr, unit_type_ptr);
+    ztshowui::live_support::set_assigned_tricks(&assigned);
+    let script_before = ztshowscriptmgr_live_support::snapshot_script(ztshowui::live_support::selected_script_id());
+
+    seed();
+    unsafe { COPY_LIST_TO_SCRIPT.hooked()() };
+    let script_id = ztshowui::live_support::selected_script_id();
+    let port_items = ztshowscriptmgr_live_support::item_satisfaction(script_id);
+    let port_keeper: u32 = get_from_memory(keeper + CURRENT);
+    let port_text = ztshowui::live_support::happiness_bonus_text();
+
+    seed();
+    // A vanilla `ZTShowScript` holds item pointers in a list at `+0x10`: `{next, previous, item}` nodes.
+    let mut copies: Vec<[u32; 0x1f]> = port_items
+        .iter()
+        .filter_map(|&(id, _)| tricks.iter().find(|&&item| id_of(item) == id).map(|&item| get_from_memory(item)))
+        .collect();
+    let mut nodes = vec![[0u32; 3]; copies.len() + 1];
+    let addresses: Vec<u32> = nodes.iter().map(|node| node.as_ptr() as u32).collect();
+    for (index, node) in nodes.iter_mut().enumerate() {
+        let next = addresses[(index + 1) % addresses.len()];
+        let previous = addresses[(index + addresses.len() - 1) % addresses.len()];
+        let item = index.checked_sub(1).map_or(0, |index| copies[index].as_mut_ptr() as u32);
+        *node = [next, previous, item];
+    }
+    let mut object = [0u32; 5];
+    object[4] = addresses[0];
+    crate::detour_toggles::with_disabled(
+        |module, name| module.contains("ztshowscript_detours") && name == "GET_ITEM",
+        || unsafe { RECALC_SHOW_STATS.vanilla()(object.as_ptr()) },
+    );
+    let vanilla_items: Vec<(u16, u32)> =
+        copies.iter().map(|item| item.as_ptr() as u32).map(|item| (id_of(item), get_from_memory(item + CURRENT))).collect();
+    let vanilla_keeper: u32 = get_from_memory(keeper + CURRENT);
+    let vanilla_text = ztshowui::live_support::happiness_bonus_text();
+
+    for ((&item, words), fields) in tricks.iter().zip(&saved).zip(&saved_fields) {
+        save_to_memory(item + COMPLEXITY, *words);
+        save_to_memory(item + SATISFACTION, *fields);
+    }
+    save_to_memory(BUDGET, saved_budget);
+    ztshowscriptmgr_live_support::restore_script(script_id, script_before);
+
+    if port_items.len() <= assigned.len() {
+        return fail(failure_log, &format!("no return-to-keeper trick was inserted: {port_items:?}"));
+    }
+    if (&port_items, port_keeper, &port_text) != (&vanilla_items, vanilla_keeper, &vanilla_text) {
+        return fail(
+            failure_log,
+            &format!("vanilla {vanilla_items:?} keeper {vanilla_keeper} text {vanilla_text:?}, port {port_items:?} keeper {port_keeper} text {port_text:?}"),
+        );
+    }
+    write_success_line(failure_log, TEST);
+    false
+}
+
 /// ZTSHOWUI_FILL_TRICK_LISTS_LIVE: `ztshowui::fill_trick_lists`/`copy_list_to_script` (Stage 4 UI
 /// consumers, `ztshowscriptmgr-open-items.md`'s open item 1) had no live trigger test before this -
 /// only verified via a clean DLL load (detours install without error) plus the existing suite's
@@ -93,7 +217,7 @@ pub(crate) fn run_ztshowui_fill_trick_lists_live_test(failure_log: &mut Option<s
         .unwrap_or(0);
     let (unit_type_ptr, source_unit_id) = if committed_unit_type_id != 0 {
         let world = globals().ztworldmgr_ptr() as *const u32;
-        let ptr = unsafe { BFWORLDMGR_GET_TYPE.original()(world, committed_unit_type_id as i32) } as u32;
+        let ptr = unsafe { BFWORLDMGR_GET_TYPE.hooked()(world, committed_unit_type_id as i32) } as u32;
         (ptr, committed_unit_type_id)
     } else if let Some((trick_unit_ptr, trick_unit_id)) = find_real_trick_eligible_unit() {
         (get_from_memory::<u32>(trick_unit_ptr + 0x128), trick_unit_id)
@@ -154,8 +278,7 @@ pub(crate) fn run_ztshowui_fill_trick_lists_live_test(failure_log: &mut Option<s
     }
 
     // FILL_TRICK_LISTS (0x004751dc, ztui_showpanel::FILL_TRICK_LISTS).
-    let fill_trick_lists_hooked = unsafe { std::mem::transmute::<u32, extern "stdcall" fn()>(0x004751dcu32) };
-    fill_trick_lists_hooked();
+    unsafe { openzt_detour::generated::ztui_showpanel::FILL_TRICK_LISTS.hooked()() };
     if let Some(log_file) = failure_log {
         let _ = log_file.write_all(format!("CHECKPOINT {} post-fill\n", test_name).as_bytes());
     }
@@ -184,19 +307,8 @@ pub(crate) fn run_ztshowui_fill_trick_lists_live_test(failure_log: &mut Option<s
         }
     }
 
-    // COPY_LIST_TO_SCRIPT (0x00475d92, standalone::COPY_LIST_TO_SCRIPT) - already fully ported
-    // (`ztshowui::copy_list_to_script`, Stage 4). Previously crashed here whenever the committed
-    // species already had a registered script: the port's own call to `recalc_show_stats(script_handle)`
-    // passed a `ztshowscriptmgr::synthetic_script_handle` (never a real pointer) into real vanilla
-    // `recalcShowStats`, which raw-dereferences it directly - live-confirmed via `crash-capture`
-    // symbolizing the fault as `MOV EDX,[ECX+0x10]` with `ECX=0x73000003`
-    // (`SYNTHETIC_SCRIPT_HANDLE_BASE (0x73000000) | script_id 3`). Fixed at the source
-    // (`copy_list_to_script` now always passes `0` to `recalc_show_stats` - see that call site's own
-    // comment for the known, temporary, cosmetic-only inaccuracy this trades in) - this call is
-    // expected to complete safely now regardless of whether the committed species already has a
-    // registered script.
-    let copy_list_to_script_hooked = unsafe { std::mem::transmute::<u32, extern "stdcall" fn() -> u32>(0x00475d92u32) };
-    let copy_result = copy_list_to_script_hooked();
+    // COPY_LIST_TO_SCRIPT (0x00475d92), with the committed species' script already registered.
+    let copy_result = unsafe { COPY_LIST_TO_SCRIPT.hooked()() };
     if let Some(log_file) = failure_log {
         let _ = log_file.write_all(format!("CHECKPOINT {} post-copy result={}\n", test_name, copy_result).as_bytes());
     }

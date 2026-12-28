@@ -20,7 +20,7 @@ pub mod raw_globals {
     /// The escaped-animal `std::list<ZTAnimal*>`'s head-pointer *global variable* - **not** the sentinel
     /// node's own address.
     pub const ESCAPED_ANIMAL_LIST_SENTINEL_RVA: u32 = 0x00638fb0 - 0x400000;
-    /// `ZooStatus::update`'s donation-roll gate: only rolls [`super::super::zoostatus::F_CHANCE`] when the live budget
+    /// `ZooStatus::update`'s donation-roll gate: only rolls [`super::super::zoostatus::ZooStatus::f_chance`] when the live budget
     /// (`ZTGameMgr::cash`) is below this threshold (`f32`).
     pub const DONATION_CASH_THRESHOLD_RVA: u32 = 0x00635128 - 0x400000;
 

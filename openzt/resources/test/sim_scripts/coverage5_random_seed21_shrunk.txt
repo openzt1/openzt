@@ -1,0 +1,10 @@
+# Random seed 21: the hatched ankylosaur can break out of its exhibit, but the port's checkEscapability cleared the
+# searching byte before its path search, so the port's animal never escaped (from tick 329).
+zoo Saved Games/two-empty-exhibits.zoo
+ticks 400
+dt 500
+save_every 50
+auto_dialog accept
+
+36 place ankylo/egg near 26,32 radius 4 expect any
+64 place scient near entrance radius 12 expect any

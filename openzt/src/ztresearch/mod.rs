@@ -16,6 +16,7 @@ pub use mgr::*;
 pub(crate) use mgr::research_force_research_reimplementation;
 #[allow(unused_imports)]
 pub(crate) use mgr::research_program_completion_reimplementation;
+pub(crate) use mgr::research_cheat_reimplementation;
 pub(crate) use mgr::research_save_reimplementation;
 #[allow(unused_imports)]
 pub(crate) use mgr::research_update_reimplementation;

@@ -31,7 +31,7 @@ pub(crate) fn run_ztguest_megatile_methods_live_test(failure_log: &mut Option<st
         let entity = unsafe { crate::util::ref_from_memory::<BFEntity>(guest_ptr) };
         compared += 1;
 
-        let real_crowd = unsafe { gen_ztguest::F_CROWD_DENSITY_MEGATILE.original()(this) };
+        let real_crowd = unsafe { gen_ztguest::F_CROWD_DENSITY_MEGATILE.vanilla()(this) };
         let reimpl_crowd = ztguest::crowd_density_megatile(&tile);
         if real_crowd != reimpl_crowd {
             error!("{}: crowd density mismatch for guest {:#010x} at {}: real={}, reimpl={}", test_name, guest_ptr, tile, real_crowd, reimpl_crowd);
@@ -43,7 +43,7 @@ pub(crate) fn run_ztguest_megatile_methods_live_test(failure_log: &mut Option<st
             fail_flag = true;
         }
 
-        let real_stink = unsafe { gen_ztguest::F_STINKY_MEGATILE.original()(this) };
+        let real_stink = unsafe { gen_ztguest::F_STINKY_MEGATILE.vanilla()(this) };
         let reimpl_stink = ztguest::stinky_megatile(&tile);
         if (real_stink - reimpl_stink).abs() >= 0.01 {
             error!("{}: stink mismatch for guest {:#010x} at {}: real={}, reimpl={}", test_name, guest_ptr, tile, real_stink, reimpl_stink);
@@ -55,7 +55,7 @@ pub(crate) fn run_ztguest_megatile_methods_live_test(failure_log: &mut Option<st
             fail_flag = true;
         }
 
-        let real_esthetic = unsafe { gen_ztguest::F_ESTHETIC_BONUS_MEGATILE.original()(this) };
+        let real_esthetic = unsafe { gen_ztguest::F_ESTHETIC_BONUS_MEGATILE.vanilla()(this) };
         let reimpl_esthetic = ztguest::esthetic_bonus_megatile(entity, &tile);
         if (real_esthetic - reimpl_esthetic).abs() >= 0.01 {
             error!("{}: esthetic bonus mismatch for guest {:#010x} at {}: real={}, reimpl={}", test_name, guest_ptr, tile, real_esthetic, reimpl_esthetic);

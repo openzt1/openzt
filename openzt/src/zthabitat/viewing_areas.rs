@@ -6,7 +6,8 @@
 //! vanilla reader sees, so the struct layout and vanilla's own teardown of those fields stay valid. Every
 //! vanilla reader of either container is ported (`getNearestViewingArea`/`getRandomViewingArea`/
 //! `getViewingAreasWithGuests`/`update`/`getCloseOutsideTile`/...), and `ZTTankExhibit::setTankHeight`'s
-//! own loop over the vector is `ZTHabitat::recreate_oas` inside its full port.
+//! own loop over the vector is `ZTHabitat::recreate_oas` inside its full port, as is the copy of that loop inlined in
+//! `ZTFence::addToMap`/`removeFromMap`.
 //!
 //! The `ZTViewingArea` objects themselves stay vanilla (constructed and destroyed through vanilla's own
 //! constructor/destructor); the store only holds their pointers. Nothing Rust-allocated is ever handed to
@@ -254,7 +255,7 @@ pub(crate) mod vanilla {
         set_edge_tiles(habitat, &[]);
     }
 
-    /// Empties vanilla's list with its own `list<uint>::erase` and re-inserts `tiles` before the sentinel
+    /// Empties vanilla's list with vanilla's own `list<uint>::erase` and re-inserts `tiles` before the sentinel
     /// through vanilla's own `insert`, so every node stays on vanilla's allocator.
     pub(crate) fn set_edge_tiles(habitat: u32, tiles: &[u32]) {
         let list_ptr = habitat + EDGE_LIST_OFFSET;
@@ -262,7 +263,7 @@ pub(crate) mod vanilla {
         let first: u32 = get_from_memory(sentinel);
         let mut erase_result: i32 = 0;
         unsafe {
-            MSVC_LIST_UINT_ERASE.original()(
+            MSVC_LIST_UINT_ERASE.vanilla()(
                 list_ptr as *const std::ffi::c_void,
                 &mut erase_result as *mut i32 as *const i32,
                 first as *const i32,
@@ -272,7 +273,7 @@ pub(crate) mod vanilla {
         for &tile in tiles {
             let mut insert_result: i32 = 0;
             let value = tile as i32;
-            unsafe { MSVC_LIST_UINT_INSERT.original()(&mut insert_result as *mut i32 as *const i32, sentinel as i32, &value as *const i32) };
+            unsafe { MSVC_LIST_UINT_INSERT.vanilla()(&mut insert_result as *mut i32 as *const i32, sentinel as i32, &value as *const i32) };
         }
     }
 }

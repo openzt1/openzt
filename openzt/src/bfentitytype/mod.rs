@@ -1,15 +1,28 @@
 mod ambient;
 mod base;
+mod config;
 mod fence;
 mod items;
+mod leaves;
+mod lifecycle;
+mod lookup;
+mod orchestration;
+mod resources;
 mod scenery;
 mod staff;
 mod units;
 mod wrapper;
 
+pub(crate) use config::load_global_characteristics;
+
 #[allow(unused_imports)]
 pub use ambient::*;
 pub use base::*;
+pub(crate) use config::{get_array, get_int, get_string, load_bs_functions_prefix};
+pub(crate) use lookup::{anim_cache_find_anim, check_type, convert_list_to_ints, convert_string_to_id, find_anim};
+pub(crate) use resources::load_animations_prefix;
+pub(crate) use leaves::{is_user_type_id, set_available, set_characteristic};
+pub(crate) use lifecycle::destroy as destroy_entity_type;
 #[allow(unused_imports)]
 pub use fence::*;
 #[allow(unused_imports)]
@@ -54,17 +67,6 @@ fn command_sel_type(args: Vec<&str>) -> Result<String, CommandError> {
     }
 }
 
-#[allow(dead_code)]
-fn print_info_image_name(entity_type: &BFEntityType, config: &mut String) {
-    info!("Checking for cInfoImageName...");
-    // TODO: move cInfoImageName to a separate struct (probably ZTSceneryType). crashes when trying to access it from guests
-    if !entity_type.get_info_image_name().is_empty() {
-        info!("Entity type has cInfoImageName: {}", entity_type.get_info_image_name());
-        config.push_str("\n[Characteristics/Strings]\n");
-        config.push_str(&entity_type.get_info_image_name());
-    }
-}
-
 pub fn command_make_sel(args: Vec<&str>) -> Result<String, CommandError> {
     if args.is_empty() {
         Err(Into::into("Usage: make_sel <id>"))
@@ -80,6 +82,35 @@ pub fn command_make_sel(args: Vec<&str>) -> Result<String, CommandError> {
         }
         write_live!(entity_type, selectable, true);
         Ok(format!("Entity type {} is now selectable", entity_type.bfentitytype.get_type_name()))
+    }
+}
+
+pub fn init_detours() {
+    leaves::init();
+    orchestration::init();
+    config::init();
+    resources::init();
+    lookup::init();
+    lifecycle::init();
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod live_support {
+    pub(crate) use super::leaves::test_real as real;
+    pub(crate) use super::config::test_real as real_config;
+    pub(crate) use super::lifecycle::test_real as real_lifecycle;
+    pub(crate) use super::lookup::test_real as real_lookup;
+    pub(crate) use super::orchestration::test_real as real_orchestration;
+    pub(crate) use super::resources::test_real as real_resources;
+
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        let mut status = super::leaves::detour_status();
+        status.extend(super::orchestration::detour_status());
+        status.extend(super::config::detour_status());
+        status.extend(super::resources::detour_status());
+        status.extend(super::lookup::detour_status());
+        status.extend(super::lifecycle::detour_status());
+        status
     }
 }
 

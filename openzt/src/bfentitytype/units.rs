@@ -3,9 +3,9 @@ use std::ops::Deref;
 use field_accessor_as_string::FieldAccessorAsString;
 use getset::{Getters, Setters};
 
-use super::base::{BFEntityType, EntityType};
+use super::base::{BFEntityType, EntityType, MsvcTree, MsvcVec3};
 use glam::i32::IVec3;
-use crate::util::{get_from_memory, get_string_from_memory};
+use crate::util::{ZTBufferString, ZTString};
 
 // ------------ BFUnitType, Implementation, and Related Functions ------------ //
 
@@ -23,11 +23,20 @@ pub struct BFUnitType {
     pad0: [u8; 0x114 - 0x112],  // ----------------------- padding: 2 bytes
     pub min_height: u32,        // 0x114 <--- unsure if accurate
     pub max_height: u32,        // 0x118 <--- unsure if accurate
-    pad1: [u8; 0x12C - 0x11C],        // ----------------------- padding: 16 bytes
+    /// `0x11c..0x128` is a float triple `loadCharacteristics_noargs` sets to `0.1`/`0.5`/`0.9` (the macOS build
+    /// copies it from one shared 12-byte constant). No reader of the three fields has been found, so their role
+    /// is unknown.
+    pub unknown_11c: f32,       // 0x11C
+    pub unknown_120: f32,       // 0x120
+    pub unknown_124: f32,       // 0x124
+    pad1: [u8; 0x12C - 0x128],        // ----------------------- padding: 4 bytes
     pub purchase_cost: f32,           // 0x12C
     pub name_id: i32,                 // 0x130
     pub help_id: i32,                 // 0x134
-    pad2: [u8; 0x144 - 0x138],        // ----------------------- padding: 16 bytes
+    pad2: [u8; 0x144 - 0x138],        // ----------------------- padding: 12 bytes
+    #[getset(skip)]
+    #[skip_field]
+    pub _live: crate::util::LiveMemory,
 }
 
 const _: () = assert!(std::mem::size_of::<BFUnitType>() == 0x144);
@@ -73,27 +82,84 @@ impl Deref for BFUnitType {
 
 // ------------ ZTUnitType, Implementation, and Related Functions ------------ //
 
+/// Vanilla `ZTUnitType` (0x1b4 bytes, vtable `0x62e404`), the base of `ZTAnimalType`, `ZTGuestType` and `ZTStaffType`.
+///
+/// - `unknown_144..0x150` are three ints `loadCharacteristics_noargs` defaults to 5/10/15 (the same triple as
+///   `BFUnitType`'s `0x138..0x144`); no reader is identified.
+/// - `info_image_name` (`cInfoImageName`) and `list_image_name` (`cListImageName`) are `std::string`s, built empty by
+///   the constructor.
+/// - `list_image` is an embedded `GXImage` (vtable `0x630c24`, owned pointer at `+4`); the constructor and the
+///   destructor delete the pointed-to image through its virtual destructor.
+/// - `unknown_vector_188/194/1a0` are three `vector`s of 0x14-byte elements with a `std::string` at `+8`. The constructor
+///   zeroes them, `loadData` clears them and the destructor frees them with the pool allocator; their role is not
+///   identified.
+/// - `trick_list` points at the sentinel of the trick list (`0x84`-byte pool node, `[0]`/`[4]` pointing at itself when
+///   empty), walked by `getTrick`/`setTrickAvailable`.
+/// - `water_idle_anim` is the interned animation `setIdleAnimationWater` finds; it is the last field.
 #[derive(Debug, Getters, Setters, FieldAccessorAsString)]
 #[repr(C)]
 pub struct ZTUnitType {
     #[deref_field]
     pub bfunit_type: BFUnitType, // bytes: 0x144 - 0x100 = 0x44 = 68 bytes
-    pad1: [u8; 0x150 - 0x144],        // ----------------------- padding: 24 bytes
-    pub map_footprint: i32,           // 0x150
-    pub slow_anim_speed_water: u16,   // 0x154
-    pub medium_anim_speed_water: u16, // 0x156
-    pub fast_anim_speed_water: u16,   // 0x158
-    pad2: [u8; 0x17C - 0x15A],        // ----------------------- padding: 32 bytes
-    // pub list_image_name: String,    // 0x168 TODO: fix offset for string getters in unittype
-    pub swims: bool,               // 0x17C
-    pub surface: bool,             // 0x17D
-    pub underwater: bool,          // 0x17E
-    pub only_underwater: bool,     // 0x17F
-    pub skip_trick_happiness: u32, // 0x180 TODO: potentially not accurate
-    pub skip_trick_chance: i32,    // 0x184
+    pub unknown_144: i32,                    // 0x144
+    pub unknown_148: i32,                    // 0x148
+    pub unknown_14c: i32,                    // 0x14C
+    pub map_footprint: i32,                  // 0x150
+    pub slow_anim_speed_water: u16,          // 0x154
+    pub medium_anim_speed_water: u16,        // 0x156
+    pub fast_anim_speed_water: u16,          // 0x158
+    pad_15a: [u8; 0x15C - 0x15A],            // ----------------------- padding: 2 bytes
+    pub info_image_name: ZTBufferString,     // 0x15C
+    pub list_image_name: ZTBufferString,     // 0x168
+    #[skip_field]
+    pub list_image_vtable: u32,              // 0x174
+    #[skip_field]
+    pub list_image: u32,                     // 0x178
+    pub swims: bool,                         // 0x17C
+    pub surface: bool,                       // 0x17D
+    pub underwater: bool,                    // 0x17E
+    pub only_underwater: bool,               // 0x17F
+    pub skip_trick_happiness: u32,           // 0x180 TODO: potentially not accurate
+    pub skip_trick_chance: i32,              // 0x184
+    pub(crate) unknown_vector_188: MsvcVec3, // 0x188
+    pub(crate) unknown_vector_194: MsvcVec3, // 0x194
+    pub(crate) unknown_vector_1a0: MsvcVec3, // 0x1A0
+    #[skip_field]
+    pub trick_list: u32,                     // 0x1AC
+    #[skip_field]
+    pub water_idle_anim: u32,                // 0x1B0
+    #[getset(skip)]
+    #[skip_field]
+    pub _live: crate::util::LiveMemory,
 }
 
-const _: () = assert!(std::mem::size_of::<ZTUnitType>() == 0x188);
+const _: () = assert!(std::mem::size_of::<ZTUnitType>() == 0x1b4);
+
+macro_rules! assert_unit_type_offsets {
+    ($($field:ident = $offset:expr),* $(,)?) => {
+        $(const _: () = assert!(std::mem::offset_of!(ZTUnitType, $field) == $offset);)*
+    };
+}
+
+assert_unit_type_offsets! {
+    unknown_144 = 0x144,
+    map_footprint = 0x150,
+    slow_anim_speed_water = 0x154,
+    fast_anim_speed_water = 0x158,
+    info_image_name = 0x15c,
+    list_image_name = 0x168,
+    list_image_vtable = 0x174,
+    list_image = 0x178,
+    swims = 0x17c,
+    only_underwater = 0x17f,
+    skip_trick_happiness = 0x180,
+    skip_trick_chance = 0x184,
+    unknown_vector_188 = 0x188,
+    unknown_vector_194 = 0x194,
+    unknown_vector_1a0 = 0x1a0,
+    trick_list = 0x1ac,
+    water_idle_anim = 0x1b0,
+}
 
 impl ZTUnitType {
     /// Confirmed real vtable VA for `ZTUnitType` in zoo.exe (see `private/docs/vtables/ZTUnitType.md`).
@@ -105,7 +171,7 @@ impl ZTUnitType {
     /// Test-only fixture: a zero-filled `ZTUnitType` with a real vtable pointer, needed because
     /// `ZTUnit::getFootprint` virtually dispatches through `entity_type`'s vtable (not its own) in
     /// its `use_map_footprint=true` branch. `mem::zeroed()` is otherwise safe: every other field is
-    /// an integer/bool/byte-array.
+    /// an integer/bool/pointer word or a string header of three pointer words.
     pub fn new_for_test(footprint: IVec3, map_footprint: i32) -> Self {
         let mut entity_type: ZTUnitType = unsafe { std::mem::zeroed() };
         entity_type.bfunit_type.bfentitytype.vtable = Self::VTABLE_PTR;
@@ -117,8 +183,7 @@ impl ZTUnitType {
     }
 
     pub fn get_list_name(&self) -> String {
-        let obj_ptr = self as *const ZTUnitType as u32;
-        get_string_from_memory(get_from_memory::<u32>(obj_ptr + 0x168))
+        self.list_image_name.copy_to_string()
     }
 }
 
@@ -165,8 +230,7 @@ impl Deref for ZTUnitType {
 #[repr(C)]
 pub struct ZTGuestType {
     #[deref_field]
-    pub ztunit_type: ZTUnitType, // bytes: 0x188 - 0x100 = 0x88 = 136 bytes
-    pad00: [u8; 0x1B4 - 0x188],                    // ----------------------- padding: 44 bytes
+    pub ztunit_type: ZTUnitType, // bytes: 0x1B4 - 0x100 = 0xB4 = 180 bytes
     pub hunger_check: i32,                         // 0x1B4
     pub thirsty_check: i32,                        // 0x1B8
     pub bathroom_check: i32,                       // 0x1BC
@@ -231,6 +295,36 @@ pub struct ZTGuestType {
     pub test_fence_chance: i32,                    // 0x2C0
     pub zap_happiness_hit: i32,                    // 0x2C4
     pub tap_wall_chance: i32,                      // 0x2C8
+    /// `cSickPalName`'s palette map, from `GXGraphicsMgr::loadPaletteMap`; `0` when the key is absent.
+    pub sick_palette_map: u32,                     // 0x2CC
+    /// `cGawkTime` list (`vector<u32>`, pool-owned).
+    pub(crate) gawk_time: MsvcVec3,                // 0x2D0
+    /// `cGawkAttrTime` list (`vector<u32>`, pool-owned).
+    pub(crate) gawk_attr_time: MsvcVec3,           // 0x2DC
+    #[getset(skip)]
+    #[skip_field]
+    pub _live: crate::util::LiveMemory,
+}
+
+// `ZTGuestType::loadTypeMembers` allocates `operator_new(0x2e8)`; the constructor's last store is `+0x2e4`.
+const _: () = assert!(std::mem::size_of::<ZTGuestType>() == 0x2e8);
+
+macro_rules! assert_guest_type_offsets {
+    ($($field:ident = $offset:expr),* $(,)?) => {
+        $(const _: () = assert!(std::mem::offset_of!(ZTGuestType, $field) == $offset);)*
+    };
+}
+
+assert_guest_type_offsets! {
+    hunger_check = 0x1b4,
+    initial_happiness = 0x1e8,
+    max_energy = 0x200,
+    energy_increment = 0x210,
+    stink_threshold = 0x2b0,
+    tap_wall_chance = 0x2c8,
+    sick_palette_map = 0x2cc,
+    gawk_time = 0x2d0,
+    gawk_attr_time = 0x2dc,
 }
 
 impl EntityType for ZTGuestType {
@@ -323,22 +417,43 @@ impl Deref for ZTGuestType {
 
 // ------------ ZTAnimalType, Implementation, and Related Functions ------------ //
 
+/// Vanilla `ZTAnimalType` (`0x49c` bytes, vtable `0x630268`): one animal species' configuration, built by
+/// `ZTAnimalType::loadTypeMembers` with `operator_new(0x49c)` and registered by species id in the registry map at
+/// `0x6386e0` (see `ztanimaltype.rs`).
+///
+/// - Field names are the `.cfg` keys the keyed reader (`loadCharacteristics`, `0x4b6c51`) fills them from, minus the
+///   leading `c`. `unknown_*` fields are only set by `loadCharacteristics_noargs`' defaults table and no reader is
+///   identified; `pad_*` ranges are written by neither loader.
+/// - `family_name`/`genus_name` are the text of the `family`/`genus` string ids (`BFApp::loadString`).
+///   `unknown_string_1cc` is built empty by the constructor and never written by a loader.
+/// - `compatible_animals`, `suitable_objects` and `compatible_terrain` are `BFCategory` maps (`map<int, int>`,
+///   category id to value); `getCategoryList` returns the address of the first. `prey` is a pool-owned `vector<u32>`
+///   of type ids.
+/// - `pref_icon` holds `cPrefIcon`'s first entry and `pref_icon_id` the first `cPrefIconID` entry (the loaders write
+///   as many entries as the config lists, consecutively from each, so a second entry would overwrite the next field).
+/// - The four `*_names` words point at a `BFConfigFile`'s string lists (user types only, owned by the config file)
+///   until `resolveUserTypes` turns them into ids at `prey`, `pref_icon_id`, `compatible_animals` and
+///   `suitable_objects`. `box_idle_anim`/`egg_idle_anim` are the interned animations `setIdleAnimationBox`/`Egg` find.
+/// - `heli_recovery` is the byte `ztanimal.rs` reads as its two-stage capture flag.
 #[derive(Debug, Getters, Setters, FieldAccessorAsString)]
 #[repr(C)]
 pub struct ZTAnimalType {
     #[deref_field]
-    pub ztunit_type: ZTUnitType, // bytes: 0x188 - 0x100 = 0x88 = 136 bytes
-    pad00: [u8; 0x1D8 - 0x188],         // ----------------------- padding: 72 bytes
+    pub ztunit_type: ZTUnitType, // bytes: 0x1B4 - 0x100 = 0xB4 = 180 bytes
+    pub family_name: ZTBufferString,          // 0x1B4
+    pub genus_name: ZTBufferString,           // 0x1C0
+    pub unknown_string_1cc: ZTBufferString,   // 0x1CC
     pub box_footprint: IVec3,           // 0x1D8
     pub family: i32,                    // 0x1E4
     pub genus: i32,                     // 0x1E8
-    pub species: i32,                   // 0x1EC <--- unconfirmed: completes family/genus/species triplet, matches species-rating-cache key read at entity_type+0x1ec (see species-rating-cache-identification-handover.md)
+    pub species: i32,                   // 0x1EC <--- the registry key; the keyed reader copies `BFUnitType::name_id` (+0x130) here
     pub habitat: i32,                   // 0x1F0
     pub location: i32,                  // 0x1F4
     pub era: i32,                       // 0x1F8
     pub breath_threshold: i32,          // 0x1FC
     pub breath_increment: i32,          // 0x200
-    pad02: [u8; 0x20C - 0x204],         // ----------------------- padding: 8 bytes
+    pub unknown_204: i32,               // 0x204 (default 100)
+    pub unknown_208: i32,               // 0x208 (default 0)
     pub hunger_threshold: i32,          // 0x20C
     pub hungry_health_change: i32,      // 0x210
     pub hunger_increment: i32,          // 0x214
@@ -347,13 +462,15 @@ pub struct ZTAnimalType {
     pub needed_food: i32,               // 0x220
     pub no_food_change: i32,            // 0x224
     pub initial_happiness: i32,         // 0x228
-    pad04: [u8; 0x234 - 0x22C],         // ----------------------- padding: 12 bytes
+    pub happiness_min: i32,             // 0x22C (default -100)
+    pub happiness_max: i32,             // 0x230 (default 100)
     pub max_hits: i32,                  // 0x234
-    pad004: [u8; 0x23C - 0x238],        // ----------------------- padding: 4 bytes
+    pub health_min: i32,                // 0x238 (default 0)
     pub pct_hits: i32,                  // 0x23C
-    pad05: [u8; 0x248 - 0x240],         // ----------------------- padding: 8 bytes
+    pub hunger_max: i32,                // 0x240 (default 100)
+    pub hunger_min: i32,                // 0x244 (default 0)
     pub max_energy: i32,                // 0x248
-    pad07: [u8; 0x250 - 0x24C],         // ----------------------- padding: 4 bytes
+    pub energy_min: i32,                // 0x24C (default 0)
     pub max_dirty: i32,                 // 0x250
     pub min_dirty: i32,                 // 0x254
     pub sick_change: i32,               // 0x258
@@ -369,29 +486,43 @@ pub struct ZTAnimalType {
     pub mating_type: i32,               // 0x280
     pub offspring: i32,                 // 0x284
     pub keeper_frequency: i32,          // 0x288
-    pad08: [u8; 0x290 - 0x28C],         // ----------------------- padding: 4 bytes
+    pub unknown_28c: i32,               // 0x28C (default 1)
     pub not_enough_keepers_change: i32, // 0x290
     pub social: i32,                    // 0x294
     pub habitat_size: i32,              // 0x298
     pub number_animals_min: i32,        // 0x29C
     pub number_animals_max: i32,        // 0x2A0
-    pad09: [u8; 0x2AC - 0x2A4],         // ----------------------- padding: 8 bytes
+    pad_2a4: [u8; 0x2AC - 0x2A4],       // ----------------------- padding: 8 bytes
     pub number_min_change: i32,         // 0x2AC
     pub number_max_change: i32,         // 0x2B0
-    pad10: [u8; 0x2BC - 0x2B4],         // ----------------------- padding: 8 bytes
+    pad_2b4: [u8; 0x2BC - 0x2B4],       // ----------------------- padding: 8 bytes
     pub habitat_preference: i32,        // 0x2BC
-    pad11: [u8; 0x31C - 0x2C0],         // ----------------------- padding: 92 bytes
+    pub(crate) compatible_animals: MsvcTree, // 0x2C0
+    pub(crate) suitable_objects: MsvcTree,   // 0x2CC
+    pub(crate) compatible_terrain: MsvcTree, // 0x2D8
+    pub(crate) prey: MsvcVec3,          // 0x2E4
+    pub keeper: i32,                    // 0x2F0
+    pub other_animal_angry_change: i32, // 0x2F4
+    pub flies: i32,                     // 0x2F8
+    pub keeper_arrives_change: i32,     // 0x2FC
+    pub keeper_arrives_change_amphibious: i32, // 0x300
+    pub happy_habitat_change: i32,      // 0x304
+    pub angry_habitat_change: i32,      // 0x308
+    pub very_angry_habitat_change: i32, // 0x30C
+    pub pct_habitat: i32,               // 0x310
+    pub animal_density: i32,            // 0x314
+    pub all_crowded_change: i32,        // 0x318
     pub baby_born_change: i32,          // 0x31C
-    // pad12: [u8; 0x320 - 0x320],         // ----------------------- padding: 4 bytes
-    pub energy_increment: i32, // 0x320
-    pub energy_threshold: i32, // 0x324
-    pub dirty_increment: i32,  // 0x328
-    pub dirty_threshold: i32,  // 0x32C
-    // pad13: [u8; 0x330 - 0x330],         // ----------------------- padding: 4 bytes
-    pub sick_time: i32,         // 0x330
-    pad14: [u8; 0x344 - 0x334], // ----------------------- padding: 16 bytes
-    pub baby_to_adult: i32,     // 0x344
-    // pad15: [u8; 0x348 - 0x348],         // ----------------------- padding: 4 bytes
+    pub energy_increment: i32,          // 0x320
+    pub energy_threshold: i32,          // 0x324
+    pub dirty_increment: i32,           // 0x328
+    pub dirty_threshold: i32,           // 0x32C
+    pub sick_time: i32,                 // 0x330
+    pub unknown_334: i32,               // 0x334 (default 1)
+    pub unknown_338: i32,               // 0x338 (default 1)
+    pub unknown_33c: i32,               // 0x33C (default 1)
+    pub unknown_340: i32,               // 0x340 (default 1)
+    pub baby_to_adult: i32,             // 0x344
     pub other_food: i32,                // 0x348
     pub tree_pref: i32,                 // 0x34C
     pub rock_pref: i32,                 // 0x350
@@ -402,41 +533,185 @@ pub struct ZTAnimalType {
     pub depth_change: i32,              // 0x364
     pub salinity_change: i32,           // 0x368
     pub salinity_health_change: i32,    // 0x36C
-    pad16: [u8; 0x378 - 0x370],         // ----------------------- padding: 8 bytes
+    pad_370: [u8; 0x378 - 0x370],       // ----------------------- padding: 8 bytes
     pub happy_reproduce_threshold: i32, // 0x378
-    // pad17: [u8; 0x37C - 0x37C],         // ----------------------- padding: 4 bytes
-    pub building_use_chance: i32, // 0x37C
-    pub no_mate_change: i32,      // 0x380
-    pub time_death: i32,          // 0x384
-    pub death_chance: i32,        // 0x388
-    pub dirt_chance: i32,         // 0x38C
-    pub water_needed: i32,        // 0x390
-    pub underwater_needed: i32,   // 0x394
-    pub land_needed: i32,         // 0x398
-    pub enter_water_chance: i32,  // 0x39C
-    pub enter_tank_chance: i32,   // 0x3A0
-    pub enter_land_chance: i32,   // 0x3A4
-    pub drink_water_chance: i32,  // 0x3A8
-    pub chase_animal_chance: i32, // 0x3AC
-    pub climbs_cliffs: i32,       // 0x3B0
-    pub bash_strength: i32,       // 0x3B4
-    pub attractiveness: i32,      // 0x3B8
-    pad18: [u8; 0x3C8 - 0x3BC],   // ----------------------- padding: 8 bytes
-    pub keeper_food_type: i32,    // 0x3C8
-    pub is_climber: bool,         // 0x3CC
-    pub is_jumper: bool,          // 0x3CD
-    pub small_zoodoo: bool,       // 0x3CE
-    pub dino_zoodoo: bool,        // 0x3CF
-    pub giant_zoodoo: bool,       // 0x3D0
-    pub is_special_animal: bool,  // 0x3D1
-    pub need_shelter: bool,       // 0x3D2
-    pub need_toys: bool,          // 0x3D3
-    pub babies_attack: bool,      // 0x3D4
-    pad19: [u8; 0x410 - 0x3D8],   // ----------------------- padding: 8 bytes
-    pub egg_footprint: IVec3,         // 0x410
+    pub building_use_chance: i32,       // 0x37C
+    pub no_mate_change: i32,            // 0x380
+    pub time_death: i32,                // 0x384
+    pub death_chance: i32,              // 0x388
+    pub dirt_chance: i32,               // 0x38C
+    pub water_needed: i32,              // 0x390
+    pub underwater_needed: i32,         // 0x394
+    pub land_needed: i32,               // 0x398
+    pub enter_water_chance: i32,        // 0x39C
+    pub enter_tank_chance: i32,         // 0x3A0
+    pub enter_land_chance: i32,         // 0x3A4
+    pub drink_water_chance: i32,        // 0x3A8
+    pub chase_animal_chance: i32,       // 0x3AC
+    pub climbs_cliffs: i32,             // 0x3B0
+    pub bash_strength: i32,             // 0x3B4
+    pub attractiveness: i32,            // 0x3B8
+    pub ambients_name: ZTBufferString,  // 0x3BC
+    pub keeper_food_type: i32,          // 0x3C8
+    pub is_climber: bool,               // 0x3CC
+    pub is_jumper: bool,                // 0x3CD
+    pub small_zoodoo: bool,             // 0x3CE
+    pub dino_zoodoo: bool,              // 0x3CF
+    pub giant_zoodoo: bool,             // 0x3D0
+    pub is_special_animal: bool,        // 0x3D1
+    pub need_shelter: bool,             // 0x3D2
+    pub need_toys: bool,                // 0x3D3
+    pub babies_attack: bool,            // 0x3D4
+    pub is_man_eater: bool,             // 0x3D5
+    pub preattack: bool,                // 0x3D6
+    pub heli_recovery: bool,            // 0x3D7
+    pub reset_prey_position: bool,      // 0x3D8
+    pad_3d9: [u8; 0x3DC - 0x3D9],       // ----------------------- padding: 3 bytes
+    pub crushes_fences: i32,            // 0x3DC
+    pub test_fence_chance: i32,         // 0x3E0
+    pub test_fence_chance_drop: i32,    // 0x3E4
+    pub min_test_fence_chance: i32,     // 0x3E8
+    pub test_fence_offset: i32,         // 0x3EC
+    pub boxed_icon_zoom: i32,           // 0x3F0
+    pub rampage_threshold: i32,         // 0x3F4
+    pub rampage_chance: i32,            // 0x3F8
+    pub rampage_time_min: i32,          // 0x3FC
+    pub rampage_time_max: i32,          // 0x400
+    pub lays_eggs: bool,                // 0x404
+    pub eats_eggs: bool,                // 0x405
+    pad_406: [u8; 0x408 - 0x406],       // ----------------------- padding: 2 bytes
+    pub time_to_hatch: i32,             // 0x408
+    pub egg_icon_zoom: i32,             // 0x40C
+    pub egg_footprint: IVec3,           // 0x410
+    pub faces_y_offset: i32,            // 0x41C
+    pub min_hatch_hits: i32,            // 0x420
+    pub murky_water_threshold: i32,              // 0x424
+    pub very_murky_water_threshold: i32,         // 0x428
+    pub extremely_murky_water_threshold: i32,    // 0x42C
+    pub murky_water_change: i32,                 // 0x430
+    pub very_murky_water_change: i32,            // 0x434
+    pub extremely_murky_water_change: i32,       // 0x438
+    pub murky_water_health_change: i32,          // 0x43C
+    pub very_murky_water_health_change: i32,     // 0x440
+    pub extremely_murky_water_health_change: i32, // 0x444
+    pub poo_water_impact: i32,          // 0x448
+    pub keep_moving: bool,              // 0x44C
+    pub stay_sick: bool,                // 0x44D
+    pad_44e: [u8; 0x450 - 0x44E],       // ----------------------- padding: 2 bytes
+    pub plaque_image_name: ZTBufferString,      // 0x450
+    pub general_info_text_name: ZTBufferString, // 0x45C
+    pub pref_icon: ZTBufferString,              // 0x468
+    pub pref_icon_id: i32,                      // 0x474
+    pub anim_root: ZTBufferString,              // 0x478
+    #[skip_field]
+    pub box_idle_anim: u32,                     // 0x484
+    #[skip_field]
+    pub egg_idle_anim: u32,                     // 0x488
+    #[skip_field]
+    pub prey_names: u32,                        // 0x48C
+    #[skip_field]
+    pub pref_icon_id_names: u32,                // 0x490
+    #[skip_field]
+    pub compatible_animals_names: u32,          // 0x494
+    #[skip_field]
+    pub suitable_objects_names: u32,            // 0x498
+    #[getset(skip)]
+    #[skip_field]
+    pub _live: crate::util::LiveMemory,
 }
 
-const _: () = assert!(std::mem::size_of::<ZTAnimalType>() == 0x41c);
+// `ZTAnimalType::loadTypeMembers` allocates `operator_new(0x49c)`.
+const _: () = assert!(std::mem::size_of::<ZTAnimalType>() == 0x49c);
+
+macro_rules! assert_animal_type_offsets {
+    ($($field:ident = $offset:expr),* $(,)?) => {
+        $(const _: () = assert!(std::mem::offset_of!(ZTAnimalType, $field) == $offset);)*
+    };
+}
+
+assert_animal_type_offsets! {
+    family_name = 0x1b4,
+    genus_name = 0x1c0,
+    unknown_string_1cc = 0x1cc,
+    box_footprint = 0x1d8,
+    family = 0x1e4,
+    species = 0x1ec,
+    era = 0x1f8,
+    breath_threshold = 0x1fc,
+    unknown_204 = 0x204,
+    hunger_threshold = 0x20c,
+    initial_happiness = 0x228,
+    happiness_min = 0x22c,
+    happiness_max = 0x230,
+    max_hits = 0x234,
+    health_min = 0x238,
+    pct_hits = 0x23c,
+    hunger_max = 0x240,
+    hunger_min = 0x244,
+    max_energy = 0x248,
+    energy_min = 0x24c,
+    max_dirty = 0x250,
+    keeper_frequency = 0x288,
+    unknown_28c = 0x28c,
+    not_enough_keepers_change = 0x290,
+    number_animals_max = 0x2a0,
+    number_min_change = 0x2ac,
+    habitat_preference = 0x2bc,
+    compatible_animals = 0x2c0,
+    suitable_objects = 0x2cc,
+    compatible_terrain = 0x2d8,
+    prey = 0x2e4,
+    keeper = 0x2f0,
+    keeper_arrives_change = 0x2fc,
+    pct_habitat = 0x310,
+    animal_density = 0x314,
+    all_crowded_change = 0x318,
+    baby_born_change = 0x31c,
+    sick_time = 0x330,
+    unknown_334 = 0x334,
+    unknown_340 = 0x340,
+    baby_to_adult = 0x344,
+    depth_min = 0x35c,
+    depth_max = 0x360,
+    salinity_health_change = 0x36c,
+    happy_reproduce_threshold = 0x378,
+    time_death = 0x384,
+    attractiveness = 0x3b8,
+    ambients_name = 0x3bc,
+    keeper_food_type = 0x3c8,
+    is_climber = 0x3cc,
+    is_special_animal = 0x3d1,
+    babies_attack = 0x3d4,
+    is_man_eater = 0x3d5,
+    preattack = 0x3d6,
+    heli_recovery = 0x3d7,
+    reset_prey_position = 0x3d8,
+    crushes_fences = 0x3dc,
+    boxed_icon_zoom = 0x3f0,
+    rampage_time_max = 0x400,
+    lays_eggs = 0x404,
+    eats_eggs = 0x405,
+    time_to_hatch = 0x408,
+    egg_icon_zoom = 0x40c,
+    egg_footprint = 0x410,
+    faces_y_offset = 0x41c,
+    min_hatch_hits = 0x420,
+    murky_water_threshold = 0x424,
+    poo_water_impact = 0x448,
+    keep_moving = 0x44c,
+    stay_sick = 0x44d,
+    plaque_image_name = 0x450,
+    general_info_text_name = 0x45c,
+    pref_icon = 0x468,
+    pref_icon_id = 0x474,
+    anim_root = 0x478,
+    box_idle_anim = 0x484,
+    egg_idle_anim = 0x488,
+    prey_names = 0x48c,
+    pref_icon_id_names = 0x490,
+    compatible_animals_names = 0x494,
+    suitable_objects_names = 0x498,
+}
 
 impl EntityType for ZTAnimalType {
     fn print_config_integers(&self) -> String {

@@ -22,16 +22,6 @@
 //! stays with the caller, as it does in `~ZTGameMgr`'s own tail.
 
 use openzt_detour::generated::{
-    bfinifile::READ,
-    // `DX8SndMgr::attempt` (this class's vtable `+0x14` override, `0x004070b0` - per
-    // `private/docs/vtables/DX8SndMgr.md`'s override table; `BFSndMgr`'s own `+0x14` `attempt` is the other
-    // address, `bfsndmgr::ATTEMPT_1`). Ghidra's pass filed the function under the parent class, so it lives
-    // in `bfsndmgr` despite being the `DX8SndMgr` slot this code dispatches.
-    bfsndmgr::ATTEMPT_0 as DX8SNDMGR_ATTEMPT,
-    sndsound::{
-        DESTRUCTOR_1 as SNDSOUND_DESTRUCTOR, IS_PLAYING, PLAY_LOOPED_1, SET_BASE_ATTENUATION, SET_FADE_ATTENUATION, SET_VOLUME,
-        STOP, VALID,
-    },
     standalone::OPERATOR_NEW,
     ztgamemgr_menumusichandler::{
         INIT, MENU_MUSIC_HANDLER_1 as CONSTRUCTOR, START_FADE, START_PLAY, UPDATE,
@@ -42,7 +32,8 @@ use tracing::error;
 
 use crate::{
     globals::get_module_base,
-    util::{get_from_memory, ref_from_memory, save_to_memory},
+    sound::{sndsound, Sound, SoundManager},
+    util::{get_from_memory, ref_from_memory},
     vanilla_string::VanillaString,
     write_live,
 };
@@ -53,15 +44,6 @@ use crate::{
 /// before that call) - same one-level-of-indirection shape as `ztgamemgr.rs`'s own
 /// `GLOBAL_ZTSCENARIOMGR_RVA`/`GLOBAL_ZTAPP_RVA`.
 const GLOBAL_DX8SNDMGR_RVA: u32 = 0x006380a8 - 0x400000;
-
-/// `SNDSound`'s real vtable VA (`private/docs/vtables/SNDSound.md`), written directly into a freshly
-/// `operator_new`-allocated `SNDSound` by [`MenuMusicHandler::init`], mirroring vanilla's own inlined
-/// `SNDSound` construction (`MenuMusicHandler_init.c`'s `pSVar2->vftptr_0x0 = &SNDSound__vtable_00630bc0;`)
-/// rather than any `SNDSound` constructor `FunctionDef` - there isn't one at a fixed address at this call
-/// site, it's inlined. A raw constant, not RVA'd, matching `bfentitytype.rs`'s own `VTABLE_PTR` precedent -
-/// zoo.exe has no ASLR and always loads at its preferred base, so a vtable's Ghidra VA already equals its
-/// runtime VA.
-const SNDSOUND_VTABLE: u32 = 0x00630bc0;
 
 /// Real allocation size `0x14`, confirmed directly by `ZTGameMgr_initMenuMusic.c`'s
 /// `operator_new(0x14)` call (not merely inferred from the constructor's own field writes, which stop at
@@ -95,7 +77,7 @@ impl MenuMusicHandler {
 
         let section = VanillaString::new("UI");
         let key = VanillaString::new("noMenuMusic");
-        let result = unsafe { READ.original()(section.as_ptr(), key.as_ptr(), 0) };
+        let result = crate::bfinifile::read(section.as_ptr() as u32, key.as_ptr() as u32, 0);
         write_live!(self, ini_menu_music_disabled, (result == 1) as u8);
     }
 
@@ -111,10 +93,10 @@ impl MenuMusicHandler {
     /// the just-released (and potentially now-dangling) `SNDSound`, exactly matching vanilla's own control
     /// flow. Not fixed here - this port preserves vanilla behavior verbatim, bugs included.
     pub fn init(&self, filename: *const i8, attenuation: i32) -> bool {
-        if self.sound_ptr != 0 && unsafe { IS_PLAYING.original()(self.sound_ptr as *const u32) } {
-            unsafe { STOP.original()(self.sound_ptr as *const u32) };
+        if self.sound_ptr != 0 && Sound(self.sound_ptr).is_playing() {
+            Sound(self.sound_ptr).stop();
             if self.sound_ptr != 0 {
-                unsafe { SNDSOUND_DESTRUCTOR.original()(self.sound_ptr as *const u32, 1) };
+                Sound(self.sound_ptr).delete();
             }
         }
 
@@ -123,14 +105,9 @@ impl MenuMusicHandler {
         }
 
         let new_sound = unsafe { OPERATOR_NEW.original()(0x8) } as u32;
-        let new_sound = if new_sound != 0 {
-            // Inlined `SNDSound` construction, matching vanilla's own field-write order exactly.
-            save_to_memory(new_sound + 0x4, 0u32);
-            save_to_memory(new_sound, SNDSOUND_VTABLE);
-            new_sound
-        } else {
-            0
-        };
+        if new_sound != 0 {
+            sndsound::construct(new_sound);
+        }
 
         write_live!(self, sound_ptr, new_sound);
         if new_sound == 0 {
@@ -140,9 +117,9 @@ impl MenuMusicHandler {
         write_live!(self, fading, 0);
 
         let dx8sndmgr_ptr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + GLOBAL_DX8SNDMGR_RVA);
-        let success = unsafe { DX8SNDMGR_ATTEMPT.original()(dx8sndmgr_ptr as *const u32, new_sound as *const u32, filename) };
+        let success = SoundManager(dx8sndmgr_ptr).attempt(new_sound, filename);
         if success {
-            unsafe { SET_BASE_ATTENUATION.original()(new_sound as *const u32, attenuation) };
+            Sound(new_sound).set_base_attenuation(attenuation);
         }
         success
     }
@@ -151,36 +128,32 @@ impl MenuMusicHandler {
     /// `MenuMusicHandler_startPlay.c`/`.asm`.
     ///
     /// No-op when `ini_menu_music_disabled` is set or `sound_ptr` is null. Otherwise: if the `SNDSound` is
-    /// still valid ([`VALID`], vtable `+0x14`) but not currently playing ([`IS_PLAYING`], `+0x50`),
-    /// (re)starts it looped ([`PLAY_LOOPED_1`], `+0x3c`). Then - unconditionally, including when `VALID`
-    /// returned false, exactly matching vanilla's control flow - clears `fading`/`fade_counter` and pushes
-    /// a `0` through [`SET_FADE_ATTENUATION`] (`+0x4c`) and [`SET_VOLUME`] (`+0x40`).
-    ///
-    /// `VALID`'s raw return is still masked to the low byte - it remains a raw `u32` in `generated.rs`.
+    /// still [`Sound::valid`] but not [`Sound::is_playing`], (re)starts it looped. Then - unconditionally,
+    /// including when `valid` answered false, exactly matching vanilla's control flow - clears
+    /// `fading`/`fade_counter` and sets the fade attenuation and volume to `0`.
     pub fn start_play(&self) {
         if self.ini_menu_music_disabled != 0 || self.sound_ptr == 0 {
             return;
         }
-        let sound = self.sound_ptr as *const u32;
-        if (unsafe { VALID.original()(sound) } & 0xff) != 0 && !unsafe { IS_PLAYING.original()(sound) } {
-            unsafe { PLAY_LOOPED_1.original()(sound) };
+        let sound = Sound(self.sound_ptr);
+        if sound.valid() && !sound.is_playing() {
+            sound.play_looped();
         }
         write_live!(self, fading, 0);
         write_live!(self, fade_counter, 0);
-        unsafe { SET_FADE_ATTENUATION.original()(sound, 0) };
-        unsafe { SET_VOLUME.original()(sound, 0) };
+        sound.set_fade_attenuation(0);
+        sound.set_volume(0);
     }
 
     /// Reimplementation of `ZTGameMgr::MenuMusicHandler::startFade`, per
     /// `MenuMusicHandler_startFade.c`/`.asm`. Arms the fade (`fading = 1`, `fade_counter = 0`) - but only
-    /// when not already fading, `sound_ptr` is non-null, and the sound reports currently playing
-    /// ([`IS_PLAYING`], `+0x50`); otherwise a complete no-op.
+    /// when not already fading, `sound_ptr` is non-null, and the sound reports currently playing; otherwise
+    /// a complete no-op.
     pub fn start_fade(&self) {
         if self.fading != 0 || self.sound_ptr == 0 {
             return;
         }
-        let sound = self.sound_ptr as *const u32;
-        if unsafe { IS_PLAYING.original()(sound) } {
+        if Sound(self.sound_ptr).is_playing() {
             write_live!(self, fading, 1);
             write_live!(self, fade_counter, 0);
         }
@@ -195,18 +168,17 @@ impl MenuMusicHandler {
     ///    `ztadvterrainmgr.rs`'s own precedent for this kind of tick-gated state machine.
     /// 2. Once warm: `delta >= 2000` returns untouched (unsigned `JNC`); otherwise accumulate
     ///    [`fade_increment`] into `fade_counter`, and either complete the fade (`fade_counter > 3000`,
-    ///    signed `JG`) or push the updated counter through [`SET_FADE_ATTENUATION`] (`+0x4c`) plus a
-    ///    constant `0` through [`SET_VOLUME`] (`+0x40`).
+    ///    signed `JG`) or set the fade attenuation to the updated counter and the volume to a constant `0`.
     ///
     /// The completion branch is gated harder than it looks: **every** field clear
-    /// and the sound teardown sit *inside* the [`IS_PLAYING`] check (`JZ` past the whole block in the
+    /// and the sound teardown sit *inside* the [`Sound::is_playing`] check (`JZ` past the whole block in the
     /// `.asm`), not after it - if the sound reports not playing, a `fade_counter` past 3000 is left as-is
-    /// and nothing at all happens. Only inside that gate: `fading` = 0, `fade_counter` = 0, [`STOP`]
-    /// (`+0x60`), then - preserving vanilla's own redundant re-check of `sound_ptr`, exactly like
-    /// [`init`]'s release branch - the slot-0 [`SNDSOUND_DESTRUCTOR`] `release(1)` idiom, then `sound_ptr` = 0.
+    /// and nothing at all happens. Only inside that gate: `fading` = 0, `fade_counter` = 0, [`Sound::stop`],
+    /// then - preserving vanilla's own redundant re-check of `sound_ptr`, exactly like [`init`]'s release
+    /// branch - [`Sound::delete`], then `sound_ptr` = 0.
     /// That final gate is unreachable live in the test battery without genuinely playing audio (see
-    /// `MENUMUSICHANDLER_UPDATE`'s doc comment), but is the same [`SNDSOUND_DESTRUCTOR`] release shape
-    /// [`init`]/[`destruct`] already exercise for real.
+    /// `MENUMUSICHANDLER_UPDATE`'s doc comment), but is the same release shape [`init`]/[`destruct`] already
+    /// exercise for real.
     pub fn update(&self, delta: u32) {
         if self.fading == 0 || self.sound_ptr == 0 {
             return;
@@ -222,38 +194,37 @@ impl MenuMusicHandler {
         let fade_counter = self.fade_counter + fade_increment(delta);
         write_live!(self, fade_counter, fade_counter);
         if fade_counter > 3000 {
-            let sound = self.sound_ptr as *const u32;
-            if unsafe { IS_PLAYING.original()(sound) } {
+            let sound = Sound(self.sound_ptr);
+            if sound.is_playing() {
                 write_live!(self, fading, 0);
                 write_live!(self, fade_counter, 0);
-                unsafe { STOP.original()(sound) };
+                sound.stop();
                 if self.sound_ptr != 0 {
-                    unsafe { SNDSOUND_DESTRUCTOR.original()(sound, 1) };
+                    sound.delete();
                 }
                 write_live!(self, sound_ptr, 0);
             }
             return;
         }
 
-        let sound = self.sound_ptr as *const u32;
-        unsafe { SET_FADE_ATTENUATION.original()(sound, fade_counter) };
-        unsafe { SET_VOLUME.original()(sound, 0) };
+        let sound = Sound(self.sound_ptr);
+        sound.set_fade_attenuation(fade_counter);
+        sound.set_volume(0);
     }
 
     /// Ports the dtor Ghidra exports as `~MenuMusicHandler` (really `~ZTGameMgr`'s tail-merge block with
     /// the dtor inlined - see the module doc comment; never call that address), per
     /// `MenuMusicHandler_~MenuMusicHandler.asm`: stops `sound_ptr`'s `SNDSound` when it reports currently
-    /// playing ([`IS_PLAYING`], `+0x50`, then [`STOP`], `+0x60`), then the slot-0 [`SNDSOUND_DESTRUCTOR`]
-    /// `release(1)`, and the same redundant `sound_ptr` re-check before the release as [`init`]/[`update`]
-    /// render it. Leaves `sound_ptr` itself untouched, matching vanilla - the caller frees the block
+    /// playing, then [`Sound::delete`]s it, with the same redundant `sound_ptr` re-check before the release
+    /// as [`init`]/[`update`] render it. Leaves `sound_ptr` itself untouched, matching vanilla - the caller frees the block
     /// right after (in `~ZTGameMgr`'s tail, via `operator_delete`).
     pub fn destruct(&self) {
         if self.sound_ptr != 0 {
-            if unsafe { IS_PLAYING.original()(self.sound_ptr as *const u32) } {
-                unsafe { STOP.original()(self.sound_ptr as *const u32) };
+            if Sound(self.sound_ptr).is_playing() {
+                Sound(self.sound_ptr).stop();
             }
             if self.sound_ptr != 0 {
-                unsafe { SNDSOUND_DESTRUCTOR.original()(self.sound_ptr as *const u32, 1) };
+                Sound(self.sound_ptr).delete();
             }
         }
     }

@@ -1,0 +1,44 @@
+# Stage 4 script A: bulldozer mode, dragging fences and paths, closing an enclosure,
+# moving a habitat gate, replacing a fence type, splitting and merging habitats (with
+# refused and accepted confirmation dialogs), and clearing non-selectable items.
+zoo Saved Games/two-empty-exhibits.zoo
+ticks 1060
+dt 55
+save_every 50
+
+0 cash 200000
+
+# Drag paths (valid and refused out-of-zoo)
+5 drag asphpath from 25,35 to 29,35 expect ok
+6 drag brkpath from 25,36 to 29,36 expect ok
+7 drag asphpath from 0,0 to 2,0 expect refused
+
+# Drag 4 fence edges to close a new 7x6 enclosure at (30..36, 35..40)
+10 drag chainlnk from 30,35 edge n to 36,35 edge n expect ok
+11 drag chainlnk from 36,35 edge e to 36,40 edge e expect ok
+12 drag chainlnk from 36,40 edge s to 30,40 edge s expect ok
+13 drag chainlnk from 30,40 edge w to 30,35 edge w dialog ok expect ok
+
+# Refused fence drag (out-of-zoo)
+14 drag chainlnk from 0,0 edge n to 2,0 edge n expect refused
+
+# Move the habitat gate to a different perimeter fence (plus refused move onto non-habitat fence)
+16 move_gate fence 33,35 n expect ok
+17 move_gate fence 33,35 n expect refused
+
+# Replace fence type along the south wall (chainlnk -> concrete)
+20 drag concrete from 30,40 edge s to 36,40 edge s expect ok
+
+# Split the habitat into two adjacent habitats by dragging a divider fence across (33,35..40 east edge)
+24 drag chainlnk from 33,35 edge e to 33,40 edge e dialog ok expect ok
+
+# Merge the two habitats: first refuse confirmation, then accept confirmation
+28 bulldoze fence 33,37 e dialog no expect refused
+30 bulldoze fence 33,37 e dialog yes expect ok
+
+# Bulldoze non-selectable scenery (foliage), single path, and multi-select rect (plus refused empty rect)
+34 place foliage at 26,38 expect ok
+35 bulldoze at 26,38 type foliage expect ok
+36 bulldoze at 25,35 type asphpath expect ok
+38 bulldoze rect 26,35 to 29,36 expect ok
+40 bulldoze rect 55,55 to 57,57 expect refused

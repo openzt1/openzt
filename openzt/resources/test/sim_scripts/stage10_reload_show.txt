@@ -1,0 +1,29 @@
+# Stage 10 script (mid-show): configure a dolphin show (grandstands, continuous schedule,
+# admission price, show toys, tricks) and save/reload right in the middle of running shows
+# (guests in grandstands, trainer and dolphins performing tricks), then continue >1000 ticks.
+zoo Saved Games/baseline-show-simple.zoo
+ticks 1300
+dt 500
+save_every 50
+
+0 cash 500000
+
+# Set up grandstands, continuous show schedule, affordable admission, show toys, and tricks
+2 place gstand rot 0 near entity dolphin 0 radius 15 expect ok
+3 place gstand rot 1 near entity trainer 0 radius 15 expect ok
+4 show_frequency continuous at 16,92 expect ok
+5 show_admission 6.00 dolphin at 16,92 expect ok
+6 place dolball near entity dolphin 0 radius 10 expect ok
+7 place showhoop near entity dolphin 0 radius 10 expect ok
+8 show_trick add 1 dolphin at 16,92 expect ok
+9 show_trick add 2 dolphin at 16,92 expect ok
+10 show_trick add 3 dolphin at 16,92 expect ok
+
+# Refused reload (bad header) leaves the show setup intact
+20 reload bad_header expect refused
+
+# Save & reload mid-show (show starts ~tick 142, tricks and attendance active around tick 160-210)
+170 reload expect ok
+
+# Second save & reload during subsequent show activity, then run >1000 ticks past last action
+210 reload expect ok

@@ -30,6 +30,9 @@ pub struct OpenZTConfig {
     #[serde(default)]
     pub dev: DevConfig,
 
+    #[serde(default)]
+    pub localisation: LocalisationConfig,
+
     #[cfg(feature = "tui")]
     #[serde(default)]
     pub tui: TuiConfig,
@@ -76,9 +79,19 @@ pub struct ResourceCacheConfig {
     #[serde(default = "default_target_memory_mb")]
     pub target_memory_mb: u32,
 
-    /// Unload resources not accessed within this time (in seconds)
+    /// Resources not accessed within this time (in seconds) count as stale. Only while the cache is over `max_memory_mb`,
+    /// stale resources are unloaded even after the cache is back under `target_memory_mb`, a limited number per pass.
     #[serde(default = "default_stale_timeout_seconds")]
     pub stale_timeout_seconds: u64,
+}
+
+/// Localisation configuration section
+#[derive(Deserialize, Serialize, Debug, Clone, Default)]
+#[serde(deny_unknown_fields)]
+pub struct LocalisationConfig {
+    /// The language mod text is shown in, e.g. "de-DE". Empty for the language of the game, else of Windows.
+    #[serde(default)]
+    pub language: String,
 }
 
 /// Custom expansions configuration section
@@ -143,6 +156,7 @@ impl Default for OpenZTConfig {
             resource_cache: ResourceCacheConfig::default(),
             expansions: ExpansionConfig::default(),
             dev: DevConfig::default(),
+            localisation: LocalisationConfig::default(),
             #[cfg(feature = "tui")]
             tui: TuiConfig::default(),
         }
@@ -220,6 +234,7 @@ fn load_openzt_config_from_disk() -> OpenZTConfig {
                     let has_resource_cache = toml_value.get("resource_cache").is_some();
                     let has_expansions = toml_value.get("expansions").is_some();
                     let has_dev = toml_value.get("dev").is_some();
+                    let has_language = toml_value.get("localisation").and_then(|localisation| localisation.get("language")).is_some();
                     #[cfg(feature = "tui")]
                     let has_tui = toml_value.get("tui").is_some();
                     #[cfg(not(feature = "tui"))]
@@ -275,6 +290,7 @@ fn load_openzt_config_from_disk() -> OpenZTConfig {
                         || !has_resource_cache
                         || !has_expansions
                         || !has_dev
+                        || !has_language
                         || !mod_loading_complete
                         || !logging_complete
                         || !resource_cache_complete
@@ -523,6 +539,13 @@ warn_on_conflicts = true
         // logging should use defaults (serde's #[serde(default)])
         assert!(parsed.logging.log_to_file);
         assert_eq!(parsed.logging.level, LogLevel::Warn);
+    }
+
+    #[test]
+    fn test_language_setting() {
+        let parsed: OpenZTConfig = toml::from_str("[localisation]\nlanguage = \"de-DE\"").unwrap();
+        assert_eq!(parsed.localisation.language, "de-DE");
+        assert!(toml::from_str::<OpenZTConfig>("").unwrap().localisation.language.is_empty());
     }
 
     #[test]

@@ -1,0 +1,82 @@
+# Stage 7a script: shows — build a show tank + holding tank + portal + grandstands,
+# configure show schedule (frequency), admission price, and trick list (add/remove/reorder),
+# and run long enough for multiple full shows with guests, trainers, and tricks.
+zoo Saved Games/baseline-show-simple.zoo
+ticks 1200
+dt 500
+save_every 50
+
+0 cash 500000
+
+# Place additional grandstands around the existing dolphin show tank at (16,92) (multiple rotations + refused)
+2 place gstand rot 0 near entity dolphin 0 radius 15 expect ok
+3 place gstand rot 1 near entity trainer 0 radius 15 expect ok
+4 place gstand rot 2 near entity dolphin 0 radius 15 expect ok
+5 place gstand rot 3 near entity trainer 0 radius 15 expect ok
+6 place gstand at 0,0 expect refused
+
+# Show schedule / frequency on existing show tank (never -> infrequent -> frequent -> continuous + refused non-show)
+8 show_frequency never at 16,92 expect ok
+9 show_frequency infrequent at 16,92 expect ok
+10 show_frequency frequent at 16,92 expect ok
+11 show_frequency continuous at 16,92 expect ok
+12 show_frequency continuous at 10,10 expect refused
+
+# Show admission price (inc, dec, max clamp + refused inc, min clamp + refused dec, set affordable price, refused cases)
+14 show_admission inc dolphin at 16,92 expect ok
+15 show_admission dec dolphin at 16,92 expect ok
+16 show_admission 15.00 dolphin at 16,92 expect ok
+17 show_admission inc dolphin at 16,92 expect refused
+18 show_admission 0.00 dolphin at 16,92 expect ok
+19 show_admission dec dolphin at 16,92 expect refused
+20 show_admission 6.00 dolphin at 16,92 expect ok
+21 show_admission 6.00 orca at 16,92 expect refused
+22 show_admission 6.00 dolphin at 10,10 expect refused
+
+# Show tricks on existing show tank: refused unavailable toy trick, then place show toys, add/reorder/remove + refused cases
+24 show_trick add 0 dolphin at 16,92 expect refused
+25 place dolball near entity dolphin 0 radius 10 expect ok
+26 place showhoop near entity dolphin 0 radius 10 expect ok
+27 show_trick add 1 dolphin at 16,92 expect ok
+28 show_trick add 2 dolphin at 16,92 expect ok
+29 show_trick add 3 dolphin at 16,92 expect ok
+30 show_trick up 1 dolphin at 16,92 expect ok
+31 show_trick up 0 dolphin at 16,92 expect refused
+32 show_trick down 0 dolphin at 16,92 expect ok
+33 show_trick down 5 dolphin at 16,92 expect refused
+34 show_trick remove 0 dolphin at 16,92 expect ok
+35 show_trick remove 99 dolphin at 16,92 expect refused
+36 show_trick add 99 dolphin at 16,92 expect refused
+37 show_trick add 0 orca at 16,92 expect refused
+38 show_trick add 0 dolphin at 10,10 expect refused
+
+# Build a brand new holding tank (30..35, 65..70) + adjacent show tank (36..43, 65..72) with portal
+42 drag tankwal1 from 30,65 edge n to 35,65 edge n expect ok
+43 drag tankwal1 from 35,65 edge e to 35,70 edge e expect ok
+44 drag tankwal1 from 35,70 edge s to 30,70 edge s expect ok
+45 drag tankwal1 from 30,70 edge w to 30,65 edge w dialog ok,ok expect ok
+46 drag tankwal3 from 36,72 edge w to 36,65 edge w expect ok
+47 drag tankwal3 from 36,65 edge n to 43,65 edge n expect ok
+48 drag tankwal3 from 43,65 edge e to 43,72 edge e expect ok
+49 drag tankwal3 from 43,72 edge s to 36,72 edge s dialog ok,ok expect ok
+
+# Place grandstands, filter, show toys, dolphins, and trainer for the new show tank
+52 place gstand rot 0 near 38,62 radius 4 expect ok
+53 place gstand rot 2 near 38,75 radius 4 expect ok
+54 place filter1 at 32,64 expect ok
+55 place filter1 at 38,73 expect ok
+56 place dolphin/m near 32,67 radius 2 expect ok
+57 place dolphin/f near 32,67 radius 2 expect ok
+58 place dolball near 42,63 radius 5 expect ok
+58 place showhoop near 44,65 radius 6 expect ok
+59 place trainer near 35,63 radius 4 expect ok
+60 assign_habitat entity trainer -1 at 32,67 expect ok
+
+# Configure schedule, admission, and tricks on the newly built show tank (plus refused on its regular holding tank)
+64 show_frequency continuous at 38,67 expect ok
+65 show_frequency continuous at 32,67 expect refused
+66 show_admission 8.00 dolphin at 38,67 expect ok
+67 show_admission inc dolphin at 38,67 expect ok
+68 show_trick add 1 dolphin at 38,67 expect ok
+69 show_trick add 2 dolphin at 38,67 expect ok
+70 show_trick up 1 dolphin at 38,67 expect ok

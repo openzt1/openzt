@@ -83,7 +83,7 @@ pub(super) fn run_pole<R>(unit: *const u32, pole: impl FnOnce(*const u32, *const
 /// `ZTAIMGR_BUILDING_AND_TRICK_HANDLERS`: `fEndTrick` over every entity kind and a null unit, and
 /// `fEnterBuilding`/`fReturnToBuilding` over every unit kind, against the real bodies. The real
 /// `fEnterBuilding`/`fReturnToBuilding` fault on a null or non-unit target, so there the test asserts only that
-/// the port defers without acting. The routine handlers are compared only for targets that are not exactly
+/// the port just finishes. The routine handlers are compared only for targets that are not exactly
 /// their class (the real `fRoutine` bodies are not safe to run on fake entities).
 pub(crate) fn run_ztaimgr_building_and_trick_handlers_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTAIMGR_BUILDING_AND_TRICK_HANDLERS";
@@ -128,8 +128,8 @@ pub(crate) fn run_ztaimgr_building_and_trick_handlers_test(failure_log: &mut Opt
             let enter = run_pole(*unit, |u, d| unsafe { live_support::f_enter_building(u as u32, d) });
             let ret = run_pole(*unit, |u, d| unsafe { live_support::f_return_to_building(u as u32, d) });
             for (name, outcome) in [("fEnterBuilding", enter), ("fReturnToBuilding", ret)] {
-                if outcome != (false, false, (0, 0)) {
-                    failures.push(format!("{name} {label}: expected the port to defer untouched, got {outcome:?}"));
+                if outcome != (0, true, (0, 0)) {
+                    failures.push(format!("{name} {label}: expected the port to only finish, got {outcome:?}"));
                 }
             }
         }
@@ -150,8 +150,8 @@ pub(crate) fn run_ztaimgr_building_and_trick_handlers_test(failure_log: &mut Opt
             }
         } else {
             let outcome = run_pole(*unit, |u, d| unsafe { live_support::f_exit_building(u as u32, d) });
-            if outcome != (false, false, (0, 0)) {
-                failures.push(format!("fExitBuilding {label}: expected the port to defer untouched, got {outcome:?}"));
+            if outcome != (0, true, (0, 0)) {
+                failures.push(format!("fExitBuilding {label}: expected the port to only finish, got {outcome:?}"));
             }
         }
         let rust = run_pole(*unit, |u, d| unsafe { F_KILL_PREY.hooked()(u as *const u8, d as *const u8) });
@@ -184,8 +184,8 @@ pub(crate) fn run_ztaimgr_building_and_trick_handlers_test(failure_log: &mut Opt
         }
         let predator = run_pole(*unit, |u, d| unsafe { live_support::f_show_predator(u as u32, d) });
         let hatch = run_pole(*unit, |u, d| unsafe { live_support::f_hatch(u as u32, d) });
-        if predator != (None, false, (0, 0)) || hatch != (false, false, (0, 0)) {
-            failures.push(format!("{label}: show-predator/hatch should defer untouched, got {predator:?} / {hatch:?}"));
+        if predator != (true, true, (0, 0)) || hatch != (true, true, (0, 0)) {
+            failures.push(format!("{label}: show-predator/hatch should only finish, got {predator:?} / {hatch:?}"));
         }
 
         let is_guest = *kind == Some(Kind::Guest);
@@ -272,5 +272,90 @@ pub(crate) fn run_ztaimgr_f_wrapper_returns_test(failure_log: &mut Option<std::f
         }
         check("fSprayF", unsafe { F_SPRAY_F.hooked()(c, *unit) }, 1);
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTAIMGR_BUILDING_WRAPPERS`: `fEnterBuildingF`, `fReturnToBuildingF` and `fExitBuildingF` (through the hooked
+/// address, so the port) against the real wrappers over every non-scenery kind: the `done` flag
+/// at `call + 0x18` and the virtual that ran. The real wrappers fault on a non-unit target (scenery, null), so those
+/// are left out, as in `ZTAIMGR_BUILDING_AND_TRICK_HANDLERS`. `fHatchF`, `fShowPredatorF` and `fHidePredatorF` need a
+/// real animal or guest and are covered by `ZTAIMGR_ENTITY_HANDLERS_REAL_UNIT_LIVE`.
+pub(crate) fn run_ztaimgr_building_wrappers_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::ztaimgr::{F_ENTER_BUILDING_F, F_EXIT_BUILDING_F, F_RETURN_TO_BUILDING_F};
+    let test_name = "ZTAIMGR_BUILDING_WRAPPERS";
+    let fixture = Fixture::new();
+    let mut failures = Vec::new();
+
+    for kind in ALL_KINDS.into_iter().filter(|kind| *kind != Kind::Scenery) {
+        let unit = fixture.entity(kind) as *const i32;
+        // (name, port wrapper, real wrapper)
+        type Wrapper = unsafe extern "stdcall" fn(i32, *const i32) -> bool;
+        let wrappers: [(&str, Wrapper, fn(i32, *const i32) -> bool); 3] = [
+            ("fEnterBuildingF", unsafe { F_ENTER_BUILDING_F.hooked() }, live_support::real_f_enter_building_f),
+            ("fReturnToBuildingF", unsafe { F_RETURN_TO_BUILDING_F.hooked() }, live_support::real_f_return_to_building_f),
+            ("fExitBuildingF", unsafe { F_EXIT_BUILDING_F.hooked() }, live_support::real_f_exit_building_f),
+        ];
+        for (name, port, real) in wrappers {
+            let outcome = |run: &dyn Fn(i32) -> bool| {
+                reset_virtual_log();
+                let call = Call::new("f", &[]);
+                // The wrappers return only `AL`; the upper bytes of a returned bool are undefined, so it is not compared.
+                let _ = run(call.ptr() as i32);
+                let done = get_from_memory::<u8>(call.ptr() as u32 + 0x18);
+                (done, virtual_log())
+            };
+            let port_outcome = outcome(&|call| unsafe { port(call, unit) });
+            let real_outcome = outcome(&|call| real(call, unit));
+            if port_outcome != real_outcome {
+                failures.push(format!("{name} {kind:?}: port {port_outcome:?} != real {real_outcome:?}"));
+            }
+        }
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFAIMGR_BASE_VIRTUALS_LIVE`: compares `BFAIMgr::isSlowMoveFunction` (`0x004a9b8e`),
+/// `BFAIMgr::isMediumMoveFunction` (`0x004a9f0d`), `BFAIMgr::isFastMoveFunction` (`0x004aa02f`), and
+/// `BFAIMgr::convertConstantParam` (`0x00601e0a`) between `.vanilla()`, the Rust port, and `.hooked()`.
+pub(crate) fn run_bfaimgr_base_virtuals_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::ztaimgr::detours::{
+        bf_convert_constant_param, bf_is_fast_move_function, bf_is_medium_move_function, bf_is_slow_move_function,
+        BFAIMGR_CONVERT_CONSTANT_PARAM, BFAIMGR_IS_FAST_MOVE_FUNCTION, BFAIMGR_IS_MEDIUM_MOVE_FUNCTION, BFAIMGR_IS_SLOW_MOVE_FUNCTION,
+    };
+    let test_name = "BFAIMGR_BASE_VIRTUALS_LIVE";
+    let fixture = Fixture::new();
+    let mut failures = Vec::new();
+    let this = fixture.this();
+
+    for name in ["fMoveSlow", "fMoveMedium", "fMoveFast", "fWalk", "fTrot", "fRun", "fMove", "fMoveSlowX", ""] {
+        let call = Call::new(name, &["a", "b", "walk"]);
+        unsafe {
+            let checks = [
+                ("isSlow", BFAIMGR_IS_SLOW_MOVE_FUNCTION.vanilla()(this, call.ptr()), u32::from(bf_is_slow_move_function(call.ptr())), BFAIMGR_IS_SLOW_MOVE_FUNCTION.hooked()(this, call.ptr())),
+                ("isMedium", BFAIMGR_IS_MEDIUM_MOVE_FUNCTION.vanilla()(this, call.ptr()), u32::from(bf_is_medium_move_function(call.ptr())), BFAIMGR_IS_MEDIUM_MOVE_FUNCTION.hooked()(this, call.ptr())),
+                ("isFast", BFAIMGR_IS_FAST_MOVE_FUNCTION.vanilla()(this, call.ptr()), u32::from(bf_is_fast_move_function(call.ptr())), BFAIMGR_IS_FAST_MOVE_FUNCTION.hooked()(this, call.ptr())),
+            ];
+            for (which, real, port, hooked) in checks {
+                if real != port || real != hooked {
+                    failures.push(format!("{which}({name:?}): real={real} port={port} hooked={hooked}"));
+                }
+            }
+        }
+    }
+
+    for text in ["0", "42", "-17", "  123abc", "cWalkRandomlyTime1", ""] {
+        let s = CallString::new(text);
+        let ptr = s.raw.as_ptr() as *const std::ffi::c_void;
+        let real = crate::detour_toggles::with_disabled(
+            |m, _| m.contains("std_containers"),
+            || unsafe { BFAIMGR_CONVERT_CONSTANT_PARAM.vanilla()(this, ptr, std::ptr::null()) },
+        );
+        let port = unsafe { bf_convert_constant_param(ptr) };
+        let hooked = unsafe { BFAIMGR_CONVERT_CONSTANT_PARAM.hooked()(this, ptr, std::ptr::null()) };
+        if real != port || real != hooked {
+            failures.push(format!("convertConstantParam({text:?}): real={real} port={port} hooked={hooked}"));
+        }
+    }
+
     finish_test(test_name, failures, failure_log)
 }

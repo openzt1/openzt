@@ -8,6 +8,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::{error, warn};
 
 use crate::bfconfigfile::BFConfigFile;
+use crate::save_trailer;
 use crate::util::{get_from_memory, ref_from_memory, ZTArray, ZTBufferString};
 use super::super::models::{ZTResearchBranch, ZTResearchCategory, ZTResearchFundingLevel, ZTResearchProgram};
 use super::ztresearchmgr::{global_ztgamemgr_ptr, ZTResearchMgr};
@@ -54,6 +55,8 @@ pub(crate) fn serialize(records: &[SaveRecord]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(8 + records.len() * 12);
     bytes.extend_from_slice(&0i32.to_le_bytes());
     for record in records {
+        let (SaveRecord::Branch { id, .. } | SaveRecord::Category { id, .. } | SaveRecord::Program { id, .. }) = *record;
+        save_trailer::note(id as u32);
         match *record {
             SaveRecord::Branch { id, current_funding_level } => {
                 bytes.extend_from_slice(&0i32.to_le_bytes());
@@ -323,6 +326,7 @@ mod detours {
                     read_ok = false;
                     break;
                 }
+                let id = save_trailer::remap(id as u32) as i32;
                 match kind {
                     0 => {
                         let Some(value) = stream_io::read_i32(file) else {
@@ -633,8 +637,14 @@ pub(crate) mod live_support {
     }
 
     pub(crate) fn with_standalone_mgr<R>(specs: &[GeneratedBranch], f: impl FnOnce(&mut ZTResearchMgr) -> R) -> R {
-        let mut mgr = Box::new(ZTResearchMgr { pad0: [0; 8], elapsed_ticks: 0, branch_array: ZTArray::from_raw_parts(0, 0, 0), _live: Default::default() });
-        with_synthetic_branches(&mut mgr, specs, f)
+        // `load`/`forceResearch` reach vanilla's `pickRandomProgram`, which reads the flag byte at `+0x18` of the
+        // global manager.
+        let mut wrapper = Box::new(MgrWithZeroedExpansionFlag {
+            mgr: ZTResearchMgr { pad0: [0; 8], elapsed_ticks: 0, branch_array: ZTArray::from_raw_parts(0, 0, 0), _live: Default::default() },
+            always_check_expansion_flag: 0,
+            _pad: [0; 3],
+        });
+        with_synthetic_branches(&mut wrapper.mgr, specs, f)
     }
 
     fn global_slot_address() -> u32 {

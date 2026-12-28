@@ -1,5 +1,6 @@
 //! Raw call-object views and the leaf manager methods (`getRandomX`/`Y`, the move-class tests, `convertConstantParam`, `removeEntity`).
 
+use crate::util::function_at;
 use super::*;
 
 /// A `{begin, end, capacity}` string as `BFFunctionCall` stores its name and each parameter.
@@ -62,12 +63,12 @@ pub(super) unsafe fn call_virtual_args<const N: usize>(object: u32, slot: u32, a
     let target = get_from_memory::<u32>(get_from_memory::<u32>(object) + slot);
     unsafe {
         match N {
-            0 => mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(target)(object),
-            1 => mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> u32>(target)(object, args[0]),
-            2 => mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32) -> u32>(target)(object, args[0], args[1]),
-            3 => mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32) -> u32>(target)(object, args[0], args[1], args[2]),
-            4 => mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32, u32) -> u32>(target)(object, args[0], args[1], args[2], args[3]),
-            5 => mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32, u32, u32) -> u32>(target)(object, args[0], args[1], args[2], args[3], args[4]),
+            0 => function_at::<extern "thiscall" fn(u32) -> u32>(target)(object),
+            1 => function_at::<extern "thiscall" fn(u32, u32) -> u32>(target)(object, args[0]),
+            2 => function_at::<extern "thiscall" fn(u32, u32, u32) -> u32>(target)(object, args[0], args[1]),
+            3 => function_at::<extern "thiscall" fn(u32, u32, u32, u32) -> u32>(target)(object, args[0], args[1], args[2]),
+            4 => function_at::<extern "thiscall" fn(u32, u32, u32, u32, u32) -> u32>(target)(object, args[0], args[1], args[2], args[3]),
+            5 => function_at::<extern "thiscall" fn(u32, u32, u32, u32, u32, u32) -> u32>(target)(object, args[0], args[1], args[2], args[3], args[4]),
             _ => unreachable!("call_virtual_args takes at most five arguments"),
         }
     }
@@ -114,12 +115,13 @@ pub unsafe fn is_fast_move_function(call: *const u32) -> bool {
     unsafe { &*(call as *const RawFunctionCall) }.is_move_function(b"fMoveFast", &[b"fRun"], b"run")
 }
 
-/// The value vanilla returns for the eight named constants, or `None` when the name is not one of them
-/// (vanilla then parses it as a number) or when a named constant is requested from an entity whose type is
-/// not a `ZTUnitType` (vanilla then dereferences null); the caller defers to the real function for `None`,
-/// so those cases behave exactly as vanilla.
-pub unsafe fn convert_constant_param(name: *const c_void, entity: u32) -> Option<i32> {
-    let name = unsafe { &*(name as *const RawCallString) }.bytes();
+/// `ZTAIMgr::convertConstantParam` (`0x0043637e`): resolves the seven named unit/guide timing constants
+/// (`cWalkRandomlyTime1..3`, `cRunRandomlyTime1..3`, `cInformGuestTime`), or parses any other parameter text as a
+/// decimal integer via `atoi` (`std_containers::c_atol`). A walk/run constant on a non-`ZTUnitType` entity returns `0`
+/// safely (vanilla dereferences null).
+pub unsafe fn convert_constant_param(name: *const c_void, entity: u32) -> i32 {
+    let raw = unsafe { &*(name as *const RawCallString) };
+    let name_bytes = raw.bytes();
     let entity_type = get_from_memory::<u32>(entity + OFFSET_ENTITY_TYPE);
     let unit_type = if entity_type != 0 && unsafe { type_tag_check(entity_type, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTUNITTYPE) } {
         entity_type
@@ -127,25 +129,29 @@ pub unsafe fn convert_constant_param(name: *const c_void, entity: u32) -> Option
         0
     };
 
-    if let Some(index) = RANDOM_TIME_NAMES.iter().position(|candidate| *candidate == name) {
-        return (unit_type != 0).then(|| get_from_memory::<i32>(unit_type + UNIT_TYPE_RANDOM_TIME_OFFSETS[index]));
+    if let Some(index) = RANDOM_TIME_NAMES.iter().position(|candidate| *candidate == name_bytes) {
+        return if unit_type != 0 {
+            get_from_memory::<i32>(unit_type + UNIT_TYPE_RANDOM_TIME_OFFSETS[index])
+        } else {
+            0
+        };
     }
-    if name == INFORM_GUEST_TIME_NAME {
+    if name_bytes == INFORM_GUEST_TIME_NAME {
         let is_guide = unit_type != 0 && unsafe { type_tag_check(unit_type, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTGUIDE) };
-        return Some(if is_guide { get_from_memory::<i32>(unit_type + GUIDE_TYPE_INFORM_GUEST_TIME_OFFSET) } else { 0 });
+        return if is_guide { get_from_memory::<i32>(unit_type + GUIDE_TYPE_INFORM_GUEST_TIME_OFFSET) } else { 0 };
     }
-    None
+    crate::std_containers::c_atol(raw.begin as *const i8)
 }
 
 /// Removes `entity` from the world: runs the cheat hook, lets the map view drop any reference to it, then
 /// dispatches the world manager's own `removeEntity(entity, true)`. Returns `false` if there is no world.
 pub unsafe fn remove_entity(entity: u32) -> bool {
     let world = globals().ztworldmgr_ptr() as u32;
-    unsafe { ZTCHEAT_ENTITY_REMOVED.original()(entity as i32) };
+    crate::ztcheat::entity_removed(entity);
     if world == 0 {
         return false;
     }
-    let mapview = unsafe { GET_MAPVIEW.original()() };
+    let mapview = crate::bfuimgr::map_view() as *const u32;
     if !mapview.is_null() {
         unsafe { PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32) };
     }

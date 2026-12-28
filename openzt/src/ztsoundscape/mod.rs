@@ -4,10 +4,11 @@
 //! allocates + constructs + `init`s it, `update_sim` calls `update`, `stop` runs the destructor + free).
 
 use std::ffi::c_void;
-use openzt_detour::generated::ztsoundscape::{CONSTRUCTOR, INIT, UPDATE};
+use openzt_detour::generated::standalone::OPERATOR_DELETE;
+use openzt_detour::generated::ztsoundscape::{CONSTRUCTOR, DESTRUCTOR, INIT, UPDATE};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
-use crate::util::ref_from_memory;
+use crate::{alloc_registry::AllocRegistry, util::ref_from_memory};
 
 pub mod snd_slot;
 #[allow(clippy::module_inception)]
@@ -17,11 +18,9 @@ pub mod ztsoundscape;
 pub use snd_slot::*;
 pub use ztsoundscape::*;
 
-/// Hooks `ZTSoundscape`'s three hooked entries (`CONSTRUCTOR`/`INIT`/`UPDATE`) so any caller reaching
-/// those addresses runs the Rust code above. Every detour fully replaces its entry with the
-/// corresponding Rust method (each verified equivalent live by the `ZTSOUNDSCAPE_*` battery tests)
-/// and never calls vanilla. The class's fourth entry - the destructor, `generated.rs`'s
-/// `ztsoundscape::DESTRUCTOR` - is deliberately **not** hooked.
+/// Hooks `ZTSoundscape`'s four entries so any caller reaching those addresses runs the Rust code above. Every
+/// detour fully replaces its entry with the corresponding Rust method (each verified equivalent live by the
+/// `ZTSOUNDSCAPE_*` battery tests) and never calls vanilla.
 #[detour_mod]
 mod soundscape_detours {
     use super::*;
@@ -29,6 +28,12 @@ mod soundscape_detours {
     #[detour(CONSTRUCTOR)]
     unsafe extern "thiscall" fn constructor(this: *const c_void) -> *const u32 {
         unsafe { ref_from_memory::<ZTSoundscape>(this) }.construct();
+        this as *const u32
+    }
+
+    #[detour(DESTRUCTOR)]
+    unsafe extern "thiscall" fn destructor(this: *const c_void) -> *const u32 {
+        unsafe { ref_from_memory::<ZTSoundscape>(this) }.destruct();
         this as *const u32
     }
 
@@ -78,7 +83,34 @@ mod soundscape_detours {
     }
 }
 
-/// Installs `ZTSoundscape`'s three address detours. Safe to call once at DLL load (via `lib.rs`),
+const SOUNDSCAPE_WORDS: usize = std::mem::size_of::<ZTSoundscape>() / 4;
+const _: () = assert!(std::mem::size_of::<ZTSoundscape>() == 0x54);
+
+/// Every soundscape [`create`] built; [`destroy`] frees only these through `Box`.
+pub(crate) static SOUNDSCAPE_ALLOCATIONS: AllocRegistry = AllocRegistry::new("ZTSoundscape");
+
+/// Allocates and constructs a soundscape on Rust's heap. `ZTGameMgr::start` is the game's only construction
+/// site and `ZTGameMgr::stop`/`~ZTGameMgr` its only frees, all ported, so no vanilla code frees this block.
+pub(crate) fn create() -> u32 {
+    let this = Box::into_raw(Box::new([0u32; SOUNDSCAPE_WORDS])) as u32;
+    unsafe { ref_from_memory::<ZTSoundscape>(this) }.construct();
+    SOUNDSCAPE_ALLOCATIONS.register(this as *const u32);
+    this
+}
+
+/// Destructs `this` and frees the block with the allocator that made it: `Box` for a [`create`]d soundscape,
+/// vanilla `operator_delete` otherwise. The `Ambients` objects inside are vanilla-allocated either way and
+/// are freed by [`ZTSoundscape::destruct`].
+pub(crate) fn destroy(this: u32) {
+    unsafe { ref_from_memory::<ZTSoundscape>(this) }.destruct();
+    if SOUNDSCAPE_ALLOCATIONS.release(this as *const u32) {
+        drop(unsafe { Box::from_raw(this as *mut [u32; SOUNDSCAPE_WORDS]) });
+    } else {
+        unsafe { OPERATOR_DELETE.original()(this) };
+    }
+}
+
+/// Installs `ZTSoundscape`'s four address detours. Safe to call once at DLL load (via `lib.rs`),
 /// or before the `ZTSOUNDSCAPE_*` tests in `reimplementation_tests::init`.
 pub fn init() {
     if let Err(e) = unsafe { soundscape_detours::init_detours() } {
@@ -112,8 +144,18 @@ pub mod live_support {
         if ptr.is_null() {
             return;
         }
-        unsafe { ZTSOUNDSCAPE_DESTRUCTOR.original()(ptr as *const std::ffi::c_void) };
+        unsafe { ZTSOUNDSCAPE_DESTRUCTOR.vanilla()(ptr as *const std::ffi::c_void) };
         unsafe { OPERATOR_DELETE.original()(ptr as u32) };
+    }
+
+    /// Moves a [`create`]d soundscape's contents into a vanilla-allocated block and releases the `Box`, for a
+    /// test pole that hands the soundscape to a real vanilla destructor.
+    pub(crate) fn rehome_to_vanilla_heap(this: u32) -> u32 {
+        let block = allocate_uninitialized();
+        unsafe { std::ptr::copy_nonoverlapping(this as *const u8, block as *mut u8, SOUNDSCAPE_WORDS * 4) };
+        assert!(SOUNDSCAPE_ALLOCATIONS.release(this as *const u32), "not a create()d soundscape");
+        drop(unsafe { Box::from_raw(this as *mut [u32; SOUNDSCAPE_WORDS]) });
+        block as u32
     }
 
     pub fn real_constructor(this: *const c_void) -> *const u32 {
@@ -273,9 +315,9 @@ mod tests {
         assert_eq!(fade_atten_a(10000, c1, c2), 4500);
         assert_eq!(fade_atten_b(10000, c1, c2, c3), 0);
 
-        assert_eq!(fade_atten_a(100, c1, c2), 44);
-        assert_eq!(fade_atten_a(9000, c1, c2), 4049);
-        assert_eq!(fade_atten_b(60, c1, c2, c3), 4472);
+        assert_eq!(fade_atten_a(100, c1, c2), 45);
+        assert_eq!(fade_atten_a(9000, c1, c2), 4050);
+        assert_eq!(fade_atten_b(60, c1, c2, c3), 4473);
         assert_eq!(fade_atten_a(3333, c1, c2), 1499);
         assert_eq!(fade_atten_b(3333, c1, c2, c3), 3000);
 

@@ -1,11 +1,14 @@
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use crate::mods::{AddSectionPatch, DeletePatch, ErrorHandling, OnExists, Patch, PatchMeta, SetKeyPatch};
 use crate::resource_manager::{
-    lazyresourcemap::{add_ztfile, check_file, get_file, remove_resource},
+    lazyresourcemap::{add_lazy, add_ztfile, check_file, get_file, remove_resource, unload_resource_by_name},
     openzt_mods::patches::apply_patches,
-    ztfile::{ZTFile, ZTFileType},
+    ztd::ZtdArchive,
+    ztfile::{modify_ztfile_as_ini, ZTFile, ZTFileType},
 };
 
 use super::TestResult;
@@ -43,7 +46,69 @@ crate::integration_tests![
     test_shadow_create_and_delete_in_same_batch,
     test_shadow_resources_get_file_fallback,
     test_shadow_resources_delete_file,
+    test_patched_resource_survives_unload,
 ];
+
+/// A patched resource is never unloaded, so unloading cannot turn it back into the archive's original, while an
+/// unpatched one reverts to its archive and reads back the same.
+fn test_patched_resource_survives_unload() -> TestResult {
+    let test_name = "test_patched_resource_survives_unload";
+    let (patched_file, plain_file) = ("openzt_unload_patched.cfg", "openzt_unload_plain.cfg");
+    let original = "[Section]\nKey = Original\n";
+    let archive_path = std::env::temp_dir().join(format!("openzt_unload_test_{}.ztd", std::process::id()));
+
+    let build_archive = || -> anyhow::Result<Arc<Mutex<ZtdArchive>>> {
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(&archive_path)?);
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for name in [patched_file, plain_file] {
+            writer.start_file(name, options)?;
+            writer.write_all(original.as_bytes())?;
+        }
+        writer.finish()?;
+        Ok(Arc::new(Mutex::new(ZtdArchive::new(&archive_path)?)))
+    };
+    let archive = match build_archive() {
+        Ok(archive) => archive,
+        Err(e) => return TestResult::fail(test_name, format!("Setup failed: {}", e)),
+    };
+    add_lazy(patched_file.to_string(), archive.clone());
+    add_lazy(plain_file.to_string(), archive);
+
+    let result = (|| -> Result<(), String> {
+        for file in [patched_file, plain_file] {
+            read_test_file(file).map_err(|e| format!("could not load {}: {}", file, e))?;
+        }
+        modify_ztfile_as_ini(patched_file, |ini| {
+            ini.set("Section", "Key", Some("Patched".to_string()));
+            Ok(())
+        })
+        .map_err(|e| format!("patch failed: {}", e))?;
+
+        if unload_resource_by_name(patched_file).is_some() {
+            return Err("a patched resource was unloaded".to_string());
+        }
+        if unload_resource_by_name(plain_file).is_none() {
+            return Err("an unpatched resource was not unloaded".to_string());
+        }
+        let patched = read_test_file(patched_file).map_err(|e| e.to_string())?;
+        if !patched.contains("Patched") {
+            return Err(format!("the patch was lost: {:?}", patched));
+        }
+        let plain = read_test_file(plain_file).map_err(|e| format!("an unloaded resource could not be read back: {}", e))?;
+        if plain != original {
+            return Err(format!("an unloaded resource reads back differently: {:?}", plain));
+        }
+        Ok(())
+    })();
+
+    cleanup_test_file(patched_file);
+    cleanup_test_file(plain_file);
+    let _ = std::fs::remove_file(&archive_path);
+    match result {
+        Ok(()) => TestResult::pass(test_name),
+        Err(message) => TestResult::fail(test_name, message),
+    }
+}
 
 fn test_continue_mode_applies_directly() -> TestResult {
     let test_name = "test_continue_mode_applies_directly";
