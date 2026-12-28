@@ -12204,14 +12204,19 @@ fn recalculate_characteristics_snapshot(ptr: u32) -> Vec<(String, u32)> {
 }
 
 /// `ZTHABITAT_RECALCULATE_WRONG_WATER_MATCHES_REAL_LIVE`: the recalculation of each tank with a land animal in it,
-/// whose species fails `isRightSalinity`. Only the suitability records are compared.
+/// whose species fails `isRightSalinity`. The suitability records and every resident's condition words are compared;
+/// the planted animal is the only resident of a tank with no neighbours that takes the `critical_water` path.
 pub(crate) fn run_habitat_recalculate_wrong_water_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITAT_RECALCULATE_WRONG_WATER_MATCHES_REAL_LIVE";
     let Some(land_animal) = crate::reimplementation_tests::sim_script::find_entity_type("hippo/f") else {
         return finish_test(test_name, vec!["no hippo type".to_string()], failure_log);
     };
     let exhibits = globals().zthabitatmgr().exhibit_array();
-    let records = |ptr: u32| recalculate_characteristics_snapshot(ptr).into_iter().filter(|(name, _)| name.starts_with("record[")).collect::<Vec<_>>();
+    let records = |ptr: u32| {
+        let compared = |name: &str| name.starts_with("record[") || name.starts_with("animal ");
+        recalculate_characteristics_snapshot(ptr).into_iter().filter(|(name, _)| compared(name)).collect::<Vec<_>>()
+    };
+    let mut alone = 0;
     let mut failures = Vec::new();
     let mut tanks = 0;
     for ptr in (0..exhibits.len()).map(|i| exhibits.get_ptr(i)).filter(|&ptr| ptr != 0) {
@@ -12227,6 +12232,7 @@ pub(crate) fn run_habitat_recalculate_wrong_water_matches_real_live_test(failure
             continue;
         };
         tanks += 1;
+        alone += usize::from(habitat.amphibious_neighbors().next().is_none());
         let dirty = || {
             save_to_memory::<u8>(ptr + 0x30, 0);
             save_to_memory::<u8>(ptr + 0x2d, 1);
@@ -12245,7 +12251,7 @@ pub(crate) fn run_habitat_recalculate_wrong_water_matches_real_live_test(failure
         dirty();
         habitat.recalculate_characteristics();
         if real.len() != port.len() {
-            failures.push(format!("habitat {ptr:#010x}: real has {} record words, port {}", real.len(), port.len()));
+            failures.push(format!("habitat {ptr:#010x}: real has {} words, port {}", real.len(), port.len()));
         }
         for ((name, real_value), (_, port_value)) in real.iter().zip(port.iter()).filter(|(real, port)| real != port) {
             failures.push(format!("habitat {ptr:#010x} {name}: real={real_value:#010x}, port={port_value:#010x}"));
@@ -12253,6 +12259,9 @@ pub(crate) fn run_habitat_recalculate_wrong_water_matches_real_live_test(failure
     }
     if tanks == 0 {
         failures.push("no tank to put a land animal in".to_string());
+    }
+    if alone == 0 {
+        failures.push("no tank without neighbours to put a land animal in".to_string());
     }
     finish_test(test_name, failures, failure_log)
 }

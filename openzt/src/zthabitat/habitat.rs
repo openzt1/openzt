@@ -4148,8 +4148,8 @@ impl ZTHabitat {
     /// 3. Per surrounding animal (`animals`, the vector [`Self::recalc_surrounding_animal_building_scan`]
     ///    returned) except those with `animal+0x395 != 0`, and, for a tank habitat, except animal-typed
     ///    entities whose home habitat is another habitat: look up the species' record, and for an
-    ///    animal-typed entity in a tank habitat set `critical_water` (`+0x6d`) when *every* amphibious
-    ///    neighbor is also a tank; then [`Self::set_animal_conditions`] with the per-call
+    ///    animal-typed entity in a tank habitat set `critical_water` (`+0x6d`) when no amphibious
+    ///    neighbor is anything but a tank; then [`Self::set_animal_conditions`] with the per-call
     ///    `overlap_condition_bits`.
     /// 4. [`Self::recalculate_viewing_areas`], [`Self::check_escapability`], then clear
     ///    `show_unit_scan_pending` (`+0x2f`) and the reentrancy guard (`+0x2e`).
@@ -4202,9 +4202,9 @@ impl ZTHabitat {
             let record_ptr = map_int_habitatsuitability_find_or_insert(map_ptr, get_from_memory(animal_type_ptr + 0x1ec));
 
             if is_animal_type && is_tank {
-                let has_neighbors = self.amphibious_neighbors().next().is_some();
-                let all_neighbors_are_tanks = has_neighbors
-                    && self.amphibious_neighbors().all(|neighbor_ptr| unsafe { ref_from_memory::<ZTHabitat>(neighbor_ptr) }.is_tank());
+                // Also true for a tank with no neighbours at all, as vanilla's loop leaves it.
+                let all_neighbors_are_tanks =
+                    self.amphibious_neighbors().all(|neighbor_ptr| unsafe { ref_from_memory::<ZTHabitat>(neighbor_ptr) }.is_tank());
                 save_to_memory::<u8>(record_ptr + 0x6d, u8::from(all_neighbors_are_tanks));
             }
 
