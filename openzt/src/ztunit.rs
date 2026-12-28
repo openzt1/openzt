@@ -62,6 +62,7 @@ use crate::{
     bfunit::{BF_UNIT_SIZE, MOVE_MODE_3D_PATH, MOVE_MODE_PATH},
     globals::{get_module_base, globals},
     msvc_deque,
+    save_trailer,
     vanilla_list::NodeList,
     util::{get_from_memory, low_byte_bool, position_in_tile, ref_from_memory, save_to_memory, world_to_tile},
     bfentity::new_owned_name,
@@ -950,6 +951,7 @@ impl ZTUnit {
         ok &= write(at(unit_offsets::NEED_INDEX), 1);
         ok &= write(at(unit_offsets::NON_PATH_COST), 4);
         if !self.is_guest() {
+            save_trailer::note(u32::from(self.read::<u16>(unit_offsets::TRICK_TYPE)));
             for offset in [unit_offsets::TRICK_TYPE, unit_offsets::SHOW_INFO_ID] {
                 let value: u16 = self.read(offset);
                 let present = u32::from(value != 0);

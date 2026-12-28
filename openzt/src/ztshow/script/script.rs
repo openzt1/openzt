@@ -1,6 +1,7 @@
 use openzt_detour::generated::standalone::DEALLOCATE;
 
 use crate::encoding_utils::{decode_game_text, encode_to_ansi};
+use crate::save_trailer;
 #[cfg(test)]
 use crate::util::ZTBufferString;
 use super::item::ShowScriptItem;
@@ -66,6 +67,9 @@ pub(crate) fn write_string(buf: &mut Vec<u8>, s: &str) {
 }
 
 pub(crate) fn encode_item(item: &ShowScriptItem) -> Vec<u8> {
+    for id in [u32::from(item.id), item.item_type, item.building, item.normal_help_id, item.grayed_help_id] {
+        save_trailer::note(id);
+    }
     let mut buf = Vec::new();
     buf.push(item.default_available as u8);
     buf.push(item.visible as u8);
@@ -91,6 +95,7 @@ pub(crate) fn encode_item(item: &ShowScriptItem) -> Vec<u8> {
 }
 
 pub(crate) fn encode_script(id: u16, script: &ShowScriptData) -> Vec<u8> {
+    save_trailer::note(script.script_type);
     let mut buf = Vec::new();
     buf.extend_from_slice(&id.to_le_bytes());
     buf.extend_from_slice(&script.sentinel.to_le_bytes());

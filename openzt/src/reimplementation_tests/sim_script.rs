@@ -60,6 +60,7 @@ use super::sim_trace::{
 };
 use crate::{
     globals::{get_module_base, globals},
+    save_trailer,
     util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_string::{object_bytes, VanillaString},
 };
@@ -2941,13 +2942,13 @@ fn c_path(path: &Path) -> Result<std::ffi::CString, String> {
 }
 
 /// Writes the live zoo to `path` using the exact sequence from `ZTUI::gameopts::saveGame` (`0x004769ac`), minus the
-/// Win32 file picker and the `zoo.ini` write. Returns the file's size.
+/// Win32 file picker and the `zoo.ini` write. Returns the file's size without the save trailer, which only the port
+/// writes, so that it compares with vanilla's.
 pub(super) fn save_zoo_file(path: &Path) -> Result<u64, String> {
     let base = get_module_base("zoo.exe") as u32;
     let tzfb_ptr = (base + SAVEFILE_TZFB_HEADER_RVA) as *const u32;
     let ver_ptr = (base + SAVEFILE_VERSION_RVA) as *const u32;
     let lang_id: u32 = get_from_memory(base + APP_LANG_ID_RVA);
-    let expansion_id: u32 = get_from_memory(base + EXPANSION_ID_RVA);
 
     let path_cstr = c_path(path)?;
     let file = unsafe { FOPEN.hooked()(path_cstr.as_ptr() as u32, c"wb".as_ptr()) };
@@ -2955,7 +2956,8 @@ pub(super) fn save_zoo_file(path: &Path) -> Result<u64, String> {
         return Err(format!("fopen(wb) failed for {}", path.display()));
     }
     let world = globals().ztworldmgr_ptr();
-    let saved = unsafe {
+    let saved = save_trailer::with_vanilla_expansion(|| unsafe {
+        let expansion_id: u32 = get_from_memory(base + EXPANSION_ID_RVA);
         let mut ok = WRITE_BYTES_TO_FILE.hooked()(tzfb_ptr, 4, 1, file as *const i8) == 1;
         if ok {
             ok = WRITE_BYTES_TO_FILE.hooked()(ver_ptr, 4, 1, file as *const i8) == 1;
@@ -2973,11 +2975,11 @@ pub(super) fn save_zoo_file(path: &Path) -> Result<u64, String> {
         }
         FCLOSE.hooked()(file);
         ok
-    };
+    });
     if !saved {
         return Err(format!("saving to {} failed", path.display()));
     }
-    fs::metadata(path).map(|m| m.len()).map_err(|e| e.to_string())
+    fs::read(path).map(|bytes| save_trailer::world_data_length(&bytes) as u64).map_err(|e| e.to_string())
 }
 
 /// Loads `path` over the live zoo using the exact sequence from `ZTUI::gameopts::loadGame` (`0x004cc0d7`):

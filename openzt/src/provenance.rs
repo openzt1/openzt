@@ -25,6 +25,52 @@ pub(crate) enum Source {
     Ztd(String),
 }
 
+/// The Complete Collection's own archives. A save records no content for the types they define.
+const STOCK_ZTDS: &[&str] = &[
+    // The game folder
+    "ai.ztd", "ambient.ztd", "animals.ztd", "animals2.ztd", "awards.ztd", "config.ztd", "fences.ztd", "freeform.ztd",
+    "fringe.ztd", "global.ztd", "guests.ztd", "items.ztd", "objects.ztd", "paths.ztd", "paths2.ztd", "research.ztd",
+    "scenario.ztd", "scenery.ztd", "select.ztd", "sounds.ztd", "staff.ztd", "terrain.ztd", "tiles.ztd", "ui.ztd",
+    "ztatb00.ztd", "ztatb01.ztd", "ztatb02.ztd", "ztatb03.ztd", "ztatb04.ztd", "ztatb05.ztd", "ztatb06.ztd",
+    "ztatb07.ztd", "ztatb08.ztd", "ztatb09.ztd", "ztatb0a.ztd", "ztatb0b.ztd", "ztatb0d.ztd", "ztatb10.ztd", "zts.ztd",
+    // updates, including the other names some downloads had
+    "antelope.ztd", "aqtheme1.ztd", "asian black bear.ztd", "asian elephant.ztd", "asian_black_bear.ztd",
+    "asian_elephant.ztd", "asian_elephant01.ztd", "asian_elephant02.ztd", "baracuda.ztd", "blackbuck.ztd", "bongo.ztd",
+    "fancybld.ztd", "gallim.ztd", "gallim01.ztd", "global06.ztd", "guests7.ztd", "items7.ztd", "kidsdino.ztd",
+    "komodo.ztd", "llama.ztd", "magnet.ztd", "magnet01.ztd", "magnet02.ztd", "megathrm.ztd", "mexipack.ztd",
+    "mountainlion.ztd", "mountainlion01.ztd", "mt_lion.ztd", "na_theme.ztd", "object06.ztd", "plateo.ztd",
+    "plateo01.ztd", "reindeer.ztd", "researm.ztd", "scenari7.ztd", "scenery7.ztd", "scn16.ztd", "scn17.ztd",
+    "scn18.ztd", "scn40.ztd", "scn41.ztd", "scn42.ztd", "swordfsh.ztd", "swordfsh01.ztd", "ui7.ztd", "wilddog.ztd",
+    "yeti.ztd",
+    // dupdate
+    "animals7.ztd", "animals8.ztd", "awards5.ztd", "config5.ztd", "global03.ztd", "items5.ztd", "scenari5.ztd",
+    "scenery5.ztd", "staff5.ztd", "ui5.ztd",
+    // xpack1
+    "altsnd2.ztd", "animals5.ztd", "animals6.ztd", "awards3.ztd", "config2.ztd", "fences3.ztd", "freefrm3.ztd",
+    "global02.ztd", "guests3.ztd", "items3.ztd", "object01.ztd", "objects3.ztd", "paths4.ztd", "researcj.ztd",
+    "scenari3.ztd", "scenery3.ztd", "sounds3.ztd", "staff3.ztd", "terrain3.ztd", "ui3.ztd",
+    // xpack2
+    "altsnd5.ztd", "animals9.ztd", "animalsa.ztd", "awards6.ztd", "config3.ztd", "fences6.ztd", "freefrm6.ztd",
+    "global05.ztd", "guests6.ztd", "items6.ztd", "object05.ztd", "objects6.ztd", "paths6.ztd", "researcl.ztd",
+    "scenari6.ztd", "scenery6.ztd", "sounds6.ztd", "staff6.ztd", "terrain6.ztd", "ui6.ztd", "water.ztd",
+    // zupdate
+    "ai2.ztd", "altsnd1.ztd", "ambient2.ztd", "animals3.ztd", "animals4.ztd", "awards2.ztd", "config1.ztd",
+    "fences2.ztd", "freefrm2.ztd", "global01.ztd", "guests2.ztd", "items2.ztd", "paths3.ztd", "scenari2.ztd",
+    "scenery2.ztd", "sounds2.ztd", "staff2.ztd", "ui2.ztd",
+    // zupdate1
+    "ai4.ztd", "altsnd3.ztd", "awards4.ztd", "config4.ztd", "fences4.ztd", "freefrm4.ztd", "guests4.ztd",
+    "objects4.ztd", "paths5.ztd", "scenari4.ztd", "scenery4.ztd", "staff4.ztd", "ui4.ztd",
+    // The loc folders
+    "loc.ztd", "loc2.ztd", "loc3.ztd",
+];
+
+impl Source {
+    /// Whether the Complete Collection itself supplies this.
+    pub(crate) fn is_stock(&self) -> bool {
+        matches!(self, Source::Ztd(name) if STOCK_ZTDS.contains(&name.as_str()))
+    }
+}
+
 impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
@@ -125,6 +171,17 @@ pub(crate) fn type_sources() -> Vec<(Vec<u8>, Source)> {
     LEDGER.lock().unwrap().types.iter().map(|(key, declared)| (key.clone(), declared.source.clone())).collect()
 }
 
+/// Replaces a type's recorded source, returning the one it had.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn replace_source(type_key: &[u8], source: Option<Source>) -> Option<Source> {
+    let mut ledger = LEDGER.lock().unwrap();
+    let previous = match source {
+        Some(source) => ledger.types.insert(type_key.to_vec(), Declared { order: 0, source }),
+        None => ledger.types.remove(type_key),
+    };
+    previous.map(|declared| declared.source)
+}
+
 /// Declarations the type loader used that [`declare`] did not find in the file.
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) fn unmatched() -> Vec<String> {
@@ -185,6 +242,13 @@ mod tests {
         }
         assert_eq!(source_of(&ledger, "animals/lion/m"), stock());
         assert_eq!(source_of(&ledger, "animals/lion/y"), modded());
+    }
+
+    #[test]
+    fn test_only_the_games_own_ztds_are_stock() {
+        assert!(stock().is_stock());
+        assert!(!Source::Ztd("zz_mine.ztd".into()).is_stock());
+        assert!(!modded().is_stock());
     }
 
     #[test]

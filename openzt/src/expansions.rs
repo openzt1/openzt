@@ -376,8 +376,26 @@ fn read_current_expansion() -> Option<Expansion> {
     }
 }
 
-fn save_current_expansion(expansion_id: u32) {
+pub(crate) fn set_current(expansion_id: u32) {
     save_to_memory(EXPANSION_CURRENT, expansion_id);
+}
+
+/// The current expansion's ID and allocation key, if it is one OpenZT added.
+pub(crate) fn selected_custom() -> Option<(u32, String)> {
+    let id = get_from_memory(EXPANSION_CURRENT);
+    let name_id = get_expansion(id)?.name_id;
+    let prefix = string_ids::expansion_key("");
+    let key = string_ids::allocations().into_iter().find(|(key, allocated)| *allocated == name_id && key.starts_with(&prefix))?.0;
+    Some((id, key))
+}
+
+/// Adds a custom expansion the game is not told of, or removes it again, for the save tests.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn set_test_expansion(expansion_id: u32, name: Option<&str>) {
+    EXPANSION_ARRAY.lock().unwrap().retain(|expansion| expansion.expansion_id != expansion_id);
+    if let Some(name) = name {
+        add_expansion_with_string_value(expansion_id, name.to_string(), name.to_string(), false);
+    }
 }
 
 fn save_expansion_list_to_memory(expansion_list: ExpansionList) {
@@ -556,7 +574,7 @@ fn initialise_expansions() {
     }
 
     info!("initialise_expansions() - setting current expansion to 0x0");
-    save_current_expansion(0x0);
+    set_current(0x0);
     info!("initialise_expansions() - finished");
 }
 

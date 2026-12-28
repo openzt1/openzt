@@ -57,6 +57,7 @@ pub(crate) use viewing::view_nearby_exhibit;
 use crate::ztunit::ZTUnit;
 use crate::{
     globals::{get_module_base, globals},
+    save_trailer,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     zthabitat::{next_game_random, viewing_area::recalculate_characteristics as recalculate_viewing_area, ZTHabitat},
     ztguide::ZTGuide,
@@ -824,9 +825,12 @@ impl ZTGuest {
             let count = (self.read::<u32>(vector + 4).wrapping_sub(begin) as i32) >> 2;
             put!(&count as *const i32 as u32, 4);
             for index in 0..count as u32 {
-                put!(self.read::<u32>(vector) + index * 4, 4);
+                let entry = self.read::<u32>(vector) + index * 4;
+                save_trailer::note(get_from_memory(entry));
+                put!(entry, 4);
             }
         }
+        save_trailer::note(self.return_building_name_id());
         put!(this + guest_offsets::RETURN_BUILDING_BITS, 4);
         let string_begin: u32 = self.read(guest_offsets::RETURN_BUILDING_STRING);
         let string_length = self.read::<u32>(guest_offsets::RETURN_BUILDING_STRING + 4).wrapping_sub(string_begin);
@@ -846,6 +850,7 @@ impl ZTGuest {
             put!(site, 4);
             put!(site + 4, 4);
         }
+        save_trailer::note(self.read(0x31c));
         for (offset, size) in [
             (0x300u32, 4u32),
             (0x339, 1),

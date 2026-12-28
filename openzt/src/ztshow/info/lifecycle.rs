@@ -8,6 +8,7 @@ use windows::Win32::Foundation::FILETIME;
 
 use crate::{
     globals::globals,
+    save_trailer,
     util::{get_from_memory, ref_from_memory, save_to_memory},
     ztshow::{assign_show, load_show, save_show},
 };
@@ -229,6 +230,7 @@ pub fn show_info_save(this: u32, file: *const i8) -> bool {
     ok &= write_field(&show_count as *const u32 as u32, 4, file);
     let mut cursor = begin;
     while cursor != end {
+        save_trailer::note(get_from_memory(cursor));
         ok &= write_field(cursor, 4, file);
         cursor += 4;
     }
@@ -242,6 +244,7 @@ pub fn show_info_save(this: u32, file: *const i8) -> bool {
     let node_count = nodes.len() as u32;
     ok &= write_field(&node_count as *const u32 as u32, 4, file);
     for node in nodes {
+        save_trailer::note(get_from_memory(node + 0x10));
         ok &= write_field(node + 0x10, 4, file);
         ok &= write_field(node + 0x1c, 2, file);
         ok &= write_field(node + 0x1e, 2, file);

@@ -5,6 +5,7 @@ use openzt_detour::generated::standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE};
 
 use crate::{
     globals::{get_module_base, globals},
+    save_trailer,
     string_registry::load_string_by_id,
     util::{get_from_memory, ref_from_memory, ZTString},
     zthabitatmgr::ZTHabitat,
@@ -122,6 +123,7 @@ impl ZTThought {
     /// Writes `string_id`, `thinker_id`, `object_id`, `tile_x`, `tile_y` as five little-endian dwords,
     /// in that order.
     pub fn save(&self, file: *const u32) -> bool {
+        save_trailer::note(self.string_id);
         let mut ok = write_dword(file, self.string_id);
         ok &= write_dword(file, self.thinker_id);
         ok &= write_dword(file, self.object_id);

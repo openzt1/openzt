@@ -1,7 +1,8 @@
 //! Live checks behind `docs/string-id-fields.md`: the free string ID count (`string_ids::measure`) against the game's own
-//! `BFApp::loadString`, and where each ID-bearing field lands in a `ZTWorldMgr::save` stream.
+//! `BFApp::loadString`, where each ID-bearing field lands in a `ZTWorldMgr::save` stream, and the trailer the port appends
+//! to it.
 
-use std::io::Write;
+use std::{collections::BTreeMap, io::Write};
 
 use anyhow::Context;
 use glam::IVec3;
@@ -13,17 +14,23 @@ use openzt_configparser::ini::Ini;
 use tracing::error;
 
 use crate::{
-    globals::globals,
+    expansions,
+    globals::{get_module_base, globals},
     encoding_utils::decode_game_text,
+    provenance::{self, Source},
     reimplementation_tests::{
         battery::detour_zoo_main::run_load_live_zoo,
         harness::{finish_test, write_success_line},
         io_redirect::{self, WriteRecord},
+        sim_script,
     },
     resource_manager::lazyresourcemap::get_file,
+    save_trailer::{self, IdKey},
     string_ids::{self, KeyedString},
     string_registry::{self, GLOBAL_BFAPP},
     util::{get_from_memory, save_to_memory},
+    vanilla_rbtree::{rb_string_map_erase_node, rb_string_map_find_or_insert, STRING_MAP_VALUE},
+    vanilla_string::{self, VanillaString},
     ztmegatilemgr::entity_type_matches,
 };
 
@@ -170,6 +177,8 @@ struct Probe {
     set: Box<dyn Fn(u32)>,
 }
 
+const FAVOURITE_SPECIES: u32 = 0x31c;
+
 /// Bits of guest `+0x284` that hold the return building's name ID.
 const RETURN_BUILDING_MASK: u32 = 0x7ffff;
 
@@ -239,7 +248,7 @@ fn build_probes() -> Result<(Vec<Probe>, Vec<Box<dyn Fn()>>), String> {
     let mut restore: Vec<Box<dyn Fn()>> = Vec::new();
 
     let guest = *live_entities(crate::ztguest::GUEST_TYPE_TAG_RVA).first().ok_or("the test zoo has no guest")?;
-    probes.push(memory_probe("guest favourite species", probes.len(), 4, guest + 0x31c));
+    probes.push(memory_probe("guest favourite species", probes.len(), 4, guest + FAVOURITE_SPECIES));
     let bits_address = guest + crate::ztguest::guest_offsets::RETURN_BUILDING_BITS;
     let other_bits = get_from_memory::<u32>(bits_address) & !RETURN_BUILDING_MASK;
     let mut bits = memory_probe("guest return building name", probes.len(), 4, bits_address);
@@ -370,6 +379,178 @@ fn compare_saves(probes: &[Probe], first: &[u8], second: &[u8], records: &[Write
         let callers = record.map_or([0; 3], |record| record.callers);
         failures.push(format!("unexplained difference at offset {offset}, written by {callers:x?}"));
     }
+}
+
+/// Vanilla `ExpansionID` (`0x00638d4c`).
+const EXPANSION_ID_RVA: u32 = 0x0023_8d4c;
+/// Vanilla's map from a user-content type's name to its ID.
+const USER_TYPE_MAP_RVA: u32 = 0x0024_35a0;
+const USER_PROBE_NAME: &[u8] = b"openzt_trailer_probe";
+/// An ID near the end of the user range, which no install reaches.
+const USER_PROBE_ID: u32 = 21998;
+const EXPANSION_PROBE_ID: u32 = 40;
+const EXPANSION_PROBE_NAME: &str = "Trailer probe";
+/// Where `saveGame` writes the expansion ID: after the magic, the version and the language.
+const HEADER_EXPANSION_OFFSET: usize = 12;
+
+fn vanilla_world_save() -> Result<Vec<u8>, String> {
+    let world = globals().ztworldmgr_ptr() as *const u32;
+    let file = [0u32; 16];
+    io_redirect::begin_capture_for(file.as_ptr() as usize);
+    let saved = unsafe { ZTWORLDMGR_SAVE.vanilla()(world, file.as_ptr()) };
+    let bytes = io_redirect::end_capture();
+    if saved { Ok(bytes) } else { Err("vanilla ZTWorldMgr::save failed".to_string()) }
+}
+
+/// The stock lion's ID.
+const LION_ID: u32 = 5006;
+
+/// Points every guest at the lion: the test zoo's guests also know user-content species of installed mods, which a
+/// trailer lists.
+fn forget_user_species() {
+    for guest in live_entities(crate::ztguest::GUEST_TYPE_TAG_RVA) {
+        save_to_memory(guest + FAVOURITE_SPECIES, LION_ID);
+        let seen = guest + crate::ztguest::guest_offsets::SAVED_IDS;
+        for slot in (get_from_memory::<u32>(seen)..get_from_memory::<u32>(seen + 4)).step_by(4) {
+            save_to_memory(slot, LION_ID);
+        }
+    }
+}
+
+/// A zoo of stock content saves as vanilla saves it.
+fn check_stock_save(failures: &mut Vec<String>) -> Result<(), String> {
+    forget_user_species();
+    let port = capture_world_save()?.0;
+    let vanilla = vanilla_world_save()?;
+    if port != vanilla {
+        let trailer = save_trailer::decode(&port).map(|(_, trailer)| trailer);
+        failures.push(format!("a stock zoo saved {} bytes, vanilla {}, trailer {trailer:?}", port.len(), vanilla.len()));
+    }
+    Ok(())
+}
+
+/// A custom expansion is named in the trailer and replaced in the header, and the file still loads.
+fn check_expansion_save(guest_type: &[u8], source: &Source, failures: &mut Vec<String>) -> Result<(), String> {
+    forget_user_species();
+    let address = get_module_base("zoo.exe") as u32 + EXPANSION_ID_RVA;
+    let original: u32 = get_from_memory(address);
+    let path = std::env::temp_dir().join(format!("openzt_save_trailer_{}.zoo", std::process::id()));
+    expansions::set_test_expansion(EXPANSION_PROBE_ID, Some(EXPANSION_PROBE_NAME));
+    save_to_memory(address, EXPANSION_PROBE_ID);
+    let saved = sim_script::save_zoo_file(&path);
+    let selected: u32 = get_from_memory(address);
+    let file = std::fs::read(&path);
+    let loaded = sim_script::load_zoo_file(&path);
+    expansions::set_test_expansion(EXPANSION_PROBE_ID, None);
+    save_to_memory(address, original);
+    let _ = std::fs::remove_file(&path);
+    saved?;
+    loaded?;
+    let file = file.map_err(|e| e.to_string())?;
+
+    if selected != EXPANSION_PROBE_ID {
+        failures.push(format!("saving left expansion {selected} selected"));
+    }
+    let header = file.get(HEADER_EXPANSION_OFFSET..HEADER_EXPANSION_OFFSET + 4);
+    if header != Some(&[0; 4]) {
+        failures.push(format!("the header holds expansion {header:?}"));
+    }
+    let (_, trailer) = save_trailer::decode(&file).ok_or("the save file has no trailer")?;
+    let expected = string_ids::expansion_key(EXPANSION_PROBE_NAME);
+    if trailer.expansion.as_deref() != Some(expected.as_str()) {
+        failures.push(format!("trailer expansion {:?}, expected {expected}", trailer.expansion));
+    }
+    if trailer.content != BTreeMap::from([(guest_type.to_vec(), source.clone())]) || !trailer.ids.is_empty() {
+        failures.push(format!("expansion save lists ids {:?} and content {:?}", trailer.ids, trailer.content));
+    }
+    Ok(())
+}
+
+/// Every ID field's write site records its ID, and the world data is what vanilla would write.
+fn check_noted_ids(guest_type: &[u8], source: &Source, failures: &mut Vec<String>) -> Result<(), String> {
+    forget_user_species();
+    let (probes, restore) = build_probes()?;
+    let mut expected = BTreeMap::new();
+    let mut names = Vec::new();
+    for (index, probe) in probes.iter().enumerate() {
+        let key = format!("openzt:test/trailer{index}");
+        let id = string_ids::register(&key, KeyedString::plain("x")).ok_or("no free string ID")?;
+        // The return building's probe values carry the field's other bits.
+        let value = if probe.name == "guest return building name" { (probe.values[0] & !RETURN_BUILDING_MASK) | id } else { id };
+        (probe.set)(value);
+        expected.insert(id, IdKey::Allocated(key));
+        names.push((probe.name, id));
+    }
+
+    let map = get_module_base("zoo.exe") as u32 + USER_TYPE_MAP_RVA;
+    let (node, inserted) = rb_string_map_find_or_insert(map, USER_PROBE_NAME, &|name| VanillaString::from_bytes(name).release());
+    save_to_memory(node + STRING_MAP_VALUE, USER_PROBE_ID);
+    let guest = *live_entities(crate::ztguest::GUEST_TYPE_TAG_RVA).first().ok_or("the test zoo has no guest")?;
+    globals().ztthoughtmgr().add_thought(USER_PROBE_ID, guest, 0, 0);
+    expected.insert(USER_PROBE_ID, IdKey::User(USER_PROBE_NAME.to_vec()));
+
+    let port = capture_world_save();
+    let vanilla = vanilla_world_save();
+    if inserted {
+        rb_string_map_erase_node(map, node, &vanilla_string::free_buffer);
+    }
+    restore.iter().for_each(|restore| restore());
+    let (port, vanilla) = (port?.0, vanilla?);
+
+    let (world_length, trailer) = save_trailer::decode(&port).ok_or("the save has no trailer")?;
+    if port[..world_length] != vanilla[..] {
+        failures.push(format!("world data differs from vanilla's: {world_length} bytes against {}", vanilla.len()));
+    }
+    for (name, id) in names {
+        if trailer.ids.get(&id) != expected.get(&id) {
+            failures.push(format!("{name}: ID {id} is not in the trailer"));
+        }
+    }
+    if trailer.ids != expected {
+        failures.push(format!("trailer ids {:?}, expected {expected:?}", trailer.ids));
+    }
+    if trailer.content != BTreeMap::from([(guest_type.to_vec(), source.clone())]) {
+        failures.push(format!("trailer content {:?}", trailer.content));
+    }
+    if trailer.expansion.is_some() {
+        failures.push(format!("trailer expansion {:?} with none selected", trailer.expansion));
+    }
+    Ok(())
+}
+
+/// Runs the trailer checks, with the guests' type made mod content after the stock one.
+fn check_save_trailer(failures: &mut Vec<String>) -> Result<(), String> {
+    check_stock_save(failures)?;
+    let guest = *live_entities(crate::ztguest::GUEST_TYPE_TAG_RVA).first().ok_or("the test zoo has no guest")?;
+    let guest_type = provenance::type_key(get_from_memory(guest + crate::bfentity::ENTITY_TYPE));
+    let source = Source::Mod { mod_id: "openzt_test".into(), version: "1.0.0".into() };
+    let previous = provenance::replace_source(&guest_type, Some(source.clone()));
+    let result = check_expansion_save(&guest_type, &source, failures).and_then(|()| {
+        if !run_load_live_zoo(&mut None) {
+            return Err("could not reload the test zoo".to_string());
+        }
+        check_noted_ids(&guest_type, &source, failures)
+    });
+    provenance::replace_source(&guest_type, previous);
+    result
+}
+
+/// `SAVE_TRAILER_LIVE`: a stock zoo's save is vanilla's; a custom expansion, mod content, an allocated ID in every field
+/// of `docs/string-id-fields.md` and a user-type ID are all listed in the trailer after it.
+pub(crate) fn run_save_trailer_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SAVE_TRAILER_LIVE";
+    let mut failures = Vec::new();
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not load the test zoo".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    if let Err(e) = check_save_trailer(&mut failures) {
+        failures.push(e);
+    }
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not reload the test zoo".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
 }
 
 /// `STRING_ID_FIELDS_SAVE_LIVE`: saves the test zoo twice with a different distinctive value in every ID field of

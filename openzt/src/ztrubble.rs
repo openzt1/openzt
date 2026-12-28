@@ -36,6 +36,7 @@ use crate::{
     bfscriptmgr::{read_file_bytes, write_file_bytes},
     globals::get_module_base,
     gxmixer,
+    save_trailer,
     util::{get_from_memory, save_to_memory, virtual_method},
     ztbuilding::{
         rubble::{free_group, group_push, RUBBLE_GROUP, RUBBLE_SOURCE_TYPE_ID},
@@ -167,6 +168,7 @@ pub(crate) unsafe fn save(this: u32, file: *const i8) -> bool {
                 ok &= write_word(id, file);
             }
         }
+        save_trailer::note(word(this + RUBBLE_SOURCE_TYPE_ID));
         ok & write_file_bytes((this + RUBBLE_SOURCE_TYPE_ID) as *const u8, 4, file)
     }
 }

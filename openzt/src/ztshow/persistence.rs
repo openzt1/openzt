@@ -11,6 +11,7 @@ use tracing::error;
 
 use crate::{
     globals::globals,
+    save_trailer,
     util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_rbtree::rb_tree_clear,
 };
@@ -101,6 +102,8 @@ pub fn assign_show(this: u32, source: u32) -> u32 {
 pub fn save_show(this: u32, file: *const i8) -> bool {
     let mut ok = write_field(this + 0x4, 2, file);
     ok &= write_field(this + 0x6, 2, file);
+    save_trailer::note(get_from_memory(this + 0x8));
+    save_trailer::note(get_from_memory(this + 0xc));
     ok &= write_field(this + 0x8, 4, file);
     ok &= write_field(this + 0xc, 4, file);
     ok &= write_field(this + 0x14, 4, file);

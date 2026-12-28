@@ -499,6 +499,15 @@ fn next_user_type_id() -> u32 {
     next
 }
 
+/// The name the global name map gives each user-type id.
+pub(crate) fn user_type_names() -> std::collections::HashMap<u32, Vec<u8>> {
+    let head = read_u32(module_address(data::USER_TYPE_MAP));
+    if head == 0 {
+        return Default::default();
+    }
+    crate::vanilla_rbtree::walk_nodes(head).map(|node| (read_u32(node + STRING_MAP_VALUE), crate::vanilla_string::object_bytes(node + 0x10))).collect()
+}
+
 /// The part of `ZTSceneryType::loadCharacteristics_noargs` that runs when `cNameID` is a user type id: the type's id
 /// (`+0x7c`) when it has one, else the id the global name map gives the subtype, registering a new name with the next
 /// counter value. `cHelpID` follows the id in every case.

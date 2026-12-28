@@ -8,6 +8,9 @@ graphics), all naming their IDs `@name`, then runs three games through the deter
 2. vanilla (every port off): load that save, run it, save and reload half way through, save;
 3. ports on: load the second save.
 
+The first save's trailer (`save_trailer.rs`) must name the new animal's allocated ID by key and list it as the mod's
+content, but not the redefined stock rocks; the save vanilla writes has no trailer.
+
 The configs are copied from the installed game, so nothing of it is committed. `lrock1` names strings with `the` and
 `long` attributes and `srock1` names strings without them. The mod is removed and `openzt.toml` restored afterwards.
 Output goes to `target/tolerance/names/`.
@@ -17,6 +20,7 @@ Output goes to `target/tolerance/names/`.
 import argparse
 import configparser
 import re
+import struct
 import sys
 import zipfile
 from pathlib import Path
@@ -138,6 +142,56 @@ def names(tick):
     return [f"{tick} tolerance names {entity}" for entity in TYPES]
 
 
+def trailer(path):
+    """({id: key}, {type key: source}) of the trailer at the end of a save, or `None` if it has none."""
+    data = path.read_bytes()
+    if data[-8:] != b"OZTTRAIL":
+        return None
+    length = struct.unpack("<I", data[-12:-8])[0]
+    payload, at = data[-12 - length:-12], 0
+
+    def number(size=4):
+        nonlocal at
+        at += size
+        return int.from_bytes(payload[at - size:at], "little")
+
+    def string():
+        nonlocal at
+        size = number()
+        at += size
+        return payload[at - size:at].decode("latin-1")
+
+    if number() != 1:
+        raise Failed(f"{path.name}: unknown trailer format")
+    ids, content = {}, {}
+    for _ in range(number()):
+        key = number()
+        number(1)
+        ids[key] = string()
+    for _ in range(number()):
+        type_key = string()
+        content[type_key] = f"{string()} {string()}" if number(1) == 0 else string()
+    return ids, content
+
+
+def check_trailers(placed, played, beast_id):
+    saved = trailer(placed)
+    if saved is None:
+        return ["the port's save has no trailer"]
+    ids, content = saved
+    print("trailer ids:", ids)
+    print("trailer content:", content)
+    failures = []
+    if ids.get(beast_id) != f"{MOD}:beast":
+        failures.append(f"the trailer names {beast_id} {ids.get(beast_id)}, not {MOD}:beast")
+    added = {key: source for key, source in content.items() if key.split("/")[1] in TYPES}
+    if not added or any(key.split("/")[1] != "oztlion" or source != f"{MOD} 1.0.0" for key, source in added.items()):
+        failures.append(f"the mod's types in the trailer's content: {added}")
+    if trailer(played) is not None:
+        failures.append("vanilla's save has a trailer")
+    return failures
+
+
 def scripts(ticks):
     place = ["auto_dialog accept", "0 cash 500000"]
     for entity, tile in zip(TYPES, ("20,20", "26,20", "32,20", "38,20")):
@@ -219,6 +273,7 @@ def main():
         failures.append(f"expected 6 complete rounds of reports, got {[len(part) for part in rounds]}")
     else:
         failures += check(rounds)
+        failures += check_trailers(placed / "placed.zoo", played / "played.zoo", int(rounds[0]["oztlion"]["name_id"]))
         for label, part in zip(("placed", "vanilla", "vanilla", "vanilla reloaded", "vanilla played", "checked"), rounds):
             for entity, report in part.items():
                 print(f"{label:16} {entity}: " + " ".join(f"{key}={value}" for key, value in report.items()))

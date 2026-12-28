@@ -74,6 +74,26 @@ them in one file, in load order, counting files a later archive replaces and wha
 Checked by the live test `TYPE_PROVENANCE_LIVE` (every loaded type has a source) and
 `openzt/scripts/type_provenance.py` (generated mods).
 
+## Save trailer
+
+With the `experimental` feature, the port's `ZTWorldMgr::save` appends a trailer after the world data
+(`openzt/src/save_trailer.rs`, which documents the byte layout). It lists:
+
+- each allocated or user-content ID written to a field below, with its key (a `string_ids` key, or the name vanilla's
+  user-type map at `0x006435a0` gives the ID);
+- the type key and source of each entity in the world whose type no stock ztd defines (the list is in `provenance.rs`,
+  compiled from the Complete Collection install);
+- the selected custom expansion, by key. The shared `saveGame` detour (`roofs.rs`) puts `0` in the header meanwhile.
+
+A zoo with none of these gets no trailer and saves byte-identically to vanilla. Every write site calls
+`save_trailer::note(id)`; a new ID field needs one too. A derived ID (`N + 30000`, `N + 55000`) is not recognised.
+
+The reimplementation test zoo does get a trailer: its guests know user-content species of installed mods. Byte
+comparisons with vanilla therefore cut it off (`save_trailer::world_data_length`), as `sim_trace` does.
+
+Checked by the live test `SAVE_TRAILER_LIVE` (every field, the expansion and content) and
+`openzt/scripts/symbolic_name_ids.py` (a real mod, loaded by vanilla).
+
 ## ID fields in saves
 
 Addresses are the vanilla save and load functions. "Species", "building" and "keeper" IDs are type IDs (`cNameID`).
@@ -146,7 +166,7 @@ The port serialises research into one buffer (`ztresearch/mgr/save.rs`, `seriali
 - Read every save function reachable from `ZTWorldMgr::save` (`0x0047704c`). All are ported; the entity classes are
   every override reached from `BFEntity::save` (`0x00477998`).
 - `STRING_ID_FIELDS_SAVE_LIVE` saves the test zoo twice with a different value in each world-data field above, and
-  requires the two saves to differ at exactly those places. It does not cover the header.
+  requires the two saves to differ at exactly those places. It does not cover the header (`SAVE_TRAILER_LIVE` does).
 - A one-off scan of the test zoo after 6000 ticks of play found no other written value that equals a loaded type's name
   ID, apart from world coordinates that happen to coincide.
 

@@ -2222,6 +2222,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTWORLDMGR_SAVE_FILE_ROUNDTRIP_LIVE", run: tests::zthabitatmgr::run_ztworldmgr_save_file_roundtrip_live_test },
             RegisteredTest { name: "ZTWORLDMGR_SIMULATED_PLAY_THEN_SAVE_LIVE", run: tests::zthabitatmgr::run_ztworldmgr_simulated_play_then_save_live_test },
             RegisteredTest { name: "STRING_ID_FIELDS_SAVE_LIVE", run: tests::string_ids::run_string_id_fields_save_test },
+            RegisteredTest { name: "SAVE_TRAILER_LIVE", run: tests::string_ids::run_save_trailer_test },
             RegisteredTest { name: "ZTWORLDMGR_PERSISTENCE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_persistence_live_test },
             RegisteredTest { name: "ZTAIMGR_ENTITY_HANDLERS_REAL_UNIT_LIVE", run: tests::real_unit::run_entity_handlers_real_unit_test },
             RegisteredTest { name: "ZTAIMGR_HUNTER_PREY_REAL_UNIT_LIVE", run: tests::real_unit::run_hunter_prey_real_unit_test },

@@ -52,6 +52,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::globals::globals;
+use crate::save_trailer;
 use crate::util::{function_at, get_from_memory, low_byte_bool, ref_from_memory};
 use crate::vanilla_string::{self, VanillaString};
 use crate::vanilla_vector::VanillaVector;
@@ -423,6 +424,7 @@ impl BFWorldMgr {
             }
             let entity: u32 = get_from_memory(start + i * 4);
             let entity_type: u32 = get_from_memory(entity + BFENTITY_TYPE_OFFSET);
+            save_trailer::note_type(entity_type);
 
             // Three type-identifying strings: getClass() (vtable +0x14), type (+0x98), subtype (+0xa4).
             let type_vtable: u32 = get_from_memory(entity_type);
@@ -641,8 +643,13 @@ impl BFWorldMgr {
 }
 
 impl ZTWorldMgr {
-    /// `ZTWorldMgr::save` (`0x0047704c`).
+    /// `ZTWorldMgr::save` (`0x0047704c`), then OpenZT's trailer after everything vanilla reads.
     pub fn save_world(&self, file: *const u32) -> bool {
+        let (ok, trailer) = save_trailer::collect(|| self.save_world_data(file));
+        ok && trailer.is_none_or(|bytes| unsafe { write_bytes(bytes.as_ptr(), bytes.len() as u32, file) })
+    }
+
+    fn save_world_data(&self, file: *const u32) -> bool {
         let this_ptr = self as *const Self as u32;
         let hab_mgr = globals().zthabitatmgr_ptr() as *const u32;
         let show_mgr = globals().ztshowmgr_ptr() as *const u32;

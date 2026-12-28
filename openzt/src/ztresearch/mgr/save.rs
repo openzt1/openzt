@@ -8,6 +8,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::{error, warn};
 
 use crate::bfconfigfile::BFConfigFile;
+use crate::save_trailer;
 use crate::util::{get_from_memory, ref_from_memory, ZTArray, ZTBufferString};
 use super::super::models::{ZTResearchBranch, ZTResearchCategory, ZTResearchFundingLevel, ZTResearchProgram};
 use super::ztresearchmgr::{global_ztgamemgr_ptr, ZTResearchMgr};
@@ -54,6 +55,8 @@ pub(crate) fn serialize(records: &[SaveRecord]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(8 + records.len() * 12);
     bytes.extend_from_slice(&0i32.to_le_bytes());
     for record in records {
+        let (SaveRecord::Branch { id, .. } | SaveRecord::Category { id, .. } | SaveRecord::Program { id, .. }) = *record;
+        save_trailer::note(id as u32);
         match *record {
             SaveRecord::Branch { id, current_funding_level } => {
                 bytes.extend_from_slice(&0i32.to_le_bytes());

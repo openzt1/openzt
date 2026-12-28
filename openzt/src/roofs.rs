@@ -62,7 +62,7 @@ pub mod roof_detours {
     /// Detour for SAVE_GAME
     ///
     /// Temporarily shows roofs before saving if they are currently hidden,
-    /// then re-hides them after saving.
+    /// then re-hides them after saving. The save trailer's header substitution shares this detour.
     #[detour(SAVE_GAME)]
     unsafe extern "stdcall" fn save_game_detour() -> bool {
         // Check if roofs are currently hidden
@@ -74,7 +74,7 @@ pub mod roof_detours {
         }
 
         // Call the original SAVE_GAME function
-        let result = unsafe { SAVE_GAME_DETOUR.call() };
+        let result = crate::save_trailer::with_vanilla_expansion(|| unsafe { SAVE_GAME_DETOUR.call() });
 
         if were_roofs_hidden {
             info!("SAVE_GAME: Save complete, re-hiding roofs");

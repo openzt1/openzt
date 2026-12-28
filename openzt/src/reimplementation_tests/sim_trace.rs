@@ -47,6 +47,7 @@ unsafe extern "system" {
 use super::{battery::detour_zoo_main::run_load_live_zoo, draw_trace, io_redirect, run_recorder, sim_script};
 use crate::{
     globals::globals,
+    save_trailer,
     util::{function_at, get_from_memory, save_to_memory},
 };
 
@@ -377,9 +378,12 @@ fn capture_save(log: bool) -> Result<(Vec<u8>, Vec<io_redirect::WriteRecord>), S
     io_redirect::begin_capture_for(file as usize);
     let saved = unsafe { SAVE.hooked()(world, file) };
     let mut bytes = io_redirect::end_capture();
-    let records = io_redirect::take_write_log();
+    let mut records = io_redirect::take_write_log();
     unsafe { FCLOSE.original()(file) };
     save_to_memory(GAME_RNG, seed);
+    // Only the port writes a trailer, and only the world data is compared with vanilla's.
+    bytes.truncate(save_trailer::world_data_length(&bytes));
+    records.retain(|record| record.offset < bytes.len());
     for record in records.iter().filter(|record| mask.contains(&record.callers[0])) {
         if let Some(field) = bytes.get_mut(record.offset..record.offset + record.length) {
             field.fill(0);

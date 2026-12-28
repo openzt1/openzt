@@ -2957,7 +2957,8 @@ pub(crate) fn run_ztworldmgr_persistence_live_test(failure_log: &mut Option<std:
 
     io_redirect::begin_capture_for(dummy_file as usize);
     let zt_hooked_ok = unsafe { ZTWORLDMGR_SAVE.hooked()(world_ptr, dummy_file) };
-    let zt_hooked_bytes = io_redirect::end_capture();
+    let mut zt_hooked_bytes = io_redirect::end_capture();
+    zt_hooked_bytes.truncate(crate::save_trailer::world_data_length(&zt_hooked_bytes));
 
     compare(&mut failures, "ZTWorldMgr::save ok", zt_vanilla_ok, zt_hooked_ok);
     if !zt_hooked_ok || zt_hooked_bytes.is_empty() {
