@@ -5,6 +5,7 @@ use getset::{Getters, Setters};
 
 use super::base::{EntityType, MsvcVec3, MsvcVecBool};
 use super::units::ZTUnitType;
+use super::values;
 use crate::globals::get_module_base;
 use crate::util::{get_from_memory, ZTBufferString};
 
@@ -31,7 +32,9 @@ pub struct ZTStaffType {
     pub plaque_image_name: ZTBufferString,        // 0x1C0
     pub general_info_text_name: ZTBufferString,   // 0x1CC
     #[skip_field]
+    #[field_value(values::string_list_pointer)]
     pub training_icon_list: u32,                  // 0x1D8
+    #[field_value(values::ints)]
     pub(crate) training_tooltip_ids: MsvcVec3,    // 0x1DC
     pub duties_text_id: i32,                      // 0x1E8
     pub weapon_range: i32,                        // 0x1EC
@@ -110,6 +113,7 @@ pub struct ZTMaintType {
     pub fix_fence_modifier: i32,                // 0x1F8
     pub clear_invalid_list_interval: i32,       // 0x1FC
     #[skip_field]
+    #[field_value(values::bools)]
     pub(crate) task_availability: MsvcVecBool,  // 0x200
     #[getset(skip)]
     #[skip_field]
@@ -167,6 +171,7 @@ pub struct ZTHelicopterType {
     #[deref_field]
     pub ztstaff_type: ZTStaffType, // bytes: 0x1F4 - 0x1B4 = 0x40 = 64 bytes
     #[skip_field]
+    #[field_value(values::c_string)]
     pub loop_sound_name: u32,   // 0x1F4
     pub loop_sound_atten: i32,  // 0x1F8
     #[getset(skip)]
@@ -280,6 +285,7 @@ pub struct ZTKeeperType {
     pub food_per_tile: i32,        // 0x200
     pub clean_tank_pct: i32,       // 0x204
     pub clean_tank_threshold: i32, // 0x208
+    #[field_value(values::ints)]
     pub(crate) dirt: MsvcVec3,     // 0x20C
     #[getset(skip)]
     #[skip_field]

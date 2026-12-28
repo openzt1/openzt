@@ -3,7 +3,7 @@ mod tests {
     use std::ops::Deref;
 
     use field_accessor_as_string::FieldAccessorAsString;
-    use field_accessor_as_string_trait::FieldAccessorAsStringTrait;
+    use field_accessor_as_string_trait::{FieldAccessorAsStringTrait, FieldValue};
 
     #[derive(Default, FieldAccessorAsString)]
     struct MyStruct {
@@ -168,6 +168,34 @@ mod tests {
         assert!(my_child_struct.is_field("field2"));
         assert!(!my_child_struct.is_field("field3"));
         assert!(!my_child_struct.is_field("nonexistent_field"));
+    }
+
+    fn double(value: &i32) -> FieldValue {
+        FieldValue::Integer(i64::from(*value) * 2)
+    }
+
+    #[derive(Default, FieldAccessorAsString)]
+    struct Converted {
+        #[deref_field]
+        my_struct: MyStruct,
+        #[skip_field]
+        #[field_value(double)]
+        hidden: i32,
+        #[allow(dead_code)]
+        padding: [u8; 2],
+    }
+
+    #[test]
+    fn test_field_values_are_typed_and_reach_converted_fields() {
+        let converted = Converted { my_struct: MyStruct { field1: "a".to_string(), field2: 3, field3: 4 }, hidden: 5, padding: [0; 2] };
+        assert_eq!(converted.field_value("field1"), Some(FieldValue::Text(b"a".to_vec())));
+        assert_eq!(converted.field_value("field2"), Some(FieldValue::Integer(3)));
+        assert_eq!(converted.field_value("field3"), None);
+        assert_eq!(converted.field_value("hidden"), Some(FieldValue::Integer(10)));
+        assert!(!converted.is_field("hidden"));
+        let mut names = Vec::new();
+        converted.field_names(&mut names);
+        assert_eq!(names, ["field1", "field2", "hidden"]);
     }
 
     #[test]

@@ -10,13 +10,12 @@ use mlua::{Function, IntoLua, Lua, Table};
 use tracing::{error, warn};
 
 use super::format::{Output, MAX_OUTPUT_BYTES};
-use super::handles::{Entity, EntityType};
+use super::handles::{class_of_entity, Entity, EntityType};
 use super::limits::{is_memory_error, is_memory_full, Budget, MEMORY_LIMIT};
 use super::sandbox::LogRoom;
 use super::set_memory_limit;
 use crate::globals::{get_module_base, globals};
 use crate::resource_manager::mod_config::get_openzt_config;
-use crate::type_setters::is_cast_class;
 use crate::util::get_from_memory;
 
 const WORLD_MGR_RVA: u32 = 0x0023_8040;
@@ -26,10 +25,6 @@ const GAME_MGR_RUNNING: u32 = 0x4;
 const GAME_MGR_ZOO_STATUS: u32 = 0x10;
 const ENTITY_ID: u32 = 0x124;
 const ENTITY_TYPE: u32 = 0x128;
-/// Set for the types of effects, such as water ripples, which are not saved and are not game objects to a script.
-const TYPE_IS_TRANSIENT: u32 = 0x6d;
-/// Ambient entities, such as passing birds, are decoration with no class in the API.
-const AMBIENT_TYPE_RVA: u32 = 0x0023_8740;
 
 /// Events waiting beyond this are dropped.
 const MAX_QUEUED: usize = 1 << 14;
@@ -65,13 +60,7 @@ impl Event {
     fn payload(&self, lua: &Lua) -> mlua::Result<Table> {
         let payload = lua.create_table()?;
         match self {
-            Event::MonthStarted { year, month, day } => {
-                let date = lua.create_table()?;
-                date.raw_set("year", *year)?;
-                date.raw_set("month", *month)?;
-                date.raw_set("day", *day)?;
-                payload.raw_set("date", date)?;
-            }
+            Event::MonthStarted { year, month, day } => payload.raw_set("date", date_table(lua, (*year, *month, *day))?)?,
             Event::EntityAdded { id } => payload.raw_set("entity", Entity(*id).into_lua(lua)?)?,
             Event::EntityRemoved { id, entity_type } => {
                 payload.raw_set("id", *id)?;
@@ -80,6 +69,15 @@ impl Event {
         }
         Ok(payload)
     }
+}
+
+/// A date as scripts have it, `{year, month, day}`.
+pub(super) fn date_table(lua: &Lua, (year, month, day): (u16, u16, u16)) -> mlua::Result<Table> {
+    let date = lua.create_table()?;
+    date.raw_set("year", year)?;
+    date.raw_set("month", month)?;
+    date.raw_set("day", day)?;
+    Ok(date)
 }
 
 struct Pending {
@@ -164,7 +162,7 @@ fn global(rva: u32) -> u32 {
     get_from_memory(get_module_base("zoo.exe") as u32 + rva)
 }
 
-fn game_running() -> bool {
+pub(super) fn game_running() -> bool {
     let manager = global(GAME_MGR_RVA);
     manager != 0 && get_from_memory::<u8>(manager + GAME_MGR_RUNNING) != 0
 }
@@ -175,10 +173,7 @@ fn reportable_id(world: u32, entity: u32) -> Option<u32> {
     if cfg!(test) || !cfg!(feature = "experimental") || world != global(WORLD_MGR_RVA) || !game_running() {
         return None;
     }
-    let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
-    if entity_type == 0 || get_from_memory::<u8>(entity_type + TYPE_IS_TRANSIENT) != 0 || is_cast_class(entity_type, AMBIENT_TYPE_RVA) {
-        return None;
-    }
+    class_of_entity(entity)?;
     Some(get_from_memory(entity + ENTITY_ID))
 }
 
@@ -377,7 +372,7 @@ mod tests {
     }
 
     fn removed(id: u32) -> Event {
-        Event::EntityRemoved { id, entity_type: EntityType { kind: "lion".into(), variant: "m".into() } }
+        Event::EntityRemoved { id, entity_type: EntityType { class: "animal", kind: "lion".into(), variant: "m".into(), address: 0 } }
     }
 
     fn month() -> Event {

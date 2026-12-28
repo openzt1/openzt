@@ -5,7 +5,8 @@ use getset::{Getters, Setters};
 
 use super::base::{EntityType, MsvcVec3};
 use super::scenery::ZTSceneryType;
-use crate::util::{get_from_memory, get_string_from_memory};
+use super::values;
+use crate::util::{get_from_memory, get_string_from_memory, ZTBufferString};
 
 // ------------ ZTFenceType, Implementation, and Related Functions ------------ //
 
@@ -22,10 +23,13 @@ pub struct ZTFenceType {
     pub open_sound_atten: i32,  // 0x17C
     pub close_sound_atten: i32, // 0x180
     #[skip_field]
+    #[field_value(values::c_string)]
     break_sound_name: u32, // 0x184, `char*` written by `getString` (null when the key is absent)
     #[skip_field]
+    #[field_value(values::c_string)]
     open_sound_name: u32, // 0x188
     #[skip_field]
+    #[field_value(values::c_string)]
     close_sound_name: u32, // 0x18C
     pub is_zoo_wall: bool,      // 0x190, the animation set lists a `zoowall` member
     pub is_plain: bool,         // 0x191, neither a habitat fence nor a zoo wall
@@ -127,8 +131,10 @@ pub struct ZTTankWallType {
     pub ztfencetype: ZTFenceType, // bytes: 0x1A4
     // The two sound names are `{begin, end, capacity}` buffers; `begin` is a NUL-terminated C string.
     #[skip_field]
+    #[field_value(values::char_vector)]
     pub(crate) portal_open_sound: MsvcVec3, // 0x1A4, `cPortalOpenSound`
     #[skip_field]
+    #[field_value(values::char_vector)]
     pub(crate) portal_close_sound: MsvcVec3, // 0x1B0, `cPortalCloseSound`
     pub portal_open_sound_atten: i32,  // 0x1BC, `cPortalOpenSoundAtten`
     pub portal_close_sound_atten: i32, // 0x1C0, `cPortalCloseSoundAtten`
@@ -200,9 +206,8 @@ pub struct ZTTankFilterType {
     pub filter_upkeep: i32,               // 0x178
     pub filter_clean_amount: i32,         // 0x17C
     pub filter_decayed_clean_amount: i32, // 0x180
-    // healthy_sound: String, // 0x184
-    // decayed_sound: String, // 0x190
-    pad1: [u8; 0x19C - 0x184], // ----------------------- padding: 24 bytes
+    pub healthy_sound: ZTBufferString, // 0x184, `cHealthySound`
+    pub decayed_sound: ZTBufferString, // 0x190, `cDecayedSound`
     pub healthy_atten: i32,    // 0x19C
     pub decayed_atten: i32,    // 0x1A0
 }
@@ -210,6 +215,7 @@ pub struct ZTTankFilterType {
 const _: () = {
     assert!(std::mem::offset_of!(ZTTankFilterType, starting_health) == 0x168);
     assert!(std::mem::offset_of!(ZTTankFilterType, filter_decayed_clean_amount) == 0x180);
+    assert!(std::mem::offset_of!(ZTTankFilterType, healthy_sound) == 0x184);
     assert!(std::mem::offset_of!(ZTTankFilterType, healthy_atten) == 0x19C);
     assert!(std::mem::size_of::<ZTTankFilterType>() == 0x1A4);
 };
@@ -282,6 +288,7 @@ pub struct ZTPathType {
     pub material: u32, // 0x168, `cMaterial`
     // The `Shapes` map (shape -> animation set) is a `std::map<int, int>`: `ztpath.rs`'s `shape_to_set` walks it.
     #[skip_field]
+    #[field_value(values::int_map_head)]
     pub(crate) shape_map_head: u32, // 0x16C, the sentinel node (`PoolAlloc(0x18)`)
     #[skip_field]
     pub(crate) shape_map_len: u32, // 0x170

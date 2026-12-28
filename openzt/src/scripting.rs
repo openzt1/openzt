@@ -4,6 +4,7 @@ mod handles;
 mod limits;
 pub(crate) mod mod_scripts;
 mod sandbox;
+mod zoo;
 
 use mlua::{IntoLuaMulti, Lua, MultiValue, VmState};
 use std::collections::BTreeMap;
@@ -199,6 +200,20 @@ fn reset_state(lua: &mut Lua) {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) fn reset_console() {
     reset_state(&mut LUA_CONTEXT.lock().unwrap());
+}
+
+/// For each type `zoo.types()` lists, in its order, the comma-separated names `get` answers.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn property_names_by_type() -> Vec<String> {
+    handles::types_of(None)
+        .map(|entity_type| {
+            let mut names = Vec::new();
+            if let Ok(mapped) = crate::bfentitytype::map_bfentitytype(entity_type.address) {
+                mapped.field_names(&mut names);
+            }
+            names.join(",")
+        })
+        .collect()
 }
 
 /// The `help` text: every command in name order, the one named `search` alone, or those whose name or description

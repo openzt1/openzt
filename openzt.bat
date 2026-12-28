@@ -715,6 +715,16 @@ IF !errorlevel! NEQ 0 (
     exit /b !errorlevel!
 )
 
+echo Running cargo test on field_accessor_as_string...
+cargo test --manifest-path field_accessor_as_string/Cargo.toml
+
+IF !errorlevel! NEQ 0 (
+    echo.
+    echo field_accessor_as_string tests failed
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
+    exit /b !errorlevel!
+)
+
 echo.
 echo Tests passed
 GOTO :EOF

@@ -2,7 +2,6 @@ use std::fmt;
 
 use getset::Getters;
 use num_enum::FromPrimitive;
-use tracing::info;
 
 use super::ambient::ZTAmbientType;
 use super::base::{BFEntityType, EntityType};
@@ -45,10 +44,7 @@ pub(crate) fn get_bfentitytype(address: u32) -> Result<Box<dyn EntityType>, Stri
 }
 
 pub(crate) fn map_bfentitytype(address: u32) -> Result<&'static dyn EntityType, String> {
-    // create a copied instance of the entity type
-    info!("Mapping entity type at address {:#x}", address);
     let entity_type_vtable: u32 = get_from_memory(address);
-    info!("Entity type vtable: {:#x}", entity_type_vtable);
     let entity: &dyn EntityType = unsafe {
         match ZTEntityTypeClass::from(entity_type_vtable) {
             ZTEntityTypeClass::Animal => ref_from_memory::<ZTAnimalType>(address),

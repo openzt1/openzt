@@ -308,7 +308,11 @@ fn guess_entity_type_from_vtable(vtable: u32) -> Option<LegacyEntityType> {
 /// ```
 pub fn get_entity_base(entity_ptr: u32) -> Option<String> {
     // BFEntity.inner_class_ptr at offset 0x128
-    let entity_type_ptr = get_from_memory::<u32>(entity_ptr + 0x128);
+    get_type_base(get_from_memory::<u32>(entity_ptr + 0x128))
+}
+
+/// [`get_entity_base`] for the `BFEntityType` itself.
+pub fn get_type_base(entity_type_ptr: u32) -> Option<String> {
     if entity_type_ptr == 0 {
         return None;
     }

@@ -11,6 +11,7 @@ mod resources;
 mod scenery;
 mod staff;
 mod units;
+mod values;
 mod wrapper;
 
 pub(crate) use config::load_global_characteristics;

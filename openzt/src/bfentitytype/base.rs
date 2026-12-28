@@ -2,6 +2,7 @@ use field_accessor_as_string::FieldAccessorAsString;
 use field_accessor_as_string_trait::FieldAccessorAsStringTrait;
 use getset::{Getters, Setters};
 
+use super::values;
 use crate::bfconfigfile::BFConfigFile;
 use crate::util::{get_from_memory, get_string_from_memory, ZTBufferString};
 
@@ -87,13 +88,19 @@ pub(crate) struct MsvcTree {
 pub struct BFEntityType {
     #[skip_field]
     pub(crate) vtable: u32,                   // 0x000
+    #[field_value(values::records)]
     pub(crate) elements: MsvcVec3,            // 0x004
     pub default_subtype: ZTBufferString,      // 0x010
+    #[field_value(values::strings)]
     pub(crate) icon_names: MsvcVec3,          // 0x01C
+    #[field_value(values::int_lists)]
     pub(crate) replace_color_palettes: MsvcVec3, // 0x028
     #[skip_field]
+    #[field_value(field_accessor_as_string_trait::ToFieldValue::to_field_value)]
     pub replace_color_count: u32,             // 0x034
+    #[field_value(values::ints)]
     pub(crate) replace_color_starts: MsvcVec3, // 0x038
+    #[field_value(values::ints)]
     pub(crate) replace_color_aux: MsvcVec3,   // 0x044
     pub icon_zoom: u32,                       // 0x050
     pub expansion_id: u8,                     // 0x054
@@ -102,7 +109,7 @@ pub struct BFEntityType {
     pub walkable_by_tall: bool,               // 0x057
     pub is_tall: u8,                          // 0x058
     pub rubbleable: bool,                     // 0x059
-    pub unknown_5a: u8,                       // 0x05A
+    pub is_color_replaced: bool,              // 0x05A, written by the guest, staff and building loaders
     pub use_numbers_in_name: bool,            // 0x05B
     pub uses_real_shadows: bool,              // 0x05C
     pub has_shadow_images: bool,              // 0x05D
@@ -119,10 +126,13 @@ pub struct BFEntityType {
     pub hit_threshold: u32,                   // 0x070
     pub avoid_edges: u32,                     // 0x074 (How close to the edge of a tank can an entity be placed)
     #[skip_field]
+    #[field_value(values::user_data)]
     pub user_data: u32,                       // 0x078
     #[skip_field]
     pub user_type_id: u32,                    // 0x07C
+    #[skip_field]
     pub type_config_file: BFConfigFile,       // 0x080
+    #[skip_field]
     pub second_config_file: BFConfigFile,     // 0x08C
     pub zt_type: ZTBufferString,              // 0x098
     pub zt_sub_type: ZTBufferString,          // 0x0A4
@@ -136,8 +146,10 @@ pub struct BFEntityType {
     pub placement_footprintz: i32,            // 0x0C8
     pub available_at_startup: bool,           // 0x0CC
     pad_cd: [u8; 3],                          // 0x0CD
+    #[field_value(values::string_map)]
     pub(crate) anim_table: MsvcTree,          // 0x0D0
     pub anim_section: ZTBufferString,         // 0x0DC
+    #[field_value(values::string_keys)]
     pub(crate) sound_table: MsvcTree,         // 0x0E8
     pub sound_section: ZTBufferString,        // 0x0F4
     #[getset(skip)]
@@ -174,7 +186,7 @@ assert_offsets! {
     walkable_by_tall = 0x57,
     is_tall = 0x58,
     rubbleable = 0x59,
-    unknown_5a = 0x5a,
+    is_color_replaced = 0x5a,
     use_numbers_in_name = 0x5b,
     uses_real_shadows = 0x5c,
     has_shadow_images = 0x5d,

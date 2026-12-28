@@ -3,7 +3,8 @@ use std::ops::Deref;
 use field_accessor_as_string::FieldAccessorAsString;
 use getset::{Getters, Setters};
 
-use super::base::{BFEntityType, EntityType, MsvcVec3};
+use super::base::{BFEntityType, EntityType, MsvcTree, MsvcVec3};
+use super::values;
 use super::wrapper::{zt_entity_type_class_is, ZTEntityTypeClass};
 use crate::util::{get_from_memory, get_string_from_memory, Checkable, ZTBufferString};
 use crate::vanilla_vector::VanillaVector;
@@ -31,11 +32,12 @@ pub struct ZTSceneryType {
     pub stink: bool,                 // 0x11C
     pad3: [u8; 0x120 - 0x11D],       // ----------------------- padding: 3 bytes
     pub esthetic_weight: u32,        // 0x120
-    pad4: [u8; 0x128 - 0x124],       // ----------------------- padding: 4 bytes
+    pub dead_state_height: u32,      // 0x124, `cDeadStateHeight`
     pub selectable: bool,            // 0x128
     pub deletable: bool,             // 0x129
     pub foliage: bool,               // 0x12A
-    pad6: [u8; 0x12D - 0x12B],       // ----------------------- padding: 2 bytes
+    pub rock: bool,                  // 0x12B, `cRock`
+    pub food: bool,                  // 0x12C, `cFood`
     pub auto_rotate: bool,           // 0x12D
     pub land: bool,                  // 0x12E
     pub swims: bool,                 // 0x12F
@@ -51,16 +53,20 @@ pub struct ZTSceneryType {
     pub uses_tree_rubble: bool,      // 0x139
     pub forces_scenery_rubble: bool, // 0x13A
     pub blocks_los: bool,            // 0x13B
-    #[skip_field]
+    #[field_value(values::ints)]
     pub(crate) used_thoughts: MsvcVec3, // 0x13C, vector<u32> of `cUsedThought` string ids
-    #[skip_field]
     pub(crate) info_image_name: ZTBufferString, // 0x148, `cInfoImageName`
-    pad7: [u8; 0x168 - 0x154],       // ----------------------- esthetic bonus category (0x154), constructor byte (0x15C), `GXImage` (0x160)
+    #[field_value(values::int_map)]
+    pub(crate) esthetic_bonus: MsvcTree, // 0x154, the `BFCategory` of the `EstheticBonus` list
+    pad7: [u8; 0x168 - 0x160],       // ----------------------- constructor byte (0x15C is in the category), `GXImage` (0x160)
 }
 
 const _: () = {
     assert!(std::mem::offset_of!(ZTSceneryType, used_thoughts) == 0x13C);
     assert!(std::mem::offset_of!(ZTSceneryType, info_image_name) == 0x148);
+    assert!(std::mem::offset_of!(ZTSceneryType, esthetic_bonus) == 0x154);
+    assert!(std::mem::offset_of!(ZTSceneryType, dead_state_height) == 0x124);
+    assert!(std::mem::offset_of!(ZTSceneryType, food) == 0x12C);
     assert!(std::mem::size_of::<ZTSceneryType>() == 0x168);
 };
 
@@ -145,6 +151,7 @@ impl Checkable for ZTSceneryType {
 pub struct ZTBuildingType {
     #[deref_field]
     pub ztscenerytype: ZTSceneryType, // bytes: 0x168 - 0x000 = 0x16C = 364 bytes
+    #[field_value(values::upgrades)]
     pub upgrades: u32,                              // 0x168, sentinel of a list of ZTBuildingUpgrade
     pub i_capacity: i32,                            // 0x16C
     pub toy_satisfaction: i32,                      // 0x170
@@ -175,6 +182,7 @@ pub struct ZTBuildingType {
     pub user_uses_exit: bool,                       // 0x1A8
     pub user_uses_entrance_as_emergency_exit: bool, // 0x1A9
     pad3: [u8; 0x1AC - 0x1AA],                      // -------------------------- padding: 2 bytes
+    #[field_value(values::slots)]
     pub slots: VanillaVector<ZTBuildingSlotType>,   // 0x1AC
     pub adult_change: i32,                          // 0x1B8
     pub child_change: i32,                          // 0x1BC
@@ -182,13 +190,33 @@ pub struct ZTBuildingType {
     pub thirst_change: i32,                         // 0x1C4
     pub bathroom_change: i32,                       // 0x1C8
     pub energy_change: i32,                         // 0x1CC
-    // 0x1D0: sound and animation names, sold/removed item and upgrade vectors
-    pad4: [u8; 0x23D - 0x1D0],                      // -------------------------- not modelled
+    pub user_load_anim: ZTBufferString,             // 0x1D0
+    pub use_sound: ZTBufferString,                  // 0x1DC
+    pub use_sound_loops: bool,                      // 0x1E8
+    pad4: [u8; 3],                                  // 0x1E9
+    pub use_sound_atten: i32,                       // 0x1EC
+    pub ambient_sound: ZTBufferString,              // 0x1F0
+    pub ambient_sound_atten: i32,                   // 0x1FC
+    #[field_value(values::strings)]
+    pub(crate) sells: MsvcVec3,                     // 0x200, the `Sells` item names
+    #[field_value(values::strings)]
+    pub(crate) removes: MsvcVec3,                   // 0x20C, the `Removes` item names
+    #[field_value(values::color_lists)]
+    pub(crate) color_ui_info: MsvcVec3,             // 0x218
+    #[field_value(values::ints)]
+    pub(crate) color_titles: MsvcVec3,              // 0x224
+    #[field_value(values::bytes)]
+    pub(crate) color_default_palette: MsvcVec3,     // 0x230
+    pub user_in_anim: bool,                         // 0x23C
     pub commerce: bool,                             // 0x23D
-    pad5: [u8; 0x23F - 0x23E],                      // -------------------------- not modelled
+    pub shelter: bool,                              // 0x23E
     pub use_random_slot: bool,                      // 0x23F
     pub return_building: bool,                      // 0x240
-    pad6: [u8; 0x250 - 0x241],                      // -------------------------- not modelled
+    pub random_use: bool,                           // 0x241
+    pad5: [u8; 2],                                  // 0x242
+    pub min_use_period: i32,                        // 0x244
+    pub max_use_period: i32,                        // 0x248
+    pub use_anim_count: i32,                        // 0x24C
     pub strict_building_capacity: i32,              // 0x250
 }
 
@@ -198,6 +226,9 @@ const _: () = {
     assert!(std::mem::offset_of!(ZTBuildingType, i_capacity) == 0x16C && std::mem::offset_of!(ZTBuildingType, default_cost) == 0x178);
     assert!(std::mem::offset_of!(ZTBuildingType, user_tracker) == 0x19B && std::mem::offset_of!(ZTBuildingType, direct_entrance) == 0x1A4);
     assert!(std::mem::offset_of!(ZTBuildingType, slots) == 0x1AC && std::mem::offset_of!(ZTBuildingType, commerce) == 0x23D);
+    assert!(std::mem::offset_of!(ZTBuildingType, user_load_anim) == 0x1D0 && std::mem::offset_of!(ZTBuildingType, ambient_sound) == 0x1F0);
+    assert!(std::mem::offset_of!(ZTBuildingType, sells) == 0x200 && std::mem::offset_of!(ZTBuildingType, color_default_palette) == 0x230);
+    assert!(std::mem::offset_of!(ZTBuildingType, min_use_period) == 0x244 && std::mem::offset_of!(ZTBuildingType, strict_building_capacity) == 0x250);
 };
 
 /// One element of a building type's upgrade list (`ZTBuildingUpgrade`), which starts 8 bytes into its list node.
@@ -319,9 +350,9 @@ pub struct ZTRubbleType {
     #[deref_field]
     pub ztscenerytype: ZTSceneryType,
     // bytes: 0x168 - 0x000 = 0x168 = 360 bytes
-    // explosion_sound: String, // 0x168
-    pad0: [u8; 0x16C - 0x168],
-    // ----------------------- padding: 4 bytes
+    #[field_value(values::c_string)]
+    #[skip_field]
+    pub(crate) explosion_sound: u32, // 0x168, `char*`, null without `cExplosionSound`
     pub explosion_sound_atten: i32, // 0x16C
 }
 

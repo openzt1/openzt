@@ -1,6 +1,7 @@
 //! Luau running inside the game, on the game thread.
 
 use std::net::{TcpListener, TcpStream};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,8 +18,11 @@ use crate::globals::{get_module_base, globals};
 use crate::lua_fn;
 use crate::provenance::{SUBTYPE_NAME_OFFSET, TYPE_NAME_OFFSET};
 use crate::reimplementation_tests::battery::detour_zoo_main::run_load_live_zoo;
+use crate::mods::EntityExtension;
 use crate::reimplementation_tests::harness::finish_test;
-use crate::scripting::{events, execute_lua, execute_within, mod_scripts, reset_console};
+use crate::reimplementation_tests::sim_script::{load_zoo_file, save_zoo_file};
+use crate::resource_manager::openzt_mods::extensions;
+use crate::scripting::{events, execute_lua, execute_within, mod_scripts, property_names_by_type, reset_console};
 use crate::string_registry::load_string_by_id;
 use crate::type_setters::is_cast_class;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory};
@@ -106,7 +110,13 @@ pub(crate) fn run_scripting_events_live_test(failure_log: &mut Option<std::fs::F
     tick();
     let entity_type: u32 = get_from_memory(scenery + 0x128);
     let name = |offset| String::from_utf8_lossy(&object_bytes(entity_type + offset)).into_owned();
-    let (kind, variant) = (name(TYPE_NAME_OFFSET), name(SUBTYPE_NAME_OFFSET));
+    // Fences, tank walls and tank filters have variants; other scenery is named by its subtype.
+    const WITH_VARIANTS: [u32; 3] = [0x0063_034c, 0x0063_05ec, 0x0063_0694];
+    let (kind, variant) = if WITH_VARIANTS.contains(&get_from_memory(entity_type)) {
+        (name(TYPE_NAME_OFFSET), name(SUBTYPE_NAME_OFFSET))
+    } else {
+        (name(SUBTYPE_NAME_OFFSET), String::new())
+    };
     let pair = format!("removed {id} {kind} {variant}; added {id} true {kind}");
     expect(&mut failures, "seen", &pair, "after a tick");
     let hoarder = mod_scripts::status("live.events.hoarding");
@@ -185,6 +195,236 @@ pub(crate) fn run_scripting_events_live_test(failure_log: &mut Option<std::fs::F
     let left_on = command_console::zoo_console::status();
     if left_on.iter().any(|&(_, enabled)| enabled) {
         failures.push(format!("the hook is still installed: {left_on:?}"));
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// The lookups, handles and zoo state of the API against the loaded test zoo, and a handle across save and load.
+pub(crate) fn run_scripting_zoo_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SCRIPTING_ZOO_LIVE";
+    let mut failures = Vec::new();
+
+    let game_mgr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + 0x0023_8048);
+    let was_running: u8 = get_from_memory(game_mgr + 4);
+    save_to_memory(game_mgr + 4, 1u8);
+    reset_console();
+
+    let check = |failures: &mut Vec<String>, what: &str, code: &str| {
+        if let Err(e) = execute_within(code, Duration::from_secs(300)) {
+            failures.push(format!("{what}: {e}"));
+        }
+    };
+
+    // What the API should list, counted from the game's own memory: everything but effects and decoration.
+    const AMBIENT_TYPE_RVA: u32 = 0x0023_8740;
+    let world = globals().ztworldmgr();
+    let expected_entities = world
+        .entity_array()
+        .filter(|&entity| {
+            let entity_type: u32 = if entity == 0 { 0 } else { get_from_memory(entity + 0x128) };
+            entity_type != 0 && get_from_memory::<u8>(entity_type + 0x6d) == 0 && !is_cast_class(entity_type, AMBIENT_TYPE_RVA)
+        })
+        .count();
+    let game = globals().ztgamemgr();
+    let (year, month, day) = game.calendar_date();
+    let species = globals().zthabitatmgr().get_num_species();
+    let admission: f32 = get_from_memory(game_mgr + 0x10 + 0x1150);
+    let max_guests: i32 = get_from_memory(game_mgr + 0x10 + 0x68);
+    check(
+        &mut failures,
+        "the zoo's state",
+        &format!(
+            "local zoo = require('@openzt')
+            assert(#zoo.entities() == {expected_entities}, `{{#zoo.entities()}} entities, not {expected_entities}`)
+            assert(zoo.cash.balance() == {cash}, `balance {{zoo.cash.balance()}}`)
+            local date = zoo.date()
+            assert(date.year == {year} and date.month == {month} and date.day == {day})
+            local status = zoo.status
+            for _, rating in {{ 'rating', 'animal_rating', 'guest_rating' }} do
+                assert(status[rating]() >= 0 and status[rating]() <= 1, rating)
+            end
+            assert(status.species_count() == {species})
+            assert(status.max_guests() == {max_guests})
+            assert(status.admission_price() == {admission})
+            assert(status.animal_count() == #zoo.animals() and #zoo.animals() > 0, 'animals')
+            assert(status.guest_count() == #zoo.guests(), 'guests')
+            for _, count in {{ 'hungry', 'thirsty', 'tired', 'bathroom' }} do
+                assert(status[count .. '_guest_count']() >= 0, count)
+            end
+            assert(zoo.is_paused() == false)
+            assert(not pcall(function() status.rating = nil end) and not pcall(function() zoo.cash.balance = nil end))
+            assert(not pcall(zoo.entities, 'ambient') and not pcall(zoo.types, 'nothing'))
+            assert(zoo.entity(4294967) == nil and #zoo.entity_at({{ x = -1, y = -1 }}) == 0)
+            assert(#zoo.types('item') == 0 and zoo.find_type('animal', 'no such kind') == nil)",
+            cash = f64::from(game.cash()),
+        ),
+    );
+
+    check(
+        &mut failures,
+        "every entity",
+        "local zoo = require('@openzt')
+        local seen, classes = {}, {}
+        for i, e in zoo.entities() do
+            assert(e:exists() and zoo.entity(e:id()) == e, `entity {e:id()} by id`)
+            assert(not seen[e:id()], `entity {e:id()} is listed twice`)
+            seen[e:id()] = true
+            local class, entity_type = e:class(), e:type()
+            classes[class] = (classes[class] or 0) + 1
+            assert(entity_type:class() == class)
+            assert(type(e:name()) == 'string' and type(e:height()) == 'number' and type(e:is_visible()) == 'boolean')
+            assert(e:rotation() >= 0 and e:rotation() <= 7, `rotation {e:rotation()}`)
+            assert(e:is_selected() == false or e == zoo.is_selected())
+            if i % 25 == 0 or class == 'building' or class == 'animal' then
+                local tile = e:tile()
+                assert(table.find(zoo.entity_at(tile), e), `{class} {e:id()} is not at {tile.x},{tile.y}`)
+            end
+        end
+        for _, list in { { 'animals', { 'animal' } }, { 'guests', { 'guest' } }, { 'buildings', { 'building' } },
+            { 'staff', { 'keeper', 'maintenance_worker', 'tour_guide' } } } do
+            local count = 0
+            for _, class in list[2] do
+                count += classes[class] or 0
+                assert(#zoo.entities(class) == (classes[class] or 0), class)
+            end
+            assert(#zoo[list[1]]() == count, list[1])
+        end",
+    );
+
+    let names = property_names_by_type();
+    let property_count: usize = names.iter().map(|names| names.split(',').count()).sum();
+    static PROPERTY_NAMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    *PROPERTY_NAMES.lock().unwrap() = names;
+    lua_fn!("test_property_names", "Test: the property names of the nth type", "test_property_names(n)", |index: u32| {
+        Ok(PROPERTY_NAMES.lock().unwrap().get(index as usize - 1).cloned().unwrap_or_default())
+    });
+    check(
+        &mut failures,
+        "every type and property",
+        "local zoo = require('@openzt')
+        local types = zoo.types()
+        assert(#types > 100)
+        for i, t in types do
+            local label = `{t:class()} {t:kind()}/{t:variant()}`
+            local count = 0
+            for key in string.gmatch(test_property_names(i), '[^,]+') do
+                local ok, e = pcall(t.get, t, key)
+                assert(ok, `{label}.{key}: {e}`)
+                count += 1
+            end
+            assert(count > 30, `{label} has {count} properties`)
+            local zt_type, sub_type = t:get('zt_type'), t:get('zt_sub_type')
+            local with_variant = t:kind() == zt_type and t:variant() == sub_type
+            assert(with_variant or (t:variant() == '' and t:kind() == sub_type), label)
+            assert(with_variant == (table.find({ 'animal', 'guest', 'keeper', 'maintenance_worker', 'tour_guide', 'vehicle', 'fence', 'tank_wall' }, t:class()) ~= nil
+                or string.find(zt_type, 'filter', 1, true) ~= nil or sub_type == ''), `{label}: named from {zt_type}/{sub_type}`)
+            assert(type(t:get('footprintx')) == 'number' and type(t:get('movable')) == 'boolean', label)
+            assert(type(t:name()) == 'string' and type(t:is_available()) == 'boolean', label)
+            assert(t:has_tag('no.such.tag') == false and t:attribute('no.such.attribute') == nil, label)
+            assert(zoo.find_type(t:class(), t:kind(), t:variant()) == t, label)
+            assert(not pcall(t.get, t, 'no_such_property') and not pcall(t.get, t, 'vtable'), label)
+        end
+        local animal = zoo.animals()[1]:type()
+        assert(type(animal:get('box_footprint').x) == 'number')
+        assert(animal:get('happiness_max') > animal:get('happiness_min'))
+        assert(type(animal:get('compatible_terrain')) == 'table' and type(animal:get('elements')) == 'table')
+        assert(animal:name() ~= '' and #animal:entities() > 0)
+        for _, e in animal:entities() do assert(e:type() == animal) end
+        assert(zoo.find_type('animal', animal:kind()):kind() == animal:kind())",
+    );
+
+    // A tag a mod attaches to one of the zoo's types.
+    let tagged = globals().ztworldmgr().entity_array().find(|&entity| entity != 0 && extensions::get_entity_base(entity).is_some_and(|base| base.starts_with("legacy.animals.")));
+    match tagged {
+        Some(entity) => {
+            let base = extensions::get_entity_base(entity).expect("filtered on it");
+            let _ = extensions::register_tag("test", "scripting.live", "live test", extensions::EntityScope::All);
+            let extension = EntityExtension::new_test(base, vec!["scripting.live".to_string()], Default::default());
+            match extensions::add_extension("test.scripting".to_string(), "scripting.live".to_string(), extension) {
+                Ok(()) => check(
+                    &mut failures,
+                    "a tagged type",
+                    &format!("assert(require('@openzt').entity({}):type():has_tag('scripting.live'))", get_from_memory::<u32>(entity + 0x124)),
+                ),
+                Err(e) => failures.push(format!("adding the extension: {e}")),
+            }
+        }
+        None => failures.push("the test zoo has no animal".to_string()),
+    }
+
+    // A handle to an entity that has left the world.
+    let scenery = globals().ztworldmgr().entity_array().find(|&entity| {
+        let entity_type: u32 = if entity == 0 { 0 } else { get_from_memory(entity + 0x128) };
+        entity_type != 0 && is_cast_class(entity_type, 0x0023_8670) && get_from_memory::<u8>(entity_type + 0x6d) == 0
+    });
+    if let Some(scenery) = scenery {
+        let id: u32 = get_from_memory(scenery + 0x124);
+        READDED.store(scenery, Ordering::Relaxed);
+        check(&mut failures, "taking a handle", &format!("zoo = require('@openzt') stale = zoo.entity({id}) assert(stale:exists())"));
+        let world = globals().ztworldmgr_ptr() as *const u32;
+        let removed = low_byte_bool(unsafe { REMOVE_ENTITY.hooked()(world, scenery as *const u32, false) });
+        check(
+            &mut failures,
+            "a stale handle",
+            &format!(
+                "assert(not stale:exists() and zoo.entity({id}) == nil)
+                for _, method in {{ 'id', 'type', 'class', 'name', 'tile', 'rotation', 'height', 'is_visible', 'is_selected' }} do
+                    local ok, e = pcall(stale[method], stale)
+                    assert(not ok and string.find(tostring(e), 'no longer exists', 1, true), method)
+                end"
+            ),
+        );
+        let added = low_byte_bool(unsafe { ADD_ENTITY.hooked()(world, scenery as *const u32) });
+        if !(removed && added) {
+            failures.push(format!("removing gave {removed}, adding back {added}"));
+        }
+        check(&mut failures, "the handle once it is back", "assert(stale:exists())");
+    } else {
+        failures.push("the test zoo has no scenery".to_string());
+    }
+
+    // Handles taken before a save resolve to the same entities after loading it.
+    check(
+        &mut failures,
+        "handles before saving",
+        "zoo = require('@openzt')
+        kept = {}
+        for _, class in { 'animal', 'building', 'scenery', 'fence' } do
+            local e = zoo.entities(class)[1]
+            if e then
+                local tile = e:tile()
+                table.insert(kept, { handle = e, type = e:type(), x = tile.x, y = tile.y, name = e:name() })
+            end
+        end
+        assert(#kept >= 3, `only {#kept} classes in the test zoo`)",
+    );
+    let saved = std::env::temp_dir().join("openzt-scripting-handles.zoo");
+    let reloaded = save_zoo_file(&saved).and_then(|_| load_zoo_file(&saved));
+    let _ = std::fs::remove_file(&saved);
+    if let Err(e) = reloaded {
+        failures.push(format!("saving and loading: {e}"));
+    }
+    save_to_memory(game_mgr + 4, 1u8);
+    check(
+        &mut failures,
+        "handles after loading",
+        "for _, was in kept do
+            local e = was.handle
+            assert(e:exists(), `{e} is gone`)
+            local tile = e:tile()
+            assert(e:type() == was.type and tile.x == was.x and tile.y == was.y and e:name() == was.name, `{e} is another entity`)
+        end",
+    );
+
+    if !run_load_live_zoo(&mut None) {
+        failures.push("the test zoo did not reload".to_string());
+    }
+    save_to_memory(game_mgr + 4, was_running);
+    events::clear();
+    reset_console();
+    if property_count == 0 {
+        failures.push("no type has properties".to_string());
     }
 
     finish_test(test_name, failures, failure_log)

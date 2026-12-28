@@ -4,6 +4,7 @@ use field_accessor_as_string::FieldAccessorAsString;
 use getset::{Getters, Setters};
 
 use super::base::{BFEntityType, EntityType, MsvcTree, MsvcVec3};
+use super::values;
 use glam::i32::IVec3;
 use crate::util::{ZTBufferString, ZTString};
 
@@ -121,10 +122,14 @@ pub struct ZTUnitType {
     pub only_underwater: bool,               // 0x17F
     pub skip_trick_happiness: u32,           // 0x180 TODO: potentially not accurate
     pub skip_trick_chance: i32,              // 0x184
+    #[field_value(values::records)]
     pub(crate) unknown_vector_188: MsvcVec3, // 0x188
+    #[field_value(values::records)]
     pub(crate) unknown_vector_194: MsvcVec3, // 0x194
+    #[field_value(values::records)]
     pub(crate) unknown_vector_1a0: MsvcVec3, // 0x1A0
     #[skip_field]
+    #[field_value(values::trick_ids)]
     pub trick_list: u32,                     // 0x1AC
     #[skip_field]
     pub water_idle_anim: u32,                // 0x1B0
@@ -298,8 +303,10 @@ pub struct ZTGuestType {
     /// `cSickPalName`'s palette map, from `GXGraphicsMgr::loadPaletteMap`; `0` when the key is absent.
     pub sick_palette_map: u32,                     // 0x2CC
     /// `cGawkTime` list (`vector<u32>`, pool-owned).
+    #[field_value(values::ints)]
     pub(crate) gawk_time: MsvcVec3,                // 0x2D0
     /// `cGawkAttrTime` list (`vector<u32>`, pool-owned).
+    #[field_value(values::ints)]
     pub(crate) gawk_attr_time: MsvcVec3,           // 0x2DC
     #[getset(skip)]
     #[skip_field]
@@ -443,6 +450,7 @@ pub struct ZTAnimalType {
     pub family_name: ZTBufferString,          // 0x1B4
     pub genus_name: ZTBufferString,           // 0x1C0
     pub unknown_string_1cc: ZTBufferString,   // 0x1CC
+    #[field_value(values::ivec3)]
     pub box_footprint: IVec3,           // 0x1D8
     pub family: i32,                    // 0x1E4
     pub genus: i32,                     // 0x1E8
@@ -497,9 +505,13 @@ pub struct ZTAnimalType {
     pub number_max_change: i32,         // 0x2B0
     pad_2b4: [u8; 0x2BC - 0x2B4],       // ----------------------- padding: 8 bytes
     pub habitat_preference: i32,        // 0x2BC
+    #[field_value(values::int_map)]
     pub(crate) compatible_animals: MsvcTree, // 0x2C0
+    #[field_value(values::int_map)]
     pub(crate) suitable_objects: MsvcTree,   // 0x2CC
+    #[field_value(values::int_map)]
     pub(crate) compatible_terrain: MsvcTree, // 0x2D8
+    #[field_value(values::ints)]
     pub(crate) prey: MsvcVec3,          // 0x2E4
     pub keeper: i32,                    // 0x2F0
     pub other_animal_angry_change: i32, // 0x2F4
@@ -582,6 +594,7 @@ pub struct ZTAnimalType {
     pad_406: [u8; 0x408 - 0x406],       // ----------------------- padding: 2 bytes
     pub time_to_hatch: i32,             // 0x408
     pub egg_icon_zoom: i32,             // 0x40C
+    #[field_value(values::ivec3)]
     pub egg_footprint: IVec3,           // 0x410
     pub faces_y_offset: i32,            // 0x41C
     pub min_hatch_hits: i32,            // 0x420

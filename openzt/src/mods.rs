@@ -499,7 +499,7 @@ pub struct EntityExtension {
 }
 
 impl EntityExtension {
-    #[cfg(feature = "integration-tests")]
+    #[cfg(any(feature = "integration-tests", feature = "reimplementation-tests"))]
     pub fn new_test(base: String, tags: Vec<String>, attributes: HashMap<String, String>) -> Self {
         EntityExtension { base, tags, attributes }
     }
