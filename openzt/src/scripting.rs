@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 use std::sync::Mutex;
 use tracing::info;
 
-use self::format::{write_values, Output, MAX_OUTPUT_BYTES};
+pub(crate) use self::format::MAX_OUTPUT_BYTES;
+use self::format::{write_values, Output};
 use crate::resource_manager::openzt_mods::extensions;
 use crate::resource_manager::openzt_mods::legacy_attributes::{self, LegacyEntityType};
 

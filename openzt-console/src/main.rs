@@ -1,40 +1,19 @@
 use clap::Parser;
 use nanospinner::Spinner;
-use std::io::{self, Read, Write};
+use openzt_console::{Response, read_response, write_request};
+use std::io::{self, BufRead, Write};
 use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
-struct SpinnerHandle {
-    handle: Option<nanospinner::SpinnerHandle>,
-}
-
-impl SpinnerHandle {
-    fn new(message: &str) -> Self {
-        let handle = Spinner::new(message).start();
-        SpinnerHandle { handle: Some(handle) }
-    }
-
-    fn update(&self, message: &str) {
-        if let Some(ref h) = self.handle {
-            h.update(message);
-        }
-    }
-
-    fn success(self, message: &str) {
-        if let Some(h) = self.handle {
-            h.success_with(message);
-        }
-    }
-
-    fn fail(self, message: &str) {
-        if let Some(h) = self.handle {
-            h.fail_with(message);
-        }
-    }
-}
+const EXIT_LUA_ERROR: u8 = 1;
+const EXIT_CONNECTION_ERROR: u8 = 2;
 
 /// OpenZT Lua Console - Interactive runtime scripting console for Zoo Tycoon
+///
+/// Exits with 1 if the command or script raised a Lua error, and 2 if it could not be run.
 #[derive(Parser, Debug)]
 #[command(name = "openzt-console")]
 #[command(author, version, about, long_about = None)]
@@ -48,172 +27,196 @@ struct Cli {
     wait: bool,
 
     /// Execute a single command and exit
-    #[arg(long)]
+    #[arg(long, conflicts_with = "file")]
     oneshot: Option<String>,
+
+    /// Execute a Lua script file and exit
+    #[arg(long)]
+    file: Option<PathBuf>,
 }
 
-fn main() -> io::Result<()> {
-    let cli = Cli::parse();
-
-    if let Some(command) = cli.oneshot {
-        run_oneshot(&cli.host, &command, cli.wait)
-    } else {
-        run_interactive(&cli.host, cli.wait)
-    }
-}
-
-fn connect_with_wait(host: &str, wait: bool) -> io::Result<TcpStream> {
-    if wait {
-        loop {
-            match TcpStream::connect(host) {
-                Ok(stream) => return Ok(stream),
-                Err(_) => {
-                    thread::sleep(Duration::from_secs(1));
-                }
-            }
+fn main() -> ExitCode {
+    match run(&Cli::parse()) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(EXIT_LUA_ERROR),
+        Err(err) => {
+            eprintln!("Error: {err}");
+            ExitCode::from(EXIT_CONNECTION_ERROR)
         }
-    } else {
-        TcpStream::connect(host)
     }
 }
 
-/// Wait for the console server to be ready by sending ping() until we get pong
-fn wait_for_ready(host: &str, wait: bool) -> io::Result<TcpStream> {
-    let spinner = if wait {
-        Some(SpinnerHandle::new("Waiting for console to initialise..."))
-    } else {
-        None
+/// Returns `false` if a command or script run for `--oneshot`/`--file` raised a Lua error.
+fn run(cli: &Cli) -> io::Result<bool> {
+    // Read before connecting, so a bad path fails without waiting for the game.
+    let script = match &cli.file {
+        Some(path) => Some(read_script(path)?),
+        None => cli.oneshot.clone(),
     };
+    let mut stream = wait_for_ready(&cli.host, cli.wait)?;
+    match script {
+        Some(code) => run_once(&mut stream, &code),
+        None => run_interactive(&mut stream, &cli.host).map(|()| true),
+    }
+}
+
+fn read_script(path: &Path) -> io::Result<String> {
+    let text = std::fs::read_to_string(path).map_err(|err| io::Error::new(err.kind(), format!("cannot read {}: {err}", path.display())))?;
+    // Some Windows editors add a byte order mark, which Lua rejects.
+    Ok(text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text))
+}
+
+fn execute(stream: &mut TcpStream, code: &str) -> io::Result<Response> {
+    write_request(stream, code)?;
+    read_response(stream)
+}
+
+/// Connects and sends `ping()` until the game answers.
+fn wait_for_ready(host: &str, wait: bool) -> io::Result<TcpStream> {
+    let spinner = wait.then(|| Spinner::new("Waiting for console to initialise...").start());
 
     loop {
-        // Try to connect
-        if let Some(ref sp) = spinner {
-            sp.update(&format!("Connecting to {}...", host));
+        if let Some(ref spinner) = spinner {
+            spinner.update(&format!("Connecting to {host}..."));
         }
-        let mut stream = match connect_with_wait(host, wait) {
-            Ok(s) => s,
-            Err(e) => {
-                if wait {
-                    continue;
-                } else {
-                    return Err(e);
-                }
+        let attempt = TcpStream::connect(host).and_then(|mut stream| {
+            if let Some(ref spinner) = spinner {
+                spinner.update("Waiting for server to respond...");
             }
-        };
-
-        // Send ping
-        if let Some(ref sp) = spinner {
-            sp.update("Waiting for server to respond...");
-        }
-        if let Err(_) = stream.write_all(b"ping()") {
-            if wait {
-                thread::sleep(Duration::from_secs(1));
-                continue;
+            let response = execute(&mut stream, "ping()")?;
+            if response.ok && response.text == "pong" {
+                Ok(stream)
             } else {
-                return Err(io::Error::new(io::ErrorKind::Other, "Failed to send ping"));
+                Err(io::Error::new(io::ErrorKind::InvalidData, format!("expected 'pong', got: {}", response.text)))
             }
-        }
-
-        // Read response
-        let mut buffer = [0; 1024];
-        match stream.read(&mut buffer) {
-            Ok(size) => {
-                let response = String::from_utf8_lossy(&buffer[0..size]).trim().to_string();
-                if response == "pong" {
-                    // Server is ready
-                    if let Some(sp) = spinner {
-                        sp.success(&format!("Connected to {}", host));
-                    }
-                    return Ok(stream);
-                } else {
-                    // Unexpected response
-                    if wait {
-                        thread::sleep(Duration::from_secs(1));
-                        continue;
-                    } else {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            format!("Expected 'pong', got: {}", response)
-                        ));
-                    }
+        });
+        match attempt {
+            Ok(stream) => {
+                if let Some(spinner) = spinner {
+                    spinner.success_with(&format!("Connected to {host}"));
                 }
+                return Ok(stream);
             }
-            Err(_) => {
-                // Connection reset or other error
-                if wait {
-                    thread::sleep(Duration::from_secs(1));
-                    continue;
-                } else {
-                    return Err(io::Error::new(io::ErrorKind::Other, "Failed to read response"));
-                }
-            }
+            Err(_) if wait => thread::sleep(Duration::from_secs(1)),
+            Err(err) => return Err(err),
         }
     }
 }
 
-fn run_oneshot(host: &str, command: &str, wait: bool) -> io::Result<()> {
-    let mut stream = wait_for_ready(host, wait)?;
-
-    // Send command
-    stream.write_all(command.as_bytes())?;
-
-    // Read response
-    let mut buffer = [0; 100024];
-    let size = stream.read(&mut buffer)?;
-
-    if size > 0 {
-        let response = String::from_utf8_lossy(&buffer[0..size]);
-        print!("{}", response);
+fn run_once(stream: &mut TcpStream, code: &str) -> io::Result<bool> {
+    let response = execute(stream, code)?;
+    if response.ok {
+        print!("{}", response.text);
+        io::stdout().flush()?;
+    } else {
+        eprintln!("{}", response.text);
     }
-
-    Ok(())
+    Ok(response.ok)
 }
 
-fn run_interactive(host: &str, wait: bool) -> io::Result<()> {
-    let mut stream = wait_for_ready(host, wait)?;
-    println!("Connected to server at {}", host);
+fn run_interactive(stream: &mut TcpStream, host: &str) -> io::Result<()> {
+    println!("Connected to server at {host}");
+    let mut lines = io::stdin().lock().lines();
 
     loop {
-        let mut input = String::new();
         print!("Enter a command: ");
         io::stdout().flush()?;
-        io::stdin().read_line(&mut input)?;
+        let Some(line) = lines.next().transpose()? else {
+            break;
+        };
 
-        let trimmed = input.trim();
-        if trimmed.to_lowercase() == "quit" {
+        let trimmed = line.trim();
+        if trimmed.eq_ignore_ascii_case("quit") {
             break;
         } else if trimmed.is_empty() {
             continue;
         }
 
-        match stream.write(trimmed.as_bytes()) {
-            Ok(_) => {
-                // Message sent successfully
-            }
-            Err(err) => {
-                eprintln!("Error sending data to server: {}", err);
-                break;
-            }
-        }
-
-        let mut buffer = [0; 100024];
-        match stream.read(&mut buffer) {
-            Ok(size) => {
-                if size == 0 {
-                    // Connection closed by server
-                    break;
-                }
-
-                // Print server response
-                let response = String::from_utf8_lossy(&buffer[0..size]);
-                println!("Server response: {}", response);
-            }
-            Err(err) => {
-                eprintln!("Error reading data from server: {}", err);
-                break;
-            }
-        }
+        println!("Server response: {}", execute(stream, trimmed)?.text);
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openzt_console::{read_request, write_response};
+    use std::net::TcpListener;
+    use std::thread::JoinHandle;
+
+    /// A stand-in game on a free port. Each entry of `connections` serves one connection, answering its requests with
+    /// the given responses before closing it. Returns the requests received.
+    fn fake_server(connections: Vec<Vec<Response>>) -> (String, JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let server = thread::spawn(move || {
+            let mut requests = Vec::new();
+            for responses in connections {
+                let (mut stream, _) = listener.accept().unwrap();
+                if responses.is_empty() {
+                    requests.extend(read_request(&mut stream).unwrap());
+                    continue;
+                }
+                for response in responses {
+                    requests.extend(read_request(&mut stream).unwrap());
+                    write_response(&mut stream, &response).unwrap();
+                }
+            }
+            requests
+        });
+        (host, server)
+    }
+
+    fn ok(text: &str) -> Response {
+        Response { ok: true, text: text.to_string() }
+    }
+
+    fn cli(host: &str, args: &[&str]) -> Cli {
+        Cli::try_parse_from(["openzt-console", "--host", host].iter().chain(args)).unwrap()
+    }
+
+    #[test]
+    fn oneshot_reports_whether_the_command_succeeded() {
+        for succeeded in [true, false] {
+            let reply = Response { ok: succeeded, text: "reply".to_string() };
+            let (host, server) = fake_server(vec![vec![ok("pong"), reply]]);
+            assert_eq!(run(&cli(&host, &["--oneshot", "return 1"])).unwrap(), succeeded);
+            assert_eq!(server.join().unwrap(), ["ping()", "return 1"]);
+        }
+    }
+
+    #[test]
+    fn file_sends_the_script_without_its_byte_order_mark() {
+        let path = std::env::temp_dir().join(format!("openzt-console-test-{}.lua", std::process::id()));
+        let script = format!("-- {}\nreturn 1\n", "long ".repeat(1000));
+        std::fs::write(&path, format!("\u{feff}{script}")).unwrap();
+        let (host, server) = fake_server(vec![vec![ok("pong"), ok("1")]]);
+        let result = run(&cli(&host, &["--file", path.to_str().unwrap()]));
+        std::fs::remove_file(&path).unwrap();
+        assert!(result.unwrap());
+        assert_eq!(server.join().unwrap(), ["ping()".to_string(), script]);
+    }
+
+    #[test]
+    fn missing_file_fails_without_connecting() {
+        let err = run(&cli("127.0.0.1:0", &["--wait", "--file", "no/such/script.lua"])).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn a_dropped_ping_is_an_error_unless_waiting() {
+        let (host, server) = fake_server(vec![vec![]]);
+        assert!(run(&cli(&host, &["--oneshot", "return 1"])).is_err());
+        server.join().unwrap();
+
+        let (host, server) = fake_server(vec![vec![], vec![ok("pong"), ok("")]]);
+        assert!(run(&cli(&host, &["--wait", "--oneshot", "return 1"])).unwrap());
+        assert_eq!(server.join().unwrap(), ["ping()", "ping()", "return 1"]);
+    }
+
+    #[test]
+    fn oneshot_and_file_exclude_each_other() {
+        assert!(Cli::try_parse_from(["openzt-console", "--oneshot", "a", "--file", "b"]).is_err());
+    }
 }

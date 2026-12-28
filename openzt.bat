@@ -576,13 +576,15 @@ SHIFT
 GOTO console_args_loop
 
 :run_console
-IF "!CONSOLE_ARGS!"=="" (
-    echo Opening console...
-    cargo run --manifest-path=openzt-console/Cargo.toml
-) ELSE (
+REM With arguments the client is usually scripted: pass its exit code through without pausing.
+IF NOT "!CONSOLE_ARGS!"=="" (
     echo Running console command...
     cargo run --manifest-path=openzt-console/Cargo.toml --!CONSOLE_ARGS!
+    exit /b !errorlevel!
 )
+
+echo Opening console...
+cargo run --manifest-path=openzt-console/Cargo.toml
 
 IF !errorlevel! NEQ 0 (
     echo.
@@ -626,6 +628,17 @@ cargo check --manifest-path !CHECK_MANIFEST! --target i686-pc-windows-msvc !CHEC
 IF !errorlevel! NEQ 0 (
     echo.
     echo Cargo check failed
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
+    exit /b !errorlevel!
+)
+
+REM The console client is a native tool, so it builds for the host target.
+echo Building openzt-console...
+cargo build --manifest-path openzt-console/Cargo.toml
+
+IF !errorlevel! NEQ 0 (
+    echo.
+    echo openzt-console build failed
     IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
@@ -688,6 +701,16 @@ cargo test --manifest-path openzt/Cargo.toml --target i686-pc-windows-msvc !TEST
 IF !errorlevel! NEQ 0 (
     echo.
     echo Tests failed
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
+    exit /b !errorlevel!
+)
+
+echo Running cargo test on openzt-console...
+cargo test --manifest-path openzt-console/Cargo.toml
+
+IF !errorlevel! NEQ 0 (
+    echo.
+    echo openzt-console tests failed
     IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
@@ -787,9 +810,9 @@ echo.
 echo Subcommands:
 echo   build              Build the DLL only
 echo   run                Build the DLL and launch the game
-echo   check              Run cargo check on openzt crate (pass --test to check openzt-test-dll instead)
+echo   check              Run cargo check on openzt crate (pass --test to check openzt-test-dll instead), build openzt-console
 echo   clippy             Run cargo clippy on openzt crate (pass --test to check openzt-test-dll instead)
-echo   test               Run cargo test on openzt crate
+echo   test               Run cargo test on openzt and openzt-console
 echo   integration-tests  Run integration tests (builds release, launches game, displays results)
 echo   crash-capture      Build test DLL, launch game under cdb non-interactively, dump crash info (--out ^<file^>)
 echo   test-shards        Build test DLL, run the battery as several game processes at once (--release, --shards N, --no-build)
@@ -829,6 +852,7 @@ echo   openzt.bat docs                      Generate and open docs
 echo   openzt.bat console                   Open interactive Lua console
 echo   openzt.bat console --oneshot "help()"          Run single Lua command and exit
 echo   openzt.bat console --oneshot "add_cash(10000)" Add cash via oneshot command
+echo   openzt.bat console --file script.lua          Run a script file and exit
 echo   openzt.bat run --wait                Build debug, launch game, wait for exit
 echo   openzt.bat run --release --wait      Build release, launch game, wait for exit
 echo.

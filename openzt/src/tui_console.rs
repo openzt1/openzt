@@ -537,9 +537,9 @@ fn handle_key_event(key: ratatui::crossterm::event::KeyEvent) {
                 }
                 state.output_scroll = 0;
 
-                // Add to command queue for execution
+                // Queue for execution on the game thread, which writes every result to the output pane
                 drop(state);
-                add_command_to_queue(input);
+                drop(crate::command_console::submit(input));
             }
         }
         KeyCode::Up => {
@@ -633,12 +633,6 @@ fn handle_mouse_event(
 
 fn rect_contains(rect: ratatui::layout::Rect, col: u16, row: u16) -> bool {
     col >= rect.x && col < rect.x + rect.width && row >= rect.y && row < rect.y + rect.height
-}
-
-/// Add a command to the queue for execution on the game thread
-fn add_command_to_queue(command: String) {
-    // Reuse the existing command console queue
-    crate::command_console::add_to_command_queue(command);
 }
 
 /// Add command output to the TUI display

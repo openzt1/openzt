@@ -1,26 +1,36 @@
+pub(crate) mod server;
+
 use std::{
-    io::{Read, Write},
-    net::{TcpListener, TcpStream},
-    sync::Mutex,
+    net::TcpListener,
+    sync::{
+        Mutex, Once,
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
 };
 
+use openzt_console::{MAX_RESPONSE_BYTES, Response};
 use openzt_detour_macro::detour_mod;
 use std::sync::LazyLock;
 use tracing::{error, info};
 
+use self::server::Request;
 #[cfg(feature = "tui")]
 use crate::tui_console;
+
+// A failed chunk's reply holds its printed output and its error, each capped on its own.
+const _: () = assert!(2 * crate::scripting::MAX_OUTPUT_BYTES + 1024 <= MAX_RESPONSE_BYTES);
 
 #[detour_mod]
 pub mod zoo_console {
     use openzt_detour::generated::ztapp::UPDATE_SIM;
     use tracing::error;
 
-    use super::call_next_command;
+    use super::{call_next_command, start_server};
 
     #[detour(UPDATE_SIM)]
     unsafe extern "thiscall" fn zoo_zt_app_update_game(_this_ptr: *const u32, param_2: u32) {
+        start_server();
         call_next_command();
         unsafe { crate::ztapp::update_sim(_this_ptr as u32, param_2) }
     }
@@ -40,110 +50,47 @@ pub fn init() {
     zoo_console::init();
 }
 
-static COMMAND_THREAD: LazyLock<Mutex<std::thread::JoinHandle<()>>> = LazyLock::new(|| {
-    Mutex::new(std::thread::spawn(|| {
-        start_server();
-    }))
+static REQUESTS: LazyLock<(Sender<Request>, Mutex<Receiver<Request>>)> = LazyLock::new(|| {
+    let (sender, receiver) = mpsc::channel();
+    (sender, Mutex::new(receiver))
 });
 
-static COMMAND_RESULTS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::<String>::new()));
+/// The sending end of the game thread's queue, for a server to feed.
+pub fn request_sender() -> Sender<Request> {
+    REQUESTS.0.clone()
+}
 
-static COMMAND_QUEUE: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::<String>::new()));
+/// Queues Lua code to run on the game thread. The result arrives on the returned channel, which may be dropped.
+pub fn submit(code: String) -> Receiver<Response> {
+    server::submit(&REQUESTS.0, code)
+}
 
-/// Executes the next Lua code from the command queue on the game thread
+/// Executes the next Lua code from the request queue on the game thread
 pub fn call_next_command() {
-    let _unused = COMMAND_THREAD.lock().unwrap();
-    let Some(lua_code) = get_from_command_queue() else {
-        return;
-    };
+    server::run_next(&REQUESTS.1, |code| {
+        info!("Executing Lua: {code}");
 
-    info!("Executing Lua: {}", lua_code.clone());
+        let response = match crate::scripting::execute_lua(code) {
+            Ok(text) => Response { ok: true, text },
+            Err(text) => Response { ok: false, text },
+        };
 
-    let result = match crate::scripting::execute_lua(&lua_code) {
-        Ok(result) => result,
-        Err(err) => err,
-    };
+        #[cfg(feature = "tui")]
+        tui_console::add_command_output(response.text.clone());
 
-    #[cfg(feature = "tui")]
-    tui_console::add_command_output(result.clone());
-
-    let mut result_mutex = COMMAND_RESULTS.lock().unwrap();
-    result_mutex.push(result);
+        response
+    });
 }
 
-pub fn get_next_result() -> Option<String> {
-    let mut data_mutex = COMMAND_RESULTS.lock().unwrap();
-    data_mutex.pop()
-}
-
-pub fn add_to_command_queue(command: String) {
-    info!("Adding Lua code to queue: {}", command);
-    let mut data_mutex = COMMAND_QUEUE.lock().unwrap();
-    data_mutex.push(command);
-}
-
-pub fn get_from_command_queue() -> Option<String> {
-    let mut data_mutex = COMMAND_QUEUE.lock().unwrap();
-    data_mutex.pop()
-}
-
-fn handle_client(mut stream: TcpStream) {
-    let mut buffer = [0; 1024];
-
-    loop {
-        match stream.read(&mut buffer) {
-            Ok(size) => {
-                if size == 0 {
-                    // Connection closed by client
-                    break;
-                }
-
-                // Received Lua code to execute
-                let received_string = String::from_utf8_lossy(&buffer[0..size]);
-                add_to_command_queue(received_string.to_string());
-                info!("Received Lua code: {}", received_string);
-
-                loop {
-                    if let Some(result) = get_next_result() {
-                        // Replies are unframed, so writing nothing would leave the client waiting.
-                        let reply = if result.is_empty() { "\n" } else { &result };
-                        if let Err(err) = stream.write_all(reply.as_bytes()) {
-                            info!("Error sending data: {}", err);
-                        }
-                        break;
-                    }
-                }
-            }
-            Err(err) => {
-                info!("Error reading data: {}", err);
-                break;
-            }
-        }
-    }
-}
-
-pub fn start_server() {
-    let config = crate::resource_manager::mod_config::get_openzt_config();
-    let listen_addr = config.dev.console_listen.clone();
-
-    let Ok(listener) = TcpListener::bind(&listen_addr) else {
-        error!("Failed to bind socket {}, console will not work", listen_addr);
-        return;
-    };
-
-    info!("Listening on {}...", listen_addr);
-
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
-                // Spawn a new thread for each incoming connection
-                thread::spawn(move || {
-                    handle_client(stream);
-                });
-            }
-            Err(err) => {
-                info!("Error accepting connection: {}", err);
-            }
-        }
-    }
+/// Starts listening on the first call.
+fn start_server() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        let listen_addr = crate::resource_manager::mod_config::get_openzt_config().dev.console_listen.clone();
+        let requests = request_sender();
+        thread::spawn(move || match TcpListener::bind(&listen_addr) {
+            Ok(listener) => server::serve(listener, requests),
+            Err(err) => error!("Failed to bind socket {listen_addr}, console will not work: {err}"),
+        });
+    });
 }

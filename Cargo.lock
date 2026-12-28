@@ -1335,6 +1335,7 @@ dependencies = [
  "nt-time",
  "num_enum",
  "openzt-configparser",
+ "openzt-console",
  "openzt-detour",
  "openzt-detour-macro",
  "proptest",

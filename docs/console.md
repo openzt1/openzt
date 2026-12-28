@@ -14,6 +14,20 @@ Connect after OpenZT is running:
 ./openzt.bat console
 ```
 
+To run one command or a script file and exit:
+
+```bash
+./openzt.bat console --oneshot "add_cash(10000)"
+./openzt.bat console --file script.lua
+```
+
+`--wait` retries until the game answers, and `-H <host:port>` picks another address. `--oneshot` and `--file` exit with 1
+if the Lua raised an error and 2 if it could not be run (no connection, unreadable or oversized file).
+
+The game listens on `console_listen` under `[dev]` (default `127.0.0.1:8080`) and runs requests one at a time in the
+order they arrive. Anyone who can reach that address can run Lua in the game, so it logs a warning if the address is not
+loopback. A request is limited to 1 MiB. The wire format is described in `openzt-console/src/lib.rs`.
+
 A reply holds everything the chunk `print`ed, then all of its return values separated by tabs; if it fails, the error
 follows whatever was printed. Tables are shown with sorted keys, repeated ancestors as `<cycle>` and tables nested more
 than 8 deep as `{...}`. A reply longer than 1 MiB is truncated, and a table with more than 100,000 entries is not listed.

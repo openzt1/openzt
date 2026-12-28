@@ -1,8 +1,70 @@
 //! Luau running inside the game, on the game thread.
 
+use std::net::{TcpListener, TcpStream};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use openzt_console::{Response, read_response, write_request};
+
+use crate::command_console;
 use crate::reimplementation_tests::harness::finish_test;
 use crate::scripting::execute_lua;
 use crate::string_registry::load_string_by_id;
+
+/// A client on its own thread talks to a server inside the game, while this (the game) thread runs what arrives.
+pub(crate) fn run_scripting_console_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SCRIPTING_CONSOLE_LIVE";
+    let timeout = Duration::from_secs(10);
+    let mut failures = Vec::new();
+
+    let listener = match TcpListener::bind("127.0.0.1:0") {
+        Ok(listener) => listener,
+        Err(err) => return finish_test(test_name, vec![format!("cannot bind a port: {err}")], failure_log),
+    };
+    let address = listener.local_addr().expect("a bound listener has an address");
+    let requests = command_console::request_sender();
+    thread::spawn(move || command_console::server::serve(listener, requests));
+
+    let long = "0123456789".repeat(500);
+    let cases = [
+        ("return ping()".to_string(), true, "pong".to_string()),
+        ("error('over the wire', 0)".to_string(), false, "over the wire".to_string()),
+        (format!("return '{long}'"), true, long),
+    ];
+    let sent = cases.clone();
+    let client = thread::spawn(move || -> std::io::Result<Vec<Response>> {
+        let mut stream = TcpStream::connect(address)?;
+        stream.set_read_timeout(Some(timeout))?;
+        sent.iter()
+            .map(|(code, ..)| {
+                write_request(&mut stream, code)?;
+                read_response(&mut stream)
+            })
+            .collect()
+    });
+
+    let started = Instant::now();
+    while !client.is_finished() && started.elapsed() < 2 * timeout {
+        command_console::call_next_command();
+        thread::sleep(Duration::from_millis(1));
+    }
+
+    match client.is_finished().then(|| client.join()) {
+        Some(Ok(Ok(responses))) => {
+            for ((code, ok, text), response) in cases.iter().zip(responses) {
+                let matches = if *ok { response.text == *text } else { response.text.contains(text) };
+                if response.ok != *ok || !matches {
+                    failures.push(format!("{code:?} gave {response:?}, expected ok={ok} with {text:?}"));
+                }
+            }
+        }
+        Some(Ok(Err(err))) => failures.push(format!("the client failed: {err}")),
+        Some(Err(_)) => failures.push("the client panicked".to_string()),
+        None => failures.push("the client did not finish".to_string()),
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
 
 pub(crate) fn run_scripting_luau_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "SCRIPTING_LUAU_LIVE";
