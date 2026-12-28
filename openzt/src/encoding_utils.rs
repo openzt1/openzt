@@ -128,6 +128,35 @@ pub fn encode_with_encoding(text: &str, encoding: &'static Encoding) -> Vec<u8> 
     encoded.into_owned()
 }
 
+/// The encoding of strings handed to the game, whose ANSI calls use the process code page: UTF-8 under Windows'
+/// UTF-8 option, where [`get_system_encoding`] (for reading legacy files) is not.
+pub fn game_encoding() -> &'static Encoding {
+    #[cfg(windows)]
+    if unsafe { windows::Win32::Globalization::GetACP() } == windows::Win32::Globalization::CP_UTF8 {
+        return encoding_rs::UTF_8;
+    }
+    get_system_encoding()
+}
+
+/// `text` up to its first NUL in `encoding`, cut to at most `max_bytes` without splitting a character.
+pub fn encode_bounded(text: &str, encoding: &'static Encoding, max_bytes: usize) -> Vec<u8> {
+    let text = text.split('\0').next().unwrap_or_default();
+    let (whole, _encoding, _had_errors) = encoding.encode(text);
+    if whole.len() <= max_bytes {
+        return whole.into_owned();
+    }
+    let mut bytes = Vec::with_capacity(max_bytes);
+    let mut utf8 = [0; 4];
+    for character in text.chars() {
+        let (encoded, _encoding, _had_errors) = encoding.encode(character.encode_utf8(&mut utf8));
+        if bytes.len() + encoded.len() > max_bytes {
+            break;
+        }
+        bytes.extend_from_slice(&encoded);
+    }
+    bytes
+}
+
 /// Generate a 256-entry lowercase lookup table for the system's ANSI code page
 ///
 /// This creates a byte-to-byte mapping where each index (0-255) maps to its
@@ -226,6 +255,39 @@ mod tests {
     #[cfg(windows)]
     fn test_system_locale_code_page_is_a_legacy_one() {
         assert_ne!(system_locale_ansi_code_page(), Some(windows::Win32::Globalization::CP_UTF8));
+    }
+
+    #[test]
+    fn test_encode_bounded_counts_encoded_bytes() {
+        assert_eq!(encode_bounded("Café", encoding_rs::WINDOWS_1252, 4), b"Caf\xe9");
+        assert_eq!(encode_bounded("Café", encoding_rs::WINDOWS_1252, 3), b"Caf");
+        assert_eq!(encode_bounded("Café", encoding_rs::WINDOWS_1252, 0), b"");
+    }
+
+    #[test]
+    fn test_encode_bounded_keeps_multi_byte_characters_whole() {
+        // Each of these is two bytes in Shift-JIS.
+        let (two, _, _) = encoding_rs::SHIFT_JIS.encode("ああ");
+        assert_eq!(encode_bounded("あああ", encoding_rs::SHIFT_JIS, 5), two.as_ref());
+        assert_eq!(encode_bounded("あああ", encoding_rs::SHIFT_JIS, 4), two.as_ref());
+        assert_eq!(encode_bounded("aあ", encoding_rs::SHIFT_JIS, 2), b"a");
+    }
+
+    #[test]
+    fn test_encode_bounded_keeps_utf8_characters_whole() {
+        assert_eq!(encode_bounded("éé", encoding_rs::UTF_8, 3), "é".as_bytes());
+        assert_eq!(encode_bounded("a中", encoding_rs::UTF_8, 3), b"a");
+    }
+
+    #[test]
+    fn test_encode_bounded_keeps_unmappable_replacements_whole() {
+        assert_eq!(encode_bounded("ab中", encoding_rs::WINDOWS_1252, 100), b"ab&#20013;");
+        assert_eq!(encode_bounded("ab中", encoding_rs::WINDOWS_1252, 6), b"ab");
+    }
+
+    #[test]
+    fn test_encode_bounded_stops_at_nul() {
+        assert_eq!(encode_bounded("ab\0cd", encoding_rs::WINDOWS_1252, 100), b"ab");
     }
 
     #[test]

@@ -118,6 +118,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "STRING_IDS_FREE_COUNT_LIVE", run: tests::string_ids::run_free_string_ids_test },
             RegisteredTest { name: "STRING_REGISTRY_DETOURS_ENABLED", run: tests::string_ids::run_string_registry_detours_enabled_test },
             RegisteredTest { name: "STRING_IDS_ALLOCATED_LIVE", run: tests::string_ids::run_allocated_string_ids_test },
+            RegisteredTest { name: "LOAD_STRING_BOUNDED_LIVE", run: tests::load_string::run_load_string_bounded_test },
+            RegisteredTest { name: "LOAD_STRING_MATCHES_VANILLA_LIVE", run: tests::load_string::run_load_string_matches_vanilla_test },
             RegisteredTest { name: "SAVE_TRAILER_DETOURS_ENABLED", run: tests::string_ids::run_save_trailer_detours_enabled_test },
             RegisteredTest { name: "MISSING_CONTENT_DETOURS_ENABLED", run: tests::missing_content::run_missing_content_detours_enabled_test },
             RegisteredTest { name: "TYPE_PROVENANCE_LIVE", run: tests::type_members::run_type_provenance_live_test },

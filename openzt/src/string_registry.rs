@@ -27,6 +27,8 @@ const DEFAULT_OVERRIDES: &[(u32, &str)] = &[(3383, "Swamp"), (33383, "Swampy ter
 const RT_STRING: u32 = 6;
 const IMAGE_DIRECTORY_ENTRY_RESOURCE: usize = 2;
 const LOAD_STRING_BUFFER_SIZE: usize = 2048;
+/// What `BFApp::loadString` may write, NUL included (`docs/loadstring-limits.md`).
+pub(crate) const LOAD_STRING_CAPACITY: usize = 0x200;
 
 pub fn add_override_string_to_registry(string_id: u32, string_val: String) {
     let mut data_mutex = STRING_OVERRIDES.lock().unwrap();
@@ -72,20 +74,27 @@ pub fn get_language_string(string_id: u32) -> Option<String> {
     LANGUAGE_STRINGS.lock().unwrap().get(string_id as usize).cloned().flatten()
 }
 
+/// Runs `run` with `string_id` missing from the language-DLL cache, so `loadString` asks the real function for it.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn without_cached_language_string<T>(string_id: u32, run: impl FnOnce() -> T) -> T {
+    let cached = LANGUAGE_STRINGS.lock().unwrap().get_mut(string_id as usize).and_then(Option::take);
+    let result = run();
+    if let Some(string) = cached {
+        LANGUAGE_STRINGS.lock().unwrap()[string_id as usize] = Some(string);
+    }
+    result
+}
+
 pub(crate) fn load_string_by_id(string_id: u32) -> Option<String> {
-    if let Some(string) = get_string_from_registry(string_id) {
-        return Some(string);
-    }
+    own_string(string_id).or_else(|| load_string_from_game(string_id))
+}
 
-    if let Some(string) = get_override_string_from_registry(string_id) {
-        return Some(string);
-    }
-
-    if let Some(string) = get_language_string(string_id) {
-        return Some(string);
-    }
-
-    load_string_from_game(string_id)
+/// The string OpenZT answers `string_id` with itself. The language DLLs hold placeholders at some user-type IDs,
+/// where the game reads the user type's own name instead.
+fn own_string(string_id: u32) -> Option<String> {
+    get_string_from_registry(string_id)
+        .or_else(|| get_override_string_from_registry(string_id))
+        .or_else(|| get_language_string(string_id).filter(|_| !is_user_type_id(string_id)))
 }
 
 fn find_strings_containing(substring: &str) -> Vec<(u32, String)> {
@@ -353,11 +362,10 @@ fn is_user_type_id(param_1: u32) -> bool {
     (19000..=21999).contains(&param_1) || (49000..=51999).contains(&param_1) || (74000..=76999).contains(&param_1)
 }
 
-/// Last-resort fallback of `load_string_by_id`'s resolution chain (registry -> overrides ->
-/// language-DLL cache -> game): goes straight to the real `BFApp::loadString` body via `.hooked()`.
-/// `LOAD_STRING` is itself detoured by `zoo_string` below, but every check that detour makes has
-/// already missed by the time this fallback runs, so re-entering it would only redo the same misses
-/// before falling through to the same vanilla body.
+/// Last-resort fallback of `load_string_by_id`, after `own_string`: goes to `BFApp::loadString` via
+/// `.hooked()`. `LOAD_STRING` is itself detoured by `zoo_string` below, but every check that detour
+/// makes has already missed by the time this fallback runs, so re-entering it only redoes the same
+/// misses before falling through to the same vanilla body.
 fn load_string_from_game(string_id: u32) -> Option<String> {
     let mut buffer = [0u8; LOAD_STRING_BUFFER_SIZE];
     let length = unsafe { LOAD_STRING.hooked()(GLOBAL_BFAPP as *const u32, string_id as *const u32, buffer.as_mut_ptr() as *const u8) };
@@ -383,8 +391,8 @@ pub mod zoo_string {
     use openzt_detour::generated::bfapp::LOAD_STRING;
     use tracing::info;
 
-    use super::{get_language_string, get_override_string_from_registry, get_string_from_registry, is_user_type_id};
-    use crate::util::{save_string_to_memory, Addr};
+    use super::{is_user_type_id, own_string, LOAD_STRING_CAPACITY};
+    use crate::util::{save_string_to_memory_bounded, Addr};
 
     #[detour(LOAD_STRING)]
     unsafe extern "thiscall" fn bf_app_load_string(this_ptr: *const u32, string_id: *const u32, string_buffer: *const u8) -> u32 {
@@ -392,19 +400,10 @@ pub mod zoo_string {
         if is_user_type_id(string_id_val) {
             info!("BFApp::loadString {:#x} {} {:#x}", Addr::of(this_ptr), string_id_val, Addr::of(string_buffer));
         }
-        if let Some(string) = get_string_from_registry(string_id_val) {
-            save_string_to_memory(string_buffer, &string);
-            return string.len() as u32 + 1;
+        match own_string(string_id_val) {
+            Some(string) => save_string_to_memory_bounded(string_buffer, &string, LOAD_STRING_CAPACITY),
+            None => unsafe { LOAD_STRING_DETOUR.call(this_ptr, string_id, string_buffer) },
         }
-        if let Some(override_string) = get_override_string_from_registry(string_id_val) {
-            save_string_to_memory(string_buffer, &override_string);
-            return override_string.len() as u32 + 1;
-        }
-        if let Some(language_string) = get_language_string(string_id_val) {
-            save_string_to_memory(string_buffer, &language_string);
-            return language_string.len() as u32 + 1;
-        }
-        unsafe { LOAD_STRING_DETOUR.call(this_ptr, string_id, string_buffer) }
     }
 
     // #[hook(unsafe extern "thiscall" BFWorldMgr_unknown, offset = 0x00010d48)]

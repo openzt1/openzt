@@ -392,6 +392,21 @@ pub fn save_string_to_memory(address: impl MemAddr, string: &str) {
     save_to_memory::<u8>(char_address, 0);
 }
 
+/// Writes `string` for the game into a buffer of `capacity` bytes, the NUL included: cut to fit without splitting a
+/// character. Returns the bytes written before the NUL.
+pub fn save_string_to_memory_bounded(address: impl MemAddr, string: &str, capacity: usize) -> u32 {
+    let Some(max_bytes) = capacity.checked_sub(1) else {
+        return 0;
+    };
+    let encoded = crate::encoding_utils::encode_bounded(string, crate::encoding_utils::game_encoding(), max_bytes);
+    let start = address.as_u32();
+    for (offset, &byte) in encoded.iter().enumerate() {
+        save_to_memory::<u8>(start + offset as u32, byte);
+    }
+    save_to_memory::<u8>(start + encoded.len() as u32, 0);
+    encoded.len() as u32
+}
+
 // TODO: What else should we have here?
 // TODO: Impl for ZTString (rename this), ZTShortString and a simple cstr/*const c_char wrapper?
 // TODO: Should implement helper methods for any struct that implements ZTString, this should just be the minimum interface requried

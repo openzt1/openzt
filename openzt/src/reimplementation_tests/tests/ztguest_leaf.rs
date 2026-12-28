@@ -425,20 +425,22 @@ pub(crate) fn run_ztguest_create_name_live_test(failure_log: &mut Option<std::fs
         let g_hook = live_support::build_standalone_guest(guest_type);
 
         unsafe { detour.enable().expect("enable LOAD_STRING stub") };
-        EMPTY_2523_HITS.store(0, Ordering::SeqCst);
-        crate::detour_toggles::with_disabled(
-            |m, _| m.contains("std_containers") || m.contains("ztguest") || m.contains("bfentity"),
-            || unsafe { CREATE_NAME.vanilla()(g_real.0 as *const u32) },
-        );
-        let hits_real = EMPTY_2523_HITS.load(Ordering::SeqCst);
+        let (hits_real, hits_port, hits_hook) = crate::string_registry::without_cached_language_string(0x2523, || {
+            EMPTY_2523_HITS.store(0, Ordering::SeqCst);
+            crate::detour_toggles::with_disabled(
+                |m, _| m.contains("std_containers") || m.contains("ztguest") || m.contains("bfentity"),
+                || unsafe { CREATE_NAME.vanilla()(g_real.0 as *const u32) },
+            );
+            let hits_real = EMPTY_2523_HITS.load(Ordering::SeqCst);
 
-        EMPTY_2523_HITS.store(0, Ordering::SeqCst);
-        crate::ztguest::virtuals::create_name(g_port.0);
-        let hits_port = EMPTY_2523_HITS.load(Ordering::SeqCst);
+            EMPTY_2523_HITS.store(0, Ordering::SeqCst);
+            crate::ztguest::virtuals::create_name(g_port.0);
+            let hits_port = EMPTY_2523_HITS.load(Ordering::SeqCst);
 
-        EMPTY_2523_HITS.store(0, Ordering::SeqCst);
-        unsafe { CREATE_NAME.hooked()(g_hook.0 as *const u32) };
-        let hits_hook = EMPTY_2523_HITS.load(Ordering::SeqCst);
+            EMPTY_2523_HITS.store(0, Ordering::SeqCst);
+            unsafe { CREATE_NAME.hooked()(g_hook.0 as *const u32) };
+            (hits_real, hits_port, EMPTY_2523_HITS.load(Ordering::SeqCst))
+        });
         unsafe { detour.disable().expect("disable LOAD_STRING stub") };
 
         if hits_real == 0 || hits_port == 0 || hits_hook == 0 || hits_real != hits_port || hits_real != hits_hook {

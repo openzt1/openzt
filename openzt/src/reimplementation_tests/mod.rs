@@ -206,6 +206,8 @@ pub fn init() {
         // `detour_zoo_main`'s battery runs, letting `ZTMARKETINGMGR_LOAD_CONFIGURATIONS`'s
         // `load_configurations()` call resolve real game resources via `get_file`.
         crate::resource_manager::init();
+        // Before `string_registry::init()`, which caches the strings of the DLLs this finds.
+        crate::dll_dependencies::init();
         crate::string_registry::init();
         crate::save_trailer::init();
         crate::missing_content::init();

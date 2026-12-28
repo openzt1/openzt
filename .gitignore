@@ -35,6 +35,10 @@ openzt/scripts/*
 !openzt/scripts/detour_coverage.py
 !openzt/scripts/detour_coverage_groups.tsv
 !openzt/scripts/dump_detoured_addresses.py
+# Regenerates the caller table in docs/loadstring-limits.md.
+!openzt/scripts/ghidra/
+openzt/scripts/ghidra/*
+!openzt/scripts/ghidra/FindLoadStringBuffers.java
 orchestrator.bat
 scratchpad
 crash_capture_output.txt

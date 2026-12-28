@@ -21,7 +21,7 @@ use tracing::{error, info};
 
 use crate::{
     bfconfigfile, bfinifile,
-    encoding_utils::encode_to_ansi,
+    encoding_utils::{encode_with_encoding, game_encoding},
     globals::{get_module_base, globals},
     provenance::{self, Source},
     save_trailer,
@@ -83,7 +83,7 @@ fn message(missing: &BTreeSet<String>) -> String {
         let after = missing.len() - index - 1;
         let room_for_the_rest = if after == 0 { 0 } else { format!(", and {after} more").len() };
         let longer = format!("{text}{separator}{name}");
-        if encode_to_ansi(&longer).len() + room_for_the_rest > MESSAGE_LIMIT {
+        if encode_with_encoding(&longer, game_encoding()).len() + room_for_the_rest > MESSAGE_LIMIT {
             text.push_str(&format!("{separator}and {} more", after + 1));
             break;
         }
