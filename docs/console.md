@@ -32,6 +32,24 @@ A reply holds everything the chunk `print`ed, then all of its return values sepa
 follows whatever was printed. Tables are shown with sorted keys, repeated ancestors as `<cycle>` and tables nested more
 than 8 deep as `{...}`. A reply longer than 1 MiB is truncated, and a table with more than 100,000 entries is not listed.
 
+### When commands run
+
+The game runs one queued command each time it updates the simulation. That includes the main menu, a paused game, and a
+window without focus. Commands wait while:
+
+- a dialog is open and the game lacks focus, which is the usual case when typing in the console;
+- the game is minimised;
+- a movie is playing;
+- the game is in fullscreen and lacks focus (likely, not confirmed).
+
+If no reply arrives within 3 seconds, the client says that the game may not be processing commands and keeps waiting;
+switching to the game usually lets it continue. A queued command still runs then, even if the client has quit.
+
+The queue is run by a hook on `ZTApp::updateSim`, ahead of its own early return (no game running, or the simulation
+held). `BFGameApp::doEachLoop` (`0x0041a5ff`, app vtable `+0x30`) calls `updateSim` (`+0x48`) whenever enough real time
+has passed. `doEachLoop` is run by `WinMain` and by the message loop in `BFUIMgr::confirmDialog` (`0x004ff63c`), which
+calls it only while the window is active (`DAT_006385ec`).
+
 ### Limits
 
 A chunk that runs longer than `script_time_budget_ms` under `[dev]` (default 5000) is aborted with a Lua error. `pcall`

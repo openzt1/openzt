@@ -26,11 +26,11 @@ pub mod zoo_console {
     use openzt_detour::generated::ztapp::UPDATE_SIM;
     use tracing::error;
 
-    use super::{call_next_command, start_server};
+    use super::{call_next_command, configured_address, start_server};
 
     #[detour(UPDATE_SIM)]
     unsafe extern "thiscall" fn zoo_zt_app_update_game(_this_ptr: *const u32, param_2: u32) {
-        start_server();
+        start_server(configured_address);
         call_next_command();
         unsafe { crate::ztapp::update_sim(_this_ptr as u32, param_2) }
     }
@@ -83,11 +83,15 @@ pub fn call_next_command() {
     });
 }
 
-/// Starts listening on the first call.
-fn start_server() {
+fn configured_address() -> String {
+    crate::resource_manager::mod_config::get_openzt_config().dev.console_listen
+}
+
+/// Starts listening on the first call, on the address that call gives.
+pub(crate) fn start_server(address: impl FnOnce() -> String) {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
-        let listen_addr = crate::resource_manager::mod_config::get_openzt_config().dev.console_listen.clone();
+        let listen_addr = address();
         let requests = request_sender();
         thread::spawn(move || match TcpListener::bind(&listen_addr) {
             Ok(listener) => server::serve(listener, requests),

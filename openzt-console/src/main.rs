@@ -5,11 +5,18 @@ use std::io::{self, BufRead, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 const EXIT_LUA_ERROR: u8 = 1;
 const EXIT_CONNECTION_ERROR: u8 = 2;
+
+/// How long a reply may take before the user is told why it might.
+const PATIENCE: Duration = Duration::from_secs(3);
+const NO_REPLY_NOTICE: &str = "No reply yet: the game is not processing commands, or this one is still running. \
+Commands wait while the game is minimised, playing a movie, or in the background with a dialog open or in fullscreen; \
+switching to the game usually lets it continue. Still waiting. A queued command runs even if you quit now.";
 
 /// OpenZT Lua Console - Interactive runtime scripting console for Zoo Tycoon
 ///
@@ -66,9 +73,21 @@ fn read_script(path: &Path) -> io::Result<String> {
     Ok(text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text))
 }
 
-fn execute(stream: &mut TcpStream, code: &str) -> io::Result<Response> {
+/// Sends `code` and returns the reply, calling `on_silence` once if none has arrived within `patience`.
+fn execute(stream: &mut TcpStream, code: &str, patience: Duration, on_silence: impl FnOnce()) -> io::Result<Response> {
     write_request(stream, code)?;
-    read_response(stream)
+    // Read on another thread: a read that times out can leave a Windows socket unusable.
+    thread::scope(|scope| {
+        let (sender, reply) = mpsc::channel();
+        scope.spawn(move || sender.send(read_response(stream)));
+        reply
+            .recv_timeout(patience)
+            .or_else(|_| {
+                on_silence();
+                reply.recv()
+            })
+            .expect("the reading thread always sends a result")
+    })
 }
 
 /// Connects and sends `ping()` until the game answers.
@@ -83,7 +102,10 @@ fn wait_for_ready(host: &str, wait: bool) -> io::Result<TcpStream> {
             if let Some(ref spinner) = spinner {
                 spinner.update("Waiting for server to respond...");
             }
-            let response = execute(&mut stream, "ping()")?;
+            let response = execute(&mut stream, "ping()", PATIENCE, || match spinner {
+                Some(ref spinner) => spinner.update("The game is not processing commands; try switching to it..."),
+                None => eprintln!("{NO_REPLY_NOTICE}"),
+            })?;
             if response.ok && response.text == "pong" {
                 Ok(stream)
             } else {
@@ -104,7 +126,7 @@ fn wait_for_ready(host: &str, wait: bool) -> io::Result<TcpStream> {
 }
 
 fn run_once(stream: &mut TcpStream, code: &str) -> io::Result<bool> {
-    let response = execute(stream, code)?;
+    let response = execute(stream, code, PATIENCE, || eprintln!("{NO_REPLY_NOTICE}"))?;
     if response.ok {
         print!("{}", response.text);
         io::stdout().flush()?;
@@ -132,7 +154,8 @@ fn run_interactive(stream: &mut TcpStream, host: &str) -> io::Result<()> {
             continue;
         }
 
-        println!("Server response: {}", execute(stream, trimmed)?.text);
+        let response = execute(stream, trimmed, PATIENCE, || eprintln!("{NO_REPLY_NOTICE}"))?;
+        println!("Server response: {}", response.text);
     }
 
     Ok(())
@@ -213,6 +236,28 @@ mod tests {
         let (host, server) = fake_server(vec![vec![], vec![ok("pong"), ok("")]]);
         assert!(run(&cli(&host, &["--wait", "--oneshot", "return 1"])).unwrap());
         assert_eq!(server.join().unwrap(), ["ping()", "ping()", "return 1"]);
+    }
+
+    #[test]
+    fn a_late_reply_is_reported_once_and_still_read() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (noticed, notice) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut peer, _) = listener.accept().unwrap();
+            read_request(&mut peer).unwrap();
+            // Replies to the first request only once the client has said it is still waiting.
+            notice.recv_timeout(Duration::from_secs(10)).expect("no notice");
+            write_response(&mut peer, &ok("late")).unwrap();
+            read_request(&mut peer).unwrap();
+            write_response(&mut peer, &ok("prompt")).unwrap();
+        });
+
+        let response = execute(&mut stream, "slow", Duration::from_millis(20), || noticed.send(()).unwrap());
+        assert_eq!(response.unwrap(), ok("late"));
+        let response = execute(&mut stream, "quick", Duration::from_secs(10), || panic!("a prompt reply was reported"));
+        assert_eq!(response.unwrap(), ok("prompt"));
+        server.join().unwrap();
     }
 
     #[test]

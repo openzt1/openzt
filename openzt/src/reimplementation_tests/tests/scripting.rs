@@ -5,8 +5,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use openzt_console::{Response, read_response, write_request};
+use openzt_detour::generated::ztapp::UPDATE_SIM;
 
 use crate::command_console;
+use crate::detour_toggles::set_enabled_count;
 use crate::reimplementation_tests::harness::finish_test;
 use crate::scripting::{execute_lua, execute_within};
 use crate::string_registry::load_string_by_id;
@@ -61,6 +63,38 @@ pub(crate) fn run_scripting_console_live_test(failure_log: &mut Option<std::fs::
         Some(Ok(Err(err))) => failures.push(format!("the client failed: {err}")),
         Some(Err(_)) => failures.push("the client panicked".to_string()),
         None => failures.push("the client did not finish".to_string()),
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// The console's `updateSim` hook, installed here as `lib.rs` installs it, runs what is queued.
+pub(crate) fn run_scripting_console_hook_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SCRIPTING_CONSOLE_HOOK_LIVE";
+    let mut failures = Vec::new();
+
+    // Otherwise the hook's first run listens on the configured port, which another program may hold.
+    command_console::start_server(|| "127.0.0.1:0".to_string());
+    command_console::zoo_console::init();
+    let status = command_console::zoo_console::status();
+    // Without the hook the call below reaches the battery's own `updateSim` detour, which would re-enter the battery.
+    if status.is_empty() || !status.iter().all(|&(_, enabled)| enabled) {
+        return finish_test(test_name, vec![format!("the hook is not installed: {status:?}")], failure_log);
+    }
+
+    // `updateSim` returns at once for an app that holds the simulation, so only the queue is run.
+    let mut app = vec![0u32; 0x500 / 4];
+    app[0x440 / 4] = 1;
+    let reply = command_console::submit("return ping()".to_string());
+    unsafe { UPDATE_SIM.hooked()(app.as_ptr(), 0) };
+
+    let switched = set_enabled_count(false, |module, _| module.ends_with("command_console::zoo_console"));
+    if switched != status.len() {
+        failures.push(format!("switched off {switched} of the hook's {} detours", status.len()));
+    }
+    match reply.try_recv() {
+        Ok(Response { ok: true, text }) if text == "pong" => {}
+        got => failures.push(format!("the queued request gave {got:?}")),
     }
 
     finish_test(test_name, failures, failure_log)
