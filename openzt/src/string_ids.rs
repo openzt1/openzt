@@ -17,7 +17,7 @@ use windows::Win32::{Foundation::HMODULE, System::LibraryLoader::GetModuleFileNa
 use crate::{
     dll_dependencies::language_dll_paths,
     encoding_utils::decode_game_text,
-    lua_fn,
+    localisation, lua_fn,
     resource_manager::lazyresourcemap::{get_file, get_file_names},
     string_registry::{load_strings_from_pe, override_string_ids, GLOBAL_BFAPP},
     util::get_from_memory,
@@ -129,7 +129,7 @@ fn string_table_ids(report: &mut FreeIdReport) -> anyhow::Result<HashSet<u32>> {
     let mut used: HashSet<u32> = override_string_ids().into_iter().collect();
 
     let exe = std::env::current_exe().context("no executable path")?;
-    let exe_strings = load_strings_from_pe(&exe).map_err(anyhow::Error::msg).context("reading zoo.exe strings")?;
+    let exe_strings = load_strings_from_pe(&exe).map_err(anyhow::Error::msg).context("reading zoo.exe strings")?.strings;
     report.exe_strings = exe_strings.len();
     used.extend(exe_strings.into_iter().map(|(id, _)| id));
 
@@ -140,7 +140,7 @@ fn string_table_ids(report: &mut FreeIdReport) -> anyhow::Result<HashSet<u32>> {
     dlls.sort();
     dlls.dedup();
     for path in &dlls {
-        let strings = load_strings_from_pe(path).map_err(anyhow::Error::msg).with_context(|| format!("reading strings of {}", path.display()))?;
+        let strings = load_strings_from_pe(path).map_err(anyhow::Error::msg).with_context(|| format!("reading strings of {}", path.display()))?.strings;
         report.dll_files += 1;
         report.dll_strings += strings.len();
         used.extend(strings.into_iter().map(|(id, _)| id));
@@ -205,12 +205,27 @@ pub(crate) struct KeyedString {
     pub long: Option<String>,
     /// The number saves know the string by from before it had a key: a DLL's or a hand-picked one.
     pub previous_id: Option<u32>,
+    /// The mod whose Fluent messages the texts may refer to with `@`.
+    pub owner: Option<String>,
 }
 
 impl KeyedString {
     pub(crate) fn plain(value: impl Into<String>) -> Self {
         Self { value: value.into(), ..Self::default() }
     }
+
+    pub(crate) fn of_mod(mod_id: &str, value: impl Into<String>) -> Self {
+        Self { owner: Some(mod_id.to_string()), ..Self::plain(value) }
+    }
+}
+
+/// The text an allocated or derived ID stands for, as declared.
+#[derive(Debug, PartialEq, Eq)]
+struct Served<'a> {
+    text: &'a str,
+    owner: Option<&'a str>,
+    /// The message attribute a reference serves here in place of its value, if the message has it.
+    variant: Option<&'static str>,
 }
 
 // Keys hold no locale or displayed text (expansion names excepted: the name is their identity), so neither do IDs.
@@ -345,15 +360,21 @@ impl Allocations {
     }
 
     /// The string served for `id`: an allocated ID's text, its long help, or its article name.
-    fn lookup(&self, id: u32) -> Option<&str> {
+    fn lookup(&self, id: u32) -> Option<Served<'_>> {
+        fn served<'a>(string: &'a KeyedString, text: &'a str, variant: Option<&'static str>) -> Served<'a> {
+            Served { text, owner: string.owner.as_deref(), variant }
+        }
         if let Some(string) = self.strings.get(&id) {
-            return Some(&string.value);
+            return Some(served(string, &string.value, None));
         }
         if let Some(string) = id.checked_sub(LONG_ID_OFFSET).and_then(|base| self.strings.get(&base)) {
-            return Some(string.long.as_deref().unwrap_or(&string.value));
+            return Some(match &string.long {
+                Some(long) => served(string, long, None),
+                None => served(string, &string.value, Some("long")),
+            });
         }
         let string = self.strings.get(&id.checked_sub(ARTICLE_NAME_OFFSET)?)?;
-        Some(string.article.as_deref().unwrap_or(&string.value))
+        Some(served(string, string.article.as_deref().unwrap_or(&string.value), None))
     }
 
     /// Allocates the declared keys in sorted order, so the result doesn't depend on the order they were found in.
@@ -488,8 +509,17 @@ pub(crate) fn resolve_name_references(mod_id: &str, file_name: &str, config: &[u
     resolved
 }
 
+/// The string for `id`, with a reference to a mod's message resolved in the game's language.
 pub(crate) fn lookup(id: u32) -> Option<String> {
-    ALLOCATIONS.lock().unwrap().lookup(id).map(str::to_string)
+    let (text, owner, variant) = {
+        let allocations = ALLOCATIONS.lock().unwrap();
+        let served = allocations.lookup(id)?;
+        (served.text.to_string(), served.owner.map(str::to_string), served.variant)
+    };
+    Some(match owner {
+        Some(mod_id) if text.starts_with('@') => localisation::game::resolve(&mod_id, &text, variant),
+        _ => text,
+    })
 }
 
 /// Every allocated key and its ID, in key order.
@@ -509,6 +539,10 @@ pub fn init() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn text(allocations: &Allocations, id: u32) -> Option<&str> {
+        allocations.lookup(id).map(|served| served.text)
+    }
 
     fn home(key: &str) -> u32 {
         1 + (key_hash(key) % u64::from(ID_LIMIT - 1)) as u32
@@ -606,12 +640,25 @@ mod tests {
         let full = KeyedString { article: Some("the Rock".into()), long: Some("A rock.".into()), ..KeyedString::plain("Rock") };
         let id = allocations.register("mod:rock", full).unwrap();
         let plain = allocations.register("mod:tree", KeyedString::plain("Tree")).unwrap();
-        assert_eq!(allocations.lookup(id), Some("Rock"));
-        assert_eq!(allocations.lookup(id + 30000), Some("A rock."));
-        assert_eq!(allocations.lookup(id + 55000), Some("the Rock"));
-        assert_eq!(allocations.lookup(plain + 30000), Some("Tree"));
-        assert_eq!(allocations.lookup(plain + 55000), Some("Tree"));
-        assert_eq!(allocations.lookup(id + 1), None);
+        assert_eq!(text(&allocations, id), Some("Rock"));
+        assert_eq!(text(&allocations, id + 30000), Some("A rock."));
+        assert_eq!(text(&allocations, id + 55000), Some("the Rock"));
+        assert_eq!(text(&allocations, plain + 30000), Some("Tree"));
+        assert_eq!(text(&allocations, plain + 55000), Some("Tree"));
+        assert_eq!(text(&allocations, id + 1), None);
+    }
+
+    #[test]
+    fn a_missing_long_text_asks_a_reference_for_its_long_attribute() {
+        let mut allocations = Allocations::default();
+        let plain = allocations.register("mod:a", KeyedString::of_mod("mod", "@a")).unwrap();
+        let declared = KeyedString { long: Some("@b.help".into()), ..KeyedString::of_mod("mod", "@b") };
+        let long = allocations.register("mod:b", declared).unwrap();
+        let served = |text, variant| Some(Served { text, owner: Some("mod"), variant });
+        assert_eq!(allocations.lookup(plain), served("@a", None));
+        assert_eq!(allocations.lookup(plain + 30000), served("@a", Some("long")));
+        assert_eq!(allocations.lookup(plain + 55000), served("@a", None));
+        assert_eq!(allocations.lookup(long + 30000), served("@b.help", None));
     }
 
     #[test]
@@ -619,7 +666,7 @@ mod tests {
         let mut allocations = Allocations::default();
         let id = allocations.register("mod:name", KeyedString::plain("first")).unwrap();
         assert_eq!(allocations.register("mod:name", KeyedString::plain("second")), Some(id));
-        assert_eq!(allocations.lookup(id), Some("first"));
+        assert_eq!(text(&allocations, id), Some("first"));
     }
 
     #[test]

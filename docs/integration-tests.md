@@ -31,7 +31,7 @@ cat "C:\Program Files (x86)\Microsoft Games\Zoo Tycoon\openzt.log"
 `Results: N passed, M failed` and `ALL TESTS PASSED` (or the failures). Counts change as tests are added; trust the log.
 
 **Test modules** (`openzt/src/integration_tests/`): `dependency_resolution`, `patch_rollback`, `loading_order`,
-`unified_loading_order`, `legacy_attributes`, `patch_conditions`, `patch_source_resolution`,
+`localisation`, `unified_loading_order`, `legacy_attributes`, `patch_conditions`, `patch_source_resolution`,
 `permitted_archive_patterns`, `disabled_ztd`, `shortcuts`, `extensions`. Each module's `run_all_tests()` lists its tests; read the module for what it covers. Notable behaviours:
 - Loading order is deterministic (category order NoPatch → Mixed → PatchOnly, alphabetical within a category).
 - Patch error modes (continue, abort, abort_mod) use a shadow resource system for transactional application.

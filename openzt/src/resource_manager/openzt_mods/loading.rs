@@ -14,7 +14,7 @@ use tracing::{debug, error, info};
 
 use crate::{
     animation::Animation,
-    localisation::is_identifier,
+    localisation::{self, is_identifier},
     mods,
     provenance::Source,
     string_ids::{self, KeyedString},
@@ -286,6 +286,11 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
 
     info!("Loading OpenZT mod: {} {}", meta.name(), meta.mod_id());
 
+    if cfg!(feature = "experimental") {
+        let files = file_map.iter().map(|(path, data)| (path.as_str(), data.as_ref()));
+        localisation::game::load_mod(&mod_id, meta.default_locale().as_deref(), files);
+    }
+
     // Collect all defs/ files and sort alphabetically (case-insensitive)
     let mut def_files: Vec<String> = file_map.keys().filter(|name| name.starts_with("defs/")).cloned().collect();
 
@@ -343,6 +348,9 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
         }
 
         if cfg!(feature = "experimental") {
+            for (field, text) in display_texts(&file_info.mod_def) {
+                localisation::game::check_text(&mod_id, &field, text);
+            }
             load_strings(&mod_id, &file_info.mod_def)?;
         }
 
@@ -459,7 +467,7 @@ pub(crate) fn declared_strings(mod_id: &str, mod_def: &mods::ModDefinition) -> a
     let mut declared = Vec::new();
     for (name, definition) in mod_def.strings().iter().flatten() {
         anyhow::ensure!(is_identifier(name), "String name '{name}' is not an identifier ([a-zA-Z][a-zA-Z0-9_-]*)");
-        let mut string = KeyedString::default();
+        let mut string = KeyedString::of_mod(mod_id, "");
         match definition {
             mods::StringDef::Text(value) => string.value = value.clone(),
             mods::StringDef::Attributes(attributes) => {
@@ -476,7 +484,7 @@ pub(crate) fn declared_strings(mod_id: &str, mod_def: &mods::ModDefinition) -> a
                         "long" => string.long = Some(text),
                         _ => {
                             anyhow::ensure!(is_identifier(attribute), "Attribute '{attribute}' of string '{name}' is not an identifier");
-                            declared.push((string_ids::string_key(mod_id, name, Some(attribute)), KeyedString::plain(text)));
+                            declared.push((string_ids::string_key(mod_id, name, Some(attribute)), KeyedString::of_mod(mod_id, text)));
                         }
                     }
                 }
@@ -486,6 +494,25 @@ pub(crate) fn declared_strings(mod_id: &str, mod_def: &mods::ModDefinition) -> a
         declared.push((string_ids::string_key(mod_id, name, None), string));
     }
     Ok(declared)
+}
+
+/// Each text a definition file has the game show, with the field it is in.
+fn display_texts(mod_def: &mods::ModDefinition) -> Vec<(String, &str)> {
+    let mut texts = Vec::new();
+    for (table, definitions) in [("habitats", mod_def.habitats()), ("locations", mod_def.locations())] {
+        let mut definitions: Vec<_> = definitions.iter().flatten().collect();
+        definitions.sort_by_key(|(key, _)| key.as_str());
+        texts.extend(definitions.into_iter().map(|(key, definition)| (format!("{table}.{key}.name"), definition.name().as_str())));
+    }
+    for (name, definition) in mod_def.strings().iter().flatten() {
+        match definition {
+            mods::StringDef::Text(value) => texts.push((format!("strings.{name}"), value.as_str())),
+            mods::StringDef::Attributes(attributes) => {
+                texts.extend(attributes.iter().filter_map(|(attribute, value)| Some((format!("strings.{name}.{attribute}"), value.as_str()?))));
+            }
+        }
+    }
+    texts
 }
 
 /// Registers the declared strings. The pre-pass has normally allocated their IDs already.
@@ -720,12 +747,12 @@ mod tests {
     #[test]
     fn test_declared_strings() {
         let declared = declared("[strings]\ngreeting = \"Hello\"\n[strings.red-panda]\nvalue = \"Red Panda\"\nthe = \"the Red Panda\"\nlong = \"Shy.\"\ntip = \"Tip\"").unwrap();
-        let panda = KeyedString { value: "Red Panda".into(), article: Some("the Red Panda".into()), long: Some("Shy.".into()), previous_id: None };
+        let panda = KeyedString { article: Some("the Red Panda".into()), long: Some("Shy.".into()), ..KeyedString::of_mod("m", "Red Panda") };
         assert_eq!(
             declared,
             [
-                ("m:greeting".to_string(), KeyedString::plain("Hello")),
-                ("m:red-panda.tip".to_string(), KeyedString::plain("Tip")),
+                ("m:greeting".to_string(), KeyedString::of_mod("m", "Hello")),
+                ("m:red-panda.tip".to_string(), KeyedString::of_mod("m", "Tip")),
                 ("m:red-panda".to_string(), panda),
             ]
         );
@@ -734,8 +761,19 @@ mod tests {
     #[test]
     fn test_declared_previous_id_belongs_to_the_string_itself() {
         let declared = declared("[strings.rock]\nvalue = \"Rock\"\nprevious_id = 5500\ntip = \"Tip\"").unwrap();
-        let rock = KeyedString { previous_id: Some(5500), ..KeyedString::plain("Rock") };
-        assert_eq!(declared, [("m:rock.tip".to_string(), KeyedString::plain("Tip")), ("m:rock".to_string(), rock)]);
+        let rock = KeyedString { previous_id: Some(5500), ..KeyedString::of_mod("m", "Rock") };
+        assert_eq!(declared, [("m:rock.tip".to_string(), KeyedString::of_mod("m", "Tip")), ("m:rock".to_string(), rock)]);
+    }
+
+    #[test]
+    fn test_display_texts() {
+        let icon = "icon_path = \"i\"\nicon_palette_path = \"p\"";
+        let mod_def: mods::ModDefinition = toml::from_str(&format!(
+            "[habitats.b]\nname = \"B\"\n{icon}\n[habitats.a]\nname = \"@a\"\n{icon}\n[locations.c]\nname = \"C\"\n{icon}\n[strings]\nplain = \"D\"\n[strings.full]\nvalue = \"@e\"\nlong = \"F\"\nprevious_id = 5"
+        ))
+        .unwrap();
+        let texts = [("habitats.a.name", "@a"), ("habitats.b.name", "B"), ("locations.c.name", "C"), ("strings.plain", "D"), ("strings.full.value", "@e"), ("strings.full.long", "F")];
+        assert_eq!(display_texts(&mod_def), texts.map(|(field, text)| (field.to_string(), text)));
     }
 
     #[test]

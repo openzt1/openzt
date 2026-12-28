@@ -2,6 +2,7 @@
 //! `orchestrator/plans/fluent-localisation-plan.md`.
 
 mod bundles;
+pub(crate) mod game;
 pub(crate) mod locale;
 pub(crate) mod specifiers;
 
@@ -17,6 +18,11 @@ pub(crate) use specifiers::Argument;
 /// Whether `name` is a Fluent identifier: `[a-zA-Z][a-zA-Z0-9_-]*`.
 pub(crate) fn is_identifier(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Whether `path`, within a mod, is one of its `locales/<tag>/**.ftl` files.
+pub(crate) fn is_locale_file(path: &str) -> bool {
+    bundles::locale_directory(path).is_some()
 }
 
 /// `@message`, `@message.attribute` or `@mod:message[.attribute]`.
@@ -71,6 +77,10 @@ impl Localisation {
         warnings.into_iter().map(|warning| format!("mod `{mod_id}`: {warning}")).collect()
     }
 
+    pub(crate) fn has_mod(&self, mod_id: &str) -> bool {
+        self.mods.contains_key(mod_id)
+    }
+
     /// The message or attribute from the first locale of the fallback chain that has it.
     pub(crate) fn format(&self, mod_id: &str, message: &str, attribute: Option<&str>, args: Option<&FluentArgs>) -> Option<String> {
         self.mods.get(mod_id)?.format(message, attribute, args)
@@ -83,13 +93,49 @@ impl Localisation {
             .unwrap_or_else(|| reference.to_string())
     }
 
+    /// Like [`Self::resolve`] where the game reads the `variant` of a message: the attribute of that name if the message
+    /// has one, else its value. A reference to an attribute stands for that attribute.
+    pub(crate) fn resolve_variant(&self, current_mod: &str, reference: &str, variant: &str) -> String {
+        match Reference::parse(reference) {
+            Some(Reference { mod_id, message, attribute: None }) => self
+                .mods
+                .get(mod_id.unwrap_or(current_mod))
+                .and_then(|bundles| bundles.format_variant(message, variant))
+                .unwrap_or_else(|| reference.to_string()),
+            _ => self.resolve(current_mod, reference, None),
+        }
+    }
+
+    /// For a reference whose text the game shows as it is: locales where the message needs arguments stop serving it,
+    /// and a reference nothing can serve is reported.
+    pub(crate) fn check_reference(&mut self, current_mod: &str, reference: &str) -> Vec<String> {
+        let mut warnings = Vec::new();
+        if let Some(Reference { mod_id, message, attribute }) = Reference::parse(reference) {
+            let mod_id = mod_id.unwrap_or(current_mod);
+            if let Some(bundles) = self.mods.get_mut(mod_id) {
+                let mut found = bundles.require(message, attribute, None);
+                if attribute.is_none() {
+                    found.extend(bundles.require(message, Some("long"), None));
+                }
+                // The caller names the mod the reference is written in.
+                let owner = if mod_id == current_mod { String::new() } else { format!("mod `{mod_id}`: ") };
+                warnings.extend(found.into_iter().map(|warning| format!("{owner}{warning}")));
+            }
+            if self.format(mod_id, message, attribute, None).is_some() {
+                return warnings;
+            }
+        }
+        warnings.push(format!("`{reference}` does not name a message, so it is shown as written"));
+        warnings
+    }
+
     /// For a message the game reads itself: it must resolve without arguments and take `expected` from the game's
     /// `sprintf`. A locale where it doesn't is reported and no longer serves it.
     pub(crate) fn require(&mut self, mod_id: &str, message: &str, attribute: Option<&str>, expected: &[Argument]) -> Vec<String> {
         let Some(bundles) = self.mods.get_mut(mod_id) else {
             return Vec::new();
         };
-        bundles.require(message, attribute, expected).into_iter().map(|warning| format!("mod `{mod_id}`: {warning}")).collect()
+        bundles.require(message, attribute, Some(expected)).into_iter().map(|warning| format!("mod `{mod_id}`: {warning}")).collect()
     }
 }
 
@@ -223,6 +269,48 @@ mod tests {
 
         let mut utf8 = Localisation::new("en-US".parse().unwrap());
         assert_eq!(utf8.add_mod("a.mod", None, files.iter().map(|(path, text)| (*path, text.as_bytes())), UTF_8), Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_variant_prefers_the_locale_over_the_attribute() {
+        let files = [
+            ("locales/de-DE/a.ftl", "panda = Panda\n    .help = Scheu.\nwald = Wald\n    .long = Ein Wald."),
+            ("locales/en-US/a.ftl", "panda = Panda (en)\n    .long = A panda.\nforest = Forest\n    .long = A forest."),
+        ];
+        let (localisation, warnings) = localisation("de-DE", None, &files);
+        assert_eq!(warnings, Vec::<String>::new());
+        let long = |reference| localisation.resolve_variant("a.mod", reference, "long");
+        assert_eq!(long("@panda"), "Panda");
+        assert_eq!(long("@wald"), "Ein Wald.");
+        assert_eq!(long("@forest"), "A forest.");
+        assert_eq!(long("@a.mod:panda.help"), "Scheu.");
+        assert_eq!(long("@nothing"), "@nothing");
+    }
+
+    #[test]
+    fn test_check_reference() {
+        let files = [
+            ("locales/de-DE/a.ftl", "hello = Hallo { $who }\nrate = 100% sicher\npanda = Panda\n    .long = { $n }"),
+            ("locales/en-US/a.ftl", "hello = Hello\nneeds = { $who }"),
+        ];
+        let (mut localisation, _) = localisation("de-DE", None, &files);
+        let check = |localisation: &mut Localisation, reference| localisation.check_reference("a.mod", reference);
+
+        let warnings = check(&mut localisation, "@hello");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("de-DE") && warnings[0].contains("`hello`"), "{warnings:?}");
+        assert_eq!(localisation.resolve("a.mod", "@hello", None), "Hello");
+
+        // Not a format, so a percent sign is just text.
+        assert_eq!(check(&mut localisation, "@rate"), Vec::<String>::new());
+        assert_eq!(check(&mut localisation, "@panda").len(), 1);
+        assert_eq!(localisation.resolve_variant("a.mod", "@panda", "long"), "Panda");
+
+        for (reference, count) in [("@needs", 2), ("@nothing", 1), ("@other:hello", 1), ("@panda.help", 1), ("@9", 1)] {
+            let warnings = check(&mut localisation, reference);
+            assert_eq!(warnings.len(), count, "{reference}: {warnings:?}");
+            assert!(warnings.last().unwrap().contains(reference), "{warnings:?}");
+        }
     }
 
     #[test]

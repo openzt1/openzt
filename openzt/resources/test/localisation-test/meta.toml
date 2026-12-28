@@ -1,0 +1,7 @@
+name = "Localisation Test Mod"
+description = "Test mod for Fluent references"
+authors = ["OpenZT Test Suite"]
+mod_id = "localisation_test"
+version = "1.0.0"
+ztd_type = "openzt"
+default_locale = "de-DE"

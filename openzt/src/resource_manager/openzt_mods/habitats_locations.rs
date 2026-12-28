@@ -4,7 +4,10 @@ use anyhow::Context;
 use std::sync::LazyLock;
 use tracing::info;
 
-use crate::{string_ids, string_registry::add_string_to_registry};
+use crate::{
+    string_ids::{self, KeyedString},
+    string_registry::add_string_to_registry,
+};
 
 /// Map between the id ZT uses to reference locations/habitats and the string ptr of the animation (icon) resource
 pub static LOCATIONS_HABITATS_RESOURCE_MAP: LazyLock<Mutex<HashMap<u32, u32>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -20,15 +23,19 @@ pub static MOD_HABITATS_MAP: LazyLock<Mutex<HashMap<String, HashMap<String, u32>
 /// This enables cross-mod variable references in patches
 pub static MOD_LOCATIONS_MAP: LazyLock<Mutex<HashMap<String, HashMap<String, u32>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// `key` is the definition's table key, which identifies it; `name` is what the game displays.
+/// `key` is the definition's table key, which identifies it; `name` is what the game displays, or a reference to it.
 pub fn add_location_or_habitat(mod_id: &str, key: &str, name: &str, icon_resource_id: &str, is_habitat: bool) -> anyhow::Result<()> {
     let mut resource_binding = LOCATIONS_HABITATS_RESOURCE_MAP.lock().unwrap();
 
     let mut id_binding = LOCATIONS_HABITATS_ID_MAP.lock().unwrap();
 
     let string_key = if is_habitat { string_ids::habitat_key(mod_id, key) } else { string_ids::location_key(mod_id, key) };
-    let display_name = if cfg!(feature = "experimental") { name } else { key };
-    let string_id = add_string_to_registry(&string_key, display_name.to_string()).with_context(|| format!("No free string ID for location/habitat {key}"))?;
+    let (display_name, string_id) = if cfg!(feature = "experimental") {
+        (name, string_ids::register(&string_key, KeyedString::of_mod(mod_id, name)))
+    } else {
+        (key, add_string_to_registry(&string_key, key.to_string()))
+    };
+    let string_id = string_id.with_context(|| format!("No free string ID for location/habitat {key}"))?;
 
     info!(
         "Adding location/habitat: {} \"{}\" {} -> {} (mod: {}, is_habitat: {})",

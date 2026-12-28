@@ -51,6 +51,8 @@ pub struct Meta {
     link: Option<String>,
     #[serde(default = "default_empty_dependencies", deserialize_with = "deserialize_dependencies")]
     dependencies: Vec<Dependencies>,
+    /// The locale of the mod's `locales/` to fall back to; en-US if unset.
+    default_locale: Option<String>,
 }
 
 fn default_empty_dependencies() -> Vec<Dependencies> {

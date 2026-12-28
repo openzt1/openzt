@@ -30,7 +30,7 @@ fn entry_name(message: &str, attribute: Option<&str>) -> String {
 }
 
 /// The locale directory of a `locales/<tag>/**.ftl` path, `None` for any other file.
-fn locale_directory(path: &str) -> Option<&str> {
+pub(super) fn locale_directory(path: &str) -> Option<&str> {
     let mut parts = path.split(['/', '\\']);
     let root = parts.next()?;
     let directory = parts.next()?;
@@ -130,19 +130,34 @@ impl ModBundles {
         })
     }
 
-    pub(super) fn require(&mut self, message: &str, attribute: Option<&str>, expected: &[Argument]) -> Vec<String> {
+    /// The `variant` attribute or the value of the message, from the first locale that has either: its value is preferred
+    /// over another language's attribute.
+    pub(super) fn format_variant(&self, message: &str, variant: &str) -> Option<String> {
+        self.chain.iter().find_map(|locale| {
+            let (text, errors) = self.format_in(locale, message, Some(variant), None).or_else(|| self.format_in(locale, message, None, None))?;
+            if !errors.is_empty() {
+                warn!("Formatting `{message}` for {locale}: {errors:?}");
+            }
+            Some(text)
+        })
+    }
+
+    /// `expected` is `None` for a message the game never passes to `sprintf`.
+    pub(super) fn require(&mut self, message: &str, attribute: Option<&str>, expected: Option<&[Argument]>) -> Vec<String> {
         let name = entry_name(message, attribute);
         let mut warnings = Vec::new();
         for locale in self.chain.clone() {
             let Some((text, errors)) = self.format_in(&locale, message, attribute, None) else { continue };
-            let problem = if errors.is_empty() {
+            let problem = if !errors.is_empty() {
+                format!("the game reads it without arguments, but {errors:?}")
+            } else if let Some(expected) = expected {
                 match arguments(&text) {
                     Ok(found) if found == expected => continue,
                     Ok(found) => format!("its `%` specifiers take {found:?}, the game passes {expected:?}"),
                     Err(sequence) => format!("`{sequence}` is not a `%` specifier (write `%%` for a percent sign)"),
                 }
             } else {
-                format!("the game reads it without arguments, but {errors:?}")
+                continue;
             };
             warnings.push(format!("`{name}` for {locale} is not used: {problem}"));
             self.rejected.entry(locale).or_default().insert(name.clone());

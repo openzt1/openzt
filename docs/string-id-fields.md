@@ -16,6 +16,11 @@ FNV-1a hash mapped into `1..30000`, probed forward to the first ID that meets th
 | `mod_id:habitat/name`, `mod_id:location/name` | a habitat or location |
 | `openzt:expansion/name` | a custom expansion, allocated after loading |
 
+Types have no key of their own: a `cNameID` or `cHelpID` written `@name` uses the key of that string. `mod_id` and string
+names are therefore permanent once saves exist. Changing a string's displayed text keeps its ID; renaming the string or
+the mod makes a new key, and saves holding the old one treat it as missing (see "Loading"). Renaming is not supported.
+`previous_id` covers only a move from a hand-picked number.
+
 A mod declares strings in any `defs/` file and refers to them in patch values:
 
 ```toml

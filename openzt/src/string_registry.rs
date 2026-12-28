@@ -3,7 +3,7 @@ use std::{path::Path, sync::Mutex};
 use openzt_detour::generated::bfapp::LOAD_STRING;
 use openzt_detour_macro::detour_mod;
 use std::collections::{BTreeSet, HashMap};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use tracing::{info, warn};
 
 use crate::{
@@ -18,6 +18,9 @@ pub(crate) const GLOBAL_BFAPP: u32 = 0x00638148;
 
 static STRING_REGISTRY: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 static LANGUAGE_STRINGS: LazyLock<Mutex<Vec<Option<String>>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+/// The language of the game's own string table, from the first language DLL that names one (`lang0.dll`).
+static GAME_LANGUAGE: OnceLock<u16> = OnceLock::new();
 
 static STRING_OVERRIDES: LazyLock<Mutex<HashMap<u32, String>>> =
     LazyLock::new(|| Mutex::new(DEFAULT_OVERRIDES.iter().map(|(id, string_override)| (*id, string_override.to_string())).collect()));
@@ -53,7 +56,10 @@ pub fn load_language_dll_strings() {
 
     for path in paths {
         match load_strings_from_pe(path) {
-            Ok(strings) => {
+            Ok(PeStrings { language, strings }) => {
+                if let Some(language) = language {
+                    let _ = GAME_LANGUAGE.set(language);
+                }
                 loaded_count += strings.len();
                 let mut cache = LANGUAGE_STRINGS.lock().unwrap();
                 for (id, value) in strings {
@@ -68,6 +74,11 @@ pub fn load_language_dll_strings() {
     }
 
     info!("Loaded {} strings from {} language DLL files", loaded_count, paths.len());
+}
+
+/// The Windows language ID of the game's strings, once the language DLLs are loaded.
+pub(crate) fn game_language() -> Option<u16> {
+    GAME_LANGUAGE.get().copied()
 }
 
 pub fn get_language_string(string_id: u32) -> Option<String> {
@@ -153,14 +164,21 @@ fn registered_ids() -> Vec<u32> {
     (0..STRING_REGISTRY.lock().unwrap().len() as u32).map(|index| STRING_REGISTRY_ID_OFFSET + index).collect()
 }
 
-pub(crate) fn load_strings_from_pe(path: &Path) -> Result<Vec<(u32, String)>, String> {
+pub(crate) struct PeStrings {
+    /// The language ID most of the string blocks are tagged with, neutral ones aside.
+    pub language: Option<u16>,
+    pub strings: Vec<(u32, String)>,
+}
+
+pub(crate) fn load_strings_from_pe(path: &Path) -> Result<PeStrings, String> {
     let bytes = std::fs::read(path).map_err(|err| err.to_string())?;
     let pe = PeFile::parse(&bytes)?;
     let Some(resource) = pe.resource_section() else {
-        return Ok(Vec::new());
+        return Ok(PeStrings { language: None, strings: Vec::new() });
     };
 
     let mut strings = Vec::new();
+    let mut languages: HashMap<u16, usize> = HashMap::new();
     for type_entry in resource.entries(0)? {
         if type_entry.id() != Some(RT_STRING) {
             continue;
@@ -182,12 +200,17 @@ pub(crate) fn load_strings_from_pe(path: &Path) -> Result<Vec<(u32, String)>, St
                     .get(data_offset..data_offset + data_size)
                     .ok_or("String resource data is outside file bounds")?;
 
+                // Neutral, "user default" and "system default" have no primary language.
+                if let Some(language) = lang_entry.id().map(|id| id as u16).filter(|id| id & 0x3ff != 0) {
+                    *languages.entry(language).or_default() += 1;
+                }
                 strings.extend(parse_string_block(block_id, data));
             }
         }
     }
 
-    Ok(strings)
+    let language = languages.into_iter().max_by_key(|&(language, blocks)| (blocks, std::cmp::Reverse(language))).map(|(language, _)| language);
+    Ok(PeStrings { language, strings })
 }
 
 fn parse_string_block(block_id: u32, data: &[u8]) -> Vec<(u32, String)> {

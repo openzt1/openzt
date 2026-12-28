@@ -1,0 +1,19 @@
+[habitats.bamboo]
+name = "@bamboo-forest"
+icon_path = "resources/test/icon"
+icon_palette_path = "resources/test/icon.pal"
+
+[locations.himalaya]
+name = "@localisation_test:himalaya"
+icon_path = "resources/test/icon"
+icon_palette_path = "resources/test/icon.pal"
+
+[strings]
+panda = "@red-panda"
+tooltip = "@red-panda.help"
+missing = "@no-such-message"
+greeting = "@greeting"
+
+[strings.sign]
+value = "@red-panda"
+long = "@red-panda.help"

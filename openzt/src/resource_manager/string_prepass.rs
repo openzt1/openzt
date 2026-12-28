@@ -1,6 +1,7 @@
 //! Runs before the first archive loads: collects the numbers every enabled archive's configs and patches use and the
 //! keys every enabled OpenZT mod declares, then has [`string_ids`] allocate. Loading resolves against that table, so
-//! the IDs depend on neither the load order nor which file wins it.
+//! the IDs depend on neither the load order nor which file wins it. The mods' locales are loaded here too, so that one
+//! mod can refer to the messages of another whichever loads first.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -12,7 +13,7 @@ use tracing::{info, warn};
 
 use super::{legacy_loading::get_ztd_resources, openzt_mods::loading, ztd::ZtdArchive};
 use crate::{
-    mods,
+    localisation, mods,
     string_ids::{self, add_config_numbers, is_config, KeyedString},
 };
 
@@ -52,9 +53,13 @@ pub(crate) fn run(paths: &[String], discovered_mods: &HashMap<String, (String, m
     }
 
     for mod_id in mod_ids {
-        let Some(path) = archive_paths.get(&discovered_mods[mod_id].0) else {
+        let (archive_name, meta) = &discovered_mods[mod_id];
+        let Some(path) = archive_paths.get(archive_name) else {
             continue;
         };
+        if let Err(e) = add_locales(mod_id, path, meta) {
+            warn!("Could not read the locales of mod {mod_id}: {e:#}");
+        }
         if let Err(e) = add_mod(mod_id, path, &mut used, &mut declared) {
             warn!("String ID pre-pass could not read the defs of mod {mod_id}: {e:#}");
         }
@@ -75,6 +80,21 @@ fn add_archive_numbers(path: &Path, used: &mut HashSet<u32>) -> anyhow::Result<u
         }
     }
     Ok(names.len())
+}
+
+fn add_locales(mod_id: &str, path: &Path, meta: &mods::Meta) -> anyhow::Result<()> {
+    let mut archive = ZtdArchive::new(path)?;
+    let names: Vec<String> = archive.file_names().filter(|name| localisation::is_locale_file(name)).collect();
+
+    let mut files = Vec::with_capacity(names.len());
+    for name in names {
+        let mut file = archive.by_name(&name)?;
+        let mut data = vec![0u8; file.size() as usize];
+        file.read_exact(&mut data)?;
+        files.push((name, data));
+    }
+    localisation::game::load_mod(mod_id, meta.default_locale().as_deref(), files.iter().map(|(name, data)| (name.as_str(), data.as_slice())));
+    Ok(())
 }
 
 /// The keys a mod's defs declare, and the numbers its patches write.
