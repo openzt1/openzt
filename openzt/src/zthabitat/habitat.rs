@@ -7116,6 +7116,7 @@ impl ZTHabitat {
         }
         self.clear_show_neighbors();
         super::neighbour_store::remove_habitat(self_addr);
+        crate::scripting::exhibits::forget(self_addr);
         viewing_areas::take_viewing_areas(self_addr);
         viewing_areas::take_edge_tiles(self_addr);
 

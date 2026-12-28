@@ -637,6 +637,11 @@ impl ZTTankExhibit {
         self.tank_height
     }
 
+    /// The purity of clean water, the most [`Self::set_water_purity`] allows.
+    pub(crate) fn max_water_purity() -> i32 {
+        Self::read_setting(INITIAL_WATER_PURITY_RVA)
+    }
+
     /// Ports `ZTTankExhibit::getWaterPurity` (`0x00493bcb`): the raw `water_purity` field.
     pub fn get_water_purity(&self) -> i32 {
         self.water_purity

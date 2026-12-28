@@ -17,7 +17,7 @@ use crate::ztworld::mgr::BFWorldMgr;
 const ENTITY_NAME: u32 = 0x108;
 const ENTITY_POSITION: u32 = 0x114;
 const ENTITY_ID: u32 = 0x124;
-const ENTITY_TYPE: u32 = 0x128;
+pub(super) const ENTITY_TYPE: u32 = 0x128;
 const ENTITY_ROTATION: u32 = 0x12c;
 const ENTITY_VISIBLE: u32 = 0x13f;
 const TILE_POSITION: u32 = 0x34;
@@ -189,7 +189,7 @@ pub(super) fn tile_position(tile: u32) -> [i32; 2] {
     get_from_memory(tile + TILE_POSITION)
 }
 
-fn point_table(lua: &Lua, [x, y]: [i32; 2]) -> mlua::Result<mlua::Table> {
+pub(super) fn point_table(lua: &Lua, [x, y]: [i32; 2]) -> mlua::Result<mlua::Table> {
     let table = lua.create_table()?;
     table.raw_set("x", x)?;
     table.raw_set("y", y)?;
@@ -225,6 +225,7 @@ impl UserData for Entity {
             let entity = this.address()?;
             Ok(crate::bfuimgr::selected_entity() == entity)
         });
+        methods.add_method("exhibit", |_, this, ()| Ok(super::exhibits::exhibit_of(this.address()?)));
         super::units::add_methods(methods);
         methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Entity>| Ok(this.0 == other.0));
         methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("entity {}", this.0)));

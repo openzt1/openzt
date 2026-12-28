@@ -1,0 +1,259 @@
+//! Exhibits and their tanks. The game keeps no identity for an exhibit: it saves none, and rebuilds them from their
+//! fences on load. So one is given out here, which lasts as long as the habitat does.
+//!
+//! What an exhibit holds is what stands on its tiles now. The game's own tallies are refreshed only every few seconds,
+//! and reading them through its getters recalculates them, so the animals are counted here as the game counts them.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+use mlua::{MetaMethod, UserData, UserDataMethods, UserDataRef};
+
+use super::handles::{self, point_table, tile_position, Entity, EntityType};
+use super::units;
+use crate::bfentity::geometry::get_tile;
+use crate::encoding_utils::decode_game_text;
+use crate::globals::globals;
+use crate::util::{get_from_memory, ref_from_memory};
+use crate::zthabitatmgr::{ZTHabitat, ZTTankExhibit};
+use crate::ztanimal::ZTAnimal;
+
+/// `ZTHabitat::setDeterioration`'s highest level.
+const MAX_DETERIORATION: i32 = 2;
+
+struct Identities {
+    last: u32,
+    by_habitat: BTreeMap<u32, u32>,
+}
+
+impl Identities {
+    const fn new() -> Self {
+        Identities { last: 0, by_habitat: BTreeMap::new() }
+    }
+
+    fn of(&mut self, habitat: u32) -> u32 {
+        *self.by_habitat.entry(habitat).or_insert_with(|| {
+            self.last += 1;
+            self.last
+        })
+    }
+
+    fn habitat(&self, id: u32) -> Option<u32> {
+        self.by_habitat.iter().find(|&(_, &known)| known == id).map(|(&habitat, _)| habitat)
+    }
+
+    fn forget(&mut self, habitat: u32) {
+        self.by_habitat.remove(&habitat);
+    }
+}
+
+static IDENTITIES: Mutex<Identities> = Mutex::new(Identities::new());
+
+/// Drops the identity of the habitat at `habitat`, which is being destroyed, so that another at its address is not
+/// taken for it.
+pub(crate) fn forget(habitat: u32) {
+    IDENTITIES.lock().unwrap().forget(habitat);
+}
+
+pub(super) fn handle_of(habitat: u32) -> Exhibit {
+    Exhibit(IDENTITIES.lock().unwrap().of(habitat))
+}
+
+/// Whether `habitat` is an exhibit, rather than none or the one holding the land outside them all.
+fn is_exhibit(habitat: u32) -> bool {
+    // SAFETY: a non-zero habitat of the manager's is live.
+    habitat != 0 && unsafe { ref_from_memory::<ZTHabitat>(habitat) }.unknown_flag_0x2c == 0
+}
+
+/// Every exhibit's habitat, in the game's order.
+fn habitats() -> impl Iterator<Item = u32> {
+    let mgr = (!globals().zthabitatmgr_ptr().is_null()).then(|| globals().zthabitatmgr().exhibit_array());
+    mgr.into_iter().flat_map(|array| (0..array.len()).map(|index| array.get_ptr(index))).filter(|&habitat| is_exhibit(habitat))
+}
+
+pub(super) fn all() -> Vec<Exhibit> {
+    habitats().map(handle_of).collect()
+}
+
+/// The habitat of the exhibit whose tile the entity at `entity` stands on.
+fn habitat_under(entity: u32) -> Option<u32> {
+    if globals().zthabitatmgr_ptr().is_null() {
+        return None;
+    }
+    // SAFETY: the address is a live entity's, and this runs on the game thread.
+    let tile = unsafe { get_tile(entity) };
+    if tile == 0 {
+        return None;
+    }
+    let [x, y] = tile_position(tile);
+    Some(globals().zthabitatmgr().get_habitat_ptr(x, y)).filter(|&habitat| is_exhibit(habitat))
+}
+
+pub(super) fn exhibit_of(entity: u32) -> Option<Exhibit> {
+    habitat_under(entity).map(handle_of)
+}
+
+/// The entities of `class` standing in the exhibit at `habitat`.
+fn standing_in(habitat: u32, class: &'static str) -> impl Iterator<Item = u32> {
+    handles::all_entities().filter(move |&(entity, found)| found == class && habitat_under(entity) == Some(habitat)).map(|(entity, _)| entity)
+}
+
+/// The staff's assigned habitats that are exhibits.
+pub(super) fn assigned_to(staff: u32) -> Vec<Exhibit> {
+    let assigned = crate::ztstaff::ZTStaff(staff).assigned_habitats();
+    assigned.into_iter().filter(|&habitat| is_exhibit(habitat)).map(handle_of).collect()
+}
+
+fn mean(values: impl Iterator<Item = f64>) -> f64 {
+    let (sum, count) = values.fold((0.0, 0u32), |(sum, count), value| (sum + value, count + 1));
+    if count == 0 { 0.0 } else { sum / f64::from(count) }
+}
+
+fn deterioration_ratio(level: u32) -> f64 {
+    units::Scale { minimum: 0, maximum: MAX_DETERIORATION, inverted: false }.ratio(level.try_into().unwrap_or(MAX_DETERIORATION))
+}
+
+/// An exhibit, by the identity given to its habitat.
+pub(crate) struct Exhibit(pub u32);
+
+impl Exhibit {
+    /// The habitat's address, an error when the handle is stale.
+    pub(super) fn address(&self) -> mlua::Result<u32> {
+        let habitat = IDENTITIES.lock().unwrap().habitat(self.0);
+        habitat.ok_or_else(|| mlua::Error::runtime(format!("exhibit {} no longer exists", self.0)))
+    }
+
+    fn habitat(&self) -> mlua::Result<&'static ZTHabitat> {
+        // SAFETY: an identity is forgotten when its habitat is destroyed, so this one is live.
+        Ok(unsafe { ref_from_memory::<ZTHabitat>(self.address()?) })
+    }
+
+    fn members(&self, class: &'static str) -> mlua::Result<Vec<Entity>> {
+        Ok(standing_in(self.address()?, class).map(handles::handle_of).collect())
+    }
+
+    fn animal_count_where(&self, predicate: fn(ZTAnimal) -> bool) -> mlua::Result<usize> {
+        Ok(standing_in(self.address()?, "animal").filter(|&animal| predicate(ZTAnimal(animal))).count())
+    }
+}
+
+fn add_member_methods<M: UserDataMethods<Exhibit>>(methods: &mut M) {
+    methods.add_method("animals", |_, this, ()| this.members("animal"));
+    methods.add_method("species", |_, this, ()| {
+        let mut species: Vec<String> = Vec::new();
+        for animal in standing_in(this.address()?, "animal") {
+            let kind = EntityType::of(get_from_memory(animal + handles::ENTITY_TYPE)).kind;
+            if !species.contains(&kind) {
+                species.push(kind);
+            }
+        }
+        Ok(species)
+    });
+    methods.add_method("scenery", |_, this, ()| this.members("scenery"));
+    methods.add_method("buildings", |_, this, ()| this.members("building"));
+    methods.add_method("keepers", |_, this, ()| {
+        let habitat = this.address()?;
+        let keepers = handles::all_entities()
+            .filter(|&(entity, class)| class == "keeper" && crate::ztstaff::ZTStaff(entity).is_habitat_assigned(habitat));
+        Ok(keepers.map(|(entity, _)| handles::handle_of(entity)).collect::<Vec<_>>())
+    });
+}
+
+fn add_animal_tally_methods<M: UserDataMethods<Exhibit>>(methods: &mut M) {
+    methods.add_method("average_happiness", |_, this, ()| Ok(mean(standing_in(this.address()?, "animal").filter_map(units::animal_happiness))));
+    methods.add_method("angry_animal_count", |_, this, ()| this.animal_count_where(ZTAnimal::is_angry));
+    methods.add_method("sick_animal_count", |_, this, ()| this.animal_count_where(ZTAnimal::is_sick));
+    methods.add_method("hungry_animal_count", |_, this, ()| this.animal_count_where(ZTAnimal::is_hungry));
+    methods.add_method("attractiveness", |_, this, ()| {
+        Ok(standing_in(this.address()?, "animal").map(|animal| i64::from(ZTAnimal(animal).attractiveness())).sum::<i64>())
+    });
+}
+
+impl UserData for Exhibit {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("exists", |_, this, ()| Ok(this.address().is_ok()));
+        methods.add_method("name", |_, this, ()| Ok(decode_game_text(&this.habitat()?.exhibit_name.bytes())));
+        methods.add_method("entrance", |lua, this, ()| {
+            let tile = this.habitat()?.gate_tile_in_ptr();
+            if tile == 0 {
+                return Err(mlua::Error::runtime(format!("exhibit {} has no entrance", this.0)));
+            }
+            point_table(lua, tile_position(tile))
+        });
+        methods.add_method("tiles", |lua, this, ()| {
+            this.habitat()?.owned_tiles().into_iter().map(|tile| point_table(lua, tile_position(tile))).collect::<mlua::Result<Vec<_>>>()
+        });
+        add_member_methods(methods);
+        add_animal_tally_methods(methods);
+        methods.add_method("deterioration", |_, this, ()| Ok(deterioration_ratio(this.habitat()?.deterioration)));
+        methods.add_method("total_donations", |_, this, ()| Ok(f64::from(this.habitat()?.total_donations)));
+        methods.add_method("donations_this_month", |_, this, ()| Ok(f64::from(this.habitat()?.current_donations)));
+        methods.add_method("donations_last_month", |_, this, ()| Ok(f64::from(this.habitat()?.last_donations)));
+        methods.add_method("total_upkeep", |_, this, ()| Ok(f64::from(this.habitat()?.total_upkeep)));
+        methods.add_method("tank", |_, this, ()| Ok(this.habitat()?.is_tank().then_some(Tank(this.0))));
+        methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Exhibit>| Ok(this.0 == other.0));
+        methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("exhibit {}", this.0)));
+    }
+}
+
+/// The water of an exhibit that is a tank, by the exhibit's identity.
+pub(crate) struct Tank(u32);
+
+impl Tank {
+    fn tank(&self) -> mlua::Result<&'static ZTTankExhibit> {
+        let habitat = Exhibit(self.0).address()?;
+        // SAFETY: the handle is only made for a tank, and a habitat stays the class it was built as.
+        Ok(unsafe { ref_from_memory::<ZTTankExhibit>(habitat) })
+    }
+}
+
+impl UserData for Tank {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("height", |_, this, ()| Ok(this.tank()?.get_tank_height() as i32));
+        methods.add_method("water_level", |_, this, ()| Ok(this.tank()?.get_water_level() as i32));
+        methods.add_method("is_filled", |_, this, ()| Ok(*this.tank()?.is_filled()));
+        methods.add_method("water", |_, this, ()| Ok(if *this.tank()?.current_water_type() == 0 { "fresh" } else { "salt" }));
+        methods.add_method("purity", |_, this, ()| {
+            let purity = this.tank()?.get_water_purity();
+            Ok(units::Scale { minimum: 0, maximum: ZTTankExhibit::max_water_purity(), inverted: false }.ratio(purity))
+        });
+        methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Tank>| Ok(this.0 == other.0));
+        methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("tank of exhibit {}", this.0)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_identity_lasts_as_long_as_its_habitat_and_is_never_reused() {
+        let mut identities = Identities::new();
+        let (first, second) = (identities.of(0x1000), identities.of(0x2000));
+        assert_ne!(first, second);
+        assert_eq!(identities.of(0x1000), first);
+        assert_eq!(identities.habitat(second), Some(0x2000));
+        identities.forget(0x1000);
+        assert_eq!(identities.habitat(first), None);
+        assert!(![first, second].contains(&identities.of(0x1000)), "another habitat at the same address");
+    }
+
+    #[test]
+    fn a_stale_exhibit_raises() {
+        let error = Exhibit(u32::MAX).address().unwrap_err().to_string();
+        assert!(error.contains("no longer exists"), "{error}");
+    }
+
+    #[test]
+    fn deterioration_levels_become_ratios() {
+        for (level, expected) in [(0, 0.0), (1, 0.5), (2, 1.0), (7, 1.0), (u32::MAX, 1.0)] {
+            assert_eq!(deterioration_ratio(level), expected, "{level}");
+        }
+    }
+
+    #[test]
+    fn an_average_of_nothing_is_nothing() {
+        assert_eq!(mean(std::iter::empty()), 0.0);
+        assert_eq!(mean([0.25, 0.75].into_iter()), 0.5);
+    }
+}

@@ -84,11 +84,11 @@ fn goal_name(id: i32) -> &'static str {
 
 /// A value the game keeps between two bounds of its entity's type, as a ratio of the API.
 #[derive(Debug, Clone, Copy)]
-struct Scale {
-    minimum: i32,
-    maximum: i32,
+pub(super) struct Scale {
+    pub minimum: i32,
+    pub maximum: i32,
     /// The game's value counts the opposite of the API's quantity.
-    inverted: bool,
+    pub inverted: bool,
 }
 
 impl Scale {
@@ -101,7 +101,7 @@ impl Scale {
     }
 
     /// `0.0` for a type whose bounds leave no range.
-    fn ratio(self, value: i32) -> f64 {
+    pub(super) fn ratio(self, value: i32) -> f64 {
         if self.range() <= 0 {
             return 0.0;
         }
@@ -164,6 +164,12 @@ impl Need {
             (Need::Energy, _) => guest.tiredness_bounded(),
         }
     }
+}
+
+/// An animal's happiness as `Animal:happiness` gives it, `None` for one without a type.
+pub(super) fn animal_happiness(animal: u32) -> Option<f64> {
+    let (value, minimum, maximum) = Need::Happiness.bounded(animal, "animal")?;
+    Some(Scale { minimum, maximum, inverted: false }.ratio(value))
 }
 
 /// The address and class of `entity`, which has to be of one of `classes`.
@@ -346,6 +352,7 @@ pub(super) fn add_methods<M: UserDataMethods<Entity>>(methods: &mut M) {
     add_animal_methods(methods);
     add_guest_methods(methods);
     methods.add_method("monthly_wage", |_, this, ()| Ok(f64::from(ZTStaff(of_class(this, STAFF, "monthly_wage")?.0).monthly_wage())));
+    methods.add_method("assigned_exhibits", |_, this, ()| Ok(super::exhibits::assigned_to(of_class(this, STAFF, "assigned_exhibits")?.0)));
     add_building_methods(methods);
     add_fence_methods(methods);
 }

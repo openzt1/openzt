@@ -1,4 +1,5 @@
 pub(crate) mod events;
+pub(crate) mod exhibits;
 mod format;
 mod handles;
 mod limits;

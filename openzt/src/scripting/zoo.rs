@@ -117,6 +117,7 @@ pub(super) fn register(lua: &Lua, api: &Table) -> mlua::Result<()> {
         "entities",
         lua.create_function(|_, class: Option<String>| Ok(optional_class(class)?.map_or_else(|| entities_of(&[]), |class| entities_of(&[class]))))?,
     )?;
+    api.raw_set("exhibits", lua.create_function(|_, ()| Ok(super::exhibits::all()))?)?;
     api.raw_set("entity", lua.create_function(|_, id: u32| Ok(handles::entity_by_id(id)))?)?;
     api.raw_set("entity_at", lua.create_function(|_, tile: Table| Ok(entities_at(tile.get("x")?, tile.get("y")?)))?)?;
     api.raw_set("is_selected", lua.create_function(|_, ()| Ok(handles::visible_handle(crate::bfuimgr::selected_entity())))?)?;

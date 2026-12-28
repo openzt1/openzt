@@ -843,6 +843,7 @@ mod type_offsets {
     pub const HAPPINESS_MAX: u32 = 0x230;
     pub const MAX_HITS: u32 = 0x234;
     pub const SPECIES: u32 = 0x1ec;
+    pub const ATTRACTIVENESS: u32 = 0x3b8;
     /// Figure `fTilesPerAdultAnimal` returns when the habitat gives no ratio.
     pub const TILES_PER_ADULT: u32 = 0x314;
     /// Icon zoom and idle animations: the plain zoom, and the box and egg variants.
@@ -1023,6 +1024,15 @@ impl ZTAnimal {
 
     pub(crate) fn is_sick(self) -> bool {
         self.flag(animal_offsets::SICK)
+    }
+
+    pub(crate) fn is_angry(self) -> bool {
+        self.flag(animal_offsets::ANGRY)
+    }
+
+    /// What the animal adds to its exhibit's attractiveness, its type's own, or `0` without a type.
+    pub(crate) fn attractiveness(self) -> i32 {
+        self.animal_type().map_or(0, |ty| Self::type_field(ty, type_offsets::ATTRACTIVENESS))
     }
 
     pub(crate) fn is_dying(self) -> bool {

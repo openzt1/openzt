@@ -13,8 +13,11 @@ use openzt_detour::generated::{
     ztapp::UPDATE_SIM,
     ztbuilding::{GET_LAST_MONTH_USERS, GET_THIS_MONTH_USERS, GET_TOTAL_USERS},
     ztfence::GET_DETERIORATION,
+    zthabitat::{GET_ATTRACTIVENESS, GET_GATE_TILE_IN, GET_NUM_ANGRY_ANIMALS, GET_NUM_ANIMALS_0, GET_NUM_SICK_ANIMALS, GET_SIZE},
+    zthabitatmgr::REMOVE_HABITAT_0,
     ztguest::{GET_BATHROOM_PCT, GET_ENERGY_PCT, GET_HAPPY_PCT as GUEST_HAPPY_PCT, GET_HUNGER_PCT as GUEST_HUNGER_PCT, GET_THIRST_PCT},
-    ztstaff::GET_MONTHLY_COST,
+    ztstaff::{ASSIGN_HABITAT, CLEAR_ASSIGNED_HABITATS, GET_MONTHLY_COST, REMOVE_ASSIGNED_HABITAT},
+    zttankexhibit::{GET_TANK_HEIGHT, GET_WATER_LEVEL, GET_WATER_PURITY},
     ztunit::IS_DOING_SHOW,
 };
 
@@ -22,6 +25,7 @@ use super::world_effects::{remove, spawn};
 use crate::bfentity::geometry::get_tile;
 use crate::command_console;
 use crate::detour_toggles::set_enabled_count;
+use crate::encoding_utils::decode_game_text;
 use crate::globals::{get_module_base, globals};
 use crate::lua_fn;
 use crate::provenance::{SUBTYPE_NAME_OFFSET, TYPE_NAME_OFFSET};
@@ -33,11 +37,12 @@ use crate::resource_manager::openzt_mods::extensions;
 use crate::scripting::{events, execute_lua, execute_within, mod_scripts, property_names_by_type, reset_console, types_of_class};
 use crate::string_registry::load_string_by_id;
 use crate::type_setters::is_cast_class;
-use crate::util::{get_from_memory, low_byte_bool, save_to_memory};
+use crate::util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory};
 use crate::vanilla_string::{c_string_bytes, object_bytes};
 use crate::ztanimal::animal_offsets;
 use crate::ztbuilding::building_offsets;
 use crate::ztguest::guest_offsets;
+use crate::zthabitatmgr::ZTHabitat;
 
 /// The entity `test_readd_entity` takes out of the world and puts back.
 static READDED: AtomicU32 = AtomicU32::new(0);
@@ -490,6 +495,283 @@ fn with_value<T: Copy>(address: u32, value: T, check: impl FnOnce()) {
     save_to_memory(address, value);
     check();
     save_to_memory(address, was);
+}
+
+/// Exhibits and tanks against the game's own getters and memory, and their handles across removal and loading.
+pub(crate) fn run_scripting_exhibits_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SCRIPTING_EXHIBITS_LIVE";
+    let mut failures = Vec::new();
+
+    let game_mgr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + 0x0023_8048);
+    let was_running: u8 = get_from_memory(game_mgr + 4);
+    save_to_memory(game_mgr + 4, 1u8);
+    reset_console();
+
+    let check = |failures: &mut Vec<String>, what: &str, code: &str| {
+        let code = format!("local zoo = require('@openzt')\n{code}");
+        if let Err(e) = execute_within(&code, Duration::from_secs(300))
+            && failures.len() < 20
+        {
+            failures.push(format!("{what}: {e}"));
+        }
+    };
+
+    let habitats = || {
+        let array = globals().zthabitatmgr().exhibit_array();
+        (0..array.len())
+            .map(|index| array.get_ptr(index))
+            .filter(|&ptr| unsafe { ref_from_memory::<ZTHabitat>(ptr) }.unknown_flag_0x2c == 0)
+            .collect::<Vec<u32>>()
+    };
+    let is_tank = |habitat: u32| unsafe { ref_from_memory::<ZTHabitat>(habitat) }.is_tank();
+    let exhibits = habitats();
+    let Some(tank_index) = exhibits.iter().position(|&habitat| is_tank(habitat)) else {
+        return finish_test(test_name, vec!["the test zoo has no tank".to_string()], failure_log);
+    };
+
+    // Against the game's getters, once its own tallies are current.
+    let check_exhibit = |failures: &mut Vec<String>, index: usize, habitat: u32, what: &str| {
+        let pointer = habitat as *const u32;
+        unsafe { ref_from_memory::<ZTHabitat>(habitat) }.set_dirty_characteristics();
+        let (animals, angry, sick, attractiveness, size, gate) = unsafe {
+            (
+                GET_NUM_ANIMALS_0.vanilla()(pointer, false),
+                GET_NUM_ANGRY_ANIMALS.vanilla()(pointer, false),
+                GET_NUM_SICK_ANIMALS.vanilla()(pointer, false),
+                GET_ATTRACTIVENESS.vanilla()(pointer),
+                GET_SIZE.vanilla()(pointer, false),
+                GET_GATE_TILE_IN.vanilla()(pointer) as u32,
+            )
+        };
+        let data = unsafe { ref_from_memory::<ZTHabitat>(habitat) };
+        let name = decode_game_text(&data.exhibit_name.bytes());
+        let entrance = if gate == 0 {
+            "assert(not pcall(x.entrance, x))".to_string()
+        } else {
+            let [x, y]: [i32; 2] = get_from_memory(gate + 0x34);
+            format!("local gate = x:entrance() assert(gate.x == {x} and gate.y == {y}, `entrance {{gate.x}},{{gate.y}}`)")
+        };
+        let tank = if is_tank(habitat) {
+            let (height, level, purity) = unsafe { (GET_TANK_HEIGHT.vanilla()(pointer), GET_WATER_LEVEL.vanilla()(pointer), GET_WATER_PURITY.vanilla()(pointer)) };
+            let max_purity: i32 = get_from_memory(get_module_base("zoo.exe") as u32 + 0x0023_af00);
+            let water = if get_from_memory::<i32>(habitat + 0x18c) == 0 { "fresh" } else { "salt" };
+            format!(
+                "local t = x:tank()
+                assert(t:height() == {height} and t:water_level() == {level}, `tank {{t:height()}} {{t:water_level()}}`)
+                assert(t:is_filled() == {filled} and t:water() == '{water}')
+                assert(math.abs(t:purity() * {max_purity} - {purity}) < 0.001, `purity {{t:purity()}}`)
+                assert(t == x:tank())",
+                filled = get_from_memory::<u8>(habitat + 0x198) != 0,
+                purity = purity as i32,
+            )
+        } else {
+            "assert(x:tank() == nil)".to_string()
+        };
+        check(
+            failures,
+            what,
+            &format!(
+                "local x = zoo.exhibits()[{number}]
+                assert(x:exists() and x == zoo.exhibits()[{number}])
+                assert(x:name() == {name:?}, `name {{x:name()}}`)
+                assert(#x:tiles() == {size}, `{{#x:tiles()}} tiles`)
+                assert(#x:animals() == {animals}, `{{#x:animals()}} animals`)
+                assert(x:angry_animal_count() == {angry} and x:sick_animal_count() == {sick})
+                assert(x:hungry_animal_count() == {hungry}, `{{x:hungry_animal_count()}} hungry`)
+                assert(x:attractiveness() == {attractiveness}, `attractiveness {{x:attractiveness()}}`)
+                local total, kinds = 0, {{}}
+                for _, a in x:animals() do
+                    total += a:happiness()
+                    kinds[a:type():kind()] = true
+                end
+                assert(math.abs(x:average_happiness() - total / math.max(1, #x:animals())) < 1e-9)
+                for _, species in x:species() do
+                    assert(kinds[species], species)
+                    kinds[species] = nil
+                end
+                assert(next(kinds) == nil, 'a species is missing')
+                assert(x:deterioration() == {deterioration} / 2)
+                assert(x:total_donations() == {total_donations} and x:donations_this_month() == {this_month})
+                assert(x:donations_last_month() == {last_month} and x:total_upkeep() == {upkeep})
+                {entrance}
+                {tank}",
+                number = index + 1,
+                hungry = data.hungry_count,
+                deterioration = data.deterioration,
+                total_donations = f64::from(data.total_donations),
+                this_month = f64::from(data.current_donations),
+                last_month = f64::from(data.last_donations),
+                upkeep = f64::from(data.total_upkeep),
+            ),
+        );
+    };
+    check(&mut failures, "the count", &format!("assert(#zoo.exhibits() == {})", exhibits.len()));
+    for (index, &habitat) in exhibits.iter().enumerate() {
+        check_exhibit(&mut failures, index, habitat, "an exhibit");
+    }
+
+    // Who is in which exhibit, both ways.
+    check(
+        &mut failures,
+        "membership",
+        "local owner, inside = {}, 0
+        for _, x in zoo.exhibits() do
+            for _, t in x:tiles() do owner[`{t.x},{t.y}`] = x end
+        end
+        for _, e in zoo.entities() do
+            local ok, t = pcall(e.tile, e)
+            local expected = if ok then owner[`{t.x},{t.y}`] else nil
+            assert(e:exhibit() == expected, `{e:class()} {e:id()} is in {e:exhibit()}, not {expected}`)
+            inside += if expected then 1 else 0
+        end
+        assert(inside > 0, 'no entity is in an exhibit')
+        local animals = 0
+        for _, x in zoo.exhibits() do
+            for list, class in { animals = 'animal', scenery = 'scenery', buildings = 'building' } do
+                local wanted = 0
+                for _, e in zoo.entities(class) do
+                    if e:exhibit() == x then wanted += 1 end
+                end
+                local got = x[list](x)
+                assert(#got == wanted, `{x} has {#got} of {wanted} {list}`)
+                for _, e in got do assert(e:class() == class and e:exhibit() == x, list) end
+            end
+            animals += #x:animals()
+        end
+        assert(animals > 0, 'no exhibit holds an animal')",
+    );
+
+    // Values the zoo as saved may not show: each set, read back and put back.
+    let tank = exhibits[tank_index];
+    let other_water = i32::from(get_from_memory::<i32>(tank + 0x18c) == 0);
+    with_value(tank + 0x134, 1u32, || {
+        with_value(tank + 0xfc, 12.5f32, || {
+            with_value(tank + 0x100, 25.0f32, || {
+                with_value(tank + 0x104, 50.0f32, || {
+                    with_value(tank + 0x110, 75.0f32, || {
+                        with_value(tank + 0x1a8, 25i32, || {
+                            with_value(tank + 0x18c, other_water, || {
+                                check_exhibit(&mut failures, tank_index, tank, "a changed tank");
+                            });
+                        });
+                    });
+                });
+            });
+        });
+    });
+    let with_animal = exhibits.iter().enumerate().find_map(|(index, &habitat)| {
+        let animal = listed_in_exhibit(&mut failures, index);
+        (animal != 0).then_some((index, habitat, animal))
+    });
+    match with_animal {
+        Some((index, habitat, animal)) => with_value(animal + animal_offsets::ANGRY, 1u8, || {
+            with_value(animal + animal_offsets::SICK, 1u8, || check_exhibit(&mut failures, index, habitat, "an angry, sick animal"));
+        }),
+        None => failures.push("no exhibit holds an animal".to_string()),
+    }
+
+    // A keeper's assignments, seen from both sides.
+    let path = listed(&mut failures, "path").first().map_or(0, |&(_, path)| unsafe { get_tile(path) });
+    if listed(&mut failures, "keeper").is_empty() && !types_of_class("keeper").into_iter().any(|keeper| spawn(keeper, path).is_ok()) {
+        failures.push("the zoo has no keeper and none could be placed".to_string());
+    }
+    if let Some(&(id, keeper)) = listed(&mut failures, "keeper").first() {
+        let (keeper, habitat) = (keeper as *const u32, exhibits[tank_index] as *const u32);
+        unsafe {
+            CLEAR_ASSIGNED_HABITATS.hooked()(keeper);
+            ASSIGN_HABITAT.hooked()(keeper, habitat);
+        }
+        let number = tank_index + 1;
+        check(
+            &mut failures,
+            "an assigned keeper",
+            &format!(
+                "local k, x = zoo.entity({id}), zoo.exhibits()[{number}]
+                local assigned = k:assigned_exhibits()
+                assert(#assigned == 1 and assigned[1] == x)
+                assert(table.find(x:keepers(), k))
+                for _, other in zoo.exhibits() do
+                    for _, keeper in other:keepers() do
+                        assert(keeper:class() == 'keeper' and table.find(keeper:assigned_exhibits(), other))
+                    end
+                end
+                assert(not pcall(function() zoo.animals()[1]:assigned_exhibits() end))"
+            ),
+        );
+        unsafe { REMOVE_ASSIGNED_HABITAT.hooked()(keeper, habitat) };
+        check(
+            &mut failures,
+            "an unassigned keeper",
+            &format!("local k = zoo.entity({id}) assert(#k:assigned_exhibits() == 0 and not table.find(zoo.exhibits()[{number}]:keepers(), k))"),
+        );
+    }
+
+    // Loading rebuilds the exhibits, so handles taken before are stale and never name another.
+    check(&mut failures, "handles before saving", "kept = zoo.exhibits()");
+    let saved = std::env::temp_dir().join("openzt-scripting-exhibits.zoo");
+    let reloaded = save_zoo_file(&saved).and_then(|_| load_zoo_file(&saved));
+    let _ = std::fs::remove_file(&saved);
+    if let Err(e) = reloaded {
+        failures.push(format!("saving and loading: {e}"));
+    }
+    save_to_memory(game_mgr + 4, 1u8);
+    check(
+        &mut failures,
+        "handles after loading",
+        "assert(#zoo.exhibits() == #kept)
+        for _, x in kept do assert(not x:exists(), `{x} still exists`) end
+        for _, x in zoo.exhibits() do assert(not table.find(kept, x), `{x} was given out again`) end",
+    );
+
+    // A handle to an exhibit that is removed, and to its tank.
+    match habitats().into_iter().enumerate().find(|&(_, habitat)| is_tank(habitat)) {
+        Some((index, tank)) => {
+            check(&mut failures, "taking handles", &format!("stale = zoo.exhibits()[{}] water = stale:tank()", index + 1));
+            unsafe { REMOVE_HABITAT_0.hooked()(globals().zthabitatmgr_ptr() as *const u32, tank as *const i32) };
+            check(
+                &mut failures,
+                "the stale handles",
+                "assert(not stale:exists() and not table.find(zoo.exhibits(), stale))
+                local function raises(of, name)
+                    local ok, e = pcall(of[name], of)
+                    assert(not ok and string.find(tostring(e), 'no longer exists', 1, true), `{name}: {ok} {e}`)
+                end
+                for _, name in { 'name', 'entrance', 'tiles', 'animals', 'species', 'scenery', 'buildings', 'keepers', 'average_happiness',
+                    'angry_animal_count', 'sick_animal_count', 'hungry_animal_count', 'attractiveness', 'deterioration', 'total_donations',
+                    'donations_this_month', 'donations_last_month', 'total_upkeep', 'tank' } do
+                    raises(stale, name)
+                end
+                for _, name in { 'height', 'water_level', 'is_filled', 'water', 'purity' } do
+                    raises(water, name)
+                end",
+            );
+        }
+        None => failures.push("the reloaded zoo has no tank".to_string()),
+    }
+
+    if !run_load_live_zoo(&mut None) {
+        failures.push("the test zoo did not reload".to_string());
+    }
+    save_to_memory(game_mgr + 4, was_running);
+    events::clear();
+    reset_console();
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// The address of the first animal of the `index`th exhibit the API lists, `0` when it holds none.
+fn listed_in_exhibit(failures: &mut Vec<String>, index: usize) -> u32 {
+    let code = format!("local a = require('@openzt').exhibits()[{}]:animals()[1] return if a then a:id() else 0", index + 1);
+    match execute_within(&code, Duration::from_secs(60)) {
+        Ok(id) => match id.parse::<i32>() {
+            Ok(0) | Err(_) => 0,
+            Ok(id) => globals().ztworldmgr().get_entity(id, false) as u32,
+        },
+        Err(e) => {
+            failures.push(format!("the animals of exhibit {index}: {e}"));
+            0
+        }
+    }
 }
 
 /// The unit, animal, guest, staff, building and fence methods against the game's own getters and memory.
