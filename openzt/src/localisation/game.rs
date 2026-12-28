@@ -9,7 +9,7 @@ use tracing::{info, warn};
 
 use super::{
     locale::{choose_locale, user_locale},
-    Localisation,
+    Localisation, Reference,
 };
 use crate::{encoding_utils::game_encoding, resource_manager::mod_config::get_openzt_config, string_registry::game_language};
 
@@ -43,6 +43,14 @@ pub(crate) fn resolve(mod_id: &str, reference: &str, variant: Option<&str>) -> S
     match variant {
         Some(variant) => localisation.resolve_variant(mod_id, reference, variant),
         None => localisation.resolve(mod_id, reference, None),
+    }
+}
+
+/// Stops the locales that can't serve the message `reference` points to as a food type's name from doing so.
+pub(crate) fn require_food_name(mod_id: &str, reference: &str) {
+    let Some(parsed) = Reference::parse(reference) else { return };
+    for warning in LOCALISATION.write().unwrap().require_food_name(parsed.mod_id.unwrap_or(mod_id), parsed.message, parsed.attribute) {
+        warn!("{warning}");
     }
 }
 

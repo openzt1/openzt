@@ -327,6 +327,15 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
 
     file_infos.sort_by(|a, b| load_order((&a.filename, &a.mod_def), (&b.filename, &b.mod_def)));
 
+    if cfg!(feature = "experimental") {
+        for file_info in &file_infos {
+            load_strings(&mod_id, &file_info.mod_def)?;
+        }
+        // After every declared string, which a reference of the same name means instead of a message.
+        let configs = file_map.iter().map(|(path, data)| (path.as_str(), data.as_ref()));
+        load_referenced_messages(&mod_id, id_references(configs, file_infos.iter().map(|file_info| &file_info.mod_def)))?;
+    }
+
     // Process files in sorted order
     for file_info in file_infos {
         info!("Loading {} (category: {:?})", file_info.filename, file_info.category);
@@ -347,7 +356,6 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
             for (field, text) in display_texts(&file_info.mod_def) {
                 localisation::game::check_text(&mod_id, &field, text);
             }
-            load_strings(&mod_id, &file_info.mod_def)?;
         }
 
         // Load habitats/locations first (before patches)
@@ -523,6 +531,52 @@ fn display_texts(mod_def: &mods::ModDefinition) -> Vec<(String, &str)> {
 fn load_strings(mod_id: &str, mod_def: &mods::ModDefinition) -> anyhow::Result<()> {
     for (key, string) in declared_strings(mod_id, mod_def)? {
         string_ids::register(&key, string).with_context(|| format!("No free string ID for '{key}'"))?;
+    }
+    Ok(())
+}
+
+/// The `@` references a mod's configs and patches make in `cNameID` and `cHelpID`, each with where it is.
+pub(crate) fn id_references<'a>(
+    files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+    definitions: impl IntoIterator<Item = &'a mods::ModDefinition>,
+) -> Vec<(String, String)> {
+    let mut configs: Vec<(&str, &[u8])> = files.into_iter().filter(|(path, _)| string_ids::is_config(path)).collect();
+    configs.sort_unstable_by_key(|&(path, _)| path);
+
+    let mut references = Vec::new();
+    for (path, data) in configs {
+        let config = crate::encoding_utils::decode_game_text(data);
+        references.extend(string_ids::message_references(&config).map(|(key, reference)| (format!("{path} {key}"), reference.to_string())));
+    }
+    for (name, patch) in definitions.into_iter().flat_map(|definition| definition.patches().iter().flatten()) {
+        let mut written = patch.written_entries();
+        written.sort_unstable();
+        references.extend(
+            written
+                .into_iter()
+                .filter(|(key, value)| string_ids::is_message_id_key(key) && value.starts_with('@'))
+                .map(|(key, value)| (format!("patches.{name} {key}"), value.trim_end().to_string())),
+        );
+    }
+    references
+}
+
+/// Registers the messages referred to by ID, and reports those that can't be shown. The pre-pass has normally
+/// allocated their IDs already.
+fn load_referenced_messages(mod_id: &str, references: Vec<(String, String)>) -> anyhow::Result<()> {
+    for (field, reference) in references {
+        // Resolving the config reports a reference that can't name a message.
+        let Some((key, string)) = string_ids::referenced_message(mod_id, &reference) else {
+            continue;
+        };
+        let declared = string_ids::declared(&key);
+        if declared.as_ref().is_some_and(|declared| !declared.referenced) {
+            continue;
+        }
+        localisation::game::check_text(mod_id, &field, &reference);
+        if declared.is_none() {
+            string_ids::register(&key, string).with_context(|| format!("No free string ID for '{key}'"))?;
+        }
     }
     Ok(())
 }

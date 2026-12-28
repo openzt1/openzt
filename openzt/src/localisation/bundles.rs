@@ -8,10 +8,7 @@ use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use tracing::warn;
 use unic_langid::LanguageIdentifier;
 
-use super::{
-    locale::{en_us, fallback_chain, parse_locale},
-    specifiers::{arguments, Argument},
-};
+use super::locale::{en_us, fallback_chain, parse_locale};
 use crate::encoding_utils::decode_game_text;
 
 pub(super) struct ModBundles {
@@ -142,23 +139,14 @@ impl ModBundles {
         })
     }
 
-    /// `expected` is `None` for a message the game never passes to `sprintf`.
-    pub(super) fn require(&mut self, message: &str, attribute: Option<&str>, expected: Option<&[Argument]>) -> Vec<String> {
+    /// Stops each locale where the message needs arguments, or where `problem` finds its text unfit, from serving it.
+    pub(super) fn require(&mut self, message: &str, attribute: Option<&str>, problem: impl Fn(&str) -> Option<String>) -> Vec<String> {
         let name = entry_name(message, attribute);
         let mut warnings = Vec::new();
         for locale in self.chain.clone() {
             let Some((text, errors)) = self.format_in(&locale, message, attribute, None) else { continue };
-            let problem = if !errors.is_empty() {
-                format!("the game reads it without arguments, but {errors:?}")
-            } else if let Some(expected) = expected {
-                match arguments(&text) {
-                    Ok(found) if found == expected => continue,
-                    Ok(found) => format!("its `%` specifiers take {found:?}, the game passes {expected:?}"),
-                    Err(sequence) => format!("`{sequence}` is not a `%` specifier (write `%%` for a percent sign)"),
-                }
-            } else {
-                continue;
-            };
+            let problem = if errors.is_empty() { problem(&text) } else { Some(format!("the game reads it without arguments, but {errors:?}")) };
+            let Some(problem) = problem else { continue };
             warnings.push(format!("`{name}` for {locale} is not used: {problem}"));
             self.rejected.entry(locale).or_default().insert(name.clone());
         }

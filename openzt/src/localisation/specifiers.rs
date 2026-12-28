@@ -66,6 +66,34 @@ pub(crate) fn arguments(format: &str) -> Result<Vec<Argument>, String> {
     Ok(found)
 }
 
+/// Whether `BFApp::buildString` formats `format` with exactly one string. It is not `printf`: `%s` takes the next
+/// argument and `%1s` the first, any other digit reads an argument that wasn't passed, `%%` is a percent sign, and a
+/// `%` at the end runs past the string.
+pub(crate) fn takes_one_string_in_build_string(format: &str) -> bool {
+    // Its first pass reads the digit after every `%`, the second of `%%` included.
+    if format.as_bytes().windows(2).any(|pair| pair[0] == b'%' && matches!(pair[1], b'2'..=b'9')) {
+        return false;
+    }
+    let (mut next, mut first) = (0, 0);
+    let mut rest = format;
+    while let Some(start) = rest.find('%') {
+        let after = &rest[start + 1..];
+        let length = if after.starts_with('%') {
+            1
+        } else if after.starts_with('s') {
+            next += 1;
+            1
+        } else if after.starts_with("1s") {
+            first += 1;
+            2
+        } else {
+            return false;
+        };
+        rest = &after[length..];
+    }
+    (next == 1 && first == 0) || (next == 0 && first > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Argument::*, *};
@@ -79,6 +107,16 @@ mod tests {
         assert_eq!(arguments("%ls %S %hs"), Ok(vec![WideString, WideString, String]));
         assert_eq!(arguments("%%s"), Ok(vec![]));
         assert_eq!(arguments("é%sé"), Ok(vec![String]));
+    }
+
+    #[test]
+    fn test_build_string_takes_one_string() {
+        for format in ["Meat %s", "%s", "%1s and %1s", "100%% %s", "é%sé"] {
+            assert!(takes_one_string_in_build_string(format), "{format}");
+        }
+        for format in ["Meat", "%s %s", "%s %1s", "%d", "%5s", "%2s", "%%2s %s", "%s %", "%s %é", "%-s", "%1d", "%%"] {
+            assert!(!takes_one_string_in_build_string(format), "{format}");
+        }
     }
 
     #[test]

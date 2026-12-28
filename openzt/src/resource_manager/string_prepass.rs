@@ -29,6 +29,7 @@ pub(crate) fn run(paths: &[String], discovered_mods: &HashMap<String, (String, m
         .map(|(mod_id, _)| mod_id)
         .collect();
     mod_ids.sort();
+    let mut referenced = Vec::new();
 
     let lowercase_archive = |mod_id: &String| discovered_mods.get(mod_id).map(|(archive_name, _)| archive_name.to_lowercase());
     let disabled_mod_archives: HashSet<String> = disabled_mods.iter().filter_map(lowercase_archive).collect();
@@ -60,9 +61,13 @@ pub(crate) fn run(paths: &[String], discovered_mods: &HashMap<String, (String, m
         if let Err(e) = add_locales(mod_id, path, meta) {
             warn!("Could not read the locales of mod {mod_id}: {e:#}");
         }
-        if let Err(e) = add_mod(mod_id, path, &mut used, &mut declared) {
+        if let Err(e) = add_mod(mod_id, path, &mut used, &mut declared, &mut referenced) {
             warn!("String ID pre-pass could not read the defs of mod {mod_id}: {e:#}");
         }
+    }
+    // Once every mod's strings are in: a reference to a declared name means that string, not a message.
+    for (key, string) in referenced {
+        declared.entry(key).or_insert(string);
     }
 
     let keys = declared.len();
@@ -97,8 +102,15 @@ fn add_locales(mod_id: &str, path: &Path, meta: &mods::Meta) -> anyhow::Result<(
     Ok(())
 }
 
-/// The keys a mod's defs declare, habitats and locations included, and the numbers its patches write.
-fn add_mod(mod_id: &str, path: &Path, used: &mut HashSet<u32>, declared: &mut BTreeMap<String, KeyedString>) -> anyhow::Result<()> {
+/// The keys a mod's defs declare, habitats and locations included, the numbers its patches write, and the messages its
+/// configs and patches refer to by ID.
+fn add_mod(
+    mod_id: &str,
+    path: &Path,
+    used: &mut HashSet<u32>,
+    declared: &mut BTreeMap<String, KeyedString>,
+    referenced: &mut Vec<(String, KeyedString)>,
+) -> anyhow::Result<()> {
     let mut archive = ZtdArchive::new(path)?;
     let mut names: Vec<String> = archive.file_names().filter(|name| name.starts_with("defs/") && !name.ends_with('/')).collect();
     names.sort();
@@ -119,8 +131,8 @@ fn add_mod(mod_id: &str, path: &Path, used: &mut HashSet<u32>, declared: &mut BT
     // The first declaration of a key wins, as it does when the mod loads.
     definitions.sort_by(|a, b| loading::load_order((a.0, &a.1), (b.0, &b.1)));
 
-    for (name, definition) in definitions {
-        match loading::declared_strings(mod_id, &definition) {
+    for (name, definition) in &definitions {
+        match loading::declared_strings(mod_id, definition) {
             Ok(strings) => {
                 for (key, string) in strings {
                     declared.entry(key).or_insert(string);
@@ -128,12 +140,22 @@ fn add_mod(mod_id: &str, path: &Path, used: &mut HashSet<u32>, declared: &mut BT
             }
             Err(e) => warn!("String ID pre-pass skipped the strings of {name} of mod {mod_id}: {e:#}"),
         }
-        for (key, string) in loading::declared_places(mod_id, &definition) {
+        for (key, string) in loading::declared_places(mod_id, definition) {
             declared.entry(key).or_insert(string);
         }
-        for value in definition.patches().iter().flat_map(|patches| patches.values()).flat_map(mods::Patch::written_values) {
+        for (_, value) in definition.patches().iter().flat_map(|patches| patches.values()).flat_map(mods::Patch::written_entries) {
             add_config_numbers(value, used);
         }
     }
+
+    let mut configs = Vec::new();
+    for name in archive.file_names().filter(|name| is_config(name)).collect::<Vec<_>>() {
+        let mut file = archive.by_name(&name)?;
+        let mut data = vec![0u8; file.size() as usize];
+        file.read_exact(&mut data)?;
+        configs.push((name, data));
+    }
+    let references = loading::id_references(configs.iter().map(|(name, data)| (name.as_str(), data.as_slice())), definitions.iter().map(|(_, definition)| definition));
+    referenced.extend(references.iter().filter_map(|(_, reference)| string_ids::referenced_message(mod_id, reference)));
     Ok(())
 }

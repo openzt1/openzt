@@ -13,11 +13,11 @@ before the first archive loads.
 
 | Key | Names |
 |---|---|
-| `mod_id:name`, `mod_id:name.attribute` | a string an OpenZT mod declares |
+| `mod_id:name`, `mod_id:name.attribute` | a string an OpenZT mod declares, or a Fluent message its `cNameID` or `cHelpID` names |
 | `mod_id:habitat/name`, `mod_id:location/name` | a habitat or location |
 | `openzt:expansion/name` | a custom expansion, allocated after loading |
 
-Types have no key of their own: a `cNameID` or `cHelpID` written `@name` uses the key of that string. `mod_id` and string
+Types have no key of their own: a `cNameID` or `cHelpID` written `@name` uses the key of that string or message. `mod_id` and string
 names are therefore permanent once saves exist. Changing a string's displayed text keeps its ID; renaming the string or
 the mod makes a new key, and saves holding the old one treat it as missing (see "Loading"). Renaming is not supported.
 `previous_id` covers only a move from a hand-picked number.
@@ -47,9 +47,19 @@ string, habitat and location keys.
 
 ### `@name` in config files
 
-Any key in a config can be set to `@name` (or `@name.attribute`), a string its mod declares. This works in the config
-files of a `combined` mod and in anything a mod's patches write. The number replaces the reference before the game parses
-the file. A name the mod doesn't declare is logged and left as written.
+Any key in a config can be set to `@name` (or `@name.attribute`), a string its mod declares, or `@other.mod:name` for
+another mod's. This works in the config files of a `combined` mod and in anything a mod's patches write. The number
+replaces the reference before the game parses the file.
+
+In `cNameID` and `cHelpID` the name can also be a Fluent message of `locales/`, with no `[strings]` entry. A `[strings]`
+entry of the same name wins. Such a reference gets an ID whether or not any locale has the message, so IDs don't depend on
+the language; a missing message is a load warning and the game shows the reference. The long help (`N + 30000`) is the
+message's `.long` and the article name (`N + 55000`) its `.the`, each falling back to the value. `the` and `long` have no
+ID of their own. A food type (`cFood = 1`) has its name formatted with how full it is, so each locale's message needs
+one `%s`; a locale without is not used.
+
+In any other key a name that is neither a declared string nor named by some `cNameID` or `cHelpID` is logged and left as
+written.
 
 ```ini
 [Characteristics/Integers]
@@ -64,6 +74,7 @@ Use `cNameID` and `cHelpID` this way for a mod's own types only. The game looks 
 `ZTHabitat::reviseSpeciesList`, the deer in the cheats and in reproduction), so changing a stock type's `cNameID` breaks
 them; vanilla crashes when the lion's is gone.
 
+`openzt/scripts/fluent_name_ids.py` checks messages, with a save made in one language and loaded in another.
 `openzt/scripts/symbolic_name_ids.py` checks the strings, and a save round trip through vanilla. There the IDs are kept
 and the names are blank: the animal panel's sentence ends early ("<animal> does not like .") and nothing crashes.
 

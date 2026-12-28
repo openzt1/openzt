@@ -14,6 +14,7 @@ use unic_langid::LanguageIdentifier;
 
 use bundles::ModBundles;
 pub(crate) use specifiers::Argument;
+use specifiers::{arguments, takes_one_string_in_build_string};
 
 /// Whether `name` is a Fluent identifier: `[a-zA-Z][a-zA-Z0-9_-]*`.
 pub(crate) fn is_identifier(name: &str) -> bool {
@@ -113,9 +114,11 @@ impl Localisation {
         if let Some(Reference { mod_id, message, attribute }) = Reference::parse(reference) {
             let mod_id = mod_id.unwrap_or(current_mod);
             if let Some(bundles) = self.mods.get_mut(mod_id) {
-                let mut found = bundles.require(message, attribute, None);
+                let mut found = bundles.require(message, attribute, |_| None);
                 if attribute.is_none() {
-                    found.extend(bundles.require(message, Some("long"), None));
+                    for variant in ["long", "the"] {
+                        found.extend(bundles.require(message, Some(variant), |_| None));
+                    }
                 }
                 // The caller names the mod the reference is written in.
                 let owner = if mod_id == current_mod { String::new() } else { format!("mod `{mod_id}`: ") };
@@ -132,10 +135,25 @@ impl Localisation {
     /// For a message the game reads itself: it must resolve without arguments and take `expected` from the game's
     /// `sprintf`. A locale where it doesn't is reported and no longer serves it.
     pub(crate) fn require(&mut self, mod_id: &str, message: &str, attribute: Option<&str>, expected: &[Argument]) -> Vec<String> {
+        self.require_text(mod_id, message, attribute, |text| match arguments(text) {
+            Ok(found) if found == expected => None,
+            Ok(found) => Some(format!("its `%` specifiers take {found:?}, the game passes {expected:?}")),
+            Err(sequence) => Some(format!("`{sequence}` is not a `%` specifier (write `%%` for a percent sign)")),
+        })
+    }
+
+    /// [`Self::require`] for a food type's name, which the game formats with `BFApp::buildString` and one string.
+    pub(crate) fn require_food_name(&mut self, mod_id: &str, message: &str, attribute: Option<&str>) -> Vec<String> {
+        self.require_text(mod_id, message, attribute, |text| {
+            (!takes_one_string_in_build_string(text)).then(|| "a food name needs one `%s`, for how full the food is".to_string())
+        })
+    }
+
+    fn require_text(&mut self, mod_id: &str, message: &str, attribute: Option<&str>, problem: impl Fn(&str) -> Option<String>) -> Vec<String> {
         let Some(bundles) = self.mods.get_mut(mod_id) else {
             return Vec::new();
         };
-        bundles.require(message, attribute, Some(expected)).into_iter().map(|warning| format!("mod `{mod_id}`: {warning}")).collect()
+        bundles.require(message, attribute, problem).into_iter().map(|warning| format!("mod `{mod_id}`: {warning}")).collect()
     }
 }
 
@@ -311,6 +329,20 @@ mod tests {
             assert_eq!(warnings.len(), count, "{reference}: {warnings:?}");
             assert!(warnings.last().unwrap().contains(reference), "{warnings:?}");
         }
+    }
+
+    #[test]
+    fn test_require_food_name() {
+        let files = [("locales/de-DE/a.ftl", "chow = Futter\nmeat = Fleisch %s"), ("locales/en-US/a.ftl", "chow = Chow %s\nmeat = Meat")];
+        let (mut localisation, _) = localisation("de-DE", None, &files);
+
+        let warnings = localisation.require_food_name("a.mod", "chow", None);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("a.mod") && warnings[0].contains("`chow` for de-DE"), "{warnings:?}");
+        assert_eq!(format(&localisation, "chow").as_deref(), Some("Chow %s"));
+
+        assert_eq!(localisation.require_food_name("a.mod", "meat", None).len(), 1);
+        assert_eq!(format(&localisation, "meat").as_deref(), Some("Fleisch %s"));
     }
 
     #[test]

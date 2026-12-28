@@ -775,14 +775,14 @@ pub struct RemoveSectionPatch {
 }
 
 impl Patch {
-    /// The values the patch writes into its target.
-    pub fn written_values(&self) -> Vec<&String> {
+    /// The keys and values the patch writes into its target.
+    pub fn written_entries(&self) -> Vec<(&String, &String)> {
         match self {
-            Patch::SetKey(patch) => vec![&patch.value],
-            Patch::SetKeys(patch) => patch.keys.values().collect(),
-            Patch::AppendValue(patch) => vec![&patch.value],
-            Patch::AppendValues(patch) => patch.values.iter().collect(),
-            Patch::AddSection(patch) => patch.keys.values().collect(),
+            Patch::SetKey(patch) => vec![(&patch.key, &patch.value)],
+            Patch::SetKeys(patch) => patch.keys.iter().collect(),
+            Patch::AppendValue(patch) => vec![(&patch.key, &patch.value)],
+            Patch::AppendValues(patch) => patch.values.iter().map(|value| (&patch.key, value)).collect(),
+            Patch::AddSection(patch) => patch.keys.iter().collect(),
             Patch::Replace(_)
             | Patch::Merge(_)
             | Patch::Delete(_)

@@ -33,6 +33,8 @@ openzt/scripts/*
 !openzt/scripts/type_provenance.py
 # A save named on the command line, checked in the live game.
 !openzt/scripts/command_line_load.py
+# Type IDs naming Fluent messages, saved in one language and loaded in another.
+!openzt/scripts/fluent_name_ids.py
 # Which ported detours the determinism runs never enter, and why.
 !openzt/scripts/detour_coverage.py
 !openzt/scripts/detour_coverage_groups.tsv

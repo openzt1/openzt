@@ -135,6 +135,13 @@ fn setup_test_files() -> anyhow::Result<()> {
     let test_order_file = ZTFile::Text(test_order_cstring, ZTFileType::Ai, test_order_content.len() as u32);
     add_ztfile(Path::new(""), "animals/test_order.ai".to_string(), test_order_file)?;
 
+    // Create animals/test_message_ids.ai for the localisation mod's patches
+    let message_ids_content = "[Test]
+";
+    let message_ids_cstring = CString::new(message_ids_content)?;
+    let message_ids_file = ZTFile::Text(message_ids_cstring, ZTFileType::Ai, message_ids_content.len() as u32);
+    add_ztfile(Path::new(""), "animals/test_message_ids.ai".to_string(), message_ids_file)?;
+
     Ok(())
 }
 

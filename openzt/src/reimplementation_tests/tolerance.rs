@@ -763,7 +763,7 @@ fn game_string(id: u32) -> String {
     let app = crate::string_registry::GLOBAL_BFAPP as *const u32;
     unsafe { LOAD_STRING.hooked()(app, id as *const u32, buffer.as_mut_ptr()) };
     let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
-    String::from_utf8_lossy(&buffer[..end]).into_owned()
+    crate::encoding_utils::decode_game_text(&buffer[..end])
 }
 
 /// Vanilla's "<animal> is unhappy with <the name>", as the animal panel builds it for a scenery type.
@@ -793,16 +793,25 @@ fn names(spec: &str) -> Result<String, String> {
     let (name, help) = (name_id(entity_type), get_from_memory::<u32>(entity_type + help_offset as u32));
     let animal = *live_entities(crate::ztanimal::ANIMAL_TYPE_TAG_RVA).first().ok_or("the zoo has no animal")?;
     let animal_name = get_string_from_memory(get_from_memory::<u32>(animal + ENTITY_NAME));
+    let of_type: Vec<u32> = world_entities().into_iter().filter(|&entity| get_from_memory::<u32>(entity + ENTITY_TYPE) == entity_type).collect();
+    let entity_names: Vec<String> = of_type.iter().map(|&entity| get_string_from_memory(get_from_memory::<u32>(entity + ENTITY_NAME))).collect();
     Ok(format!(
-        "name_id={name},help_id={help},count={},favourites={},name={},article={},help={},long={},animal={animal_name},unhappy={}",
-        world_entities().into_iter().filter(|&entity| get_from_memory::<u32>(entity + ENTITY_TYPE) == entity_type).count(),
+        "name_id={name},help_id={help},count={},favourites={},name={},article={},help={},long={},entity_names={},animal={animal_name},unhappy={}",
+        of_type.len(),
         guests().into_iter().filter(|&guest| get_from_memory::<u32>(guest + FAVOURITE_SPECIES) == name).count(),
         game_string(name),
         game_string(name + 55000),
         game_string(help),
         game_string(help + 30000),
+        entity_names.join("|"),
         unhappy_message(animal, entity_type),
     ))
+}
+
+/// The keys starting with `prefix` and their IDs.
+fn allocations(prefix: &str) -> String {
+    let allocated = string_ids::allocations().into_iter().filter(|(key, _)| key.starts_with(prefix));
+    allocated.map(|(key, id)| format!("{key}={id}")).collect::<Vec<_>>().join(",")
 }
 
 /// Makes `spec` every guest's favourite species.
@@ -823,6 +832,7 @@ fn select_expansion(name: &str) -> Result<String, String> {
 pub(super) fn execute(command: &str, argument: &str) -> Result<String, String> {
     match command {
         "names" => names(argument),
+        "allocations" => Ok(allocations(argument)),
         "favourite" => set_favourite(argument),
         "expansion" => select_expansion(argument),
         "inject" => inject(argument),

@@ -3,3 +3,7 @@ bamboo-forest = Bambuswald
 red-panda = Roter Panda
     .help = Ein scheuer Kletterer aus dem Himalaya.
 greeting = Hallo { $name }
+snow-leopard = Schneeleopard
+    .the = der Schneeleopard
+    .long = Ein Schneeleopard.
+    .sign = Vorsicht, bissig

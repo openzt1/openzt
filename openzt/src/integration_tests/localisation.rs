@@ -1,3 +1,4 @@
+use crate::resource_manager::lazyresourcemap::get_file;
 use crate::resource_manager::openzt_mods::{get_habitat_id, get_location_id};
 use crate::string_ids;
 use crate::string_registry::get_string_from_registry;
@@ -12,9 +13,10 @@ pub const LOCALE: &str = "it-IT";
 /// The localisation test mod, as an in-memory file map.
 #[cfg(feature = "integration-tests")]
 pub fn create_test_mod_file_map() -> std::collections::HashMap<String, Box<[u8]>> {
-    let files: [(&str, &[u8]); 6] = [
+    let files: [(&str, &[u8]); 7] = [
         ("meta.toml", include_bytes!("../../resources/test/localisation-test/meta.toml")),
         ("defs/references.toml", include_bytes!("../../resources/test/localisation-test/defs/references.toml")),
+        ("defs/message_ids.toml", include_bytes!("../../resources/test/localisation-test/defs/message_ids.toml")),
         ("locales/de-DE/animals.ftl", include_bytes!("../../resources/test/localisation-test/locales/de-DE/animals.ftl")),
         ("locales/en-US/animals.ftl", include_bytes!("../../resources/test/localisation-test/locales/en-US/animals.ftl")),
         ("resources/test/icon", include_bytes!("../../resources/test/N")),
@@ -29,6 +31,7 @@ crate::integration_tests![
     test_unresolved_reference_shows_as_written,
     test_message_needing_arguments_falls_back,
     test_literal_text_warns_once,
+    test_name_and_help_ids_name_messages,
 ];
 
 /// Fails unless each ID displays its text.
@@ -81,6 +84,35 @@ fn test_unresolved_reference_shows_as_written() -> TestResult {
 
 fn test_message_needing_arguments_falls_back() -> TestResult {
     check_displayed("test_message_needing_arguments_falls_back", &[("greeting", string_id("greeting"), "Hello")])
+}
+
+/// The number the localisation mod's patches left in `section` for `key`.
+fn patched_id(section: &str, key: &str) -> Option<u32> {
+    let (_, data) = get_file("animals/test_message_ids.ai")?;
+    let text = String::from_utf8_lossy(&data);
+    let mut lines = text.lines().skip_while(|line| line.trim() != format!("[{section}]")).skip(1).take_while(|line| !line.trim_start().starts_with('['));
+    lines.find_map(|line| line.split_once('=').filter(|(found, _)| found.trim() == key)?.1.trim().parse().ok())
+}
+
+fn test_name_and_help_ids_name_messages() -> TestResult {
+    let test_name = "test_name_and_help_ids_name_messages";
+    let (name, help) = (patched_id("direct", "cNameID"), patched_id("direct", "cHelpID"));
+    let (sign, missing) = (patched_id("other", "cNameID"), patched_id("other", "cHelpID"));
+    let allocated = string_id("snow-leopard");
+    if name != allocated || help != allocated || allocated.is_none() {
+        return TestResult::fail(test_name, format!("cNameID {name:?} and cHelpID {help:?} should be {allocated:?}"));
+    }
+    check_displayed(
+        test_name,
+        &[
+            ("the name", name, "Schneeleopard"),
+            ("its article name", name.map(|id| id + 55000), "der Schneeleopard"),
+            ("the long help", help.map(|id| id + 30000), "Ein Schneeleopard."),
+            ("an attribute", sign, "Vorsicht, bissig"),
+            ("a missing message", missing, "@no-such-animal"),
+            ("a missing message's long help", missing.map(|id| id + 30000), "@no-such-animal"),
+        ],
+    )
 }
 
 fn test_literal_text_warns_once() -> TestResult {

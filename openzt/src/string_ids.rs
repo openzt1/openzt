@@ -16,7 +16,8 @@ use windows::Win32::{Foundation::HMODULE, System::LibraryLoader::GetModuleFileNa
 use crate::{
     dll_dependencies::language_dll_paths,
     encoding_utils::decode_game_text,
-    localisation, lua_fn,
+    localisation::{self, Reference},
+    lua_fn,
     resource_manager::lazyresourcemap::{get_file, get_file_names},
     string_registry::{load_strings_from_pe, override_string_ids, GLOBAL_BFAPP},
     util::get_from_memory,
@@ -52,6 +53,52 @@ fn is_article_name_free(id: u32, used: &HashSet<u32>) -> bool {
 
 /// Config keys whose value is the content's own ID. A show trick's is `id`, in its `[.../tricks/...]` section.
 const OWN_ID_KEYS: [&str; 4] = ["cNameID", "cHelpID", "nameID", "name"];
+
+/// The config keys whose `@` reference may name a Fluent message rather than a declared string.
+const MESSAGE_ID_KEYS: [&str; 2] = ["cNameID", "cHelpID"];
+
+pub(crate) fn is_message_id_key(key: &str) -> bool {
+    MESSAGE_ID_KEYS.iter().any(|id_key| key.eq_ignore_ascii_case(id_key))
+}
+
+/// The key and value of a config line, comments and section headers aside.
+fn config_entry(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    if line.starts_with([';', '#', ':', '[']) {
+        return None;
+    }
+    let (key, value) = line.split_once('=')?;
+    Some((key.trim(), value.split([';', '#']).next().unwrap_or_default().trim()))
+}
+
+/// Each `@` reference `config` writes to a key that may name a message, with that key.
+pub(crate) fn message_references(config: &str) -> impl Iterator<Item = (&str, &str)> {
+    config
+        .lines()
+        .filter_map(config_entry)
+        .filter(|(key, value)| is_message_id_key(key) && value.starts_with('@'))
+        .map(|(key, value)| (key, value.split_whitespace().next().unwrap_or_default()))
+}
+
+/// Whether the config is a food type's, whose name `ZTFood::createName` uses as a format.
+fn is_food_config(config: &str) -> bool {
+    config.lines().filter_map(config_entry).any(|(key, value)| key.eq_ignore_ascii_case("cFood") && value == "1")
+}
+
+/// The key a reference written in `mod_id` names.
+fn reference_key(mod_id: &str, reference: &Reference) -> String {
+    string_key(reference.mod_id.unwrap_or(mod_id), reference.message, reference.attribute)
+}
+
+/// The key a `cNameID` or `cHelpID` reference in `mod_id` names, and the string serving the message it stands for if no
+/// `[strings]` entry has that key. `None` if it can't name one: `the` and `long` have no ID of their own.
+pub(crate) fn referenced_message(mod_id: &str, reference: &str) -> Option<(String, KeyedString)> {
+    let parsed = Reference::parse(reference)?;
+    if matches!(parsed.attribute, Some("the" | "long")) {
+        return None;
+    }
+    Some((reference_key(mod_id, &parsed), KeyedString { referenced: true, ..KeyedString::of_mod(mod_id, reference) }))
+}
 
 /// Adds the IDs the content a config defines goes by, which no [`KeyedString::previous_id`] may take over.
 fn add_held_ids(config: &str, held: &mut HashSet<u32>) {
@@ -227,6 +274,8 @@ pub(crate) struct KeyedString {
     pub previous_id: Option<u32>,
     /// The mod whose Fluent messages the texts may refer to with `@`.
     pub owner: Option<String>,
+    /// Declared by a `cNameID` or `cHelpID` reference to a message, not by `[strings]`.
+    pub referenced: bool,
 }
 
 impl KeyedString {
@@ -394,7 +443,10 @@ impl Allocations {
             });
         }
         let string = self.strings.get(&id.checked_sub(ARTICLE_NAME_OFFSET)?)?;
-        Some(served(string, string.article.as_deref().unwrap_or(&string.value), None))
+        Some(match &string.article {
+            Some(article) => served(string, article, None),
+            None => served(string, &string.value, Some("the")),
+        })
     }
 
     /// Allocates the declared keys in sorted order, so the result doesn't depend on the order they were found in.
@@ -478,6 +530,12 @@ pub(crate) fn id_of(key: &str) -> Option<u32> {
     ALLOCATIONS.lock().unwrap().ids.get(key).copied()
 }
 
+/// What the key was declared as.
+pub(crate) fn declared(key: &str) -> Option<KeyedString> {
+    let allocations = ALLOCATIONS.lock().unwrap();
+    allocations.strings.get(allocations.ids.get(key)?).cloned()
+}
+
 /// `line` with its `@name` value replaced by the ID `id_of` gives that name. `Err` holds a name without one.
 fn resolve_name_reference(line: &[u8], id_of: &impl Fn(&str) -> Option<u32>) -> Option<Result<Vec<u8>, String>> {
     if line.trim_ascii_start().first().is_some_and(|byte| b";#:[".contains(byte)) {
@@ -516,17 +574,31 @@ fn resolve_config(config: &[u8], id_of: impl Fn(&str) -> Option<u32>) -> (Option
 }
 
 /// The config of a mod with each `key = @name` value replaced by the ID allocated to that name, or `None` if nothing
-/// changed. A name the mod doesn't declare is logged and left as written.
+/// changed. A name without an ID is logged and left as written. A food type's name is checked as the format it is.
 pub(crate) fn resolve_name_references(mod_id: &str, file_name: &str, config: &[u8]) -> Option<Vec<u8>> {
-    let id_of_name = |name: &str| {
-        let (name, attribute) = name.split_once('.').map_or((name, None), |(name, attribute)| (name, Some(attribute)));
-        id_of(&string_key(mod_id, name, attribute))
-    };
+    let id_of_name = |name: &str| id_of(&reference_key(mod_id, &Reference::parse(&format!("@{name}"))?));
     let (resolved, unresolved) = resolve_config(config, id_of_name);
     for name in unresolved {
-        error!("{file_name} of mod {mod_id}: '@{name}' is not a string the mod declares");
+        error!("{file_name} of mod {mod_id}: '@{name}' is not a string the mod declares, or a message in cNameID or cHelpID");
+    }
+    if resolved.is_some() {
+        require_food_name_format(mod_id, &decode_game_text(config));
     }
     resolved
+}
+
+fn require_food_name_format(mod_id: &str, config: &str) {
+    if !is_food_config(config) {
+        return;
+    }
+    for (_, reference) in message_references(config).filter(|(key, _)| key.eq_ignore_ascii_case("cNameID")) {
+        let Some(declared) = Reference::parse(reference).and_then(|parsed| declared(&reference_key(mod_id, &parsed))) else {
+            continue;
+        };
+        if let Some(owner) = declared.owner.filter(|_| declared.value.starts_with('@')) {
+            localisation::game::require_food_name(&owner, &declared.value);
+        }
+    }
 }
 
 /// The string for `id`, with a reference to a mod's message resolved in the game's language.
@@ -687,7 +759,7 @@ mod tests {
         let served = |text, variant| Some(Served { text, owner: Some("mod"), variant });
         assert_eq!(allocations.lookup(plain), served("@a", None));
         assert_eq!(allocations.lookup(plain + 30000), served("@a", Some("long")));
-        assert_eq!(allocations.lookup(plain + 55000), served("@a", None));
+        assert_eq!(allocations.lookup(plain + 55000), served("@a", Some("the")));
         assert_eq!(allocations.lookup(long + 30000), served("@b.help", None));
     }
 
@@ -781,6 +853,31 @@ mod tests {
         let (resolved, unresolved) = resolve_config(b"cNameID = @bush\ncHelpID = 9200\ncnameid=@", |_| None);
         assert_eq!(resolved, None);
         assert_eq!(unresolved, ["bush", ""]);
+    }
+
+    #[test]
+    fn message_references_are_those_of_name_and_help_ids() {
+        let config = "[Characteristics/Integers]\r\ncNameID = @rock ; @no\r\n CHELPID=@other.mod:rock.tip\r\ncNameID = 5\r\n;cNameID = @no\r\nnameID = @no\r\n[@no]\r\n";
+        assert_eq!(message_references(config).collect::<Vec<_>>(), [("cNameID", "@rock"), ("CHELPID", "@other.mod:rock.tip")]);
+    }
+
+    #[test]
+    fn a_referenced_message_is_keyed_by_the_mod_and_name_it_points_to() {
+        let key = |reference| referenced_message("a.mod", reference).map(|(key, _)| key);
+        assert_eq!(key("@rock").as_deref(), Some("a.mod:rock"));
+        assert_eq!(key("@rock.tip").as_deref(), Some("a.mod:rock.tip"));
+        assert_eq!(key("@b.mod:rock").as_deref(), Some("b.mod:rock"));
+        for reference in ["@rock.the", "@rock.long", "@", "@9", "rock"] {
+            assert_eq!(key(reference), None, "{reference}");
+        }
+        let string = referenced_message("a.mod", "@b.mod:rock").unwrap().1;
+        assert_eq!(string, KeyedString { referenced: true, ..KeyedString::of_mod("a.mod", "@b.mod:rock") });
+    }
+
+    #[test]
+    fn food_configs_are_marked_by_c_food() {
+        assert!(is_food_config("[Characteristics/Integers]\r\ncFood = 1 ; yes"));
+        assert!(!is_food_config("cFood = 0\ncFoodUnits = 1\n;cFood = 1"));
     }
 
     #[test]

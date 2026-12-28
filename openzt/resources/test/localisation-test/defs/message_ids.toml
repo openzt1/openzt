@@ -1,0 +1,17 @@
+[patches.direct]
+operation = "add_section"
+target = "animals/test_message_ids.ai"
+section = "direct"
+
+[patches.direct.keys]
+cNameID = "@snow-leopard"
+cHelpID = "@snow-leopard"
+
+[patches.other]
+operation = "add_section"
+target = "animals/test_message_ids.ai"
+section = "other"
+
+[patches.other.keys]
+cNameID = "@snow-leopard.sign"
+cHelpID = "@no-such-animal"
