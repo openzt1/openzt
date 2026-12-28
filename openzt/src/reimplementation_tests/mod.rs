@@ -160,6 +160,7 @@ pub(crate) mod world_snapshot;
 
 /// Lets several game processes run at once (`OPENZT_TEST_SHARDED`), for sharded battery runs.
 #[cfg(target_os = "windows")]
+mod ini_redirect;
 mod instance_bypass;
 mod no_draw;
 
@@ -186,6 +187,7 @@ pub fn init() {
         crate::detour_toggles::make_game_code_writable();
 
         instance_bypass::init();
+        ini_redirect::init();
         no_draw::init();
         io_redirect::init();
         display_message_recorder::init();

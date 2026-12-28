@@ -18,6 +18,7 @@ import os
 import random
 import shutil
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -669,8 +670,16 @@ class MaskCache:
         self.allowlist = sim_trace.load_script_noise_allowlist()
         self.starts, self.rows = sim_trace.functions()
         self._paths: dict[tuple[str, str], Path] = {}
+        self._locks: dict[tuple[str, str], threading.Lock] = {}
+        self._locks_guard = threading.Lock()
 
     def get(self, zoo: str, side: str) -> Path:
+        with self._locks_guard:
+            lock = self._locks.setdefault((zoo, side), threading.Lock())
+        with lock:
+            return self._get(zoo, side)
+
+    def _get(self, zoo: str, side: str) -> Path:
         key = (zoo, side)
         if key in self._paths and self._paths[key].exists():
             return self._paths[key]
@@ -732,6 +741,7 @@ def compare_script(
     label_prefix: str = "rand",
     record_b: bool = False,
     quiet_actions: bool = False,
+    both_at_once: bool = True,
 ) -> CompareResult:
     header, _ = sim_trace.parse_script_meta(script_path)
     zoo = header.get("zoo")
@@ -745,8 +755,13 @@ def compare_script(
     mask_a = mask_cache.get(zoo, side_a)
     mask_b = mask_cache.get(zoo, side_b)
 
-    folder_a, rows_a, err_a = run_side_safe(side_a, f"{label_prefix}_a_{side_a}", run_args, mask_a)
-    folder_b, rows_b, err_b = run_side_safe(side_b, f"{label_prefix}_b_{side_b}", run_args, mask_b, record=record_b)
+    (folder_a, rows_a, err_a), (folder_b, rows_b, err_b) = sim_trace.parallel([
+        lambda: run_side_safe(side_a, f"{label_prefix}_a_{side_a}", run_args, mask_a),
+        lambda: run_side_safe(side_b, f"{label_prefix}_b_{side_b}", run_args, mask_b, record=record_b),
+    ]) if both_at_once else [
+        run_side_safe(side_a, f"{label_prefix}_a_{side_a}", run_args, mask_a),
+        run_side_safe(side_b, f"{label_prefix}_b_{side_b}", run_args, mask_b, record=record_b),
+    ]
     if err_a or err_b:
         if err_a and err_b:
             return CompareResult("error", detail=f"both sides failed: A=({err_a}) B=({err_b})")
@@ -817,8 +832,10 @@ def dump_divergence(
     )
     mask_a = mask_cache.get(zoo, side_a)
     mask_b = mask_cache.get(zoo, side_b)
-    folder_a, rows_a, err_a = run_side_safe(side_a, f"rand_dump_a_{side_a}", run_args, mask_a, dump=tick)
-    folder_b, rows_b, err_b = run_side_safe(side_b, f"rand_dump_b_{side_b}", run_args, mask_b, dump=tick)
+    (folder_a, rows_a, err_a), (folder_b, rows_b, err_b) = sim_trace.parallel([
+        lambda: run_side_safe(side_a, f"rand_dump_a_{side_a}", run_args, mask_a, dump=tick),
+        lambda: run_side_safe(side_b, f"rand_dump_b_{side_b}", run_args, mask_b, dump=tick),
+    ])
     if err_a or err_b:
         print(f"[dump] failed: A=({err_a}) B=({err_b})", flush=True)
         return
@@ -988,7 +1005,12 @@ def main() -> int:
     parser.add_argument("--real-clock", action="store_true")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--no-build", action="store_true")
+    parser.add_argument("--jobs", type=int, default=sim_trace.DEFAULT_JOBS,
+                        help=f"games run at once (default {sim_trace.DEFAULT_JOBS}); shrinking tries one candidate at a time")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
+    sim_trace.set_jobs(args.jobs)
 
     if args.generate_only:
         _, header, body = generate_script(
@@ -1010,7 +1032,11 @@ def main() -> int:
     if not args.no_build and build(args.release):
         sys.exit("build failed")
     install(args.release)
+    with sim_trace.preserved_ini():
+        return run_batch(args)
 
+
+def run_batch(args) -> int:
     work_dir = ROOT / "target" / "sim" / "random"
     work_dir.mkdir(parents=True, exist_ok=True)
     mask_cache = MaskCache(ROOT / "target" / "sim" / "random_cache", args.timeout, args.poison, args.real_clock)
@@ -1038,11 +1064,14 @@ def main() -> int:
 
     summary: list[tuple[int, str, int, str, float, str]] = []
     any_issue = False
-    for seed in seeds:
+
+    # Comparisons run `--jobs` seeds at a time. Shrinking and dumping share labels, so divergences are handled after,
+    # one seed at a time.
+    def compare_seed(seed):
         elapsed = time.monotonic() - start_time
         if deadline is not None and time.monotonic() >= deadline:
-            print(f"[batch] time budget ({args.budget:.0f}s) reached after {elapsed:.1f}s; stopping before seed {seed}", flush=True)
-            break
+            print(f"[batch] time budget ({args.budget:.0f}s) reached after {elapsed:.1f}s; not running seed {seed}", flush=True)
+            return None
 
         t0 = time.monotonic()
         profile, header, body = generate_script(
@@ -1060,11 +1089,16 @@ def main() -> int:
         res = compare_script(
             script_path, args.a, args.b, mask_cache,
             timeout=args.timeout, poison=args.poison, real_clock=args.real_clock,
-            label_prefix=f"s{seed}", record_b=args.record,
+            label_prefix=f"s{seed}", record_b=args.record, both_at_once=args.jobs > 1 and len(seeds) == 1,
         )
+        print(f"[seed {seed}] {res.status}: {res.detail}", flush=True)
+        return seed, profile, body, script_path, res, time.monotonic() - t0
+
+    compared = sim_trace.parallel([lambda seed=seed: compare_seed(seed) for seed in seeds])
+    for seed, profile, body, script_path, res, compare_secs in filter(None, compared):
+        t0 = time.monotonic() - compare_secs
         note = res.detail
         status = res.status
-        print(f"[seed {seed}] {status}: {note}", flush=True)
 
         if is_divergence(res) or res.status == "port_failed":
             any_issue = True

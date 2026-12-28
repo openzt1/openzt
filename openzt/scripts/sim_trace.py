@@ -20,15 +20,22 @@ too. With `--saves` the label is `save_<save>`, and `detour_coverage.py` groups 
 Each side is `vanilla` (every port switched off) or `port`. Traces go to `target/sim/<n>_<side>/`. On a divergence
 both sides are rerun dumping the first differing tick, and the differing bytes are listed with the vanilla function
 that wrote them. `openzt/scripts/` is git-ignored: add with `git add -f`.
+
+Up to `--jobs` games run at once. Each has its own trace folder and its own copy of `zoo.ini`, and shares nothing else
+that a run reads back.
 """
 import argparse
 import bisect
+import contextlib
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -38,6 +45,83 @@ VANILLA_OFF = "*,!resource_manager,!reimplementation_tests"
 CALL_GRAPH = ROOT / "private" / "resources" / "call_graph.tsv"
 SCRIPTS_DIR = ROOT / "openzt" / "resources" / "test" / "sim_scripts"
 SCRIPT_NOISE_ALLOWLIST = SCRIPTS_DIR / "noise_sites.txt"
+
+
+DEFAULT_JOBS = 4
+_jobs = DEFAULT_JOBS
+_game_slots = threading.BoundedSemaphore(_jobs)
+# `executed.tsv` is rebuilt from every record, so one writer at a time.
+_record_lock = threading.Lock()
+_mask_locks = {}
+_mask_locks_guard = threading.Lock()
+
+
+def set_jobs(jobs):
+    """How many games `run` lets exist at once, across all threads."""
+    global _jobs, _game_slots
+    _jobs = jobs
+    _game_slots = threading.BoundedSemaphore(jobs)
+
+
+@contextlib.contextmanager
+def preserved_ini():
+    """Puts `zoo.ini` back afterwards. Runs write to their own copy, so this only matters for a DLL without the
+    redirect."""
+    ini = GAME / "zoo.ini"
+    settings = ini.read_bytes()
+    try:
+        yield
+    finally:
+        if ini.read_bytes() != settings:
+            print("warning: a run wrote to the game's zoo.ini; restored it")
+            ini.write_bytes(settings)
+
+
+class _ThreadOutput(io.TextIOBase):
+    """Stands in for stdout while jobs run, so each job's lines come out together when it finishes."""
+
+    def __init__(self, stream):
+        self.stream, self.local = stream, threading.local()
+
+    def write(self, text):
+        buffer = getattr(self.local, "buffer", None)
+        return (buffer or self.stream).write(text)
+
+    def flush(self):
+        self.stream.flush()
+
+
+def parallel(tasks):
+    """Runs the zero-argument `tasks` on up to `--jobs` threads and returns their results in task order. A task's output
+    is printed in one block when it ends."""
+    if _jobs == 1 or len(tasks) < 2:
+        return [task() for task in tasks]
+    outer = sys.stdout
+    router = outer if isinstance(outer, _ThreadOutput) else _ThreadOutput(outer)
+
+    def captured(task):
+        previous = getattr(router.local, "buffer", None)
+        router.local.buffer = io.StringIO()
+        try:
+            return task(), router.local.buffer.getvalue()
+        except BaseException:
+            router.stream.write(router.local.buffer.getvalue())
+            raise
+        finally:
+            router.local.buffer = previous
+
+    sys.stdout = router
+    try:
+        results = [None] * len(tasks)
+        with ThreadPoolExecutor(max_workers=_jobs) as pool:
+            futures = {pool.submit(captured, task): i for i, task in enumerate(tasks)}
+            for future in as_completed(futures):
+                results[futures[future]], text = future.result()
+                router.write(text)
+                router.flush()
+        return results
+    finally:
+        sys.stdout = outer
 
 
 def run(side, label, args, dump=None, mask=None, record=False):
@@ -67,19 +151,19 @@ def run(side, label, args, dump=None, mask=None, record=False):
     if record:
         env["OPENZT_SIM_RECORD"] = str(CALL_GRAPH)
     # A load writes to the user's settings (vanilla appends a scenario's unlocks every time, and crashes at the
-    # thousandth), so each run gets the same file and leaves it as it was.
-    ini = GAME / "zoo.ini"
-    settings = ini.read_bytes()
-    process = subprocess.Popen([str(GAME / "zoo.exe")], cwd=GAME, env=env)
-    try:
-        code = process.wait(timeout=args.timeout)
-    except subprocess.TimeoutExpired:
-        sys.exit(f"{label}: no result after {args.timeout}s (killed)")
-    finally:
-        if process.poll() is None:
-            process.kill()
-            process.wait()
-        ini.write_bytes(settings)
+    # thousandth), so each run gets its own copy of the same file.
+    shutil.copyfile(GAME / "zoo.ini", folder / "zoo.ini")
+    env.update(OPENZT_SIM_INI=str(folder / "zoo.ini"), OPENZT_TEST_SHARDED="1")
+    with _game_slots:
+        process = subprocess.Popen([str(GAME / "zoo.exe")], cwd=GAME, env=env)
+        try:
+            code = process.wait(timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            sys.exit(f"{label}: no result after {args.timeout}s (killed)")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
     status = folder / "status.txt"
     text = status.read_text() if status.exists() else "no status file: the game exited before finishing"
     if code != 0 or text != "ok":
@@ -285,12 +369,13 @@ def save_record(folder, side, zoo, label=None):
     sim = ROOT / "target" / "sim"
     tag = label if label else (Path(zoo).stem.replace(" ", "_") if zoo else "default")
     record = sim / f"executed_{tag}_{side}.tsv"
-    shutil.copyfile(folder / "executed.tsv", record)
-    shutil.copyfile(folder / "watched.txt", sim / f"watched_{side}.txt")
-    rows = [line.split("\t") for line in record.read_text().splitlines()[1:]]
-    ticks = sum(1 for row in rows if row[3] != "-")
-    print(f"{record}: {len(rows)} functions entered, {ticks} during ticks, {len(rows) - ticks} only during boot or load")
-    merge_records(sim)
+    with _record_lock:
+        shutil.copyfile(folder / "executed.tsv", record)
+        shutil.copyfile(folder / "watched.txt", sim / f"watched_{side}.txt")
+        rows = [line.split("\t") for line in record.read_text().splitlines()[1:]]
+        ticks = sum(1 for row in rows if row[3] != "-")
+        print(f"{record}: {len(rows)} functions entered, {ticks} during ticks, {len(rows) - ticks} only during boot or load")
+        merge_records(sim)
     return len(rows), ticks
 
 
@@ -312,8 +397,15 @@ def discover_suite_scripts():
 def learn_mask_cached(side, zoo, base_args, allowlist_sites, cache, starts, rows):
     """Learns and caches a two-load tick-0 noise mask per `(zoo, side)`."""
     key = (zoo or "", side)
-    if key in cache:
+    with _mask_locks_guard:
+        lock = _mask_locks.setdefault(key, threading.Lock())
+    with lock:
+        if key not in cache:
+            cache[key] = learn_mask(side, zoo, base_args, allowlist_sites, starts, rows)
         return cache[key]
+
+
+def learn_mask(side, zoo, base_args, allowlist_sites, starts, rows):
     safe_zoo = Path(zoo).stem.replace(" ", "_") if zoo else "default"
     learn = argparse.Namespace(**{**vars(base_args), "zoo": zoo, "ticks": 0, "dt": 55, "save_every": 1, "script": None})
     first, _ = run(side, f"suite_mask_{safe_zoo}_{side}_1", learn, dump=0)
@@ -325,7 +417,6 @@ def learn_mask_cached(side, zoo, base_args, allowlist_sites, cache, starts, rows
     extra = f" (+{len(allowlist_sites)} allowlisted)" if allowlist_sites else ""
     print(f"{side} noise mask ({safe_zoo}): {len(load_sites)} load write sites{extra}: "
           f"{', '.join(name_of(s, starts, rows) for s in sites)}")
-    cache[key] = mask_path
     return mask_path
 
 
@@ -338,10 +429,9 @@ def run_suite(args):
     allowlist_sites = load_script_noise_allowlist()
     mask_cache = {}
     record = bool(args.record)
-    results = []
     suite_t0 = time.monotonic()
 
-    for idx, script_path in enumerate(scripts, start=1):
+    def run_script(idx, script_path):
         t0 = time.monotonic()
         header, script_ticks = parse_script_meta(script_path)
         s_args = argparse.Namespace(**vars(args))
@@ -358,22 +448,20 @@ def run_suite(args):
 
         if s_args.zoo and not (GAME / s_args.zoo).exists():
             print(f"SKIPPED: {s_args.zoo} is not on this machine")
-            results.append({
+            return {
                 "script": script_path.name, "zoo": zoo_stem, "ticks": s_args.ticks, "dt": s_args.dt,
                 "actions": "-", "compared": 0, "diffs": 0, "first_diff": "-",
                 "funcs": "-", "status": "SKIPPED", "elapsed": time.monotonic() - t0, "ok": None,
-            })
-            continue
+            }
 
         bad_tick = next(((ln, tk) for ln, tk in script_ticks if tk > s_args.ticks), None)
         if bad_tick is not None:
-            results.append({
+            return {
                 "script": script_path.name, "zoo": zoo_stem, "ticks": s_args.ticks, "dt": s_args.dt,
                 "actions": f"0/{len(script_ticks)}", "compared": 0, "diffs": 0, "first_diff": "-",
                 "funcs": "-", "status": f"ERR(tick {bad_tick[1]}>{s_args.ticks})", "elapsed": time.monotonic() - t0,
                 "ok": False,
-            })
-            continue
+            }
 
         try:
             mask_a = learn_mask_cached(s_args.a, s_args.zoo, s_args, allowlist_sites, mask_cache, starts, rows)
@@ -399,20 +487,30 @@ def run_suite(args):
                 status = f"FAIL(@{bad[0]})"
             else:
                 status = "FAIL(actions)"
-            results.append({
+            return {
                 "script": script_path.name, "zoo": zoo_stem, "ticks": s_args.ticks, "dt": s_args.dt,
                 "actions": f"{n_actions}" + ("" if actions_ok else "!"),
                 "compared": len(shared), "diffs": len(bad),
                 "first_diff": str(bad[0]) if bad else "-",
                 "funcs": funcs_str, "status": status, "elapsed": time.monotonic() - t0, "ok": ok,
-            })
+            }
         except SystemExit as exc:
             print(f"ERROR: {exc}")
-            results.append({
+            return {
                 "script": script_path.name, "zoo": zoo_stem, "ticks": s_args.ticks, "dt": s_args.dt,
                 "actions": "-", "compared": 0, "diffs": 0, "first_diff": "-",
                 "funcs": "-", "status": "ERROR", "elapsed": time.monotonic() - t0, "ok": False,
-            })
+            }
+
+    def cost(item):
+        header, _ = parse_script_meta(item[1])
+        zoo = GAME / (args.zoo or header.get("zoo") or "")
+        return (zoo.stat().st_size if zoo.is_file() else 1) * header.get("ticks", 200)
+
+    # Longest first, so the last job to start is a short one; the table keeps suite order.
+    order = sorted(enumerate(scripts, start=1), key=cost, reverse=True) if _jobs > 1 else list(enumerate(scripts, start=1))
+    done = dict(zip((idx for idx, _ in order), parallel([lambda item=item: run_script(*item) for item in order])))
+    results = [done[idx] for idx in sorted(done)]
 
     total_elapsed = time.monotonic() - suite_t0
     passed = sum(1 for r in results if r["ok"])
@@ -495,10 +593,9 @@ def run_saves(args):
     starts, rows = functions()
     allowlist_sites = load_script_noise_allowlist()
     cache = {}
-    failed = 0
-    for index, save in enumerate(saves, start=1):
-        if save.name in done or save.name in unusable:
-            continue
+    results_lock = threading.Lock()
+
+    def run_save(index, save):
         t0 = time.monotonic()
         print(f"\n[{index}/{len(saves)}] {save.name}", flush=True)
         zoo = f"Saved Games/{save.name}"
@@ -531,11 +628,17 @@ def run_saves(args):
             dialogs = len((one / "actions.tsv").read_text(encoding="utf-8").splitlines()) - 1
         except SystemExit as exc:
             status, rng, dialogs = f"UNUSABLE: {exc}", 0, 0
-        failed += status != "PASS"
         row = "\t".join([save.name, status, str(size), str(rng), str(dialogs), f"{time.monotonic() - t0:.0f}s"])
         print(row, flush=True)
-        done[save.name] = row
-        results.write_text("".join(f"{line}\n" for line in done.values()), encoding="utf-8")
+        with results_lock:
+            done[save.name] = row
+            results.write_text("".join(f"{line}\n" for line in done.values()), encoding="utf-8")
+        return status != "PASS"
+
+    todo = [(i, s) for i, s in enumerate(saves, start=1) if s.name not in done and s.name not in unusable]
+    if _jobs > 1:
+        todo.sort(key=lambda item: item[1].stat().st_size, reverse=True)
+    failed = sum(parallel([lambda item=item: run_save(*item) for item in todo]))
     print(f"\n{results}: save, status, bytes, distinct RNG samples, dialogs, time")
     print("\n".join(done.values()))
     return 1 if failed else 0
@@ -642,7 +745,16 @@ def main():
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS, help=f"games run at once (default {DEFAULT_JOBS})")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
+    set_jobs(args.jobs)
+    with preserved_ini():
+        return dispatch(parser, args)
+
+
+def dispatch(parser, args):
     if args.saves:
         if args.script or args.suite or args.draws:
             parser.error("--saves runs on its own")
@@ -709,9 +821,10 @@ def main():
     # Learn noise masks strictly from two tick-0 loads (no script running). Any noise site that only
     # scripted runs show must be explicitly listed with its reason in `noise_sites.txt`.
     learn = argparse.Namespace(**{**vars(args), "ticks": 0, "save_every": 1, "script": None})
-    for side in {args.a, args.b}:
-        first, _ = run(side, f"{side}_load_1", learn, dump=0)
-        second, _ = run(side, f"{side}_load_2", learn, dump=0)
+    sides = sorted({args.a, args.b})
+    loads = parallel([lambda side=side, n=n: run(side, f"{side}_load_{n}", learn, dump=0)[0] for side in sides for n in (1, 2)])
+    for index, side in enumerate(sides):
+        first, second = loads[2 * index:2 * index + 2]
         load_sites = noise_sites(first, second, tick=0)
         sites = sorted(set(load_sites) | set(allowlist_sites))
         masks[side] = ROOT / "target" / "sim" / f"mask_{side}.txt"
@@ -721,8 +834,10 @@ def main():
               f"{', '.join(name_of(s, starts, rows) for s in sites)}")
 
     record = bool(args.record)
-    a, rows_a = run(args.a, f"a_{args.a}", args, mask=masks[args.a])
-    b, rows_b = run(args.b, f"b_{args.b}", args, mask=masks[args.b], record=record)
+    (a, rows_a), (b, rows_b) = parallel([
+        lambda: run(args.a, f"a_{args.a}", args, mask=masks[args.a]),
+        lambda: run(args.b, f"b_{args.b}", args, mask=masks[args.b], record=record),
+    ])
     if record:
         label = Path(args.script).stem if args.script else None
         save_record(b, args.b, args.zoo, label=label)
@@ -737,8 +852,10 @@ def main():
     if not bad:
         return 0 if actions_ok else 1
     tick = bad[0] if args.dump is None else args.dump
-    a, again_a = run(args.a, f"a_{args.a}_dump", args, dump=tick, mask=masks[args.a])
-    b, again_b = run(args.b, f"b_{args.b}_dump", args, dump=tick, mask=masks[args.b], record=record)
+    (a, again_a), (b, again_b) = parallel([
+        lambda: run(args.a, f"a_{args.a}_dump", args, dump=tick, mask=masks[args.a]),
+        lambda: run(args.b, f"b_{args.b}_dump", args, dump=tick, mask=masks[args.b], record=record),
+    ])
     print(f"rerun reproduces side A at tick {tick}: {again_a[tick] == rows_a[tick]}, side B: {again_b[tick] == rows_b[tick]}; "
           f"RNG in the reruns {again_a[tick][0]} / {again_b[tick][0]}")
     compare_dumps(a, b, tick)
