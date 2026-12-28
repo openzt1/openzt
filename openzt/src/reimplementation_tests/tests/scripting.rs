@@ -9,9 +9,17 @@ use std::time::{Duration, Instant};
 use openzt_console::{Response, read_response, write_request};
 use openzt_detour::generated::{
     bfworldmgr::{ADD_ENTITY, REMOVE_ENTITY},
+    ztanimal::{GET_HAPPY_PCT as ANIMAL_HAPPY_PCT, GET_HEALTH_PCT as ANIMAL_HEALTH_PCT, GET_HUNGER_PCT as ANIMAL_HUNGER_PCT, GET_PREY_UNIT, GET_SELL_PRICE},
     ztapp::UPDATE_SIM,
+    ztbuilding::{GET_LAST_MONTH_USERS, GET_THIS_MONTH_USERS, GET_TOTAL_USERS},
+    ztfence::GET_DETERIORATION,
+    ztguest::{GET_BATHROOM_PCT, GET_ENERGY_PCT, GET_HAPPY_PCT as GUEST_HAPPY_PCT, GET_HUNGER_PCT as GUEST_HUNGER_PCT, GET_THIRST_PCT},
+    ztstaff::GET_MONTHLY_COST,
+    ztunit::IS_DOING_SHOW,
 };
 
+use super::world_effects::{remove, spawn};
+use crate::bfentity::geometry::get_tile;
 use crate::command_console;
 use crate::detour_toggles::set_enabled_count;
 use crate::globals::{get_module_base, globals};
@@ -22,11 +30,14 @@ use crate::mods::EntityExtension;
 use crate::reimplementation_tests::harness::finish_test;
 use crate::reimplementation_tests::sim_script::{load_zoo_file, save_zoo_file};
 use crate::resource_manager::openzt_mods::extensions;
-use crate::scripting::{events, execute_lua, execute_within, mod_scripts, property_names_by_type, reset_console};
+use crate::scripting::{events, execute_lua, execute_within, mod_scripts, property_names_by_type, reset_console, types_of_class};
 use crate::string_registry::load_string_by_id;
 use crate::type_setters::is_cast_class;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory};
-use crate::vanilla_string::object_bytes;
+use crate::vanilla_string::{c_string_bytes, object_bytes};
+use crate::ztanimal::animal_offsets;
+use crate::ztbuilding::building_offsets;
+use crate::ztguest::guest_offsets;
 
 /// The entity `test_readd_entity` takes out of the world and puts back.
 static READDED: AtomicU32 = AtomicU32::new(0);
@@ -426,6 +437,396 @@ pub(crate) fn run_scripting_zoo_live_test(failure_log: &mut Option<std::fs::File
     if property_count == 0 {
         failures.push("no type has properties".to_string());
     }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// The entities of `class`, as the API lists them.
+fn listed(failures: &mut Vec<String>, class: &str) -> Vec<(u32, u32)> {
+    let code = format!(
+        "local ids = {{}}
+        for _, e in require('@openzt').entities('{class}') do table.insert(ids, e:id()) end
+        return table.concat(ids, ',')"
+    );
+    match execute_within(&code, Duration::from_secs(60)) {
+        Ok(ids) => ids
+            .split(',')
+            .filter_map(|id| id.parse::<u32>().ok())
+            .map(|id| (id, globals().ztworldmgr().get_entity(id as i32, false) as u32))
+            .collect(),
+        Err(e) => {
+            failures.push(format!("listing {class}: {e}"));
+            Vec::new()
+        }
+    }
+}
+
+/// Runs `code` with `e` the entity `id`, `zoo` the API and `raises(name, text)` asserting that a method errors.
+fn check_entity(failures: &mut Vec<String>, what: &str, id: u32, code: &str) {
+    let code = format!(
+        "local zoo = require('@openzt')
+        local e = zoo.entity({id}) or stale
+        local function raises(name, text)
+            local ok, err = pcall(e[name], e)
+            assert(not ok and string.find(tostring(err), text, 1, true), `{{name}}: {{ok}} {{err}}`)
+        end
+        local function near(name, pct)
+            local v = e[name](e)
+            assert(v >= 0 and v <= 1 and math.abs(v * 100 - pct) <= 1, `{{name}} is {{v}}, the game has {{pct}}%`)
+        end
+        {code}"
+    );
+    // A broken method would fail on every entity of its class.
+    if let Err(e) = execute_within(&code, Duration::from_secs(60))
+        && failures.len() < 20
+    {
+        failures.push(format!("{what} {id}: {e}"));
+    }
+}
+
+/// Writes `value` at `address`, runs `check`, and puts back what was there.
+fn with_value<T: Copy>(address: u32, value: T, check: impl FnOnce()) {
+    let was: T = get_from_memory(address);
+    save_to_memory(address, value);
+    check();
+    save_to_memory(address, was);
+}
+
+/// The unit, animal, guest, staff, building and fence methods against the game's own getters and memory.
+pub(crate) fn run_scripting_units_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SCRIPTING_UNITS_LIVE";
+    let mut failures = Vec::new();
+
+    let game_mgr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + 0x0023_8048);
+    let was_running: u8 = get_from_memory(game_mgr + 4);
+    save_to_memory(game_mgr + 4, 1u8);
+    reset_console();
+
+    // Put on a path whatever the zoo lacks.
+    let path = listed(&mut failures, "path").first().map_or(0, |&(_, path)| unsafe { get_tile(path) });
+    if path == 0 {
+        return finish_test(test_name, vec!["the test zoo has no path".to_string()], failure_log);
+    }
+    for class in ["animal", "guest", "keeper", "maintenance_worker", "tour_guide", "building", "fence"] {
+        if listed(&mut failures, class).is_empty() && !types_of_class(class).into_iter().any(|entity_type| spawn(entity_type, path).is_ok()) {
+            failures.push(format!("the zoo has no {class} and none could be placed"));
+        }
+    }
+    let first = |failures: &mut Vec<String>, class: &str| listed(failures, class).first().copied().unwrap_or_default();
+    let (animals, guests) = (listed(&mut failures, "animal"), listed(&mut failures, "guest"));
+    let (animal_id, animal) = first(&mut failures, "animal");
+    let (guest_id, guest) = first(&mut failures, "guest");
+    let (keeper_id, keeper) = first(&mut failures, "keeper");
+    let (building_id, building) = first(&mut failures, "building");
+    let (fence_id, fence) = first(&mut failures, "fence");
+    if !failures.is_empty() || [animal, guest, keeper, building, fence].contains(&0) {
+        failures.push("the zoo lacks what the test needs".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let unit_checks = |unit: u32| {
+        let pointer = unit as *const u32;
+        let is_in_show = low_byte_bool(unsafe { IS_DOING_SHOW.vanilla()(pointer) });
+        format!(
+            "assert(e:goal() ~= 'unknown', `goal {{e:goal()}}`)
+            assert(e:speed() == {speed} and e:is_moving() == {moving} and e:is_in_show() == {is_in_show})
+            local target = e:target()
+            assert(target == nil or target:exists())",
+            speed = get_from_memory::<u32>(unit + 0x1f8),
+            moving = get_from_memory::<u8>(unit + 0x20c) != 0,
+        )
+    };
+
+    for &(id, animal) in &animals {
+        let pointer = animal as *const u32;
+        let [happiness, hunger, health] = unsafe {
+            [ANIMAL_HAPPY_PCT.vanilla()(pointer), ANIMAL_HUNGER_PCT.vanilla()(pointer), ANIMAL_HEALTH_PCT.vanilla()(pointer)]
+        }
+        .map(|pct| pct.clamp(0, 100));
+        let sell_price = f64::from(unsafe { GET_SELL_PRICE.vanilla()(pointer) });
+        let prey = unsafe { GET_PREY_UNIT.vanilla()(pointer) } as u32;
+        let prey = if prey == 0 { "nil".to_string() } else { format!("zoo.entity({})", get_from_memory::<u32>(prey + 0x124)) };
+        let byte = |offset: u32| get_from_memory::<u8>(animal + offset) != 0;
+        check_entity(
+            &mut failures,
+            "animal",
+            id,
+            &format!(
+                "{unit}
+                near('happiness', {happiness}) near('hunger', {hunger}) near('health', {health})
+                assert(e:sell_price() == {sell_price}, `sell price {{e:sell_price()}}`)
+                assert(e:prey() == {prey})
+                assert(e:gender() == 'male' or e:gender() == 'female', e:gender())
+                local variant = e:type():variant()
+                assert(e:is_young() == (string.sub(variant, 1, 1) == 'y') and (variant ~= 'm' or e:gender() == 'male') and (variant ~= 'f' or e:gender() == 'female'))
+                assert(e:is_sick() == {sick} and e:is_escaped() == {escaped} and e:is_boxed() == {boxed} and e:is_egg() == {egg} and e:is_dying() == {dying})
+                assert(type(e:is_sleeping()) == 'boolean')
+                local mate = e:mate()
+                assert(mate == nil or mate:class() == 'animal')
+                raises('thirst', 'is for guest') raises('monthly_wage', 'is for keeper') raises('price', 'is for building') raises('is_broken', 'is for fence')",
+                unit = unit_checks(animal),
+                sick = byte(animal_offsets::SICK),
+                escaped = byte(animal_offsets::CAPTURE_FLAG),
+                boxed = byte(animal_offsets::BOXED),
+                egg = byte(animal_offsets::EGG),
+                dying = byte(animal_offsets::NOT_SELECTABLE),
+            ),
+        );
+    }
+
+    for &(id, guest) in &guests {
+        let pointer = guest as i32;
+        let [happiness, hunger, thirst, energy, bathroom] = unsafe {
+            [
+                GUEST_HAPPY_PCT.vanilla()(pointer),
+                GUEST_HUNGER_PCT.vanilla()(pointer),
+                GET_THIRST_PCT.vanilla()(pointer),
+                GET_ENERGY_PCT.vanilla()(pointer),
+                GET_BATHROOM_PCT.vanilla()(pointer),
+            ]
+        }
+        .map(|pct| pct.clamp(0, 100));
+        check_entity(
+            &mut failures,
+            "guest",
+            id,
+            &format!(
+                "{unit}
+                near('happiness', {happiness}) near('hunger', {hunger}) near('thirst', {thirst}) near('bathroom', {bathroom})
+                near('energy', 100 - {energy})
+                local favourite = e:favourite_species()
+                assert(favourite == nil or zoo.find_type('animal', favourite), favourite)
+                for _, species in e:seen_species() do assert(zoo.find_type('animal', species), species) end
+                for _, item in e:items() do assert(type(item) == 'string' and item ~= '') end
+                assert(type(e:is_leaving()) == 'boolean')
+                raises('health', 'is for animal') raises('gender', 'is for animal') raises('total_income', 'is for building')",
+                unit = unit_checks(guest),
+            ),
+        );
+    }
+
+    for class in ["keeper", "maintenance_worker", "tour_guide"] {
+        for (id, staff) in listed(&mut failures, class) {
+            let wage = f64::from(unsafe { GET_MONTHLY_COST.vanilla()(staff as *const u32) });
+            check_entity(
+                &mut failures,
+                class,
+                id,
+                &format!(
+                    "{unit}
+                    assert(e:monthly_wage() == {wage} and e:monthly_wage() == e:type():get('monthly_cost'), `wage {{e:monthly_wage()}}`)
+                    raises('happiness', 'is for animal')",
+                    unit = unit_checks(staff),
+                ),
+            );
+        }
+    }
+
+    for (id, building) in listed(&mut failures, "building") {
+        let pointer = building as *const std::ffi::c_void;
+        let [total, this_month, last_month] =
+            unsafe { [GET_TOTAL_USERS.vanilla()(pointer), GET_THIS_MONTH_USERS.vanilla()(pointer), GET_LAST_MONTH_USERS.vanilla()(pointer)] };
+        let money = |offset: u32| f64::from(get_from_memory::<f32>(building + offset));
+        check_entity(
+            &mut failures,
+            "building",
+            id,
+            &format!(
+                "assert(e:total_user_count() == {total} and e:user_count_this_month() == {this_month} and e:user_count_last_month() == {last_month})
+                assert(e:price() == {price} and e:total_income() == {total_income} and e:income_this_month() == {this_income})
+                assert(e:income_last_month() == {last_income} and e:total_upkeep() == {upkeep})
+                local built = e:built_on()
+                assert(built.year >= 2001 and built.month >= 1 and built.month <= 12 and built.day >= 1, `built {{built.year}}`)
+                for _, user in e:users() do assert(user:exists() and user:speed() >= 0) end
+                assert(e:upgrade_level() >= 0)
+                raises('goal', 'is for animal, guest') raises('condition', 'is for fence')",
+                price = money(building_offsets::PRICE),
+                total_income = money(building_offsets::TOTAL_INCOME),
+                this_income = money(building_offsets::THIS_MONTH_INCOME),
+                last_income = money(building_offsets::LAST_MONTH_INCOME),
+                upkeep = money(building_offsets::TOTAL_UPKEEP),
+            ),
+        );
+    }
+
+    const CONDITION: u32 = 0x160;
+    const BROKEN: u32 = 0x164;
+    for class in ["fence", "tank_wall"] {
+        for (id, fence) in listed(&mut failures, class) {
+            let pct = unsafe { GET_DETERIORATION.vanilla()(fence as *const std::ffi::c_void) };
+            let broken = get_from_memory::<u8>(fence + BROKEN) != 0;
+            // A type without a life has no percentage, and a fence that does not wear counts as whole.
+            let expected = if broken { "assert(e:condition() == 0)".to_string() } else { format!("if e:type():get('life') > 0 then near('condition', {}) else assert(e:condition() == 1) end", pct.clamp(0, 100)) };
+            check_entity(&mut failures, class, id, &format!("assert(e:is_broken() == {broken}) {expected} raises('speed', 'is for animal')"));
+        }
+    }
+
+    // The goals against the game's own table of their names.
+    const GOAL_NAMES_RVA: u32 = 0x0023_f134;
+    const BASE_GOAL_NAMES_RVA: u32 = 0x0024_6240;
+    for (table, ids) in [(BASE_GOAL_NAMES_RVA, 1..=2), (GOAL_NAMES_RVA, 100..=134)] {
+        for goal in ids {
+            let name = c_string_bytes(get_from_memory(get_module_base("zoo.exe") as u32 + table + goal * 4));
+            let name = String::from_utf8_lossy(&name).into_owned();
+            with_value(keeper + 0x170, goal, || {
+                check_entity(&mut failures, "goal of", keeper_id, &format!("assert(string.gsub(e:goal(), '_', '') == '{name}', `goal {goal} is {{e:goal()}}`)"));
+            });
+        }
+    }
+
+    // What the zoo as saved may not show: each value set, read back and put back.
+    for (offset, predicate) in [
+        (animal_offsets::SICK, "is_sick"),
+        (animal_offsets::CAPTURE_FLAG, "is_escaped"),
+        (animal_offsets::BOXED, "is_boxed"),
+        (animal_offsets::EGG, "is_egg"),
+        (animal_offsets::NOT_SELECTABLE, "is_dying"),
+    ] {
+        for value in [1u8, 0] {
+            with_value(animal + offset, value, || {
+                check_entity(&mut failures, predicate, animal_id, &format!("assert(e:{predicate}() == {})", value != 0));
+            });
+        }
+    }
+    let sleep = b"bSleep";
+    let begin = sleep.as_ptr() as u32;
+    with_value(animal + 0x54, begin, || {
+        with_value(animal + 0x58, begin + sleep.len() as u32, || {
+            check_entity(&mut failures, "sleeping", animal_id, "assert(e:is_sleeping())");
+        });
+    });
+    // A mate and a prey that are there, and ids that name something else.
+    with_value(animal + animal_offsets::MATE_ID, animal_id, || {
+        check_entity(&mut failures, "mate of", animal_id, "assert(e:mate() == e)");
+    });
+    with_value(animal + animal_offsets::MATE_ID, building_id, || {
+        check_entity(&mut failures, "a building as mate of", animal_id, "assert(e:mate() == nil)");
+    });
+    with_value(animal + animal_offsets::PREY_ID, guest_id, || {
+        check_entity(&mut failures, "prey of", animal_id, &format!("assert(e:prey() == zoo.entity({guest_id}))"));
+    });
+    // The goal's target, then the sub-goal's over it.
+    with_value(keeper + 0x178, building_id, || {
+        with_value(keeper + 0x17c, 0u32, || {
+            check_entity(&mut failures, "target of", keeper_id, &format!("assert(e:target() == zoo.entity({building_id}))"));
+        });
+        with_value(keeper + 0x17c, animal_id, || {
+            check_entity(&mut failures, "sub-goal target of", keeper_id, &format!("assert(e:target() == zoo.entity({animal_id}))"));
+        });
+    });
+    with_value(keeper + 0x20c, 1u8, || check_entity(&mut failures, "moving", keeper_id, "assert(e:is_moving())"));
+    with_value(keeper + 0x1f8, 77u32, || check_entity(&mut failures, "speed of", keeper_id, "assert(e:speed() == 77)"));
+
+    let animal_type: u32 = get_from_memory(animal + 0x128);
+    let species: u32 = get_from_memory(animal_type + 0x1ec);
+    with_value(guest + guest_offsets::FAVOURITE_SPECIES, species, || {
+        check_entity(&mut failures, "favourite of", guest_id, &format!("assert(e:favourite_species() == zoo.entity({animal_id}):type():kind(), e:favourite_species())"));
+    });
+    // Seen twice, listed once.
+    let seen = guest + guest_offsets::SAVED_IDS;
+    let seen_end: u32 = get_from_memory(seen + 4);
+    with_value(seen + 4, get_from_memory::<u32>(seen), || {
+        for _ in 0..2 {
+            crate::std_vectors::word_insert_n(seen, get_from_memory(seen + 4), &species as *const u32 as u32, 1);
+        }
+        check_entity(&mut failures, "species seen by", guest_id, &format!("local seen = e:seen_species() assert(#seen == 1 and seen[1] == zoo.entity({animal_id}):type():kind())"));
+        // The insert may have moved the storage, which the guest then keeps.
+        save_to_memory(seen + 4, get_from_memory::<u32>(seen));
+    });
+    let seen_length = seen_end.saturating_sub(get_from_memory(seen));
+    save_to_memory(seen + 4, get_from_memory::<u32>(seen) + seen_length.min(get_from_memory::<u32>(seen + 8) - get_from_memory::<u32>(seen)));
+    let items = guest + guest_offsets::ITEMS;
+    let slots: u32 = get_from_memory(items);
+    let item = crate::ztitem::loaded_item_ids().first().copied().unwrap_or(0);
+    if slots != 0 && item != 0 {
+        let name = crate::ztitem::item_name(item).map(|name| String::from_utf8_lossy(&name).into_owned()).unwrap_or_default();
+        with_value(slots, item, || {
+            check_entity(&mut failures, "items of", guest_id, &format!("assert(table.find(e:items(), '{name}'), table.concat(e:items(), ' '))"));
+        });
+    } else {
+        failures.push(format!("no item to give: slots {slots:#x}, item {item}"));
+    }
+    with_value(guest + guest_offsets::FLAG_0X339, 0u8, || {
+        with_value(guest + 0x170, 1u32, || check_entity(&mut failures, "staying", guest_id, "assert(not e:is_leaving())"));
+        with_value(guest + 0x170, 0x71u32, || check_entity(&mut failures, "on the leave goal", guest_id, "assert(e:is_leaving())"));
+    });
+    with_value(guest + guest_offsets::FLAG_0X339, 1u8, || check_entity(&mut failures, "decided to leave", guest_id, "assert(e:is_leaving())"));
+
+    for (offset, method) in [
+        (building_offsets::TOTAL_USERS, "total_user_count"),
+        (building_offsets::THIS_MONTH_USERS, "user_count_this_month"),
+        (building_offsets::LAST_MONTH_USERS, "user_count_last_month"),
+        (building_offsets::UPGRADE_INDEX, "upgrade_level"),
+    ] {
+        with_value(building + offset, 31u32, || check_entity(&mut failures, method, building_id, &format!("assert(e:{method}() == 31)")));
+    }
+    for (offset, method) in [
+        (building_offsets::PRICE, "price"),
+        (building_offsets::TOTAL_INCOME, "total_income"),
+        (building_offsets::THIS_MONTH_INCOME, "income_this_month"),
+        (building_offsets::LAST_MONTH_INCOME, "income_last_month"),
+        (building_offsets::TOTAL_UPKEEP, "total_upkeep"),
+    ] {
+        with_value(building + offset, 12.5f32, || check_entity(&mut failures, method, building_id, &format!("assert(e:{method}() == 12.5)")));
+    }
+    // 2003-01-01 as a `FILETIME`.
+    let date: u64 = 126_858_528_000_000_000;
+    with_value(building + building_offsets::CONSTRUCTION_DATE, date as u32, || {
+        with_value(building + building_offsets::CONSTRUCTION_DATE + 4, (date >> 32) as u32, || {
+            check_entity(&mut failures, "date of", building_id, "local built = e:built_on() assert(built.year == 2003 and built.month == 1 and built.day == 1)");
+        });
+    });
+    let mut user = [guest_id, 0u32];
+    let users = building + building_offsets::USERS;
+    let begin = user.as_mut_ptr() as u32;
+    with_value(users, begin, || {
+        with_value(users + 4, begin + 8, || {
+            check_entity(&mut failures, "users of", building_id, &format!("local users = e:users() assert(#users == 1 and users[1] == zoo.entity({guest_id}))"));
+        });
+    });
+
+    let fence_type: u32 = get_from_memory(fence + 0x128);
+    let life: i32 = get_from_memory(fence_type + 0x16c);
+    if life > 0 {
+        with_value(fence + BROKEN, 0u8, || {
+            with_value(fence + CONDITION, life / 4, || {
+                let expected = f64::from(life / 4) / f64::from(life);
+                check_entity(&mut failures, "condition of", fence_id, &format!("assert(not e:is_broken() and e:condition() == {expected})"));
+            });
+        });
+    } else {
+        failures.push("the fence's type has no life".to_string());
+    }
+    with_value(fence + BROKEN, 1u8, || check_entity(&mut failures, "a broken fence", fence_id, "assert(e:is_broken() and e:condition() == 0)"));
+
+    // Every method raises on a stale handle.
+    match types_of_class("guest").into_iter().find_map(|entity_type| spawn(entity_type, path).ok()) {
+        Some(gone) => {
+            let id: u32 = get_from_memory(gone + 0x124);
+            check_entity(&mut failures, "taking a handle to", id, "stale = e");
+            remove(gone);
+            check_entity(
+                &mut failures,
+                "the stale handle",
+                id,
+                "for _, method in { 'goal', 'target', 'speed', 'is_moving', 'is_in_show', 'happiness', 'hunger', 'health', 'thirst', 'bathroom', 'energy',
+                    'gender', 'is_young', 'is_sick', 'is_sleeping', 'is_escaped', 'is_boxed', 'is_egg', 'is_dying', 'mate', 'prey', 'sell_price',
+                    'favourite_species', 'seen_species', 'items', 'is_leaving', 'monthly_wage', 'price', 'users', 'total_user_count',
+                    'user_count_this_month', 'user_count_last_month', 'total_income', 'income_this_month', 'income_last_month',
+                    'total_upkeep', 'built_on', 'upgrade_level', 'is_broken', 'condition' } do
+                    raises(method, 'no longer exists')
+                end",
+            );
+        }
+        None => failures.push("no guest to remove".to_string()),
+    }
+
+    if !run_load_live_zoo(&mut None) {
+        failures.push("the test zoo did not reload".to_string());
+    }
+    save_to_memory(game_mgr + 4, was_running);
+    events::clear();
+    reset_console();
 
     finish_test(test_name, failures, failure_log)
 }

@@ -173,7 +173,8 @@ pub(super) fn entity_by_id(id: u32) -> Option<Entity> {
 pub(crate) struct Entity(pub u32);
 
 impl Entity {
-    fn address(&self) -> mlua::Result<u32> {
+    /// Where the entity is now, an error when the handle is stale.
+    pub(super) fn address(&self) -> mlua::Result<u32> {
         // Unit tests have no world, and use handles only for what reads nothing from the entity.
         let entity = if cfg!(test) { 1 } else { find_entity(self.0) };
         if entity == 0 {
@@ -224,6 +225,7 @@ impl UserData for Entity {
             let entity = this.address()?;
             Ok(crate::bfuimgr::selected_entity() == entity)
         });
+        super::units::add_methods(methods);
         methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Entity>| Ok(this.0 == other.0));
         methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("entity {}", this.0)));
     }

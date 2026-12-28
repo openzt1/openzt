@@ -243,6 +243,38 @@ impl ZTBuilding {
         self.read(building_offsets::THIS_MONTH_USERS)
     }
 
+    pub fn total_income(self) -> f32 {
+        self.read(building_offsets::TOTAL_INCOME)
+    }
+
+    pub fn last_month_income(self) -> f32 {
+        self.read(building_offsets::LAST_MONTH_INCOME)
+    }
+
+    pub fn this_month_income(self) -> f32 {
+        self.read(building_offsets::THIS_MONTH_INCOME)
+    }
+
+    pub fn total_upkeep(self) -> f32 {
+        self.read(building_offsets::TOTAL_UPKEEP)
+    }
+
+    /// The game date the building was built, as a `FILETIME`'s low and high words.
+    pub fn construction_date(self) -> [u32; 2] {
+        self.read(building_offsets::CONSTRUCTION_DATE)
+    }
+
+    /// The position of the upgrade in use in the type's list, which is in order of upkeep.
+    pub fn upgrade_index(self) -> u32 {
+        self.read(building_offsets::UPGRADE_INDEX)
+    }
+
+    /// The ids of the units inside.
+    pub fn user_ids(self) -> Vec<u32> {
+        let (begin, end): (u32, u32) = (self.read(building_offsets::USERS), self.read(building_offsets::USERS + 4));
+        (begin..end).step_by(8).map(get_from_memory).collect()
+    }
+
     /// `ZTBuilding::getCurrentUpgrade` (`0x00423497`): the `ZTBuildingUpgrade` at the upgrade index in the type's list,
     /// `0` past its end. A building without a type has none (vanilla faults).
     pub fn current_upgrade(self) -> u32 {

@@ -994,6 +994,55 @@ impl ZTAnimal {
         self.read(animal_offsets::HEALTH)
     }
 
+    /// `(value, minimum, maximum)`, the bounds `updateStatusVariables` clamps the need to.
+    fn bounded(self, value: i32, minimum: u32, maximum: u32) -> Option<(i32, i32, i32)> {
+        self.animal_type().map(|ty| (value, Self::type_field(ty, minimum), Self::type_field(ty, maximum)))
+    }
+
+    pub(crate) fn happiness_bounded(self) -> Option<(i32, i32, i32)> {
+        self.bounded(self.happiness(), type_offsets::HAPPINESS_MIN, type_offsets::HAPPINESS_MAX)
+    }
+
+    pub(crate) fn hunger_bounded(self) -> Option<(i32, i32, i32)> {
+        self.bounded(self.hunger(), type_offsets::HUNGER_MIN, type_offsets::HUNGER_MAX)
+    }
+
+    pub(crate) fn health_bounded(self) -> Option<(i32, i32, i32)> {
+        self.bounded(self.health(), type_offsets::HEALTH_MIN, type_offsets::MAX_HITS)
+    }
+
+    /// The gender text, `"Male"` or `"Female"` from `initStatusVars`.
+    pub(crate) fn gender_text(self) -> Vec<u8> {
+        Self::range_bytes(self.read(baby_to_adult::GENDER_TEXT), self.read(baby_to_adult::GENDER_TEXT + 4))
+    }
+
+    /// Whether the type is a young one, as `doBabyToAdultCheck` tests it: its subtype name starts with `y`.
+    pub(crate) fn is_young(self) -> bool {
+        self.animal_type().is_some_and(|ty| get_from_memory::<u8>(Self::type_field::<u32>(ty, baby_to_adult::TYPE_NAME)) == b'y')
+    }
+
+    pub(crate) fn is_sick(self) -> bool {
+        self.flag(animal_offsets::SICK)
+    }
+
+    pub(crate) fn is_dying(self) -> bool {
+        self.flag(animal_offsets::NOT_SELECTABLE)
+    }
+
+    pub(crate) fn is_escaped(self) -> bool {
+        self.flag(lifecycle::ESCAPED)
+    }
+
+    /// Whether the sleep behaviour is running, as `isDoingSomething` tests it. Byte `+0x3a8` is not used: eating sets it
+    /// too.
+    pub(crate) fn is_sleeping(self) -> bool {
+        self.behaviour_is(strings_rva::SLEEP)
+    }
+
+    pub(crate) fn mate_id(self) -> u32 {
+        self.read(animal_offsets::MATE_ID)
+    }
+
     /// The animal's type when it is non-null and passes `isCastClass(CAST_ZTAnimal)`; every typed read in the
     /// vanilla bodies goes through this check.
     pub fn animal_type(self) -> Option<u32> {

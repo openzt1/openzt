@@ -273,6 +273,15 @@ pub(crate) unsafe fn get_esthetic_bonus(this: u32, category: i32) -> i32 {
     bonus
 }
 
+pub(crate) unsafe fn is_broken(this: u32) -> bool {
+    byte(this + BROKEN) != 0
+}
+
+/// `(condition, life)`: the condition counts down from the type's life to `0`, one per deterioration step.
+pub(crate) unsafe fn condition_and_life(this: u32) -> Option<(i32, i32)> {
+    fence_type(this).map(|entity_type| (condition(this), type_int(entity_type, TYPE_LIFE)))
+}
+
 /// `ZTFence::getDeterioration` (`0x606787`): `5000` when broken, else the condition as a percentage of the type's life.
 pub(crate) unsafe fn get_deterioration(this: u32) -> i32 {
     if byte(this + BROKEN) != 0 {

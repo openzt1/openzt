@@ -4,6 +4,7 @@ mod handles;
 mod limits;
 pub(crate) mod mod_scripts;
 mod sandbox;
+mod units;
 mod zoo;
 
 use mlua::{IntoLuaMulti, Lua, MultiValue, VmState};
@@ -214,6 +215,12 @@ pub(crate) fn property_names_by_type() -> Vec<String> {
             names.join(",")
         })
         .collect()
+}
+
+/// The addresses of the entity types of the API's class `class`.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn types_of_class(class: &'static str) -> Vec<u32> {
+    handles::types_of(Some(class)).map(|entity_type| entity_type.address).collect()
 }
 
 /// The `help` text: every command in name order, the one named `search` alone, or those whose name or description

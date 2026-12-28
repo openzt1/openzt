@@ -134,6 +134,7 @@ const GOAL_PREDATOR: u32 = 0x75;
 const ENTITY_ID_OFFSET: u32 = 0x124;
 /// Virtual slots the behaviour methods dispatch through (subclasses override them).
 const SLOT_FIND_PREDATOR: u32 = 0x2fc;
+const SLOT_MONTHLY_COST: u32 = 0x314;
 const SLOT_GET_HABITAT_FROM_TILE: u32 = 0x248;
 const SLOT_GET_RANDOM_ASSIGNED_HABITAT: u32 = 0x328;
 /// `DAT_00638fb0`: the variable holding the sentinel of the escaped-animal list, as an RVA.
@@ -276,6 +277,11 @@ impl ZTStaff {
         } else {
             0.0
         }
+    }
+
+    /// What the payroll charges for the unit each month: the virtual [`Self::get_monthly_cost`] fills.
+    pub(crate) fn monthly_wage(self) -> f32 {
+        unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> f32>(self.0, SLOT_MONTHLY_COST)(self.0) }
     }
 
     /// `ZTStaff::drop` (`0x004e766a`): empties the skipped-entity and skipped-tile vectors.

@@ -164,6 +164,8 @@ pub mod guest_offsets {
     pub const BATHROOM: u32 = 0x2c8;
     /// The entity id of the guide the guest follows (`0` when none).
     pub const GUIDE_ID: u32 = 0x2e4;
+    /// Species id.
+    pub const FAVOURITE_SPECIES: u32 = 0x31c;
     /// Check-period countdown `doConditionals` reloads.
     pub const CHECK_COUNTDOWN: u32 = 0x314;
     /// Dword (`0` or `1`) `ZTGuide::triggerNearbyGuests` compares with the guide type's name `"f"`/`"m"`.
@@ -241,6 +243,9 @@ mod globals_rva {
     /// `DAT_00635828`: the multiplier `setSpeed` applies when the guest is energetic.
     pub const SPEED_ENERGETIC_FACTOR: u32 = 0x0023_5828;
 }
+
+/// The `leave` goal's id.
+const LEAVE_GOAL: u32 = 0x71;
 
 /// `ZTAIMgr` field: variable unit speeds on.
 const AIMGR_VARIABLE_SPEEDS_OFFSET: u32 = 0x11c;
@@ -425,6 +430,60 @@ impl ZTGuest {
             return 0;
         }
         level.wrapping_sub(low).wrapping_mul(100).wrapping_div(range)
+    }
+
+    /// `(level, minimum, maximum)`, the bounds `updateStatusVariables` clamps the need to.
+    fn bounded(self, level_offset: u32, high_offset: u32, low_offset: u32) -> Option<(i32, i32, i32)> {
+        let guest_type = self.guest_type();
+        (guest_type != 0).then(|| (self.read(level_offset), get_from_memory(guest_type + low_offset), get_from_memory(guest_type + high_offset)))
+    }
+
+    pub(crate) fn happiness_bounded(self) -> Option<(i32, i32, i32)> {
+        self.bounded(guest_offsets::HAPPINESS, type_offsets::HAPPY_HIGH, type_offsets::HAPPY_LOW)
+    }
+
+    pub(crate) fn hunger_bounded(self) -> Option<(i32, i32, i32)> {
+        self.bounded(guest_offsets::HUNGER, type_offsets::HUNGER_HIGH, type_offsets::HUNGER_LOW)
+    }
+
+    pub(crate) fn thirst_bounded(self) -> Option<(i32, i32, i32)> {
+        self.bounded(guest_offsets::THIRST, type_offsets::THIRST_HIGH, type_offsets::THIRST_LOW)
+    }
+
+    /// The level the game calls energy counts tiredness: the info panel shows `100 - getEnergyPct`, and a guest at the
+    /// pressing threshold looks for a seat.
+    pub(crate) fn tiredness_bounded(self) -> Option<(i32, i32, i32)> {
+        self.bounded(guest_offsets::ENERGY, type_offsets::ENERGY_HIGH, type_offsets::ENERGY_LOW)
+    }
+
+    pub(crate) fn bathroom_bounded(self) -> Option<(i32, i32, i32)> {
+        self.bounded(guest_offsets::BATHROOM, type_offsets::BATHROOM_HIGH, type_offsets::BATHROOM_LOW)
+    }
+
+    /// The species id of the guest's favourite animal, which `initStatusVars` draws.
+    pub(crate) fn favourite_species_id(self) -> u32 {
+        self.read(guest_offsets::FAVOURITE_SPECIES)
+    }
+
+    /// The species ids of the animals the guest last gawked at, at most five, oldest first.
+    pub(crate) fn seen_species_ids(self) -> Vec<u32> {
+        self.words(guest_offsets::SAVED_IDS)
+    }
+
+    /// The item ids in the carried-item slots, without the empty ones.
+    pub(crate) fn carried_item_ids(self) -> Vec<u32> {
+        self.words(guest_offsets::ITEMS).into_iter().filter(|&item| item != 0).collect()
+    }
+
+    fn words(self, vector: u32) -> Vec<u32> {
+        let (begin, end): (u32, u32) = (self.read(vector), self.read(vector + 4));
+        (begin..end).step_by(4).map(get_from_memory).collect()
+    }
+
+    /// Whether the guest has decided to leave (`+0x339`) or is on the leave goal, which is what macOS
+    /// `ZTGuest::isLeavingZoo` tests. Some paths take the goal without the decision.
+    pub(crate) fn is_leaving(self) -> bool {
+        self.read::<u8>(guest_offsets::FLAG_0X339) != 0 || self.read::<u32>(unit_offsets::GOAL_ID) == LEAVE_GOAL
     }
 
     /// `ZTGuest::getHappyPct` (`0x0046a606`).

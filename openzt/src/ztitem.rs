@@ -45,6 +45,8 @@ use crate::write_live;
 
 /// `DAT_006390c8`: global `std::map<std::string, ZTItem*>` (`{head*, size}`).
 const ITEM_MAP_RVA: u32 = 0x0023_90c8;
+/// The key string of a node of that map.
+const STRING_MAP_KEY: u32 = 0x10;
 /// Size of `ZTItem` passed to vanilla's `operator_new`.
 const ZTITEM_SIZE: u32 = 0x30;
 
@@ -310,6 +312,20 @@ pub fn get_item_by_id(id: i32) -> *const i32 {
         }
     }
     std::ptr::null()
+}
+
+/// The key the item with `id` is defined under.
+pub(crate) fn item_name(id: u32) -> Option<Vec<u8>> {
+    let head = get_from_memory::<u32>(item_map_addr());
+    if head == 0 {
+        return None;
+    }
+    walk_nodes(head)
+        .find(|&node| {
+            let item = get_from_memory::<u32>(node + STRING_MAP_VALUE);
+            item != 0 && get_from_memory::<u32>(item) == id
+        })
+        .map(|node| object_bytes(node + STRING_MAP_KEY))
 }
 
 /// Port of `ZTItem::ZTItem` (`0x004651cf`) over the `0x30`-byte record at `this`: gives `icon` an empty 8-byte
