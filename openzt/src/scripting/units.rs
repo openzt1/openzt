@@ -1,24 +1,31 @@
-//! The reading methods of units, buildings and fences. All entity handles are one `Entity` userdata, so each method
-//! checks the class of its entity.
+//! The methods of units, buildings and fences. All entity handles are one `Entity` userdata, so each method checks the
+//! class of its entity.
 //!
 //! The game keeps a value and a pending change for every need: checks add to the change, and the next status update
-//! folds it into the value. The value is what is read here, as the game's panels and predicates do.
+//! folds it into the value. The value is what is read here, as the game's panels and predicates do, and writing it drops
+//! the pending change.
 
 use std::mem::offset_of;
 
-use mlua::UserDataMethods;
+use field_accessor_as_string_trait::FieldValue;
+use mlua::{Table, UserDataMethods, UserDataRef};
+use openzt_detour::generated::ztbuilding::SET_COST;
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::System::Time::FileTimeToSystemTime;
 
 use super::events::date_table;
-use super::handles::{class_of_entity, entity_by_id, Entity, EntityType};
+use super::exhibits::Exhibit;
+use super::handles::{class_of_entity, entity_by_id, tile_argument, Entity, EntityType};
+use super::placement;
 use crate::bfgoal::{BFCogGoal, UNIT_COG_GOAL_OFFSET};
 use crate::bfunit::bfunit_offsets;
 use crate::encoding_utils::decode_game_text;
-use crate::util::{get_from_memory, low_byte_bool, virtual_method};
+use crate::util::{get_from_memory, low_byte_bool, ref_from_memory, virtual_method};
+use crate::zthabitatmgr::ZTHabitat;
+use crate::ztworld::mgr::registries_and_shows::type_satisfies;
 use crate::ztanimal::ZTAnimal;
 use crate::ztbuilding::ZTBuilding;
-use crate::ztguest::ZTGuest;
+use crate::ztguest::{guest_offsets, ZTGuest};
 use crate::ztstaff::ZTStaff;
 
 const UNITS: &[&str] = &["animal", "guest", "keeper", "maintenance_worker", "tour_guide", "vehicle"];
@@ -110,8 +117,7 @@ impl Scale {
     }
 
     /// The game's value nearest to `ratio`, `None` outside `0.0..=1.0`.
-    #[cfg_attr(not(test), allow(dead_code))]
-    fn value(self, ratio: f64) -> Option<i32> {
+    pub(super) fn value(self, ratio: f64) -> Option<i32> {
         if !(0.0..=1.0).contains(&ratio) {
             return None;
         }
@@ -130,7 +136,42 @@ enum Need {
     Energy,
 }
 
+/// The game's value of a ratio a script writes.
+pub(super) fn written(scale: Scale, ratio: f64) -> mlua::Result<i32> {
+    scale.value(ratio).ok_or_else(|| mlua::Error::runtime(format!("a ratio is 0 to 1, not {ratio}")))
+}
+
 impl Need {
+    fn setter_name(self) -> &'static str {
+        match self {
+            Need::Happiness => "set_happiness",
+            Need::Hunger => "set_hunger",
+            Need::Health => "set_health",
+            Need::Thirst => "set_thirst",
+            Need::Bathroom => "set_bathroom",
+            Need::Energy => "set_energy",
+        }
+    }
+
+    /// Writes `value`, in the game's numbers, to an entity of one of [`Self::classes`].
+    fn write(self, entity: u32, class: &str, value: i32) {
+        let (animal, guest) = (ZTAnimal(entity), ZTGuest(entity));
+        match (self, class) {
+            (Need::Happiness, "animal") => animal.set_happiness(value),
+            (Need::Hunger, "animal") => animal.set_hunger(value),
+            (Need::Health, _) => animal.set_health(value),
+            (Need::Happiness, _) => guest.set_need(guest_offsets::HAPPINESS, value),
+            (Need::Hunger, _) => guest.set_need(guest_offsets::HUNGER, value),
+            (Need::Thirst, _) => guest.set_need(guest_offsets::THIRST, value),
+            (Need::Bathroom, _) => guest.set_need(guest_offsets::BATHROOM, value),
+            (Need::Energy, _) => guest.set_need(guest_offsets::ENERGY, value),
+        }
+    }
+
+    fn scale(self, minimum: i32, maximum: i32) -> Scale {
+        Scale { minimum, maximum, inverted: matches!(self, Need::Energy) }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Need::Happiness => "happiness",
@@ -268,7 +309,13 @@ fn add_need_methods<M: UserDataMethods<Entity>>(methods: &mut M) {
         methods.add_method(need.name(), move |_, this, ()| {
             let (entity, class) = of_class(this, need.classes(), need.name())?;
             let (value, minimum, maximum) = need.bounded(entity, class).ok_or_else(|| mlua::Error::runtime(format!("entity {} has no type", this.0)))?;
-            Ok(Scale { minimum, maximum, inverted: matches!(need, Need::Energy) }.ratio(value))
+            Ok(need.scale(minimum, maximum).ratio(value))
+        });
+        methods.add_method(need.setter_name(), move |_, this, ratio: f64| {
+            let (entity, class) = of_class(this, need.classes(), need.setter_name())?;
+            let (_, minimum, maximum) = need.bounded(entity, class).ok_or_else(|| mlua::Error::runtime(format!("entity {} has no type", this.0)))?;
+            need.write(entity, class, written(need.scale(minimum, maximum), ratio)?);
+            Ok(())
         });
     }
 }
@@ -346,7 +393,131 @@ fn add_fence_methods<M: UserDataMethods<Entity>>(methods: &mut M) {
     });
 }
 
+/// The need of the building which sells the item record at `item`, under which its buyer carries it. A building that
+/// satisfies several is taken for the one the item itself changes.
+fn need_of_item(item: u32, name: &str) -> Option<&'static [u8]> {
+    const HUNGER_DELTA: u32 = 0xc;
+    const THIRST_DELTA: u32 = 0x10;
+    const TRASH_ITEM_ID: u32 = 0x18a6;
+    if get_from_memory::<u32>(item) == TRASH_ITEM_ID {
+        return Some(b"trash");
+    }
+    let changes = |offset| get_from_memory::<i32>(item + offset) != 0;
+    let mut needs: [&[u8]; 4] = [b"gift", b"fungift", b"food", b"drink"];
+    needs.sort_by_key(|&need| !((need == b"food" && changes(HUNGER_DELTA)) || (need == b"drink" && changes(THIRST_DELTA))));
+    super::handles::types_of(Some("building")).find_map(|building| {
+        let entity_type = building.resolve().ok()?;
+        let sells = building.property("sells").ok()?;
+        let FieldValue::List(sold) = sells else { return None };
+        if !sold.iter().any(|sold| matches!(sold, FieldValue::Text(sold) if decode_game_text(sold) == name)) {
+            return None;
+        }
+        // SAFETY: the type is loaded.
+        needs.into_iter().find(|need| unsafe { type_satisfies(entity_type, need) })
+    })
+}
+
+fn add_unit_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
+    methods.add_method("walk_to", |_, this, tile: Table| {
+        let tile = tile_argument(&tile)?;
+        let (unit, class) = of_class(this, UNITS, "walk_to")?;
+        placement::walk_to(unit, class, tile)
+    });
+}
+
+fn add_animal_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
+    methods.add_method("set_sick", |_, this, sick: bool| {
+        animal(this, "set_sick")?.set_sick(sick);
+        Ok(())
+    });
+    methods.add_method("kill", |_, this, ()| {
+        animal(this, "kill")?.kill();
+        Ok(())
+    });
+}
+
+fn add_guest_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
+    methods.add_method("give_item", |_, this, item: UserDataRef<EntityType>| {
+        let guest = guest(this, "give_item")?;
+        if item.class != "item" {
+            return Err(mlua::Error::runtime(format!("{} is not an item", *item)));
+        }
+        let record = item.resolve()?;
+        Ok(need_of_item(record, &item.kind).is_some_and(|need| guest.give_item(record, need)))
+    });
+    methods.add_method("leave", |_, this, ()| {
+        guest(this, "leave")?.decide_to_leave();
+        Ok(())
+    });
+}
+
+fn staff(entity: &Entity, method: &str) -> mlua::Result<ZTStaff> {
+    Ok(ZTStaff(of_class(entity, STAFF, method)?.0))
+}
+
+fn add_staff_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
+    methods.add_method("assign", |_, this, exhibit: UserDataRef<Exhibit>| {
+        let staff = staff(this, "assign")?;
+        let habitat = exhibit.address()?;
+        // SAFETY: the address is a live exhibit's.
+        let refused = unsafe { ref_from_memory::<ZTHabitat>(habitat) }.block_service(staff.0, true, true);
+        if refused == 0 {
+            staff.assign_habitat(habitat);
+        }
+        Ok(staff.is_habitat_assigned(habitat))
+    });
+    methods.add_method("unassign", |_, this, exhibit: UserDataRef<Exhibit>| {
+        staff(this, "unassign")?.remove_assigned_habitat(exhibit.address()?);
+        Ok(())
+    });
+    methods.add_method("fire", |_, this, ()| placement::remove(staff(this, "fire")?.0));
+}
+
+fn add_building_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
+    methods.add_method("set_price", |_, this, price: f64| {
+        let building = of_class(this, BUILDINGS, "set_price")?.0;
+        if !price.is_finite() {
+            return Err(mlua::Error::runtime(format!("a price is a number, not {price}")));
+        }
+        // SAFETY: the address is a live building's; the game keeps the price within the type's limits.
+        unsafe { SET_COST.original()(building as *const u32, price as f32) };
+        Ok(())
+    });
+}
+
+fn add_fence_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
+    methods.add_method("break_down", |_, this, ()| {
+        let (fence, _) = of_class(this, FENCES, "break_down")?;
+        // SAFETY: the address is a live fence's.
+        unsafe {
+            if !crate::ztfence::is_broken(fence) {
+                if !crate::ztfence::can_deteriorate(fence) {
+                    return Err(mlua::Error::runtime(format!("entity {} is a fence that does not break", this.0)));
+                }
+                crate::ztfence::set_broken(fence, true);
+            }
+        }
+        Ok(())
+    });
+    methods.add_method("repair", |_, this, ()| {
+        let (fence, _) = of_class(this, FENCES, "repair")?;
+        // SAFETY: the address is a live fence's.
+        unsafe { crate::ztfence::set_healthy(fence) };
+        Ok(())
+    });
+}
+
+fn add_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
+    add_unit_writers(methods);
+    add_animal_writers(methods);
+    add_guest_writers(methods);
+    add_staff_writers(methods);
+    add_building_writers(methods);
+    add_fence_writers(methods);
+}
+
 pub(super) fn add_methods<M: UserDataMethods<Entity>>(methods: &mut M) {
+    add_writers(methods);
     add_unit_methods(methods);
     add_need_methods(methods);
     add_animal_methods(methods);

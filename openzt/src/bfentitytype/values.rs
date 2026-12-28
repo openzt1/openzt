@@ -1,13 +1,14 @@
-//! Typed values of the entity-type fields that are not plain numbers, strings or flags, for
-//! `#[field_value(..)]`. Everything here only reads, and text is left in the game's encoding.
+//! Typed values of the entity-type fields that are not plain numbers, strings or flags, for `#[field_value(..)]` and,
+//! for those that can be replaced without breaking what else reads them, `#[field_set(..)]`. Text is left in the game's
+//! encoding.
 
-use field_accessor_as_string_trait::{FieldValue, ToFieldValue};
+use field_accessor_as_string_trait::{FieldValue, FromFieldValue, ToFieldValue};
 use glam::i32::IVec3;
 
 use super::base::{MsvcTree, MsvcVec3, MsvcVecBool};
 use super::scenery::ZTBuildingSlotType;
-use crate::util::{get_from_memory, ZTBufferString};
-use crate::vanilla_rbtree::walk_nodes;
+use crate::util::{get_from_memory, save_to_memory, ZTBufferString};
+use crate::vanilla_rbtree::{rb_int_map_insert, rb_tree_clear, walk_nodes};
 use crate::vanilla_string::{c_string_bytes, object_bytes};
 use crate::vanilla_vector::VanillaVector;
 
@@ -135,6 +136,78 @@ fn map(head: u32, entry: impl Fn(u32) -> (FieldValue, FieldValue)) -> FieldValue
 /// `map<int, int>`: a `BFCategory`.
 pub(super) fn int_map(tree: &MsvcTree) -> FieldValue {
     map(tree.head, |node| (integer(node + NODE_KEY), integer(node + NODE_VALUE)))
+}
+
+/// Size of a `map<int, int>` node.
+const INT_MAP_NODE_SIZE: u32 = 0x18;
+
+fn integers(value: &FieldValue) -> Result<Vec<u32>, String> {
+    match value {
+        FieldValue::List(values) => values.iter().map(|value| Ok(i32::from_field_value(value)? as u32)).collect(),
+        _ => Err("expected a list of whole numbers".to_string()),
+    }
+}
+
+/// Replaces a `vector<int>` of any length, in the game's own pool.
+pub(super) fn set_ints(vector: *mut MsvcVec3, value: &FieldValue) -> Result<(), String> {
+    let words = integers(value)?;
+    let words_begin = words.as_ptr() as u32;
+    crate::vanilla_vector::assign_words(vector as u32, words_begin, words_begin + words.len() as u32 * 4);
+    Ok(())
+}
+
+/// [`set_ints`] for a list that is indexed by something else, so its length has to stay.
+pub(super) fn set_ints_in_place(vector: *mut MsvcVec3, value: &FieldValue) -> Result<(), String> {
+    let (begin, end): (u32, u32) = (get_from_memory(vector as u32), get_from_memory(vector as u32 + 4));
+    let length = elements(begin, end, 4).count();
+    if integers(value)?.len() != length {
+        return Err(format!("expected a list of {length} whole numbers"));
+    }
+    set_ints(vector, value)
+}
+
+/// Sets the flags of a `vector<bool>`, one for each it has.
+pub(super) fn set_bools(vector: *mut MsvcVecBool, value: &FieldValue) -> Result<(), String> {
+    let MsvcVecBool { start_word, start_bit, finish_word, finish_bit, .. } = get_from_memory(vector as u32);
+    let bits = if start_word == 0 { 0 } else { (finish_word.saturating_sub(start_word) / 4) * 32 + finish_bit };
+    let length = bits.saturating_sub(start_bit);
+    let FieldValue::List(values) = value else { return Err(format!("expected a list of {length} booleans")) };
+    if values.len() != length as usize {
+        return Err(format!("expected a list of {length} booleans"));
+    }
+    let flags = values.iter().map(bool::from_field_value).collect::<Result<Vec<_>, _>>()?;
+    for (bit, flag) in (start_bit..bits).zip(flags) {
+        let address = start_word + bit / 32 * 4;
+        let word: u32 = get_from_memory(address);
+        let mask = 1 << (bit % 32);
+        save_to_memory(address, if flag { word | mask } else { word & !mask });
+    }
+    Ok(())
+}
+
+/// The entries of a map with whole-number keys and values; an empty list is an empty map, as a script cannot tell them
+/// apart.
+fn integer_entries(value: &FieldValue) -> Result<Vec<(i32, i32)>, String> {
+    match value {
+        FieldValue::Map(entries) => entries.iter().map(|(key, value)| Ok((i32::from_field_value(key)?, i32::from_field_value(value)?))).collect(),
+        // A table with keys `1..=n` reads as a list.
+        FieldValue::List(values) => (1..).zip(values).map(|(key, value)| Ok((key, i32::from_field_value(value)?))).collect(),
+        _ => Err("expected a table of whole numbers by whole number".to_string()),
+    }
+}
+
+/// Replaces the entries of a `map<int, int>`, in the game's own pool.
+pub(super) fn set_int_map(tree: *mut MsvcTree, value: &FieldValue) -> Result<(), String> {
+    let entries = integer_entries(value)?;
+    let container = tree as u32;
+    if get_from_memory::<u32>(container) == 0 {
+        return Err("the type has no such map".to_string());
+    }
+    rb_tree_clear(container, INT_MAP_NODE_SIZE);
+    for (key, value) in entries {
+        rb_int_map_insert(container, key, value as u32);
+    }
+    Ok(())
 }
 
 /// `map<int, int>` by its head node.

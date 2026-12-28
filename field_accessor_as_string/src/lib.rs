@@ -7,7 +7,11 @@ use syn::{parse_macro_input, Data, DeriveInput, Fields};
 /// `get_field`, `set_field` and `is_field` cover the fields a string parses into. `field_value` covers every named
 /// field that is not `#[skip_field]`: its type must implement `ToFieldValue`, or `#[field_value(path)]` must name a
 /// `fn(&FieldType) -> FieldValue`, which also brings in a skipped field. Arrays, used as padding, are left out.
-#[proc_macro_derive(FieldAccessorAsString, attributes(skip_field, deref_field, field_value))]
+///
+/// `set_value` writes those of the fields that are flags and numbers without a `#[field_value]`, and those with a
+/// `#[field_set(path)]` naming a `fn(*mut FieldType, &FieldValue) -> Result<(), String>`. `#[read_only]` withholds a
+/// field.
+#[proc_macro_derive(FieldAccessorAsString, attributes(skip_field, deref_field, field_value, field_set, read_only))]
 pub fn set_fields(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     let struct_name = &input.ident;
@@ -29,15 +33,32 @@ pub fn set_fields(input: TokenStream) -> TokenStream {
     let mut values = vec![];
     let mut value_error_match = quote! {None};
     let mut base_names = quote! {};
+    let mut writes = vec![];
+    let mut write_error_match = quote! {None};
 
     for field in fields {
-        let convert = match field_value_function(&field.attrs) {
+        let convert = match path_attribute(&field.attrs, "field_value") {
             Ok(convert) => convert,
+            Err(e) => return e.to_compile_error().into(),
+        };
+        let write = match path_attribute(&field.attrs, "field_set") {
+            Ok(write) => write,
             Err(e) => return e.to_compile_error().into(),
         };
         if !is_deref(&field.attrs) && (convert.is_some() || (!should_skip(&field.attrs) && matches!(field.ty, syn::Type::Path(_)))) {
             let field_name = field.ident.as_ref().expect("Expected field name");
             value_names.push(field_name);
+            let field_type = &field.ty;
+            let address = quote! {::core::ptr::addr_of!(self.#field_name).cast_mut()};
+            let writable = !field.attrs.iter().any(|attr| attr.path().is_ident("read_only"));
+            writes.push(match write {
+                Some(write) if writable => quote! {#write(#address, value)},
+                None if writable && convert.is_none() && is_plain(field_type) => quote! {
+                    <#field_type as field_accessor_as_string_trait::FromFieldValue>::from_field_value(value)
+                        .map(|value| unsafe { #address.write_volatile(value) })
+                },
+                _ => quote! {Err("it cannot be written".to_string())},
+            });
             values.push(match convert {
                 Some(convert) => quote! {#convert(&self.#field_name)},
                 None => quote! {field_accessor_as_string_trait::ToFieldValue::to_field_value(&self.#field_name)},
@@ -54,6 +75,7 @@ pub fn set_fields(input: TokenStream) -> TokenStream {
             is_error_match = quote! {false || self.#deref_field.is_field(field_name)};
             value_error_match = quote! {self.#deref_field.field_value(field_name)};
             base_names = quote! {self.#deref_field.field_names(names);};
+            write_error_match = quote! {self.#deref_field.set_value(field_name, value)};
             deref_field_exists = true;
             continue;
         }
@@ -113,14 +135,26 @@ pub fn set_fields(input: TokenStream) -> TokenStream {
                 #base_names
                 names.extend_from_slice(&[#(stringify!(#value_names)),*]);
             }
+            fn set_value(&self, field_name: &str, value: &field_accessor_as_string_trait::FieldValue) -> Option<Result<(), String>> {
+                match field_name {
+                    #(stringify!(#value_names) => Some(#writes),)*
+                    _ => #write_error_match,
+                }
+            }
         }
     };
 
     expanded.into()
 }
 
-fn field_value_function(attrs: &[syn::Attribute]) -> syn::Result<Option<syn::Path>> {
-    attrs.iter().find(|attr| attr.path().is_ident("field_value")).map(|attr| attr.parse_args::<syn::Path>()).transpose()
+fn path_attribute(attrs: &[syn::Attribute], name: &str) -> syn::Result<Option<syn::Path>> {
+    attrs.iter().find(|attr| attr.path().is_ident(name)).map(|attr| attr.parse_args::<syn::Path>()).transpose()
+}
+
+/// Whether a field's type is a flag or a number, which `set_value` writes as it is.
+fn is_plain(field_type: &syn::Type) -> bool {
+    const PLAIN: [&str; 11] = ["bool", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"];
+    matches!(field_type, syn::Type::Path(path) if path.path.segments.last().is_some_and(|segment| PLAIN.contains(&segment.ident.to_string().as_str())))
 }
 
 fn should_skip(attrs: &[syn::Attribute]) -> bool {

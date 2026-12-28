@@ -114,6 +114,7 @@ pub struct ZTMaintType {
     pub clear_invalid_list_interval: i32,       // 0x1FC
     #[skip_field]
     #[field_value(values::bools)]
+    #[field_set(values::set_bools)]
     pub(crate) task_availability: MsvcVecBool,  // 0x200
     #[getset(skip)]
     #[skip_field]
@@ -286,6 +287,7 @@ pub struct ZTKeeperType {
     pub clean_tank_pct: i32,       // 0x204
     pub clean_tank_threshold: i32, // 0x208
     #[field_value(values::ints)]
+    #[field_set(values::set_ints)]
     pub(crate) dirt: MsvcVec3,     // 0x20C
     #[getset(skip)]
     #[skip_field]

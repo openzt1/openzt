@@ -1,7 +1,9 @@
 //! The handles scripts hold for game objects. A handle holds what identifies its object, never a pointer.
 
-use field_accessor_as_string_trait::FieldValue;
-use mlua::{IntoLua, Lua, MetaMethod, UserData, UserDataMethods, UserDataRef, Value};
+use field_accessor_as_string_trait::{FieldAccessorAsStringTrait, FieldValue};
+use mlua::{IntoLua, Lua, MetaMethod, Table, UserData, UserDataMethods, UserDataRef, Value};
+
+use super::placement;
 
 use crate::bfentity::geometry::{get_tile, world_map};
 use crate::bfentitytype::{map_bfentitytype, ZTEntityTypeClass};
@@ -10,21 +12,25 @@ use crate::globals::globals;
 use crate::provenance::{SUBTYPE_NAME_OFFSET, TYPE_NAME_OFFSET};
 use crate::resource_manager::openzt_mods::extensions::{get_extension_by_base, get_type_base, ExtensionRecord};
 use crate::type_setters::type_id;
-use crate::util::{get_from_memory, ref_from_memory};
+use crate::util::{get_from_memory, ref_from_memory, virtual_method};
 use crate::vanilla_string::object_bytes;
+use crate::ztitem::ZTItem;
 use crate::ztworld::mgr::BFWorldMgr;
 
 const ENTITY_NAME: u32 = 0x108;
 const ENTITY_POSITION: u32 = 0x114;
-const ENTITY_ID: u32 = 0x124;
+pub(super) const ENTITY_ID: u32 = 0x124;
 pub(super) const ENTITY_TYPE: u32 = 0x128;
-const ENTITY_ROTATION: u32 = 0x12c;
+pub(super) const ENTITY_ROTATION: u32 = 0x12c;
 const ENTITY_VISIBLE: u32 = 0x13f;
-const TILE_POSITION: u32 = 0x34;
+pub(super) const TILE_POSITION: u32 = 0x34;
 /// Set for the types of effects, such as water ripples, which are not saved and are not game objects to a script.
 const TYPE_IS_TRANSIENT: u32 = 0x6d;
 const TYPE_DEFAULT_SUBTYPE: u32 = 0x10;
 const TYPE_AVAILABLE: u32 = 0xcc;
+const ENTITY_SLOT_SET_VISIBLE: u32 = 0xcc;
+const TYPE_SLOT_SET_AVAILABLE: u32 = 0x3c;
+const ITEM: &str = "item";
 
 /// The classes an entity or entity type can have.
 pub(super) const CLASSES: [&str; 14] = [
@@ -45,7 +51,7 @@ pub(super) const CLASSES: [&str; 14] = [
 ];
 
 /// The class of an entity type, `None` for one that is decoration (ambient and overlay types) or unknown. Tank filters
-/// are scenery, as the game casts them. No entity type is an `item`: the game's items are not entities.
+/// are scenery, as the game casts them. No `BFEntityType` is an `item`: those are [`ZTItem`] records.
 fn class_of_vtable(vtable: u32) -> Option<&'static str> {
     Some(match ZTEntityTypeClass::from(vtable) {
         ZTEntityTypeClass::Animal => "animal",
@@ -128,12 +134,15 @@ fn all_types() -> impl Iterator<Item = u32> {
     world().into_iter().flat_map(|world| pointers(world.entity_type_array_start, world.entity_type_array_end))
 }
 
-/// Every entity type scripts see, or those of `class`.
+/// Every entity type scripts see, or those of `class`, the items last.
 pub(super) fn types_of(class: Option<&'static str>) -> impl Iterator<Item = EntityType> {
-    all_types().filter_map(move |address| {
-        let found = class_of_vtable(get_from_memory(address))?;
-        class.is_none_or(|class| class == found).then(|| EntityType::of(address))
-    })
+    let items = if class.is_none_or(|class| class == ITEM) { crate::ztitem::all_items() } else { Vec::new() };
+    all_types()
+        .filter_map(move |address| {
+            let found = class_of_vtable(get_from_memory(address))?;
+            class.is_none_or(|class| class == found).then(|| EntityType::of(address))
+        })
+        .chain(items.into_iter().map(|(name, item)| EntityType::item(&name, item)))
 }
 
 /// The type of `class` named `kind` and `variant`. Without a variant, the kind's default one, or else its first.
@@ -144,7 +153,7 @@ pub(super) fn find_type(class: &'static str, kind: &str, variant: Option<&str>) 
         None => {
             let of_kind: Vec<EntityType> = of_kind.collect();
             let is_default = |entity_type: &&EntityType| {
-                decode_game_text(&object_bytes(entity_type.address + TYPE_DEFAULT_SUBTYPE)) == entity_type.variant
+                class != ITEM && decode_game_text(&object_bytes(entity_type.address + TYPE_DEFAULT_SUBTYPE)) == entity_type.variant
             };
             of_kind.iter().find(is_default).or_else(|| of_kind.first()).cloned()
         }
@@ -189,6 +198,11 @@ pub(super) fn tile_position(tile: u32) -> [i32; 2] {
     get_from_memory(tile + TILE_POSITION)
 }
 
+/// The `(x, y)` of a `{x, y}` table.
+pub(super) fn tile_argument(tile: &Table) -> mlua::Result<[i32; 2]> {
+    Ok([tile.get("x")?, tile.get("y")?])
+}
+
 pub(super) fn point_table(lua: &Lua, [x, y]: [i32; 2]) -> mlua::Result<mlua::Table> {
     let table = lua.create_table()?;
     table.raw_set("x", x)?;
@@ -226,13 +240,42 @@ impl UserData for Entity {
             Ok(crate::bfuimgr::selected_entity() == entity)
         });
         methods.add_method("exhibit", |_, this, ()| Ok(super::exhibits::exhibit_of(this.address()?)));
+        add_writers(methods);
         super::units::add_methods(methods);
         methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Entity>| Ok(this.0 == other.0));
         methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("entity {}", this.0)));
     }
 }
 
-/// The type shared by every entity of one kind, by its class and the names that identify it.
+/// The address and class of an entity to be changed.
+fn changeable(entity: &Entity) -> mlua::Result<(u32, &'static str)> {
+    let address = entity.address()?;
+    let class = class_of_entity(address).ok_or_else(|| mlua::Error::runtime(format!("entity {} has no class", entity.0)))?;
+    Ok((address, class))
+}
+
+fn add_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
+    methods.add_method("set_visible", |_, this, visible: bool| {
+        let (entity, _) = changeable(this)?;
+        // SAFETY: the address is a live entity's.
+        let set_visible = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(entity, ENTITY_SLOT_SET_VISIBLE) };
+        unsafe { set_visible(entity, u32::from(visible)) };
+        Ok(())
+    });
+    methods.add_method("set_rotation", |_, this, rotation: i32| {
+        let (entity, class) = changeable(this)?;
+        placement::set_rotation(entity, class, rotation)
+    });
+    methods.add_method("move_to", |_, this, tile: Table| {
+        let tile = tile_argument(&tile)?;
+        let (entity, class) = changeable(this)?;
+        placement::move_to(entity, class, tile)
+    });
+    methods.add_method("remove", |_, this, ()| placement::remove(changeable(this)?.0));
+}
+
+/// The type shared by every entity of one kind, by its class and the names that identify it. For an `item`, the item
+/// record of that name.
 #[derive(Debug, Clone)]
 pub(crate) struct EntityType {
     pub class: &'static str,
@@ -255,7 +298,22 @@ impl EntityType {
         EntityType { class: class_of_vtable(get_from_memory(address)).unwrap_or_default(), kind, variant, address }
     }
 
-    fn resolve(&self) -> mlua::Result<u32> {
+    fn item(name: &[u8], address: u32) -> Self {
+        EntityType { class: ITEM, kind: decode_game_text(name), variant: String::new(), address }
+    }
+
+    fn is_item(&self) -> bool {
+        self.class == ITEM
+    }
+
+    pub(super) fn resolve(&self) -> mlua::Result<u32> {
+        if self.is_item() {
+            return crate::ztitem::all_items()
+                .into_iter()
+                .find(|(name, _)| decode_game_text(name) == self.kind)
+                .map(|(_, item)| item)
+                .ok_or_else(|| mlua::Error::runtime(format!("{self} is not loaded")));
+        }
         let same = |&address: &u32| EntityType::of(address) == *self;
         all_types()
             .find(|&address| address == self.address)
@@ -266,13 +324,56 @@ impl EntityType {
 
     /// The extension data a mod attached to this type.
     fn extension(&self) -> mlua::Result<Option<ExtensionRecord>> {
-        Ok(get_type_base(self.resolve()?).and_then(|base| get_extension_by_base(&base)))
+        let address = self.resolve()?;
+        let base = if self.is_item() { Some(format!("legacy.items.{}", self.kind)) } else { get_type_base(address) };
+        Ok(base.and_then(|base| get_extension_by_base(&base)))
+    }
+
+    /// The fields of the type's record.
+    fn record(&self) -> mlua::Result<&'static dyn FieldAccessorAsStringTrait> {
+        let address = self.resolve()?;
+        if self.is_item() {
+            // SAFETY: the address is that of an item record in the game's map, which lasts as long as the game.
+            let item: &'static ZTItem = unsafe { ref_from_memory(address as *const u32) };
+            return Ok(item);
+        }
+        let entity_type = map_bfentitytype(address).map_err(mlua::Error::runtime)?;
+        Ok(entity_type)
     }
 
     /// The property `key`, by its Rust field name.
     pub(crate) fn property(&self, key: &str) -> mlua::Result<FieldValue> {
-        let entity_type = map_bfentitytype(self.resolve()?).map_err(mlua::Error::runtime)?;
-        entity_type.field_value(key).ok_or_else(|| mlua::Error::runtime(format!("{self} has no property `{key}`")))
+        self.record()?.field_value(key).ok_or_else(|| mlua::Error::runtime(format!("{self} has no property `{key}`")))
+    }
+
+    fn set_property(&self, key: &str, value: &FieldValue) -> mlua::Result<()> {
+        let written = self.record()?.set_value(key, value).ok_or_else(|| mlua::Error::runtime(format!("{self} has no property `{key}`")))?;
+        written.map_err(|e| mlua::Error::runtime(format!("{self} property `{key}`: {e}")))
+    }
+
+    fn name(&self) -> mlua::Result<String> {
+        let address = self.resolve()?;
+        let name_id = if self.is_item() { get_from_memory(address) } else { type_id(address) as u32 };
+        Ok(decode_game_text(&crate::string_registry::load_game_bytes(name_id)))
+    }
+
+    fn is_available(&self) -> mlua::Result<bool> {
+        let address = self.resolve()?;
+        Ok(self.is_item() || get_from_memory::<u8>(address + TYPE_AVAILABLE) != 0)
+    }
+
+    /// Locks or unlocks the type, as research does.
+    fn set_available(&self, available: bool) -> mlua::Result<()> {
+        let address = self.resolve()?;
+        if !self.is_item() {
+            // SAFETY: the address is a loaded entity type's.
+            let set_available = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(address, TYPE_SLOT_SET_AVAILABLE) };
+            unsafe { set_available(address, u32::from(available)) };
+        }
+        if self.is_available()? != available {
+            return Err(mlua::Error::runtime(format!("{self} is always available")));
+        }
+        Ok(())
     }
 }
 
@@ -317,21 +418,53 @@ fn property_value(lua: &Lua, value: FieldValue) -> mlua::Result<Value> {
     })
 }
 
+/// Tables nested deeper than any property is.
+const MAX_DEPTH: u32 = 3;
+
+/// A script's value as a property takes it. A table with the keys `1..=n` is a list.
+fn value_of(value: Value, depth: u32) -> mlua::Result<FieldValue> {
+    Ok(match value {
+        Value::Nil => FieldValue::Nil,
+        Value::Boolean(value) => FieldValue::Bool(value),
+        Value::Integer(value) => FieldValue::Integer(value.into()),
+        // Every whole number up to 2^53 is exact.
+        Value::Number(value) if value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_992.0 => FieldValue::Integer(value as i64),
+        Value::Number(value) => FieldValue::Number(value),
+        Value::String(value) => FieldValue::Text(value.as_bytes().to_vec()),
+        Value::Table(table) if depth < MAX_DEPTH => {
+            let mut entries = Vec::new();
+            for pair in table.pairs::<Value, Value>() {
+                let (key, value) = pair?;
+                entries.push((value_of(key, depth + 1)?, value_of(value, depth + 1)?));
+            }
+            entries.sort_by_key(|(key, _)| match key {
+                FieldValue::Integer(key) => *key,
+                _ => i64::MAX,
+            });
+            if (1..).zip(&entries).all(|(index, (key, _))| *key == FieldValue::Integer(index)) {
+                FieldValue::List(entries.into_iter().map(|(_, value)| value).collect())
+            } else {
+                FieldValue::Map(entries)
+            }
+        }
+        value => return Err(mlua::Error::runtime(format!("a property cannot be set to a {}", value.type_name()))),
+    })
+}
+
 impl UserData for EntityType {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("class", |_, this, ()| Ok(this.class));
         methods.add_method("kind", |_, this, ()| Ok(this.kind.clone()));
         methods.add_method("variant", |_, this, ()| Ok(this.variant.clone()));
-        methods.add_method("name", |_, this, ()| {
-            let name_id = type_id(this.resolve()?) as u32;
-            Ok(decode_game_text(&crate::string_registry::load_game_bytes(name_id)))
-        });
+        methods.add_method("name", |_, this, ()| this.name());
         methods.add_method("has_tag", |_, this, tag: String| Ok(this.extension()?.is_some_and(|record| record.extension.tags().contains(&tag))));
         methods.add_method("attribute", |_, this, key: String| {
             Ok(this.extension()?.and_then(|record| record.extension.attributes().get(&key).cloned()))
         });
         methods.add_method("get", |lua, this, key: String| property_value(lua, this.property(&key)?));
-        methods.add_method("is_available", |_, this, ()| Ok(get_from_memory::<u8>(this.resolve()? + TYPE_AVAILABLE) != 0));
+        methods.add_method("set", |_, this, (key, value): (String, Value)| this.set_property(&key, &value_of(value, 0)?));
+        methods.add_method("is_available", |_, this, ()| this.is_available());
+        methods.add_method("set_available", |_, this, available: bool| this.set_available(available));
         methods.add_method("entities", |_, this, ()| {
             let address = this.resolve()?;
             let of_type = all_entities().filter(|&(entity, _)| get_from_memory::<u32>(entity + ENTITY_TYPE) == address);
@@ -339,5 +472,32 @@ impl UserData for EntityType {
         });
         methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<EntityType>| Ok(*this == *other));
         methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(this.to_string()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn converted(code: &str) -> mlua::Result<FieldValue> {
+        let lua = Lua::new();
+        value_of(lua.load(code).eval()?, 0)
+    }
+
+    #[test]
+    fn script_values_become_property_values() {
+        let int = FieldValue::Integer;
+        for (code, expected) in [
+            ("return true", FieldValue::Bool(true)),
+            ("return 3", int(3)),
+            ("return 2.5", FieldValue::Number(2.5)),
+            ("return {}", FieldValue::List(Vec::new())),
+            ("return { 5, 6 }", FieldValue::List(vec![int(5), int(6)])),
+            ("return { [7] = 1, [2] = 9 }", FieldValue::Map(vec![(int(2), int(9)), (int(7), int(1))])),
+        ] {
+            assert_eq!(converted(code).unwrap(), expected, "{code}");
+        }
+        assert!(converted("return print").is_err());
+        assert!(converted("local t = {} t[1] = t return t").is_err(), "a table holding itself");
     }
 }

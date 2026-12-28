@@ -63,6 +63,7 @@ use crate::{
     globals::{get_module_base, globals},
     msvc_deque,
     save_trailer,
+    ztaimgr::{TargetList, VanillaPool},
     vanilla_list::NodeList,
     util::{get_from_memory, low_byte_bool, position_in_tile, ref_from_memory, save_to_memory, world_to_tile},
     bfentity::new_owned_name,
@@ -1254,6 +1255,34 @@ impl ZTUnit {
             call_slot_0(self.0, goal_slots::ABORT_TRICK);
         }
         call_slot_0(self.0, goal_slots::CLEAR_GOAL);
+    }
+
+    /// What `ZTMapView::pickUpSelectedEntity` does to a unit before it takes it off the map: the unit leaves its
+    /// building, drops its queued animations and stops what it is doing, so that no stale goal survives the move.
+    pub(crate) fn pick_up(self) {
+        const SLOT_CLEAR_STATE_VARIABLES: u32 = 0x19c;
+        const SLOT_ABORT_SHOW: u32 = 0x2c4;
+        self.remove_from_building_if_present();
+        msvc_deque::clear_mixer_queue(self.0 + MIXER_QUEUE);
+        call_slot_3(self.0, goal_slots::STOP_EVERYTHING, 1, 1, 1);
+        call_slot_0(self.0, SLOT_CLEAR_STATE_VARIABLES);
+        call_slot_0(self.0, SLOT_ABORT_SHOW);
+    }
+
+    /// Sends the unit to the tile at `tile` as its random walk would (`doRandomWalk`), with the destination chosen here.
+    /// False when no path leads there, which leaves the unit to choose for itself.
+    pub(crate) fn walk_to(self, tile: u32) -> bool {
+        const SLOT_SET_DESTINATION: u32 = 0x1f8;
+        const TILE_GRID_POSITION: u32 = 0x34;
+        self.remove_from_building_if_present();
+        call_slot_3(self.0, goal_slots::STOP_EVERYTHING, 1, 1, 1);
+        // SAFETY: the unit is live, and its path list is its own.
+        unsafe { TargetList::of_unit(self.0).clear(&mut VanillaPool) };
+        call_slot_2(self.0, goal_slots::GOAL_SET, 1, 4);
+        self.write(unit_offsets::COG_INVALID, 0u8);
+        call_slot_1(self.0, SLOT_SET_DESTINATION, tile + TILE_GRID_POSITION);
+        let unit = BFUnit(self.0);
+        unit.get_path_to_tile(tile, false) && unit.go_to_dest_moving(false, 1)
     }
 
     /// `ZTUnit::clearGoal` (`0x0043e6ff`).

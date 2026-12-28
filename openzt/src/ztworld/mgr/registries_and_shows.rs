@@ -158,9 +158,17 @@ pub unsafe fn satisfies(building_ptr: u32, need_str_ptr: u32, check_config: bool
         return u32::from(building_map::contains(&need_bytes, building_ptr));
     }
 
+    u32::from(unsafe { type_satisfies(entity_type_ptr, &need_bytes) })
+}
+
+/// Whether the type's config lists `need` under `Satisfies`, as [`satisfies`] with `check_config` asks.
+///
+/// # Safety
+/// `entity_type_ptr` is a loaded entity type.
+pub(crate) unsafe fn type_satisfies(entity_type_ptr: u32, need_bytes: &[u8]) -> bool {
     let cfg_ptr = unsafe { vtable_entity_type_get_config_file(entity_type_ptr) };
     if cfg_ptr == 0 {
-        return 0;
+        return false;
     }
 
     let mut keys_vec = [0u32; 3];
@@ -183,7 +191,7 @@ pub unsafe fn satisfies(building_ptr: u32, need_str_ptr: u32, check_config: bool
         unsafe { POOLALLOC_DEALLOCATE.original()(keys_vec[0] as *const u32, cap_bytes) };
     }
 
-    u32::from(matched)
+    matched
 }
 
 /// Pure helper for `initBuildingMap`: returns the deduplicated, byte-wise lexicographically sorted

@@ -4,6 +4,7 @@ mod format;
 mod handles;
 mod limits;
 pub(crate) mod mod_scripts;
+mod placement;
 mod sandbox;
 mod units;
 mod zoo;

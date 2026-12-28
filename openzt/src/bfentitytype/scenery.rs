@@ -23,6 +23,7 @@ pub struct ZTSceneryType {
     #[deref_field]
     pub bfentitytype: BFEntityType, // bytes: 0x100 - 0x000 = 0x100 = 256 bytes
     pub purchase_cost: f32,          // 0x100
+    #[read_only]
     pub name_id: u32,                // 0x104
     pub help_id: u32,                // 0x108
     pub habitat: u32,                // 0x10C
@@ -54,9 +55,11 @@ pub struct ZTSceneryType {
     pub forces_scenery_rubble: bool, // 0x13A
     pub blocks_los: bool,            // 0x13B
     #[field_value(values::ints)]
+    #[field_set(values::set_ints)]
     pub(crate) used_thoughts: MsvcVec3, // 0x13C, vector<u32> of `cUsedThought` string ids
     pub(crate) info_image_name: ZTBufferString, // 0x148, `cInfoImageName`
     #[field_value(values::int_map)]
+    #[field_set(values::set_int_map)]
     pub(crate) esthetic_bonus: MsvcTree, // 0x154, the `BFCategory` of the `EstheticBonus` list
     pad7: [u8; 0x168 - 0x160],       // ----------------------- constructor byte (0x15C is in the category), `GXImage` (0x160)
 }

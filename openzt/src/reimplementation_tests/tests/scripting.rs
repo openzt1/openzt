@@ -272,7 +272,7 @@ pub(crate) fn run_scripting_zoo_live_test(failure_log: &mut Option<std::fs::File
             assert(not pcall(function() status.rating = nil end) and not pcall(function() zoo.cash.balance = nil end))
             assert(not pcall(zoo.entities, 'ambient') and not pcall(zoo.types, 'nothing'))
             assert(zoo.entity(4294967) == nil and #zoo.entity_at({{ x = -1, y = -1 }}) == 0)
-            assert(#zoo.types('item') == 0 and zoo.find_type('animal', 'no such kind') == nil)",
+            assert(#zoo.types('item') > 0 and zoo.find_type('animal', 'no such kind') == nil)",
             cash = f64::from(game.cash()),
         ),
     );
@@ -322,6 +322,8 @@ pub(crate) fn run_scripting_zoo_live_test(failure_log: &mut Option<std::fs::File
         local types = zoo.types()
         assert(#types > 100)
         for i, t in types do
+            -- Items are records of their own, checked by SCRIPTING_CHANGES_LIVE.
+            if t:class() == 'item' then continue end
             local label = `{t:class()} {t:kind()}/{t:variant()}`
             local count = 0
             for key in string.gmatch(test_property_names(i), '[^,]+') do

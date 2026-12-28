@@ -32,6 +32,7 @@ pub struct BFUnitType {
     pub unknown_124: f32,       // 0x124
     pad1: [u8; 0x12C - 0x128],        // ----------------------- padding: 4 bytes
     pub purchase_cost: f32,           // 0x12C
+    #[read_only]
     pub name_id: i32,                 // 0x130
     pub help_id: i32,                 // 0x134
     pad2: [u8; 0x144 - 0x138],        // ----------------------- padding: 12 bytes
@@ -105,6 +106,7 @@ pub struct ZTUnitType {
     pub unknown_144: i32,                    // 0x144
     pub unknown_148: i32,                    // 0x148
     pub unknown_14c: i32,                    // 0x14C
+    #[read_only]
     pub map_footprint: i32,                  // 0x150
     pub slow_anim_speed_water: u16,          // 0x154
     pub medium_anim_speed_water: u16,        // 0x156
@@ -301,12 +303,15 @@ pub struct ZTGuestType {
     pub zap_happiness_hit: i32,                    // 0x2C4
     pub tap_wall_chance: i32,                      // 0x2C8
     /// `cSickPalName`'s palette map, from `GXGraphicsMgr::loadPaletteMap`; `0` when the key is absent.
+    #[read_only]
     pub sick_palette_map: u32,                     // 0x2CC
     /// `cGawkTime` list (`vector<u32>`, pool-owned).
     #[field_value(values::ints)]
+    #[field_set(values::set_ints_in_place)]
     pub(crate) gawk_time: MsvcVec3,                // 0x2D0
     /// `cGawkAttrTime` list (`vector<u32>`, pool-owned).
     #[field_value(values::ints)]
+    #[field_set(values::set_ints_in_place)]
     pub(crate) gawk_attr_time: MsvcVec3,           // 0x2DC
     #[getset(skip)]
     #[skip_field]
@@ -506,12 +511,16 @@ pub struct ZTAnimalType {
     pad_2b4: [u8; 0x2BC - 0x2B4],       // ----------------------- padding: 8 bytes
     pub habitat_preference: i32,        // 0x2BC
     #[field_value(values::int_map)]
+    #[field_set(values::set_int_map)]
     pub(crate) compatible_animals: MsvcTree, // 0x2C0
     #[field_value(values::int_map)]
+    #[field_set(values::set_int_map)]
     pub(crate) suitable_objects: MsvcTree,   // 0x2CC
     #[field_value(values::int_map)]
+    #[field_set(values::set_int_map)]
     pub(crate) compatible_terrain: MsvcTree, // 0x2D8
     #[field_value(values::ints)]
+    #[field_set(values::set_ints)]
     pub(crate) prey: MsvcVec3,          // 0x2E4
     pub keeper: i32,                    // 0x2F0
     pub other_animal_angry_change: i32, // 0x2F4

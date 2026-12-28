@@ -120,6 +120,7 @@ pub struct BFEntityType {
     pub height: u32,                          // 0x064
     pub depth: u32,                           // 0x068
     pub has_underwater_section: bool,         // 0x06C
+    #[read_only]
     pub is_transient: bool,                   // 0x06D
     pub uses_placement_cube: bool,            // 0x06E
     pub show: bool,                           // 0x06F
@@ -138,11 +139,17 @@ pub struct BFEntityType {
     pub zt_sub_type: ZTBufferString,          // 0x0A4
     #[skip_field]
     pub idle_anim: u32,                       // 0x0B0
+    #[read_only]
     pub footprintx: i32,                      // 0x0B4
+    #[read_only]
     pub footprinty: i32,                      // 0x0B8
+    #[read_only]
     pub footprintz: i32,                      // 0x0BC
+    #[read_only]
     pub placement_footprintx: i32,            // 0x0C0
+    #[read_only]
     pub placement_footprinty: i32,            // 0x0C4
+    #[read_only]
     pub placement_footprintz: i32,            // 0x0C8
     pub available_at_startup: bool,           // 0x0CC
     pad_cd: [u8; 3],                          // 0x0CD

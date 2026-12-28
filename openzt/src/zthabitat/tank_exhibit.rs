@@ -1917,6 +1917,13 @@ impl ZTTankExhibit {
         numerator.checked_div(tile_count).unwrap_or(0) as i32
     }
 
+    /// The lowest and highest heights [`Self::set_tank_height`] allows.
+    pub(crate) fn height_limits(&self) -> (i32, i32) {
+        let min_depth = self.get_min_depth();
+        let max_height = if self.fill_suppressed == 0 { Self::read_setting::<i32>(MAXIMUM_TANK_HEIGHT_RVA) } else { min_depth };
+        (min_depth, max_height)
+    }
+
     /// Ports `ZTTankExhibit::setTankHeight` (`0x005af39e`, `RET 4`): clamps `height` to `[getMinDepth,
     /// max]` (signed, the lower bound first), where `max` is `maximumTankHeight` unless `fill_suppressed`
     /// is set, in which case it is the minimum depth itself. A changed height then runs
@@ -1927,8 +1934,7 @@ impl ZTTankExhibit {
     /// tank-modify dialog, marks the viewing areas for recreation and requests a draw-order recalculation.
     /// An unchanged height does nothing.
     pub fn set_tank_height(&self, height: i32) {
-        let min_depth = self.get_min_depth();
-        let max_height = if self.fill_suppressed == 0 { Self::read_setting::<i32>(MAXIMUM_TANK_HEIGHT_RVA) } else { min_depth };
+        let (min_depth, max_height) = self.height_limits();
         let height = if height < min_depth { min_depth } else { height };
         let height = if max_height < height { max_height } else { height };
         if self.tank_height as i32 == height {

@@ -14,6 +14,7 @@ use crate::util::ZTBufferString;
 pub struct ZTAmbientType {
     #[deref_field]
     pub bfoverlay_type: BFOverlayType, // bytes: 0x100 - 0x0 = 0x100 = 256 bytes
+    #[read_only]
     pub name_id: i32,   // 0x100
     pub help_id: i32,   // 0x104
     pub speed: i32,     // 0x108

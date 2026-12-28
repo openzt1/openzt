@@ -22,6 +22,8 @@
 
 use std::ffi::c_void;
 
+use field_accessor_as_string::FieldAccessorAsString;
+use field_accessor_as_string_trait::{FieldValue, FromFieldValue};
 use openzt_detour::generated::{
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztitem::{CONSTRUCTOR as ZTITEM_CTOR, GET_ITEM, GET_ITEM_BY_ID, LOAD_CHARACTERISTICS, LOAD_TYPE_MEMBERS},
@@ -71,9 +73,11 @@ const KEY_ICON: &[u8] = b"icon\0";
 /// Unwritten fields (hazard 2): `ZTItem::ZTItem` (`0x004651cf`) only initializes `icon` (`+0x24`)
 /// before calling `loadCharacteristics`; missing integer keys in `[characteristics]` leave the
 /// corresponding `i32` fields untouched, and `_pad_1f` (`+0x1f`) is never written.
+#[derive(FieldAccessorAsString)]
 #[repr(C)]
 pub struct ZTItem {
     /// `+0x00`: `characteristics/nameID` (also used as lookup key by `ZTItem::getItemByID`).
+    #[read_only]
     pub name_id: i32,
     /// `+0x04`: `characteristics/adulthappydelta`.
     pub adult_happy_delta: i32,
@@ -88,18 +92,53 @@ pub struct ZTItem {
     /// `+0x18`: `characteristics/energydelta`.
     pub energy_delta: i32,
     /// `+0x1c`: `characteristics/consumenow == 1`.
+    #[field_value(flag_value)]
+    #[field_set(set_flag)]
     pub consume_now: u8,
     /// `+0x1d`: `characteristics/trashwhenconsumed == 1`.
+    #[field_value(flag_value)]
+    #[field_set(set_flag)]
     pub trash_when_consumed: u8,
     /// `+0x1e`: `characteristics/removewhenconsumed == 1`.
+    #[field_value(flag_value)]
+    #[field_set(set_flag)]
     pub remove_when_consumed: u8,
     /// `+0x1f`: unwritten padding byte.
+    #[skip_field]
     pub _pad_1f: u8,
     /// `+0x20`: `characteristics/consumedThoughtID`.
     pub consumed_thought_id: i32,
     /// `+0x24..+0x30`: `characteristics/icon` (`std::string` `{begin, end, cap_end}`).
+    #[field_value(string_value)]
     pub icon: [u32; 3],
+    #[skip_field]
     pub _live: LiveMemory,
+}
+
+fn flag_value(flag: &u8) -> FieldValue {
+    FieldValue::Bool(*flag != 0)
+}
+
+fn set_flag(flag: *mut u8, value: &FieldValue) -> Result<(), String> {
+    let value = bool::from_field_value(value)?;
+    save_to_memory(flag as u32, u8::from(value));
+    Ok(())
+}
+
+fn string_value(string: &[u32; 3]) -> FieldValue {
+    FieldValue::Text(object_bytes(string.as_ptr() as u32))
+}
+
+/// Every item record with the key it is defined under.
+pub(crate) fn all_items() -> Vec<(Vec<u8>, u32)> {
+    let head = get_from_memory::<u32>(item_map_addr());
+    if head == 0 {
+        return Vec::new();
+    }
+    walk_nodes(head)
+        .map(|node| (object_bytes(node + STRING_MAP_KEY), get_from_memory::<u32>(node + STRING_MAP_VALUE)))
+        .filter(|&(_, item)| item != 0)
+        .collect()
 }
 
 const _: () = assert!(std::mem::size_of::<ZTItem>() == ZTITEM_SIZE as usize);

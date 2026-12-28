@@ -1436,6 +1436,59 @@ impl ZTAnimal {
         Self::range_bytes(get_from_memory(pair), get_from_memory(pair + 4))
     }
 
+    /// Writes a need and drops its pending change, which the next status update would add to it.
+    fn set_need(self, value_offset: u32, value: i32) {
+        save_to_memory(self.0 + value_offset, value);
+        save_to_memory(self.0 + value_offset + 4, 0i32);
+    }
+
+    /// Sets the happiness, keeping the angry flag in step as `updateStatusVariables` does.
+    pub(crate) fn set_happiness(self, value: i32) {
+        self.set_need(animal_offsets::HAPPINESS, value);
+        if !self.flag(animal_offsets::EGG) {
+            save_to_memory(self.0 + animal_offsets::ANGRY, u8::from(value < status::ANGRY_HAPPINESS));
+        }
+    }
+
+    pub(crate) fn set_hunger(self, value: i32) {
+        self.set_need(animal_offsets::HUNGER, value);
+    }
+
+    /// Sets the health. An animal at its type's least is sick, as in `updateStatusVariables`.
+    pub(crate) fn set_health(self, value: i32) {
+        self.set_need(animal_offsets::HEALTH, value);
+        let Some(ty) = self.animal_type() else { return };
+        let sick = value == Self::type_field::<i32>(ty, type_offsets::HEALTH_MIN);
+        save_to_memory(self.0 + animal_offsets::SICK, u8::from(sick));
+        if sick {
+            self.set_terrain_mode(0, 0);
+        }
+    }
+
+    /// Makes the animal sick as its health check does, or cures it as a keeper does.
+    pub(crate) fn set_sick(self, sick: bool) {
+        let Some(ty) = self.animal_type() else { return };
+        if sick {
+            self.set_health(Self::type_field::<i32>(ty, type_offsets::HEALTH_MIN));
+        } else if self.is_sick() {
+            self.set_max_health();
+            save_to_memory(self.0 + animal_offsets::HEALTH_PENDING, 0i32);
+        }
+    }
+
+    /// The death of old age (`doReproduceCheck`'s dying branch): the animal plays `bDie`, whose `fDie` removes it, or
+    /// is removed at once where it cannot.
+    pub(crate) fn kill(self) {
+        if self.is_dying() {
+            return;
+        }
+        let Some(ty) = self.animal_type() else { return };
+        let habitat = call_slot_0(self.0, reproduce_check::SLOT_HABITAT);
+        // What it is doing would replace `bDie` before `fDie` runs.
+        self.stop_everything(true, true, true);
+        self.start_dying(ty, habitat);
+    }
+
     /// `ZTAnimal::setMaxHealth`: health to the type's maximum, clear the sick marker and the bit-1 status flags, and
     /// refresh the animal info panel. Vanilla passes the value of `+0x2a4` as the panel's `this`.
     pub fn set_max_health(self) {

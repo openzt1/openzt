@@ -149,6 +149,16 @@ pub(crate) fn add_entity(map: u32, entity: u32) -> bool {
     added
 }
 
+/// Runs `body` with [`add_entity`] taking entities without [`can_add_entity`], as a load does, for putting back what
+/// stood where it may not be placed anew.
+pub(crate) fn without_placement_check<R>(body: impl FnOnce() -> R) -> R {
+    let was: u8 = get_from_memory(APP + APP_SKIP_PLACEMENT_CHECK);
+    save_to_memory(APP + APP_SKIP_PLACEMENT_CHECK, 1u8);
+    let result = body();
+    save_to_memory(APP + APP_SKIP_PLACEMENT_CHECK, was);
+    result
+}
+
 /// Whether no listed unit other than `other` that `entity` cannot walk through stands where `entity` would be drawn. A
 /// path tile listing exactly one unit is not checked.
 fn units_allow(tile: u32, entity: u32, entity_rect: [i32; 4], other: u32) -> bool {

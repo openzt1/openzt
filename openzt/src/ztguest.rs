@@ -475,6 +475,32 @@ impl ZTGuest {
         self.words(guest_offsets::ITEMS).into_iter().filter(|&item| item != 0).collect()
     }
 
+    /// Sets the need whose level is at `level_offset`, dropping the pending change the next status update would add.
+    pub(crate) fn set_need(self, level_offset: u32, value: i32) {
+        self.write(level_offset, value);
+        self.write(level_offset + 4, 0i32);
+    }
+
+    /// Gives the guest the `ZTItem` record at `item`, filed under the need named `need`, as `ZTBuilding::buyItem`
+    /// does: an item marked to be consumed at once is. False when there is nowhere to carry it.
+    pub(crate) fn give_item(self, item: u32, need: &[u8]) -> bool {
+        const CONSUME_NOW: u32 = 0x1c;
+        let [begin, end, capacity] = crate::vanilla_string::VanillaString::from_bytes(need).release();
+        if !self.add_item(get_from_memory(item), begin, end, capacity) {
+            return false;
+        }
+        if get_from_memory::<u8>(item + CONSUME_NOW) != 0 {
+            self.consume_item(item);
+        }
+        true
+    }
+
+    /// Makes the guest decide to leave, which is all its own leave check (`doLeaveZooCheck`) does to make it.
+    pub(crate) fn decide_to_leave(self) {
+        const LEAVING: u32 = 0x339;
+        self.write(LEAVING, 1u8);
+    }
+
     fn words(self, vector: u32) -> Vec<u32> {
         let (begin, end): (u32, u32) = (self.read(vector), self.read(vector + 4));
         (begin..end).step_by(4).map(get_from_memory).collect()

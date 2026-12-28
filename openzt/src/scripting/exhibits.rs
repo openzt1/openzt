@@ -207,16 +207,48 @@ impl Tank {
     }
 }
 
+fn purity_scale() -> units::Scale {
+    units::Scale { minimum: 0, maximum: ZTTankExhibit::max_water_purity(), inverted: false }
+}
+
+fn add_tank_writers<M: UserDataMethods<Tank>>(methods: &mut M) {
+    methods.add_method("set_height", |_, this, height: i32| {
+        let tank = this.tank()?;
+        let (lowest, highest) = tank.height_limits();
+        if !(lowest..=highest).contains(&height) {
+            return Err(mlua::Error::runtime(format!("tank {} is {lowest} to {highest} high, not {height}", this.0)));
+        }
+        tank.set_tank_height(height);
+        Ok(())
+    });
+    methods.add_method("set_filled", |_, this, filled: bool| {
+        let tank = this.tank()?;
+        if filled {
+            tank.fill();
+        } else {
+            tank.drain();
+        }
+        if *tank.is_filled() != filled {
+            let refusal = if filled { "filled" } else { "drained" };
+            return Err(mlua::Error::runtime(format!("something in tank {} keeps it from being {refusal}", this.0)));
+        }
+        Ok(())
+    });
+    methods.add_method("set_purity", |_, this, ratio: f64| {
+        let tank = this.tank()?;
+        tank.set_water_purity(units::written(purity_scale(), ratio)?);
+        Ok(())
+    });
+}
+
 impl UserData for Tank {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("height", |_, this, ()| Ok(this.tank()?.get_tank_height() as i32));
         methods.add_method("water_level", |_, this, ()| Ok(this.tank()?.get_water_level() as i32));
         methods.add_method("is_filled", |_, this, ()| Ok(*this.tank()?.is_filled()));
         methods.add_method("water", |_, this, ()| Ok(if *this.tank()?.current_water_type() == 0 { "fresh" } else { "salt" }));
-        methods.add_method("purity", |_, this, ()| {
-            let purity = this.tank()?.get_water_purity();
-            Ok(units::Scale { minimum: 0, maximum: ZTTankExhibit::max_water_purity(), inverted: false }.ratio(purity))
-        });
+        methods.add_method("purity", |_, this, ()| Ok(purity_scale().ratio(this.tank()?.get_water_purity())));
+        add_tank_writers(methods);
         methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Tank>| Ok(this.0 == other.0));
         methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("tank of exhibit {}", this.0)));
     }

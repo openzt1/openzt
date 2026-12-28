@@ -3,7 +3,7 @@ mod tests {
     use std::ops::Deref;
 
     use field_accessor_as_string::FieldAccessorAsString;
-    use field_accessor_as_string_trait::{FieldAccessorAsStringTrait, FieldValue};
+    use field_accessor_as_string_trait::{FieldAccessorAsStringTrait, FieldValue, FromFieldValue};
 
     #[derive(Default, FieldAccessorAsString)]
     struct MyStruct {
@@ -196,6 +196,52 @@ mod tests {
         let mut names = Vec::new();
         converted.field_names(&mut names);
         assert_eq!(names, ["field1", "field2", "hidden"]);
+    }
+
+    fn set_doubled(field: *mut i32, value: &FieldValue) -> Result<(), String> {
+        unsafe { field.write_volatile(i32::from_field_value(value)? * 2) };
+        Ok(())
+    }
+
+    #[derive(Default, FieldAccessorAsString)]
+    struct Guarded {
+        #[deref_field]
+        my_struct: MyStruct,
+        small: u8,
+        flag: bool,
+        ratio: f32,
+        #[read_only]
+        identity: i32,
+        #[field_value(double)]
+        converted: i32,
+        #[field_value(double)]
+        #[field_set(set_doubled)]
+        doubled: i32,
+    }
+
+    #[test]
+    fn test_set_value_writes_flags_and_numbers_and_no_others() {
+        let guarded = Guarded::default();
+        let set = |name, value| guarded.set_value(name, &value);
+        assert_eq!(set("small", FieldValue::Integer(200)), Some(Ok(())));
+        assert_eq!(set("flag", FieldValue::Bool(true)), Some(Ok(())));
+        assert_eq!(set("ratio", FieldValue::Integer(2)), Some(Ok(())));
+        assert_eq!(set("doubled", FieldValue::Integer(4)), Some(Ok(())));
+        assert_eq!(set("field2", FieldValue::Integer(7)), Some(Ok(())), "a field of the deref field");
+        assert_eq!((guarded.small, guarded.flag, guarded.ratio, guarded.doubled, guarded.my_struct.field2), (200, true, 2.0, 8, 7));
+        for (name, value) in [
+            ("small", FieldValue::Integer(256)),
+            ("small", FieldValue::Number(1.5)),
+            ("flag", FieldValue::Integer(1)),
+            ("ratio", FieldValue::Number(f64::NAN)),
+            ("identity", FieldValue::Integer(1)),
+            ("converted", FieldValue::Integer(1)),
+            ("field1", FieldValue::Text(b"a".to_vec())),
+        ] {
+            assert!(set(name, value).is_some_and(|result| result.is_err()), "{name}");
+        }
+        assert_eq!(set("nonexistent_field", FieldValue::Nil), None);
+        assert_eq!((guarded.small, guarded.identity, guarded.converted), (200, 0, 0));
     }
 
     #[test]

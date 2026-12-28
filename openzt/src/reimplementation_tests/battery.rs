@@ -2256,6 +2256,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "SCRIPTING_ZOO_LIVE", run: tests::scripting::run_scripting_zoo_live_test },
             RegisteredTest { name: "SCRIPTING_UNITS_LIVE", run: tests::scripting::run_scripting_units_live_test },
             RegisteredTest { name: "SCRIPTING_EXHIBITS_LIVE", run: tests::scripting::run_scripting_exhibits_live_test },
+            RegisteredTest { name: "SCRIPTING_CHANGES_LIVE", run: tests::scripting_changes::run_scripting_changes_live_test },
             RegisteredTest { name: "ZTHABITATMGR_RUST_ALLOCATION_LIFECYCLE", run: tests::zthabitatmgr::run_zthabitatmgr_rust_allocation_lifecycle_test },
             RegisteredTest { name: "ZTHABITATMGR_REMOVE_ALL_HABITATS_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_remove_all_habitats_live_test },
             RegisteredTest { name: "ZTHABITATMGR_CLEAR_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_clear_live_test },
