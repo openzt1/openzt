@@ -474,6 +474,10 @@ pub fn init() {
         info!("Failed to initialize string_registry detours");
     }
 
+    register_lua_commands();
+}
+
+pub fn register_lua_commands() {
     lua_fn!(
         "get_string",
         "Look up a game string by ID",

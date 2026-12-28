@@ -977,7 +977,7 @@ fn command_get_current_expansion(_args: Vec<&str>) -> mlua::Result<String> {
     }
 }
 
-pub fn init() {
+pub fn register_lua_commands() {
     // list_expansion() - no args
     lua_fn!("list_expansion", "Lists all loaded expansions", "list_expansion()", || {
         command_get_expansions(vec![])
@@ -1028,6 +1028,10 @@ pub fn init() {
 
         Ok(result)
     });
+}
+
+pub fn init() {
+    register_lua_commands();
     add_handler(
         Handler::builder()
             .prefix("xpac")

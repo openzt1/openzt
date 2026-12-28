@@ -1,5 +1,5 @@
 pub(crate) mod bfresourcemgr;
-mod commands;
+pub(crate) mod commands;
 mod handlers;
 pub(crate) mod hooks;
 pub(crate) mod lazyresourcemap;

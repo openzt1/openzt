@@ -2,6 +2,7 @@ mod format;
 mod limits;
 
 use mlua::{IntoLuaMulti, Lua, MultiValue, VmState};
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -152,25 +153,19 @@ fn set_memory_limit(lua: &Lua, limit: usize) {
     lua.set_memory_limit(limit).expect("mlua owns this state, so it controls its allocator");
 }
 
-// Metadata for help() function
-static LUA_FUNCTION_METADATA: LazyLock<Mutex<Vec<LuaFunctionMeta>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+// Metadata for help(), by command name
+static LUA_FUNCTION_METADATA: LazyLock<Mutex<BTreeMap<String, LuaFunctionMeta>>> = LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
 struct LuaFunctionMeta {
-    name: String,
     description: String,
     signature: String,
     create: fn(&Lua) -> mlua::Function,
 }
 
-/// Registers a Lua function with metadata for help()
+/// Registers a Lua function with metadata for help(), replacing any of the same name
 pub fn add_lua_function(name: &str, description: &str, signature: &str, func_closure: fn(&Lua) -> mlua::Function) -> Result<(), mlua::Error> {
-    // Add metadata
-    LUA_FUNCTION_METADATA.lock().unwrap().push(LuaFunctionMeta {
-        name: name.to_string(),
-        description: description.to_string(),
-        signature: signature.to_string(),
-        create: func_closure,
-    });
+    let meta = LuaFunctionMeta { description: description.to_string(), signature: signature.to_string(), create: func_closure };
+    LUA_FUNCTION_METADATA.lock().unwrap().insert(name.to_string(), meta);
 
     // Register function in Lua global scope
     let lua = LUA_CONTEXT.lock().unwrap();
@@ -182,12 +177,36 @@ pub fn add_lua_function(name: &str, description: &str, signature: &str, func_clo
 /// Replaces the state with one holding only the registered commands.
 fn reset_state(lua: &mut Lua) {
     let fresh = new_lua();
-    for meta in LUA_FUNCTION_METADATA.lock().unwrap().iter() {
-        if let Err(e) = fresh.globals().set(meta.name.as_str(), (meta.create)(&fresh)) {
-            error!("Cannot register {} again: {e}", meta.name);
+    for (name, meta) in LUA_FUNCTION_METADATA.lock().unwrap().iter() {
+        if let Err(e) = fresh.globals().set(name.as_str(), (meta.create)(&fresh)) {
+            error!("Cannot register {name} again: {e}");
         }
     }
     *lua = fresh;
+}
+
+/// The `help` text: every command in name order, the one named `search` alone, or those whose name or description
+/// contains it.
+fn help_text(search: Option<&str>) -> String {
+    let metadata = LUA_FUNCTION_METADATA.lock().unwrap();
+    let found: Vec<(&String, &LuaFunctionMeta)> = match search {
+        Some(term) => match metadata.get_key_value(term) {
+            Some(exact) => vec![exact],
+            None => {
+                let lower = term.to_lowercase();
+                metadata.iter().filter(|(name, meta)| name.contains(term) || meta.description.to_lowercase().contains(&lower)).collect()
+            }
+        },
+        None => metadata.iter().collect(),
+    };
+
+    if found.is_empty() {
+        return match search {
+            Some(term) => format!("No functions found matching '{}'", term),
+            None => "No functions registered".to_string(),
+        };
+    }
+    found.iter().map(|(name, meta)| format!("{} - {}\n  Usage: {}\n\n", name, meta.description, meta.signature)).collect()
 }
 
 /// Collects what a chunk left behind if it failed or filled the memory. Returns true if the script's data is still held
@@ -221,7 +240,8 @@ pub(crate) fn execute_within(code: &str, time_budget: Duration) -> Result<String
     let mut lua = LUA_CONTEXT.lock().unwrap();
     lua.set_app_data(Output::new(MAX_OUTPUT_BYTES));
     lua.set_app_data(Budget::new(time_budget, Instant::now()));
-    let result = lua.load(code).eval::<MultiValue>();
+    // Unnamed, errors give the position in this file that loaded the chunk.
+    let result = lua.load(code).set_name("=script").eval::<MultiValue>();
     let budget = lua.remove_app_data::<Budget>().expect("set above and only borrowed while the chunk runs");
     let mut output = lua.remove_app_data::<Output>().expect("set above and only borrowed inside print");
 
@@ -264,8 +284,7 @@ fn parse_entity_type(name: &str) -> mlua::Result<LegacyEntityType> {
 pub fn init() {
     info!("Initializing Lua scripting");
 
-    // Register the continue() function
-    lua_fn!("click_continue", "Clicks the continue button", "continue()", || {
+    lua_fn!("click_continue", "Clicks the continue button", "click_continue()", || {
         unsafe {
             // Through the detour, which checks the save for missing content.
             openzt_detour::generated::ztui::CLICK_CONTINUE.hooked()();
@@ -277,31 +296,8 @@ pub fn init() {
     lua_fn!(
         "help",
         "Lists available Lua functions or searches by keyword",
-        "help([search_term])",
-        |search: Option<String>| {
-            let metadata = LUA_FUNCTION_METADATA.lock().unwrap();
-            let filtered: Vec<&LuaFunctionMeta> = match &search {
-                Some(term) => metadata
-                    .iter()
-                    .filter(|m| m.name.contains(term.as_str()) || m.description.to_lowercase().contains(&term.to_lowercase()))
-                    .collect(),
-                None => metadata.iter().collect(),
-            };
-
-            if filtered.is_empty() {
-                if let Some(term) = search {
-                    return Ok(format!("No functions found matching '{}'", term));
-                } else {
-                    return Ok("No functions registered".to_string());
-                }
-            }
-
-            let mut result = String::new();
-            for meta in filtered {
-                result.push_str(&format!("{} - {}\n  Usage: {}\n\n", meta.name, meta.description, meta.signature));
-            }
-            Ok(result)
-        }
+        "help([name_or_keyword])",
+        |search: Option<String>| { Ok(help_text(search.as_deref())) }
     );
 
     // Register the get_legacy_attribute() function
@@ -731,6 +727,115 @@ mod tests {
         assert_eq!(execute_lua("return").as_deref(), Ok(""));
         assert_eq!(execute_lua("local x = 1").as_deref(), Ok(""));
         assert_eq!(execute_lua("1 + 1").as_deref(), Ok("2"));
+    }
+
+    #[test]
+    fn errors_name_the_line_of_the_script() {
+        let error = execute_lua("local x = 1\nerror('boom')").unwrap_err();
+        assert!(error.contains("script:2: boom") && !error.contains("scripting.rs"), "{error}");
+    }
+
+    #[test]
+    fn help_lists_commands_in_name_order_and_an_exact_name_alone() {
+        lua_fn!("test_help_b", "test", "test_help_b()", || { Ok(true) });
+        lua_fn!("test_help_a", "test", "test_help_a()", || { Ok(true) });
+        // A second registration replaces the first.
+        lua_fn!("test_help", "Finds test_help_a and test_help_b", "test_help(x)", || { Ok(true) });
+        lua_fn!("test_help", "Finds test_help_a and test_help_b", "test_help()", || { Ok(true) });
+        let names = |text: &str| text.lines().filter_map(|line| line.split_once(" - ")).map(|(name, _)| name.to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&help_text(Some("test_help"))), ["test_help"]);
+        assert_eq!(names(&help_text(Some("test_help_"))), ["test_help", "test_help_a", "test_help_b"]);
+        assert!(help_text(Some("test_help")).contains("Usage: test_help()"));
+        let all = names(&help_text(None));
+        assert!(all.is_sorted() && all.iter().filter(|name| *name == "test_help").count() == 1, "{all:?}");
+        assert_eq!(help_text(Some("no such thing")), "No functions found matching 'no such thing'");
+    }
+
+    /// Registers the commands the game does, without the detours their modules install alongside.
+    fn register_every_command() {
+        init();
+        crate::bfentitytype::init();
+        crate::expansions::register_lua_commands();
+        crate::localisation::init();
+        crate::provenance::init();
+        crate::resource_manager::commands::init_commands();
+        crate::settings::init();
+        crate::string_ids::init();
+        crate::string_registry::register_lua_commands();
+        crate::ztadvterrainmgr::register_lua_commands();
+        crate::zoostatus::register_lua_commands();
+        crate::ztgame::mgr::register_lua_commands();
+        crate::zthabitatmgr::register_lua_commands();
+        crate::ztresearch::register_lua_commands();
+        crate::ztui::init();
+        crate::ztworldmgr::register_lua_commands();
+    }
+
+    /// The functions called by the Lua in a Markdown file: its `lua` blocks and `--oneshot` arguments.
+    fn lua_calls(markdown: &str) -> Vec<String> {
+        let (mut fence, mut calls) = (None, Vec::new());
+        for line in markdown.lines() {
+            if let Some(language) = line.trim_start().strip_prefix("```") {
+                fence = if fence.is_some() { None } else { Some(language) };
+            } else if fence == Some("lua") {
+                add_calls(line, &mut calls);
+            } else if let Some((_, argument)) = line.split_once("--oneshot \"") {
+                add_calls(argument.split('"').next().unwrap_or_default(), &mut calls);
+            }
+        }
+        calls
+    }
+
+    /// Adds the names that are followed by `(`, or passed first to `pcall`, outside strings and comments.
+    fn add_calls(line: &str, calls: &mut Vec<String>) {
+        let mut code = String::new();
+        let mut quote = None;
+        for (i, c) in line.char_indices() {
+            match quote {
+                Some(open) if c == open => quote = None,
+                Some(_) => {}
+                None if c == '"' || c == '\'' || c == '`' => quote = Some(c),
+                None if line[i..].starts_with("--") => break,
+                None => code.push(c),
+            }
+        }
+        let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == ':';
+        for (open, _) in code.match_indices('(') {
+            let before = code[..open].trim_end();
+            let name = &before[before.trim_end_matches(is_name).len()..];
+            // Methods and keywords are not globals that could be looked up.
+            if name.is_empty() || name.contains(':') || ["and", "function", "if", "not", "or", "return", "while"].contains(&name) {
+                continue;
+            }
+            calls.push(name.to_string());
+            if name == "pcall" {
+                let argument = code[open + 1..].trim_start();
+                let argument = &argument[..argument.find(|c| !is_name(c)).unwrap_or(argument.len())];
+                if !argument.is_empty() && argument != "function" {
+                    calls.push(argument.to_string());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lua_calls_are_found_in_examples() {
+        let markdown = "in_prose()\n```lua\nfirst() -- commented(1)\nlocal s = \"quoted()\" t:method() pcall(second, s)\n\
+                        if (a.third ({})) then end\n```\n```rust\nrust_call()\n```\n```bash\nconsole --oneshot \"fourth(1)\"\n```";
+        assert_eq!(lua_calls(markdown), ["first", "pcall", "second", "a.third", "fourth"]);
+    }
+
+    #[test]
+    fn documented_functions_are_registered() {
+        register_every_command();
+        for (file, markdown) in [("docs/console.md", include_str!("../../docs/console.md")), ("README.md", include_str!("../../README.md"))] {
+            let calls = lua_calls(markdown);
+            assert!(calls.iter().any(|name| name == "help"), "no examples found in {file}");
+            for name in calls {
+                let kind = execute_lua(&format!("return type({name})"));
+                assert_eq!(kind.as_deref(), Ok("function"), "{file} calls {name}");
+            }
+        }
     }
 
     #[test]

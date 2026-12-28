@@ -495,7 +495,6 @@ mod zoo_init {
             info!("Failed to initialize TUI: {}", e);
         }
 
-        // Command console is broken on latest stable Rust so we disable it by default.
         if cfg!(feature = "command-console") {
             command_console::init();
         }

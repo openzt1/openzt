@@ -543,12 +543,16 @@ mod ztadvterrainmgr_detours {
     }
 }
 
-/// Registers this module's live detours. Deliberately does **not** detour `stop()` or the destructor -
-/// see the module doc comment.
-pub fn init() {
+pub fn register_lua_commands() {
     lua_fn!("list_bfterraintypeinfo", "Lists terrain type info", "list_bfterraintypeinfo()", || {
         command_get_bfterraintypeinfo(vec![])
     });
+}
+
+/// Registers this module's live detours. Deliberately does **not** detour `stop()` or the destructor -
+/// see the module doc comment.
+pub fn init() {
+    register_lua_commands();
 
     if let Err(e) = unsafe { ztadvterrainmgr_detours::init_detours() } {
         error!("Failed to initialise ztadvterrainmgr detours: {e:?}");

@@ -259,6 +259,10 @@ pub fn init() {
         error!("Failed to initialise zoostatus detours: {e:?}");
     }
 
+    register_lua_commands();
+}
+
+pub fn register_lua_commands() {
     lua_fn!(
         "check_calc_sums_fixture",
         "Checks whether the currently loaded zoo exercises every ZooStatus::calculate_sums/message_checks/rating_checks branch (for authoring live reimplementation tests)",

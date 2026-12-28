@@ -21,9 +21,7 @@ use crate::{
     util::ref_from_memory,
 };
 
-/// Registers the Lua commands and installs this module's detours (see the module doc comment's
-/// "Methods deliberately not detoured" section for what is intentionally left to vanilla).
-pub fn init() {
+pub fn register_lua_commands() {
     // get_date() - no args
     lua_fn!("get_date", "Returns current in-game date/time", "get_date()", || {
         command_get_date_str(vec![])
@@ -44,7 +42,12 @@ pub fn init() {
     lua_fn!("zoostats", "Returns zoo statistics", "zoostats()", || {
         command_zoostats(vec![])
     });
+}
 
+/// Registers the Lua commands and installs this module's detours (see the module doc comment's
+/// "Methods deliberately not detoured" section for what is intentionally left to vanilla).
+pub fn init() {
+    register_lua_commands();
     init_music_detours();
     init_zoo_doo_detours();
     bfgamemgr::init();

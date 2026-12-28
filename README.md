@@ -51,14 +51,16 @@ The DLL will be copied to your Zoo Tycoon directory and the game will launch aut
 
 ### Running the Lua Console
 ```bash
-./openzt.bat console
+./openzt.bat console                                  # interactive
+./openzt.bat console --oneshot "add_cash(10000)"      # one command
+./openzt.bat console --file script.lua                # a script file
 ```
 
 ## Usage
 
 ### Lua Console Examples
 
-Once OpenZT is running, connect with the console:
+With OpenZT running and a zoo loaded, type Luau at the console:
 
 ```lua
 -- Get game information
@@ -73,18 +75,21 @@ list_entities()               -- List all entities in world
 list_exhibits()               -- List all habitats/exhibits
 
 -- Settings
-get_setting("AI", "cKeeperMaxTiredness")
-set_setting("AI", "cKeeperMaxTiredness", "100")
-list_settings()               -- List all settings
+get_setting("AI", "ShowAIInfo")
+set_setting("AI", "ShowAIInfo", "true")
+list_settings()               -- List setting categories
 
 -- UI interaction
-continue()                    -- Click continue button
-ui("click_continue")          -- Alternative UI call
+click_continue()              -- Click continue button
+ui("click_continue")          -- The same, by callback name
 
 -- Help
 help()                        -- List all available functions
 help("cash")                  -- Search for cash-related functions
 ```
+
+A failed command raises a Lua error, which `pcall` catches. [`docs/console.md`](docs/console.md) describes every command,
+the client's options and the limits on scripts.
 
 ### Configuration
 
@@ -153,7 +158,7 @@ openzt/
 
 - `experimental` - Experimental features (default: enabled)
 - `ini` - INI settings system (default: enabled)
-- `command-console` - Legacy command console (default: enabled)
+- `command-console` - Lua console server (default: enabled)
 - `integration-tests` - Enable integration test framework
 - `capture_ztlog` - Capture and re-log vanilla game logs
 

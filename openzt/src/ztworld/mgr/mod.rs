@@ -183,7 +183,7 @@ pub mod hooks_ztworldmgr {
     }
 }
 
-pub fn init() {
+pub fn register_lua_commands() {
     // list_entities([entity_type]) - optional arg
     lua_fn!("list_entities", "Lists all entities in the world", "list_entities([entity_type])",
         |entity_type: Option<String>| {
@@ -247,7 +247,10 @@ pub fn init() {
             command_get_entity_type_unique_vtable_entries(vec![&offset])
         }
     );
+}
 
+pub fn init() {
+    register_lua_commands();
     init_detours();
     unsafe {
         hooks_ztworldmgr::init_detours().unwrap();
