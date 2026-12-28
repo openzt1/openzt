@@ -139,7 +139,8 @@ pub fn init() {
     // Register the continue() function
     lua_fn!("click_continue", "Clicks the continue button", "continue()", || {
         unsafe {
-            openzt_detour::generated::ztui::CLICK_CONTINUE.original()();
+            // Through the detour, which checks the save for missing content.
+            openzt_detour::generated::ztui::CLICK_CONTINUE.hooked()();
         }
         Ok(())
     });

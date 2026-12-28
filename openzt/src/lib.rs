@@ -62,6 +62,9 @@ mod provenance;
 /// The trailer appended to saved zoos: the keys behind their IDs and the content they use.
 mod save_trailer;
 
+/// Refusing to load a save whose mods or ztds aren't installed.
+mod missing_content;
+
 /// Helper methods for parsing binary data, including reading and writing binary data to and from buffers.
 mod binary_parsing;
 
@@ -520,6 +523,7 @@ mod zoo_init {
             string_ids::init();
             provenance::init();
             save_trailer::init();
+            missing_content::init();
             ztadvterrainmgr::init();
             ztgame::init();
             zoostatus::init();

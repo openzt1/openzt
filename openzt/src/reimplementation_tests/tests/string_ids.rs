@@ -236,7 +236,7 @@ pub(crate) fn create_rubble() -> Option<u32> {
     })
 }
 
-fn capture_world_save() -> Result<(Vec<u8>, Vec<WriteRecord>), String> {
+pub(crate) fn capture_world_save() -> Result<(Vec<u8>, Vec<WriteRecord>), String> {
     let world = globals().ztworldmgr_ptr() as *const u32;
     io_redirect::begin_write_log();
     io_redirect::begin_capture();

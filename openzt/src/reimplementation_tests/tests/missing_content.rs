@@ -1,0 +1,247 @@
+//! Live checks of `missing_content.rs`: a save that lists content nothing loaded has is refused on every way of loading
+//! it, leaving the running zoo and scenario as they were.
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+use openzt_detour::generated::{
+    bfapp::LOAD_STRING,
+    standalone::{CLICK_GO, FCLOSE, FOPEN},
+    ztscenariomgr::BEGIN_SCENARIO,
+    ztui::CLICK_CONTINUE,
+    ztui_gameopts::LOAD_FILE,
+    ztui_startup::TRIGGER_LOAD,
+};
+
+use super::string_ids::{capture_world_save, live_entities};
+use crate::{
+    bfconfigfile, bfinifile,
+    globals::get_module_base,
+    missing_content::{self, MAP_LIST_RVA, SELECTED_MAP_RVA},
+    provenance::{self, Source},
+    reimplementation_tests::{
+        battery::detour_zoo_main::run_load_live_zoo, harness::finish_test, scenario_dialog_recorder, sim_script, synthetic_config::SyntheticConfig,
+    },
+    save_trailer::{self, Trailer},
+    string_registry::GLOBAL_BFAPP,
+    util::{get_from_memory, low_byte_bool, save_to_memory, save_to_protected_memory},
+    vanilla_string::{c_string_bytes, VanillaString},
+};
+
+const GET_OPEN_FILE_NAME_IMPORT_RVA: u32 = 0x0022_d354;
+/// `OPENFILENAMEA::lpstrFile`.
+const OPEN_FILE_NAME_BUFFER: u32 = 0x1c;
+const LOAD_ERROR_STRING_ID_RVA: u32 = 0x0023_e3e0;
+const SCENARIO_MGR_RVA: u32 = 0x0023_8ff8;
+const SCENARIO_CONFIG: u32 = 0x18;
+const SCENARIO_STATE: u32 = 0x30;
+
+/// The save the faked file dialog picks.
+static PICKED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+unsafe extern "system" fn pick_save(dialog: u32) -> i32 {
+    let buffer: u32 = get_from_memory(dialog + OPEN_FILE_NAME_BUFFER);
+    for (offset, &byte) in PICKED.lock().unwrap().iter().chain(&[0]).enumerate() {
+        save_to_memory(buffer + offset as u32, byte);
+    }
+    1
+}
+
+fn base() -> u32 {
+    get_module_base("zoo.exe") as u32
+}
+
+fn c_path(path: &Path) -> std::ffi::CString {
+    std::ffi::CString::new(path.to_string_lossy().as_bytes()).expect("a temp path holds no NUL")
+}
+
+/// Takes the last load error, as vanilla's callers of `loadFile` do.
+fn take_load_error() -> u32 {
+    let id = get_from_memory(base() + LOAD_ERROR_STRING_ID_RVA);
+    save_to_memory(base() + LOAD_ERROR_STRING_ID_RVA, 0u32);
+    id
+}
+
+fn game_string(id: u32) -> String {
+    let mut buffer = [0u8; 1024];
+    unsafe { LOAD_STRING.hooked()(GLOBAL_BFAPP as *const u32, id as *const u32, buffer.as_mut_ptr()) };
+    String::from_utf8_lossy(&c_string_bytes(buffer.as_ptr() as u32)).into_owned()
+}
+
+/// Writes the zoo saved at `saved` to `path` with a trailer listing only `content`.
+fn write_with_content(saved: &[u8], content: &BTreeMap<Vec<u8>, Source>, path: &Path) -> Result<(), String> {
+    let mut file = saved[..save_trailer::world_data_length(saved)].to_vec();
+    file.extend(Trailer { content: content.clone(), ..Trailer::default() }.encode().ok_or("an empty trailer")?);
+    std::fs::write(path, file).map_err(|e| e.to_string())
+}
+
+fn running_game() -> Result<(Vec<u8>, [u32; 24]), String> {
+    let scenario_mgr: u32 = get_from_memory(base() + SCENARIO_MGR_RVA);
+    Ok((capture_world_save()?.0, get_from_memory(scenario_mgr)))
+}
+
+/// Runs `body` and returns the dialogs it asked for.
+fn dialogs(body: impl FnOnce()) -> Vec<String> {
+    scenario_dialog_recorder::begin_capture();
+    body();
+    scenario_dialog_recorder::end_capture()
+}
+
+fn check_load_file(path: &Path, message: u32, failures: &mut Vec<String>) -> Result<(), String> {
+    let file = unsafe { FOPEN.hooked()(c_path(path).as_ptr() as u32, c"rb".as_ptr()) };
+    if file.is_null() {
+        return Err(format!("could not open {}", path.display()));
+    }
+    let loaded = unsafe { LOAD_FILE.hooked()(file as *const u8) };
+    unsafe { FCLOSE.hooked()(file) };
+    let error = take_load_error();
+    if low_byte_bool(loaded) || error != message {
+        failures.push(format!("loadFile returned {loaded:#x} with error {error}, expected a refusal with {message}"));
+    }
+    Ok(())
+}
+
+/// The startup screen's load button, with the file dialog answering `path`.
+fn check_load_button(path: &Path, expected: &[String], failures: &mut Vec<String>) -> Result<(), String> {
+    *PICKED.lock().unwrap() = c_path(path).into_bytes();
+    let import = base() + GET_OPEN_FILE_NAME_IMPORT_RVA;
+    let original: u32 = get_from_memory(import);
+    let directory = std::env::current_dir().map_err(|e| e.to_string())?;
+    save_to_protected_memory(import, pick_save as *const () as u32).map_err(|e| e.to_string())?;
+    let shown = dialogs(|| unsafe { TRIGGER_LOAD.hooked()() });
+    save_to_protected_memory(import, original).map_err(|e| e.to_string())?;
+    std::env::set_current_dir(directory).map_err(|e| e.to_string())?;
+    if shown != expected {
+        failures.push(format!("the load button showed {shown:?}, expected {expected:?}"));
+    }
+    Ok(())
+}
+
+fn set_last_save(path: &[u8]) {
+    let (section, key, value) = (VanillaString::new("user"), VanillaString::new("lastfile"), VanillaString::from_bytes(path));
+    bfinifile::save_value_string(section.as_ptr() as u32, key.as_ptr() as u32, value.as_ptr() as u32);
+}
+
+fn check_continue_button(path: &Path, expected: &[String], failures: &mut Vec<String>) {
+    let previous = missing_content::last_save();
+    set_last_save(c_path(path).as_bytes());
+    let shown = dialogs(|| unsafe { CLICK_CONTINUE.hooked()() });
+    set_last_save(&previous);
+    if shown != expected {
+        failures.push(format!("the continue button showed {shown:?}, expected {expected:?}"));
+    }
+}
+
+/// The freeform screen's "go" button with a map picked whose scenario starts from `path`, and `beginScenario` itself on
+/// a stand-in manager.
+fn check_new_game(path: &Path, message: u32, expected: &[String], failures: &mut Vec<String>) {
+    let scenario = SyntheticConfig::at_path("scenario/openzt_missing/missing.scn", &format!("[start]\nsavegame={}\n", path.display()));
+    let scenario_path = std::ffi::CString::new(scenario.path()).expect("the path holds no NUL");
+
+    let mut maps = [0u32; 10];
+    maps[0] = scenario_path.as_ptr() as u32;
+    let (list, selected) = (base() + MAP_LIST_RVA, base() + SELECTED_MAP_RVA);
+    let (old_list, old_selected): (u32, u32) = (get_from_memory(list), get_from_memory(selected));
+    save_to_memory(list, maps.as_ptr() as u32);
+    save_to_memory(selected, 0u32);
+    let shown = dialogs(|| unsafe { CLICK_GO.hooked()() });
+    save_to_memory(list, old_list);
+    save_to_memory(selected, old_selected);
+    if shown != expected {
+        failures.push(format!("the new game button showed {shown:?}, expected {expected:?}"));
+    }
+
+    let mut manager = [0u32; 32];
+    let at = manager.as_mut_ptr() as u32;
+    bfconfigfile::construct_from_path(at + SCENARIO_CONFIG, scenario_path.as_ptr() as u32);
+    save_to_memory(at + SCENARIO_STATE, 1u32);
+    let begun = unsafe { BEGIN_SCENARIO.hooked()(at as *const u32, -1) };
+    bfconfigfile::destroy(at + SCENARIO_CONFIG);
+    let error = take_load_error();
+    if low_byte_bool(begun) || error != message {
+        failures.push(format!("beginScenario returned {begun:#x} with error {error}, expected a refusal with {message}"));
+    }
+}
+
+fn check_missing_content(missing_path: &Path, changed_path: &Path, failures: &mut Vec<String>) -> Result<(), String> {
+    sim_script::save_zoo_file(missing_path)?;
+    let saved = std::fs::read(missing_path).map_err(|e| e.to_string())?;
+    let missing = BTreeMap::from([
+        (b"animals/openzt_gone/m".to_vec(), Source::Mod { mod_id: "openzt_gone_mod".into(), version: "1.0.0".into() }),
+        (b"objects/other/openzt_gone_rock".to_vec(), Source::Ztd("openzt_gone.ztd".into())),
+    ]);
+    write_with_content(&saved, &missing, missing_path)?;
+
+    let message = missing_content::refusal(&missing).ok_or("absent types are not counted as missing")?;
+    let text = game_string(message);
+    if !text.contains("openzt_gone_mod 1.0.0") || !text.contains("openzt_gone.ztd") {
+        failures.push(format!("the message doesn't name the content: {text:?}"));
+    }
+    let expected = [format!("confirm {message} 1")];
+
+    let scenario_mgr: u32 = get_from_memory(base() + SCENARIO_MGR_RVA);
+    let state: u32 = get_from_memory(scenario_mgr + SCENARIO_STATE);
+    // An aborted scenario is left in state 4, so one that looks to be running shows whether anything aborted it.
+    save_to_memory(scenario_mgr + SCENARIO_STATE, 0u32);
+    let before = running_game()?;
+
+    take_load_error();
+    let result = check_load_file(missing_path, message, failures).and_then(|()| check_load_button(missing_path, &expected, failures)).map(|()| {
+        check_continue_button(missing_path, &expected, failures);
+        check_new_game(missing_path, message, &expected, failures);
+    });
+    let after = running_game();
+    save_to_memory(scenario_mgr + SCENARIO_STATE, state);
+    result?;
+    let after = after?;
+    if after.0 != before.0 {
+        failures.push(format!("the zoo changed: it saved {} bytes before and {} after", before.0.len(), after.0.len()));
+    }
+    if after.1 != before.1 {
+        failures.push(format!("the scenario manager changed from {:x?} to {:x?}", before.1, after.1));
+    }
+
+    // A listed type another source supplies now still loads.
+    let guest = *live_entities(crate::ztguest::GUEST_TYPE_TAG_RVA).first().ok_or("the test zoo has no guest")?;
+    let guest_type = provenance::type_key(get_from_memory(guest + crate::bfentity::ENTITY_TYPE));
+    let changed = BTreeMap::from([(guest_type, Source::Mod { mod_id: "openzt_changed_mod".into(), version: "9.9.9".into() })]);
+    write_with_content(&saved, &changed, changed_path)?;
+    sim_script::load_zoo_file(changed_path).map_err(|e| format!("a changed mod that resolves did not load: {e}"))?;
+    let error = take_load_error();
+    if error != 0 {
+        failures.push(format!("loading a changed mod left error {error}"));
+    }
+    Ok(())
+}
+
+/// `MISSING_CONTENT_LIVE`: a save listing absent content is refused, naming it, by `loadFile`, the load, continue and new
+/// game buttons and `beginScenario`, without touching the zoo or scenario; a listed type that only changed source loads.
+pub(crate) fn run_missing_content_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "MISSING_CONTENT_LIVE";
+    let mut failures = Vec::new();
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not load the test zoo".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let paths: [PathBuf; 2] =
+        ["missing", "changed"].map(|name| std::env::temp_dir().join(format!("openzt_{name}_content_{}.zoo", std::process::id())));
+    if let Err(e) = check_missing_content(&paths[0], &paths[1], &mut failures) {
+        failures.push(e);
+    }
+    paths.iter().for_each(|path| {
+        let _ = std::fs::remove_file(path);
+    });
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not reload the test zoo".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+pub(crate) fn run_missing_content_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let disabled: Vec<&'static str> = missing_content::detour_status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
+    let failures = if disabled.is_empty() { Vec::new() } else { vec![format!("detours not enabled: {disabled:?}")] };
+    finish_test("MISSING_CONTENT_DETOURS_ENABLED", failures, failure_log)
+}

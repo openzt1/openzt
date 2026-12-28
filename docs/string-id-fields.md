@@ -104,6 +104,24 @@ The `ZTUI::gameopts::loadFile` detour reads the trailer before vanilla reads the
 A stand-in can't keep what the game drops on load: a missing favourite species is replaced, a missing item zeroed and a
 missing research record skipped.
 
+### Missing content
+
+A save whose content list names a type nothing loaded has is refused before the running zoo is touched
+(`missing_content.rs`), with a message naming the mods (ID and version) or ztds. Only the content list counts: a listed
+ID with no key, such as a missing translation, gets a stand-in. A listed type that another mod, version or ztd supplies
+now is logged and loaded.
+
+| Way of loading | Vanilla | Checked in |
+|---|---|---|
+| `ZTUI::gameopts::loadGame` (`0x004cc0d7`), the load buttons | aborts the scenario, then `loadFile` | its `fopen` call at `0x004cc444`, redirected |
+| `ZTUI::clickContinue` (`0x00485c7e`) | aborts the scenario, then `loadFile` | its detour, on `zoo.ini`'s `lastfile` |
+| `clickGo` (`0x004ca34e`), a new freeform game | `startNewGame` aborts the scenario; `beginScenario` loads its save | its detour, on the scenario's `[start] savegame` |
+| `initInstance` (a save on the command line) and `beginScenario` | `loadFile` | the `loadFile` detour |
+
+A refusal leaves its string ID in `0x0063e3e0`, which `loadFile` otherwise sets to `0x131` (not a zoo), `0x132` (too
+old), `0x133` (damaged) or `0x134` (too new), and which `ZTUI::gameopts::getErrorStringID` (`0x004a0a1c`) reads and
+clears for the caller's dialog. Checked by the live test `MISSING_CONTENT_LIVE`.
+
 Test builds launched with `OPENZT_SHUFFLE_IDS` set give keys and user-content types other IDs, as another mod set
 would.
 

@@ -23,7 +23,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::{error, warn};
 
 use crate::{
-    expansions,
+    expansions, missing_content,
     provenance::{self, Source},
     string_ids,
     util::low_byte_bool,
@@ -119,10 +119,15 @@ pub(crate) fn remap(id: u32) -> u32 {
 }
 
 /// Runs `load_file`, vanilla's read of the open save `file`, with [`remap`] answering from the file's trailer, then
-/// selects the trailer's expansion.
+/// selects the trailer's expansion. A save that needs missing content fails before vanilla reads any of it.
 fn load(file: *const u8, load_file: impl FnOnce() -> u32) -> u32 {
     let trailer = if cfg!(feature = "experimental") && !file.is_null() { read_trailer(file) } else { None };
     let Some(trailer) = trailer else { return load_file() };
+    if let Some(message) = missing_content::refusal(&trailer.content) {
+        missing_content::report(message);
+        return 0;
+    }
+    missing_content::log_changed(&trailer.content);
     let remapping = resolve(&trailer.ids);
     *REMAP.lock().unwrap() = remapping;
     let result = load_file();
@@ -139,7 +144,7 @@ fn load(file: *const u8, load_file: impl FnOnce() -> u32) -> u32 {
 }
 
 /// The trailer of the open save `file`, which is left where it was.
-fn read_trailer(file: *const u8) -> Option<Trailer> {
+pub(crate) fn read_trailer(file: *const u8) -> Option<Trailer> {
     let stream = file as *const c_void;
     let position = unsafe { FTELL.hooked()(stream) };
     let read_end = |length: u32| -> Option<Vec<u8>> {
@@ -370,12 +375,21 @@ mod detours {
     unsafe extern "cdecl" fn load_file_detour(file: *const u8) -> u32 {
         load(file, || unsafe { LOAD_FILE_DETOUR.call(file) })
     }
+
+    pub(super) fn reads_trailers() -> bool {
+        LOAD_FILE_DETOUR.is_enabled()
+    }
 }
 
 pub fn init() {
     if let Err(e) = unsafe { detours::init_detours() } {
         error!("Failed to initialise save trailer detours: {e:?}");
     }
+}
+
+/// Whether loads read trailers.
+pub(crate) fn is_reading() -> bool {
+    cfg!(feature = "experimental") && detours::reads_trailers()
 }
 
 #[cfg(feature = "reimplementation-tests")]

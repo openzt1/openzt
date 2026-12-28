@@ -32,7 +32,7 @@ const GLOBAL_BFUIMGR_RVA: u32 = 0x0023_8de0;
 /// `GLOBAL_ZTGameMgr` (`0x00638048`): pointer-typed global (`ZTGameMgr*`).
 const GLOBAL_ZTGAMEMGR_RVA: u32 = 0x0023_8048;
 /// `"scenario/freeform.scn"` (`0x00651ecc`): fallback scenario path when `scenario_path` is null.
-const FREEFORM_SCENARIO_PATH_RVA: u32 = 0x0025_1ecc;
+pub(crate) const FREEFORM_SCENARIO_PATH_RVA: u32 = 0x0025_1ecc;
 
 /// `ZTScenarioMgr` vtable byte offsets used by `startNewGame`.
 const SCENARIOMGR_VTABLE_LOAD_SCENARIO: u32 = 0x4;

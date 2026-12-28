@@ -340,7 +340,8 @@ fn command_call_ui_callback(args: Vec<&str>) -> Result<String, CommandError> {
         return Err(Into::into("Expected 1 argument"));
     }
     let callback_function = match args[0] {
-        "click_continue" => unsafe { openzt_detour::generated::ztui::CLICK_CONTINUE.original() },
+        // Through the detour, which checks the save for missing content.
+        "click_continue" => unsafe { openzt_detour::generated::ztui::CLICK_CONTINUE.hooked() },
         "list" => {
             return Ok("click_continue".to_string());
         }
