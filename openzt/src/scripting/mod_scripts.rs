@@ -1,5 +1,6 @@
-//! Mods' `scripts/`: collected as each mod loads, and `scripts/main.luau` run once after all resources load, in load
-//! order. Each mod has a Luau state of its own; one whose script fails or exceeds a limit loses it.
+//! Mods' `scripts/`: collected as each mod loads, and `scripts/main.luau` run once after all resources and the entity
+//! and item types made from them have loaded, in load order. Each mod has a Luau state of its own; one whose script
+//! fails or exceeds a limit loses it.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -110,17 +111,18 @@ fn run_main(mod_id: &str, files: ScriptFiles, time_budget: Duration) -> Result<L
 
 /// Delivers `queue` to the mods in load order and then to `console`, returning why the console exceeded a limit. A mod
 /// that exceeds one is disabled.
-pub(super) fn deliver(queue: &Queue, console: &Lua, time_budget: Duration) -> Option<String> {
+pub(super) fn deliver(queue: &Queue, console: &Lua, time_budget: Duration, tick_budget: Duration) -> Option<String> {
     let mut scripts = SCRIPTS.try_lock().ok()?;
     let mut listeners: Vec<Listener> = scripts
         .iter()
-        .filter_map(|(mod_id, script)| match script {
-            Script::Running(lua) => Some(Listener::new(lua, mod_id)),
+        .enumerate()
+        .filter_map(|(order, (mod_id, script))| match script {
+            Script::Running(lua) => Some(Listener::new(lua, mod_id, order)),
             Script::Failed(_) => None,
         })
         .collect();
-    listeners.push(Listener::new(console, "console"));
-    events::dispatch(queue, &mut listeners, time_budget);
+    listeners.push(Listener::new(console, "console", usize::MAX));
+    events::dispatch(queue, &mut listeners, time_budget, tick_budget);
     let console_failure = listeners.pop().and_then(|console| console.failure);
     let failures: Vec<(String, String)> = listeners.into_iter().filter_map(|listener| Some((listener.name.to_string(), listener.failure?))).collect();
     for (failed, e) in failures {

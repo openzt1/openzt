@@ -15,6 +15,7 @@ use openzt_detour::generated::{
     ztfence::GET_DETERIORATION,
     zthabitat::{GET_ATTRACTIVENESS, GET_GATE_TILE_IN, GET_NUM_ANGRY_ANIMALS, GET_NUM_ANIMALS_0, GET_NUM_SICK_ANIMALS, GET_SIZE},
     zthabitatmgr::REMOVE_HABITAT_0,
+    bfscenariomgr::ABORT_SCENARIO,
     ztguest::{GET_BATHROOM_PCT, GET_ENERGY_PCT, GET_HAPPY_PCT as GUEST_HAPPY_PCT, GET_HUNGER_PCT as GUEST_HUNGER_PCT, GET_THIRST_PCT},
     ztstaff::{ASSIGN_HABITAT, CLEAR_ASSIGNED_HABITATS, GET_MONTHLY_COST, REMOVE_ASSIGNED_HABITAT},
     zttankexhibit::{GET_TANK_HEIGHT, GET_WATER_LEVEL, GET_WATER_PURITY},
@@ -43,6 +44,7 @@ use crate::ztanimal::animal_offsets;
 use crate::ztbuilding::building_offsets;
 use crate::ztguest::guest_offsets;
 use crate::zthabitatmgr::ZTHabitat;
+use crate::ztworld::mgr::persistence_and_types::GAME_TYPE_LOADS;
 
 /// The entity `test_readd_entity` takes out of the world and puts back.
 static READDED: AtomicU32 = AtomicU32::new(0);
@@ -123,6 +125,8 @@ pub(crate) fn run_scripting_events_live_test(failure_log: &mut Option<std::fs::F
         failures.push(format!("subscribing gave {subscribed:?} and the first removal {raised:?}"));
     }
     expect(&mut failures, "seen", "", "before a tick");
+    tick();
+    // The hoarding mod's handler can take the whole of the first tick's time.
     tick();
     let entity_type: u32 = get_from_memory(scenery + 0x128);
     let name = |offset| String::from_utf8_lossy(&object_bytes(entity_type + offset)).into_owned();
@@ -402,7 +406,7 @@ pub(crate) fn run_scripting_zoo_live_test(failure_log: &mut Option<std::fs::File
         failures.push("the test zoo has no scenery".to_string());
     }
 
-    // Handles taken before a save resolve to the same entities after loading it.
+    // Loading makes the handles stale, even of the same save, and their IDs find the same entities again.
     check(
         &mut failures,
         "handles before saving",
@@ -412,7 +416,7 @@ pub(crate) fn run_scripting_zoo_live_test(failure_log: &mut Option<std::fs::File
             local e = zoo.entities(class)[1]
             if e then
                 local tile = e:tile()
-                table.insert(kept, { handle = e, type = e:type(), x = tile.x, y = tile.y, name = e:name() })
+                table.insert(kept, { handle = e, id = e:id(), type = e:type(), x = tile.x, y = tile.y, name = e:name() })
             end
         end
         assert(#kept >= 3, `only {#kept} classes in the test zoo`)",
@@ -428,8 +432,12 @@ pub(crate) fn run_scripting_zoo_live_test(failure_log: &mut Option<std::fs::File
         &mut failures,
         "handles after loading",
         "for _, was in kept do
-            local e = was.handle
-            assert(e:exists(), `{e} is gone`)
+            local old = was.handle
+            assert(not old:exists(), `{old} from before the load still exists`)
+            local ok, err = pcall(old.id, old)
+            assert(not ok and string.find(tostring(err), 'no longer exists', 1, true), `{ok} {err}`)
+            local e = zoo.entity(was.id)
+            assert(e and e ~= old, `entity {was.id} is gone`)
             local tile = e:tile()
             assert(e:type() == was.type and tile.x == was.x and tile.y == was.y and e:name() == was.name, `{e} is another entity`)
         end",
@@ -1198,6 +1206,75 @@ pub(crate) fn run_scripting_console_hook_live_test(failure_log: &mut Option<std:
         Ok(Response { ok: true, text }) if text == "pong" => {}
         got => failures.push(format!("the queued request gave {got:?}")),
     }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// How often the game had loaded its types by its first tick, before any test loaded them itself.
+static STARTUP_TYPE_LOADS: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn note_startup() {
+    STARTUP_TYPE_LOADS.store(GAME_TYPE_LOADS.load(Ordering::Relaxed), Ordering::Relaxed);
+}
+
+/// Queued before boot, so that it runs with the installed mods' scripts, from `loadTypes`. It leaves the types as they
+/// were.
+pub(crate) fn queue_startup_mod() {
+    const MAIN: &str = "local zoo = require('@openzt')
+        assert(#zoo.types('animal') > 0 and #zoo.types('building') > 0, 'no types')
+        local animal = zoo.types('animal')[1]
+        assert(zoo.find_type('animal', animal:kind(), animal:variant()) == animal)
+        animal:set('attractiveness', animal:get('attractiveness'))
+        local item = zoo.types('item')[1]
+        assert(item, 'no items')
+        item:set('hunger_delta', item:get('hunger_delta'))";
+    mod_scripts::queue("live.startup", [("scripts/main.luau", MAIN.as_bytes())]);
+}
+
+/// Mods' scripts run once, when the game has loaded its types, which it does only at startup. Setting up a game then
+/// reads each entity type from its configuration again, but not the items.
+pub(crate) fn run_scripting_startup_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SCRIPTING_STARTUP_LIVE";
+    let mut failures = Vec::new();
+
+    let loads = STARTUP_TYPE_LOADS.load(Ordering::Relaxed);
+    if loads != 1 {
+        failures.push(format!("the game loaded its types {loads} times while starting"));
+    }
+    let status = mod_scripts::status("live.startup");
+    if status != Some(Ok(())) {
+        failures.push(format!("the startup mod's status is {status:?}"));
+    }
+
+    reset_console();
+    let check = |failures: &mut Vec<String>, what: &str, code: &str| {
+        let code = format!("local zoo = require('@openzt') local animal, item = zoo.types('animal')[1], zoo.types('item')[1]\n{code}");
+        if let Err(e) = execute_within(&code, Duration::from_secs(60)) {
+            failures.push(format!("{what}: {e}"));
+        }
+    };
+    check(
+        &mut failures,
+        "setting",
+        "attractiveness, delta = animal:get('attractiveness'), item:get('hunger_delta')
+        animal:set('attractiveness', attractiveness + 1000)
+        item:set('hunger_delta', delta + 1000)",
+    );
+    // With no scenario running, as at the main menu, a load sets the game up as a new game does.
+    let scenario_mgr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + 0x0023_8ff8);
+    unsafe { ABORT_SCENARIO.hooked()(scenario_mgr as *const u32) };
+    if !run_load_live_zoo(&mut None) {
+        failures.push("the test zoo did not reload".to_string());
+    }
+    check(
+        &mut failures,
+        "after a first load",
+        "assert(animal:get('attractiveness') == attractiveness, `the animal type kept {animal:get('attractiveness')}`)
+        assert(item:get('hunger_delta') == delta + 1000, `the item has {item:get('hunger_delta')}`)
+        item:set('hunger_delta', delta)",
+    );
+    events::clear();
+    reset_console();
 
     finish_test(test_name, failures, failure_log)
 }

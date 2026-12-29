@@ -101,6 +101,10 @@ Commands are never interrupted, and the time of one taking 100 ms or more (such 
 first 16 such commands of a chunk. A single long call into Luau's libraries that runs no Lua, such as `table.move` over
 billions of indices, cannot be interrupted.
 
+Event handlers (`require("@openzt").on`) are held to the same budget for each call. All of them together also get
+`script_tick_budget_ms` under `[dev]` (default 20) in one game tick: the handlers there is no time for run in the next
+tick, in order, and nothing is aborted or disabled for it.
+
 The Lua state may hold 64 MiB. Going over raises a "not enough memory" error. If the script's globals still fill the
 limit afterwards, the state is replaced by a fresh one, losing all globals, and the reply says so.
 

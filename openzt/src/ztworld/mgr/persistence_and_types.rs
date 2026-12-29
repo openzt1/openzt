@@ -952,6 +952,10 @@ pub(crate) fn bfworldmgr_set_map_dimensions(this: u32, width: i32, height: i32, 
     crate::bfmap::sizing::set_map_dimensions(this.wrapping_add(8), width, height, compute);
 }
 
+/// How often the game has loaded its types.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) static GAME_TYPE_LOADS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -1000,7 +1004,16 @@ mod detours {
     #[detour(ZTWORLDMGR_LOAD_TYPES)]
     unsafe extern "thiscall" fn ztworldmgr_load_types(this: *const u32, load_resources: bool) -> bool {
         let world = unsafe { ref_from_memory::<ZTWorldMgr>(this) };
-        world.load_types(load_resources)
+        let loaded = world.load_types(load_resources);
+        // Mods' scripts look up and change types, so they run once the game's own world has them.
+        if this as u32 == crate::globals::globals().ztworldmgr_ptr() as u32 {
+            #[cfg(feature = "reimplementation-tests")]
+            GAME_TYPE_LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if cfg!(feature = "experimental") {
+                crate::scripting::mod_scripts::run_queued();
+            }
+        }
+        loaded
     }
 
     #[detour(ZTWORLDMGR_TRANS_TO_VER2)]

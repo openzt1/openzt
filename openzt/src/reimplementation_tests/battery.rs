@@ -2260,6 +2260,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "SCRIPTING_UNITS_LIVE", run: tests::scripting::run_scripting_units_live_test },
             RegisteredTest { name: "SCRIPTING_EXHIBITS_LIVE", run: tests::scripting::run_scripting_exhibits_live_test },
             RegisteredTest { name: "SCRIPTING_CHANGES_LIVE", run: tests::scripting_changes::run_scripting_changes_live_test },
+            RegisteredTest { name: "SCRIPTING_HELD_LIVE", run: tests::scripting_changes::run_scripting_held_live_test },
+            RegisteredTest { name: "SCRIPTING_STARTUP_LIVE", run: tests::scripting::run_scripting_startup_live_test },
             RegisteredTest { name: "ZTHABITATMGR_RUST_ALLOCATION_LIFECYCLE", run: tests::zthabitatmgr::run_zthabitatmgr_rust_allocation_lifecycle_test },
             RegisteredTest { name: "ZTHABITATMGR_REMOVE_ALL_HABITATS_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_remove_all_habitats_live_test },
             RegisteredTest { name: "ZTHABITATMGR_CLEAR_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_clear_live_test },
@@ -2381,6 +2383,7 @@ pub(super) mod detour_zoo_main {
         };
 
         record_timing("PHASE first_update_sim_tick", Default::default());
+        tests::scripting::note_startup();
         let mut fail_flag = EARLY_TESTS_FAILED.load(Ordering::SeqCst);
 
         fail_flag |= run_registered_tests(&always_late_tests(), &mut failure_log);

@@ -65,6 +65,15 @@ fn refuse_fixed(class: &str) -> mlua::Result<()> {
     Ok(())
 }
 
+/// An entity in the move tool is off the map until it is dropped or the move is cancelled, either of which adds it to the
+/// map: a writer which added it first would leave it there twice.
+fn refuse_held(entity: u32) -> mlua::Result<()> {
+    if get_from_memory::<u8>(entity + ENTITY_HELD) != 0 {
+        return Err(mlua::Error::runtime("the player is moving this entity"));
+    }
+    Ok(())
+}
+
 /// Deletes the entity as the player's delete button does, with no refund, undo record or confirmation.
 pub(super) fn remove(entity: u32) -> mlua::Result<()> {
     refuse_permanent(entity)?;
@@ -204,6 +213,7 @@ fn relocate(entity: u32, class: &str, pose: Pose) -> bool {
 
 /// Moves the entity to the tile at `(x, y)`, as the player's move tool does. False where it cannot stand there.
 pub(super) fn move_to(entity: u32, class: &str, [x, y]: [i32; 2]) -> mlua::Result<bool> {
+    refuse_held(entity)?;
     refuse_fixed(class)?;
     refuse_permanent(entity)?;
     let map = map()?;
@@ -231,6 +241,7 @@ pub(super) fn set_rotation(entity: u32, class: &str, rotation: i32) -> mlua::Res
     if !(0..8).contains(&rotation) {
         return Err(mlua::Error::runtime(format!("a rotation is 0 to 7, not {rotation}")));
     }
+    refuse_held(entity)?;
     refuse_fixed(class)?;
     refuse_permanent(entity)?;
     let rotation = rotation as u32;
@@ -253,6 +264,7 @@ pub(super) fn set_rotation(entity: u32, class: &str, rotation: i32) -> mlua::Res
 
 /// Sends the unit walking to the tile at `(x, y)`. False when it cannot walk there.
 pub(super) fn walk_to(unit: u32, class: &str, [x, y]: [i32; 2]) -> mlua::Result<bool> {
+    refuse_held(unit)?;
     let tile = tile_at(map()?, x, y);
     if tile == 0 {
         return Ok(false);

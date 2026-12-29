@@ -22,6 +22,7 @@ use self::format::{write_values, Output};
 #[doc(hidden)]
 pub use self::limits::CommandTimer;
 use self::limits::{collect_garbage, is_memory_full, Budget, MEMORY_LIMIT};
+use self::sandbox::LogRoom;
 use crate::resource_manager::mod_config::DEFAULT_SCRIPT_TIME_BUDGET_MS;
 use crate::resource_manager::openzt_mods::extensions;
 use crate::resource_manager::openzt_mods::legacy_attributes::{self, LegacyEntityType};
@@ -277,6 +278,8 @@ pub fn execute_lua(code: &str) -> Result<String, String> {
 pub(crate) fn execute_within(code: &str, time_budget: Duration) -> Result<String, String> {
     let mut lua = LUA_CONTEXT.lock().unwrap();
     lua.set_app_data(Output::new(MAX_OUTPUT_BYTES));
+    // Otherwise a chunk's `log` has only the room event delivery left.
+    lua.set_app_data(LogRoom::default());
     lua.set_app_data(Budget::new(time_budget, Instant::now()));
     // Unnamed, errors give the position in this file that loaded the chunk.
     let result = lua.load(code).set_name("=script").eval::<MultiValue>();
@@ -316,13 +319,13 @@ pub(crate) fn execute_within(code: &str, time_budget: Duration) -> Result<String
 }
 
 /// Delivers `queue` to the mods and then the console, unless one of their states is running: then it stays queued.
-fn deliver_queued(queue: &events::Queue, time_budget: Duration) {
+fn deliver_queued(queue: &events::Queue, time_budget: Duration, tick_budget: Duration) {
     let Ok(mut lua) = LUA_CONTEXT.try_lock() else {
         return;
     };
     // What the console's handlers `print` has no reply to go in, so it is logged.
     lua.set_app_data(Output::new(MAX_OUTPUT_BYTES));
-    let failure = mod_scripts::deliver(queue, &lua, time_budget);
+    let failure = mod_scripts::deliver(queue, &lua, time_budget, tick_budget);
     let output = lua.remove_app_data::<Output>().expect("set above and only borrowed inside print").finish();
     if !output.is_empty() {
         info!("mod `console`: {}", output.trim_end());

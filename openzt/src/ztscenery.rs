@@ -678,9 +678,9 @@ pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
         let name = empty_name();
         let entity_type = type_of(this);
         let before = position_tile(this);
-        if entity_type != 0 && word(entity_type + TYPE_GAWK_VALUE) as i32 > 0 {
-            REMOVE_FROM_GAWK_SCENERY_LIST.hooked()(this as *const i32);
-        }
+        // Whatever the type's gawk value is now: a script may have changed it, and a zoo load reads it from the type's
+        // configuration again once the entities are on the map. An entry left behind would outlive its entity.
+        REMOVE_FROM_GAWK_SCENERY_LIST.hooked()(this as *const i32);
         if listable_object(this, name.as_ptr() as u32) {
             REMOVE_FROM_OBJECT_LIST.hooked()(name.as_ptr() as *const u8, this as i32);
         }

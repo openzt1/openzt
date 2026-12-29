@@ -221,7 +221,7 @@ fn of_class(entity: &Entity, classes: &[&str], method: &str) -> mlua::Result<(u3
         class => Err(mlua::Error::runtime(format!(
             "`{method}` is for {}, and entity {} is of class {}",
             classes.join(", "),
-            entity.0,
+            entity.id,
             class.unwrap_or("none")
         ))),
     }
@@ -308,12 +308,12 @@ fn add_need_methods<M: UserDataMethods<Entity>>(methods: &mut M) {
     for need in [Need::Happiness, Need::Hunger, Need::Health, Need::Thirst, Need::Bathroom, Need::Energy] {
         methods.add_method(need.name(), move |_, this, ()| {
             let (entity, class) = of_class(this, need.classes(), need.name())?;
-            let (value, minimum, maximum) = need.bounded(entity, class).ok_or_else(|| mlua::Error::runtime(format!("entity {} has no type", this.0)))?;
+            let (value, minimum, maximum) = need.bounded(entity, class).ok_or_else(|| mlua::Error::runtime(format!("entity {} has no type", this.id)))?;
             Ok(need.scale(minimum, maximum).ratio(value))
         });
         methods.add_method(need.setter_name(), move |_, this, ratio: f64| {
             let (entity, class) = of_class(this, need.classes(), need.setter_name())?;
-            let (_, minimum, maximum) = need.bounded(entity, class).ok_or_else(|| mlua::Error::runtime(format!("entity {} has no type", this.0)))?;
+            let (_, minimum, maximum) = need.bounded(entity, class).ok_or_else(|| mlua::Error::runtime(format!("entity {} has no type", this.id)))?;
             need.write(entity, class, written(need.scale(minimum, maximum), ratio)?);
             Ok(())
         });
@@ -388,7 +388,7 @@ fn add_fence_methods<M: UserDataMethods<Entity>>(methods: &mut M) {
         let (fence, _) = of_class(this, FENCES, "condition")?;
         // SAFETY: the address is a live fence's.
         let (broken, bounds) = unsafe { (crate::ztfence::is_broken(fence), crate::ztfence::condition_and_life(fence)) };
-        let (condition, life) = bounds.ok_or_else(|| mlua::Error::runtime(format!("entity {} has no fence type", this.0)))?;
+        let (condition, life) = bounds.ok_or_else(|| mlua::Error::runtime(format!("entity {} has no fence type", this.id)))?;
         Ok(condition_ratio(broken, condition, life))
     });
 }
@@ -493,7 +493,7 @@ fn add_fence_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
         unsafe {
             if !crate::ztfence::is_broken(fence) {
                 if !crate::ztfence::can_deteriorate(fence) {
-                    return Err(mlua::Error::runtime(format!("entity {} is a fence that does not break", this.0)));
+                    return Err(mlua::Error::runtime(format!("entity {} is a fence that does not break", this.id)));
                 }
                 crate::ztfence::set_broken(fence, true);
             }

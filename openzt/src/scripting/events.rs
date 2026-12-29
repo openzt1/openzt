@@ -2,7 +2,10 @@
 //!
 //! Loading, starting a new game and tearing the world down raise nothing: they run under [`mute`], or while no game is
 //! running, and [`clear`] drops what the replaced world had queued.
+//!
+//! Delivery in one tick is bounded in time as well as each handler call: what is left waits for the next tick, in order.
 
+use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -61,7 +64,7 @@ impl Event {
         let payload = lua.create_table()?;
         match self {
             Event::MonthStarted { year, month, day } => payload.raw_set("date", date_table(lua, (*year, *month, *day))?)?,
-            Event::EntityAdded { id } => payload.raw_set("entity", Entity(*id).into_lua(lua)?)?,
+            Event::EntityAdded { id } => payload.raw_set("entity", Entity::new(*id).into_lua(lua)?)?,
             Event::EntityRemoved { id, entity_type } => {
                 payload.raw_set("id", *id)?;
                 payload.raw_set("type", entity_type.clone().into_lua(lua)?)?;
@@ -80,8 +83,19 @@ pub(super) fn date_table(lua: &Lua, (year, month, day): (u16, u16, u16)) -> mlua
     Ok(date)
 }
 
+/// Where delivery of the first queued event stopped when the tick's time ran out.
+#[derive(Debug, Clone, Copy)]
+struct Resume {
+    /// The [`Listener::order`] of the state it stopped at.
+    listener: usize,
+    /// The next of that state's handlers, and how many it had when the event reached it.
+    handler: usize,
+    count: usize,
+}
+
 struct Pending {
-    events: Vec<Event>,
+    events: VecDeque<Event>,
+    resume: Option<Resume>,
     muted: u32,
     /// Changes whenever the world the queued events happened in is replaced.
     generation: u32,
@@ -91,7 +105,7 @@ pub(crate) struct Queue(Mutex<Pending>);
 
 impl Queue {
     pub(crate) const fn new() -> Self {
-        Queue(Mutex::new(Pending { events: Vec::new(), muted: 0, generation: 0 }))
+        Queue(Mutex::new(Pending { events: VecDeque::new(), resume: None, muted: 0, generation: 0 }))
     }
 
     fn pending(&self) -> MutexGuard<'_, Pending> {
@@ -103,7 +117,7 @@ impl Queue {
         if pending.muted > 0 || pending.events.len() >= MAX_QUEUED {
             return;
         }
-        pending.events.push(event);
+        pending.events.push_back(event);
         if pending.events.len() == MAX_QUEUED {
             warn!("{MAX_QUEUED} events are waiting for the next tick; any more are dropped");
         }
@@ -113,6 +127,7 @@ impl Queue {
     pub(crate) fn clear(&self) {
         let mut pending = self.pending();
         pending.events.clear();
+        pending.resume = None;
         pending.generation = pending.generation.wrapping_add(1);
     }
 
@@ -127,9 +142,28 @@ impl Queue {
         self.pending().events.is_empty()
     }
 
-    fn take(&self) -> (u32, Vec<Event>) {
+    /// The generation, how many events are waiting now, and where the first of them was left.
+    fn begin(&self) -> (u32, usize, Option<Resume>) {
         let mut pending = self.pending();
-        (pending.generation, std::mem::take(&mut pending.events))
+        (pending.generation, pending.events.len(), pending.resume.take())
+    }
+
+    /// The first event, unless the world has been replaced since `generation`.
+    fn pop(&self, generation: u32) -> Option<Event> {
+        let mut pending = self.pending();
+        if pending.generation != generation {
+            return None;
+        }
+        pending.events.pop_front()
+    }
+
+    /// Puts a partly delivered event back at the head of the queue.
+    fn defer(&self, generation: u32, event: Event, resume: Resume) {
+        let mut pending = self.pending();
+        if pending.generation == generation {
+            pending.events.push_front(event);
+            pending.resume = Some(resume);
+        }
     }
 
     fn generation(&self) -> u32 {
@@ -148,8 +182,9 @@ impl Drop for Mute<'_> {
 
 static QUEUE: Queue = Queue::new();
 
-/// Ignores events while the world is being replaced.
+/// Ignores events while the world is being replaced, and makes the old one's entity handles stale.
 pub(crate) fn mute() -> Mute<'static> {
+    super::handles::world_replaced();
     QUEUE.mute()
 }
 
@@ -209,7 +244,16 @@ pub(crate) fn deliver() {
         QUEUE.clear();
         return;
     }
-    super::deliver_queued(&QUEUE, Duration::from_millis(get_openzt_config().dev.script_time_budget_ms.into()));
+    let dev = get_openzt_config().dev;
+    let handler_budget = Duration::from_millis(dev.script_time_budget_ms.into());
+    super::deliver_queued(&QUEUE, handler_budget, Duration::from_millis(dev.script_tick_budget_ms.into()));
+}
+
+/// [`deliver`]s everything queued, however long it takes, so that a test does not depend on the machine's speed.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn deliver_all() {
+    let handler_budget = Duration::from_millis(get_openzt_config().dev.script_time_budget_ms.into());
+    super::deliver_queued(&QUEUE, handler_budget, Duration::MAX);
 }
 
 struct Subscription {
@@ -246,23 +290,43 @@ fn subscribe(lua: &Lua, event: &str, handler: Function) -> mlua::Result<()> {
     Ok(())
 }
 
+/// The time one tick's delivery has.
+struct Tick {
+    started: Instant,
+    budget: Duration,
+    /// At least one handler runs each tick, so that delivery always advances.
+    ran: bool,
+}
+
+impl Tick {
+    fn is_spent(&self) -> bool {
+        self.ran && self.started.elapsed() >= self.budget
+    }
+}
+
 /// A state events are delivered to.
 pub(super) struct Listener<'a> {
     lua: &'a Lua,
     pub name: &'a str,
+    /// Its place in the delivery order, which stays its own when a state before it is disabled.
+    order: usize,
     /// The limit a handler exceeded, after which the state is sent nothing more.
     pub failure: Option<String>,
 }
 
 impl<'a> Listener<'a> {
-    pub fn new(lua: &'a Lua, name: &'a str) -> Self {
-        Listener { lua, name, failure: None }
+    pub fn new(lua: &'a Lua, name: &'a str, order: usize) -> Self {
+        Listener { lua, name, order, failure: None }
     }
 
-    fn send(&self, event: &Event, time_budget: Duration, current: impl Fn() -> bool) -> Result<(), String> {
-        // Counted before any handler runs, so one registered for this event waits for the next.
-        let count = self.lua.app_data_ref::<Subscriptions>().map_or(0, |subscriptions| subscriptions.0.len());
-        for index in 0..count {
+    /// Calls the handlers of `event`, from `resume` on if it was left here. Returns where it stopped if the tick's time
+    /// ran out first.
+    fn send(&self, event: &Event, resume: Option<Resume>, time_budget: Duration, tick: &mut Tick, current: impl Fn() -> bool) -> Result<Option<Resume>, String> {
+        let registered = self.lua.app_data_ref::<Subscriptions>().map_or(0, |subscriptions| subscriptions.0.len());
+        // Counted before any handler runs, so one registered for this event waits for the next. A state reset since
+        // may have fewer.
+        let (first, count) = resume.map_or((0, registered), |resume| (resume.handler, resume.count.min(registered)));
+        for index in first..count {
             let wanted = self.lua.app_data_ref::<Subscriptions>().is_some_and(|subscriptions| {
                 let subscription = &subscriptions.0[index];
                 subscription.event == event.name() && subscription.failures < MAX_FAILURES
@@ -271,9 +335,13 @@ impl<'a> Listener<'a> {
             if !wanted || !current() {
                 continue;
             }
+            if tick.is_spent() {
+                return Ok(Some(Resume { listener: self.order, handler: index, count }));
+            }
+            tick.ran = true;
             self.call(index, event, time_budget)?;
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Runs one handler. An error counts against the handler; exceeding a limit is returned.
@@ -326,16 +394,31 @@ fn capped(message: &str) -> String {
     capped.finish()
 }
 
-/// Delivers what `queue` holds, event by event, to each listener in turn. Events raised meanwhile stay queued.
-pub(super) fn dispatch(queue: &Queue, listeners: &mut [Listener], time_budget: Duration) {
-    let (generation, events) = queue.take();
+/// Delivers what `queue` holds, event by event, to each listener in turn, until `tick_budget` is spent. Events raised
+/// meanwhile, and what there was no time for, stay queued.
+pub(super) fn dispatch(queue: &Queue, listeners: &mut [Listener], time_budget: Duration, tick_budget: Duration) {
+    let (generation, count, mut resume) = queue.begin();
     for listener in listeners.iter() {
         listener.lua.set_app_data(LogRoom::default());
     }
-    for event in &events {
-        for listener in listeners.iter_mut().filter(|listener| listener.failure.is_none()) {
-            if let Err(e) = listener.send(event, time_budget, || queue.generation() == generation) {
-                listener.failure = Some(e);
+    let mut tick = Tick { started: Instant::now(), budget: tick_budget, ran: false };
+    for _ in 0..count {
+        let Some(event) = queue.pop(generation) else {
+            return;
+        };
+        let from = resume.take();
+        for listener in listeners.iter_mut() {
+            if listener.failure.is_some() || from.is_some_and(|from| listener.order < from.listener) {
+                continue;
+            }
+            let at = from.filter(|from| from.listener == listener.order);
+            match listener.send(&event, at, time_budget, &mut tick, || queue.generation() == generation) {
+                Ok(None) => {}
+                Ok(Some(stopped)) => {
+                    queue.defer(generation, event, stopped);
+                    return;
+                }
+                Err(e) => listener.failure = Some(e),
             }
         }
     }
@@ -366,9 +449,96 @@ mod tests {
     }
 
     fn deliver(queue: &Queue, states: &[&Lua], budget: Duration) -> Vec<Option<String>> {
-        let mut listeners: Vec<Listener> = states.iter().map(|lua| Listener::new(lua, "test.events")).collect();
-        dispatch(queue, &mut listeners, budget);
+        deliver_within(queue, states, budget, LONG)
+    }
+
+    fn deliver_within(queue: &Queue, states: &[&Lua], budget: Duration, tick_budget: Duration) -> Vec<Option<String>> {
+        let mut listeners: Vec<Listener> = states.iter().enumerate().map(|(order, lua)| Listener::new(lua, "test.events", order)).collect();
+        dispatch(queue, &mut listeners, budget, tick_budget);
         listeners.into_iter().map(|listener| listener.failure).collect()
+    }
+
+    /// Two states whose handlers note their state, themselves and the event in a shared list.
+    fn noting_states(notes: &Arc<Mutex<Vec<String>>>) -> [Lua; 2] {
+        ["first", "second"].map(|name| {
+            let lua = state(
+                "zoo.on('entity_added', function(e) note('a', e.entity:id()) end)
+                zoo.on('entity_added', function(e) note('b', e.entity:id()) end)",
+            );
+            let notes = notes.clone();
+            let note = lua.create_function(move |_, (handler, id): (String, u32)| {
+                notes.lock().unwrap().push(format!("{name}-{handler}{id}"));
+                Ok(())
+            });
+            lua.globals().set("note", note.unwrap()).unwrap();
+            lua
+        })
+    }
+
+    #[test]
+    fn delivery_past_the_tick_s_time_goes_on_next_tick_in_order() {
+        let queue = Queue::new();
+        let notes = Arc::new(Mutex::new(Vec::new()));
+        let [first, second] = noting_states(&notes);
+        queue.push(Event::EntityAdded { id: 1 });
+        // With no time at all, one handler runs a tick.
+        for ran in 1..=3 {
+            assert_eq!(deliver_within(&queue, &[&first, &second], LONG, Duration::ZERO), [None, None]);
+            assert_eq!(notes.lock().unwrap().len(), ran);
+        }
+        // An event raised meanwhile waits behind what is left.
+        queue.push(Event::EntityAdded { id: 2 });
+        deliver(&queue, &[&first, &second], LONG);
+        let expected = ["first-a1", "first-b1", "second-a1", "second-b1", "first-a2", "first-b2", "second-a2", "second-b2"];
+        assert_eq!(*notes.lock().unwrap(), expected);
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn a_state_disabled_between_ticks_does_not_shift_the_others() {
+        let queue = Queue::new();
+        let notes = Arc::new(Mutex::new(Vec::new()));
+        let [first, second] = noting_states(&notes);
+        queue.push(Event::EntityAdded { id: 1 });
+        for _ in 0..3 {
+            deliver_within(&queue, &[&first, &second], LONG, Duration::ZERO);
+        }
+        dispatch(&queue, &mut [Listener::new(&second, "test.events", 1)], LONG, LONG);
+        assert_eq!(*notes.lock().unwrap(), ["first-a1", "first-b1", "second-a1", "second-b1"]);
+    }
+
+    #[test]
+    fn a_replaced_world_drops_what_a_tick_left() {
+        let queue = Queue::new();
+        let notes = Arc::new(Mutex::new(Vec::new()));
+        let [first, _] = noting_states(&notes);
+        queue.push(Event::EntityAdded { id: 1 });
+        deliver_within(&queue, &[&first], LONG, Duration::ZERO);
+        queue.clear();
+        queue.push(Event::EntityAdded { id: 2 });
+        deliver(&queue, &[&first], LONG);
+        assert_eq!(*notes.lock().unwrap(), ["first-a1", "first-a2", "first-b2"]);
+    }
+
+    #[test]
+    fn a_tick_s_time_disables_nothing() {
+        let queue = Queue::new();
+        let lua = state("seen = {} zoo.on('entity_added', function(e) pause() table.insert(seen, e.entity:id()) end)");
+        let pause = lua.create_function(|_, ()| {
+            std::thread::sleep(Duration::from_millis(20));
+            Ok(())
+        });
+        lua.globals().set("pause", pause.unwrap()).unwrap();
+        for id in 0..8 {
+            queue.push(Event::EntityAdded { id });
+        }
+        let mut ticks = 0;
+        while !queue.is_empty() {
+            assert_eq!(deliver_within(&queue, &[&lua], LONG, Duration::from_millis(30)), [None]);
+            ticks += 1;
+        }
+        assert!((3..=8).contains(&ticks), "{ticks} ticks");
+        assert_eq!(seen(&lua), "0 1 2 3 4 5 6 7");
     }
 
     fn removed(id: u32) -> Event {
@@ -558,6 +728,6 @@ mod tests {
         for id in 0..MAX_QUEUED as u32 + 10 {
             queue.push(Event::EntityAdded { id });
         }
-        assert_eq!(queue.take().1.len(), MAX_QUEUED);
+        assert_eq!(queue.begin().1, MAX_QUEUED);
     }
 }

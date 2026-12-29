@@ -1,5 +1,7 @@
 //! The handles scripts hold for game objects. A handle holds what identifies its object, never a pointer.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use field_accessor_as_string_trait::{FieldAccessorAsStringTrait, FieldValue};
 use mlua::{IntoLua, Lua, MetaMethod, Table, UserData, UserDataMethods, UserDataRef, Value};
 
@@ -161,7 +163,7 @@ pub(super) fn find_type(class: &'static str, kind: &str, variant: Option<&str>) 
 }
 
 pub(super) fn handle_of(entity: u32) -> Entity {
-    Entity(get_from_memory(entity + ENTITY_ID))
+    Entity::new(get_from_memory(entity + ENTITY_ID))
 }
 
 /// The handle of the entity at `entity`, if scripts see it.
@@ -178,16 +180,35 @@ pub(super) fn entity_by_id(id: u32) -> Option<Entity> {
     visible_handle(find_entity(id))
 }
 
-/// An entity of the world, by `BFEntity+0x124`.
-pub(crate) struct Entity(pub u32);
+/// Counts the times the world has been replaced, by a load, a new game or teardown.
+static WORLD_LOAD: AtomicU32 = AtomicU32::new(0);
+
+/// Makes every entity handle stale. The IDs of the next world are not those of this one, even for the same save.
+pub(super) fn world_replaced() {
+    WORLD_LOAD.fetch_add(1, Ordering::Relaxed);
+}
+
+/// An entity of the world, by `BFEntity+0x124`, and the load it was found in.
+pub(crate) struct Entity {
+    pub id: u32,
+    load: u32,
+}
 
 impl Entity {
+    /// The entity with `id` in the world as it is now.
+    pub(super) fn new(id: u32) -> Self {
+        Entity { id, load: WORLD_LOAD.load(Ordering::Relaxed) }
+    }
+
     /// Where the entity is now, an error when the handle is stale.
     pub(super) fn address(&self) -> mlua::Result<u32> {
+        if self.load != WORLD_LOAD.load(Ordering::Relaxed) {
+            return Err(mlua::Error::runtime(format!("entity {} no longer exists: the zoo has been loaded again since", self.id)));
+        }
         // Unit tests have no world, and use handles only for what reads nothing from the entity.
-        let entity = if cfg!(test) { 1 } else { find_entity(self.0) };
+        let entity = if cfg!(test) { 1 } else { find_entity(self.id) };
         if entity == 0 {
-            return Err(mlua::Error::runtime(format!("entity {} no longer exists", self.0)));
+            return Err(mlua::Error::runtime(format!("entity {} no longer exists", self.id)));
         }
         Ok(entity)
     }
@@ -212,19 +233,19 @@ pub(super) fn point_table(lua: &Lua, [x, y]: [i32; 2]) -> mlua::Result<mlua::Tab
 
 impl UserData for Entity {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_method("id", |_, this, ()| this.address().map(|_| this.0));
+        methods.add_method("id", |_, this, ()| this.address().map(|_| this.id));
         methods.add_method("exists", |_, this, ()| Ok(this.address().is_ok()));
         methods.add_method("type", |_, this, ()| Ok(EntityType::of(get_from_memory(this.address()? + ENTITY_TYPE))));
         methods.add_method("class", |_, this, ()| {
             let entity = this.address()?;
-            class_of_entity(entity).ok_or_else(|| mlua::Error::runtime(format!("entity {} has no class", this.0)))
+            class_of_entity(entity).ok_or_else(|| mlua::Error::runtime(format!("entity {} has no class", this.id)))
         });
         methods.add_method("name", |_, this, ()| Ok(decode_game_text(&object_bytes(this.address()? + ENTITY_NAME))));
         methods.add_method("tile", |lua, this, ()| {
             // SAFETY: the address is a live entity's, and this runs on the game thread.
             let tile = unsafe { get_tile(this.address()?) };
             if tile == 0 {
-                return Err(mlua::Error::runtime(format!("entity {} is not on the map", this.0)));
+                return Err(mlua::Error::runtime(format!("entity {} is not on the map", this.id)));
             }
             point_table(lua, tile_position(tile))
         });
@@ -242,15 +263,15 @@ impl UserData for Entity {
         methods.add_method("exhibit", |_, this, ()| Ok(super::exhibits::exhibit_of(this.address()?)));
         add_writers(methods);
         super::units::add_methods(methods);
-        methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Entity>| Ok(this.0 == other.0));
-        methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("entity {}", this.0)));
+        methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Entity>| Ok((this.id, this.load) == (other.id, other.load)));
+        methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("entity {}", this.id)));
     }
 }
 
 /// The address and class of an entity to be changed.
 fn changeable(entity: &Entity) -> mlua::Result<(u32, &'static str)> {
     let address = entity.address()?;
-    let class = class_of_entity(address).ok_or_else(|| mlua::Error::runtime(format!("entity {} has no class", entity.0)))?;
+    let class = class_of_entity(address).ok_or_else(|| mlua::Error::runtime(format!("entity {} has no class", entity.id)))?;
     Ok((address, class))
 }
 
@@ -347,8 +368,11 @@ impl EntityType {
     }
 
     fn set_property(&self, key: &str, value: &FieldValue) -> mlua::Result<()> {
-        let written = self.record()?.set_value(key, value).ok_or_else(|| mlua::Error::runtime(format!("{self} has no property `{key}`")))?;
-        written.map_err(|e| mlua::Error::runtime(format!("{self} property `{key}`: {e}")))
+        let record = self.record()?;
+        let refused = |e: String| mlua::Error::runtime(format!("{self} property `{key}`: {e}"));
+        check_limit(self.class, key, value, |field| record.field_value(field)).map_err(refused)?;
+        let written = record.set_value(key, value).ok_or_else(|| mlua::Error::runtime(format!("{self} has no property `{key}`")))?;
+        written.map_err(refused)
     }
 
     fn name(&self) -> mlua::Result<String> {
@@ -380,6 +404,54 @@ impl EntityType {
 impl std::fmt::Display for EntityType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "entity type {}/{}", self.kind, self.variant)
+    }
+}
+
+/// What the game's arithmetic cannot take of a writable number.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Limit {
+    /// The game divides by it.
+    NotZero,
+    /// The game divides by the difference between it and the named property.
+    Differs(&'static str),
+    /// The game loops this many times, or over a square of this radius.
+    AtMost(i64),
+}
+
+fn limit_of(class: &str, key: &str) -> Option<Limit> {
+    Some(match (class, key) {
+        ("fence" | "tank_wall", "life") | ("guest", "max_energy") => Limit::NotZero,
+        ("animal", "happiness_min") => Limit::Differs("happiness_max"),
+        ("animal", "happiness_max") => Limit::Differs("happiness_min"),
+        ("animal", "hunger_min") => Limit::Differs("hunger_max"),
+        ("animal", "hunger_max") => Limit::Differs("hunger_min"),
+        ("animal", "health_min") => Limit::Differs("max_hits"),
+        ("animal", "max_hits") => Limit::Differs("health_min"),
+        ("animal", "offspring") => Limit::AtMost(32),
+        ("tour_guide", "crowd_radius") | ("building", "use_anim_count") => Limit::AtMost(64),
+        (_, "avoid_edges") => Limit::AtMost(64),
+        _ => return None,
+    })
+}
+
+/// Refuses a `value` for `key` which would fault or hang the game. `current` reads the type's properties. Values that are
+/// not whole numbers are left for the write to refuse.
+fn check_limit(class: &str, key: &str, value: &FieldValue, current: impl Fn(&str) -> Option<FieldValue>) -> Result<(), String> {
+    let (Some(limit), &FieldValue::Integer(number)) = (limit_of(class, key), value) else {
+        return Ok(());
+    };
+    // What the type already holds may be written back.
+    if current(key).as_ref() == Some(value) {
+        return Ok(());
+    }
+    match limit {
+        Limit::NotZero if number == 0 => Err("the game divides by it, so it cannot be 0".to_string()),
+        Limit::Differs(other) if current(other).as_ref() == Some(value) => {
+            Err(format!("the game divides by its difference from `{other}`, so it cannot be {number} as that is"))
+        }
+        // Some counts are unsigned to the game, where a negative number is a very large one.
+        Limit::AtMost(most) if !(0..=most).contains(&number) => Err(format!("it is 0 to {most}, not {number}")),
+        _ => Ok(()),
     }
 }
 
@@ -482,6 +554,55 @@ mod tests {
     fn converted(code: &str) -> mlua::Result<FieldValue> {
         let lua = Lua::new();
         value_of(lua.load(code).eval()?, 0)
+    }
+
+    #[test]
+    fn values_that_would_fault_or_hang_the_game_are_refused() {
+        let current = |key: &str| {
+            Some(FieldValue::Integer(match key {
+                "happiness_min" => -100,
+                "happiness_max" => 100,
+                "offspring" => 40,
+                _ => 1,
+            }))
+        };
+        let check = |class, key, value| check_limit(class, key, &FieldValue::Integer(value), current);
+        for (class, key, value) in [
+            ("fence", "life", 0),
+            ("tank_wall", "life", 0),
+            ("guest", "max_energy", 0),
+            ("animal", "happiness_min", 100),
+            ("animal", "happiness_max", -100),
+            ("animal", "offspring", 33),
+            ("animal", "offspring", -1),
+            ("tour_guide", "crowd_radius", 65),
+            ("building", "use_anim_count", -1),
+            ("scenery", "avoid_edges", 4_000_000_000),
+        ] {
+            assert!(check(class, key, value).is_err(), "{class} {key} = {value}");
+        }
+        for (class, key, value) in [
+            ("fence", "life", 7),
+            ("animal", "max_energy", 0),
+            ("animal", "happiness_min", -100),
+            ("animal", "happiness_max", 101),
+            // As the type already has it.
+            ("animal", "offspring", 40),
+            ("animal", "offspring", 0),
+            ("building", "use_anim_count", 64),
+            ("building", "upkeep", 0),
+        ] {
+            assert_eq!(check(class, key, value), Ok(()), "{class} {key} = {value}");
+        }
+        assert_eq!(check_limit("fence", "life", &FieldValue::Bool(true), current), Ok(()), "left for the write to refuse");
+    }
+
+    #[test]
+    fn a_handle_from_an_earlier_load_is_stale() {
+        assert!(Entity::new(7).address().is_ok());
+        let old = Entity { id: 7, load: u32::MAX };
+        let error = old.address().unwrap_err().to_string();
+        assert!(error.contains("no longer exists"), "{error}");
     }
 
     #[test]

@@ -3,15 +3,24 @@
 
 use std::time::Duration;
 
+use openzt_detour::generated::{
+    ztmapview::{HANDLE_LEFT_BUTTON_DOWN, HANDLE_LEFT_BUTTON_UP, HANDLE_MOUSE_MOVE, HANDLE_RIGHT_BUTTON_UP, PICK_UP_SELECTED_ENTITY, SET_SELECTED_ENTITY_0},
+    ztui_general::GET_MAPVIEW,
+};
+
+use super::map_writers::list_values;
 use super::world_effects::spawn;
 use crate::bfentity::geometry::{get_tile, tile_at, world_map};
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::battery::detour_zoo_main::run_load_live_zoo;
 use crate::reimplementation_tests::harness::finish_test;
 use crate::reimplementation_tests::sim_script::{load_zoo_file, save_zoo_file};
+use crate::reimplementation_tests::sim_trace::{temp_entity_valid, tile_to_screen};
 use crate::scripting::{events, execute_within, reset_console, types_of_class};
 use crate::util::{get_from_memory, save_to_memory};
 
+/// Set while the map view's move tool holds an entity.
+const MAP_VIEW_MOVING: u32 = 0x40c;
 const APP_RVA: u32 = 0x0023_8148;
 const GAME_MGR_RVA: u32 = 0x0023_8048;
 const GAME_MGR_RUNNING: u32 = 4;
@@ -341,6 +350,31 @@ fn check_types_and_items(failures: &mut Vec<String>) {
     );
     check(
         failures,
+        "values the game cannot take",
+        "local t = animal:type()
+        for _, pair in { { 'happiness_min', 'happiness_max' }, { 'hunger_max', 'hunger_min' }, { 'max_hits', 'health_min' } } do
+            local was = t:get(pair[1])
+            raises('divides by', t.set, t, pair[1], t:get(pair[2]))
+            assert(t:get(pair[1]) == was)
+        end
+        raises('it is 0 to 32', t.set, t, 'offspring', 1000000)
+        raises('it is 0 to 64', t.set, t, 'avoid_edges', 1000000)
+        raises('it is 0 to 64', building:type().set, building:type(), 'use_anim_count', -1)
+        raises('cannot be 0', fence:type().set, fence:type(), 'life', 0)
+        raises('cannot be 0', guest:type().set, guest:type(), 'max_energy', 0)
+        -- The limits admit what the game itself ships.
+        local most = { avoid_edges = 64, offspring = 32, crowd_radius = 64, use_anim_count = 64 }
+        for _, t in zoo.types() do
+            if t:class() ~= 'item' then
+                for key, limit in most do
+                    local ok, value = pcall(t.get, t, key)
+                    assert(not ok or (value >= 0 and value <= limit), `{t} {key} is {value}`)
+                end
+            end
+        end",
+    );
+    check(
+        failures,
         "availability",
         "local t = building:type()
         t:set_available(false)
@@ -466,7 +500,11 @@ fn check_persistence(failures: &mut Vec<String>) {
         pool:tank():set_purity(0.25)
         guest:leave()
         needs = { animal:happiness(), animal:hunger(), animal:health(), guest:thirst(), guest:hunger() }
-        assigned_name = home:name()",
+        assigned_name = home:name()
+        ids = {}
+        for _, name in { 'animal', 'guest', 'keeper', 'building', 'mover', 'turner', 'hidden', 'fence', 'ill' } do
+            ids[name] = _G[name]:id()
+        end",
     );
     let path = std::env::temp_dir().join("openzt-scripting-changes.zoo");
     let reloaded = save_zoo_file(&path).and_then(|_| load_zoo_file(&path));
@@ -475,7 +513,16 @@ fn check_persistence(failures: &mut Vec<String>) {
         failures.push(format!("saving and loading: {e}"));
     }
     set_running(1);
-    check(failures, "the tank after loading", "for _, x in zoo.exhibits() do if x:tank() then pool = x break end end");
+    check(
+        failures,
+        "the handles after loading",
+        "for name, id in ids do
+            assert(not _G[name]:exists(), `{name} from before the load still exists`)
+            _G[name] = zoo.entity(id)
+            assert(_G[name], `{name} {id} is gone`)
+        end
+        for _, x in zoo.exhibits() do if x:tank() then pool = x break end end",
+    );
     let loaded = saved_state(failures);
     if after != loaded {
         failures.push(format!("saving and loading changed {after} to {loaded}"));
@@ -582,7 +629,7 @@ fn check_handlers(failures: &mut Vec<String>, tile: u32) {
             failures.push(format!("no {class} could be placed"));
         }
     }
-    events::deliver();
+    events::deliver_all();
     check(
         failures,
         "changes from a handler",
@@ -597,14 +644,133 @@ fn check_handlers(failures: &mut Vec<String>, tile: u32) {
     if !spawn_near("scenery", tile) {
         failures.push("no scenery could be placed".to_string());
     }
-    events::deliver();
-    events::deliver();
+    events::deliver_all();
+    events::deliver_all();
     check(
         failures,
         "removal from a handler",
         "local all = table.concat(seen, '; ')
         assert(string.find(all, 'removed false; gone true', 1, true), all)",
     );
+}
+
+/// How often the tile's own occupants name `entity`: once for each slot it takes there.
+fn times_on_tile(tile: u32, entity: u32) -> usize {
+    let slots = (0..8).map(|slot| get_from_memory::<u32>(tile + 0x4 + slot * 4));
+    slots.chain(list_values(tile)).filter(|&occupant| occupant == entity).count()
+}
+
+/// Puts down what the move tool holds on some tile near where it was. False when none takes it.
+fn drop_held(map_view: u32, [x, y]: [i32; 2]) -> bool {
+    let near = (1..=8).flat_map(|reach| (-reach..=reach).flat_map(move |dx| (-reach..=reach).map(move |dy| (x + dx, y + dy))));
+    for (tile_x, tile_y) in near {
+        let Ok(((screen_x, screen_y), _)) = tile_to_screen(map_view, tile_x, tile_y) else {
+            continue;
+        };
+        // SAFETY: the map view is live, and this runs on the game thread.
+        unsafe { HANDLE_MOUSE_MOVE.hooked()(map_view as *const u32, 0, screen_x, screen_y) };
+        if temp_entity_valid(map_view) {
+            unsafe {
+                HANDLE_LEFT_BUTTON_DOWN.hooked()(map_view as *const u32, 1, screen_x, screen_y);
+                HANDLE_LEFT_BUTTON_UP.hooked()(map_view as *const u32, 0, screen_x, screen_y);
+            }
+            return get_from_memory::<u8>(map_view + MAP_VIEW_MOVING) == 0;
+        }
+    }
+    false
+}
+
+/// Picks up the first entity of `class` the move tool takes, tries the writers on it, then drops it or cancels the move.
+fn check_held_entity(failures: &mut Vec<String>, class: &str, drop: bool) {
+    // SAFETY: the game's map view, on the game thread.
+    let map_view = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    let listed = execute_within(
+        &format!(
+            "local ids = {{}}
+            for _, e in require('@openzt').entities('{class}') do
+                -- Permanent scenery, such as the zoo entrance, is refused for its own reason.
+                local ok, deletable = pcall(function() return e:type():get('deletable') end)
+                if not ok or deletable then table.insert(ids, e:id()) end
+            end
+            return table.concat(ids, ',')"
+        ),
+        Duration::from_secs(60),
+    );
+    let picked = listed.iter().flat_map(|ids| ids.split(',')).filter_map(|id| id.parse::<i32>().ok()).find_map(|id| {
+        let entity = globals().ztworldmgr().get_entity(id, false) as u32;
+        // The game's buildings are not `movable`, which the move tool requires: the caller reloads the zoo.
+        let made = execute_within(&format!("require('@openzt').entity({id}):type():set('movable', true)"), Duration::from_secs(60));
+        if made.is_err() {
+            return None;
+        }
+        // SAFETY: the entity is live and on the map.
+        let tile = unsafe { get_tile(entity) };
+        let position: [i32; 2] = get_from_memory(tile + 0x34);
+        let times = times_on_tile(tile, entity);
+        unsafe {
+            SET_SELECTED_ENTITY_0.hooked()(map_view as *const u32, entity as *const u32, true);
+            PICK_UP_SELECTED_ENTITY.hooked()(map_view as *const u32);
+        }
+        (get_from_memory::<u8>(map_view + MAP_VIEW_MOVING) != 0).then_some((id, entity, position, times))
+    });
+    let Some((id, entity, [x, y], times_before)) = picked else {
+        failures.push(format!("the move tool took no {class}: {listed:?}"));
+        return;
+    };
+    // Units walk, so only they are asked to.
+    let walk = if class == "building" { String::new() } else { format!("raises('the player is moving', e.walk_to, e, {{ x = {x}, y = {y} }})") };
+    check(
+        failures,
+        &format!("a held {class}"),
+        &format!(
+            "local e = zoo.entity({id})
+            raises('the player is moving', e.move_to, e, {{ x = {x} + 1, y = {y} }})
+            raises('the player is moving', e.set_rotation, e, (e:rotation() + 2) % 8)
+            {walk}"
+        ),
+    );
+    if drop {
+        if !drop_held(map_view, [x, y]) {
+            failures.push(format!("the held {class} could not be dropped"));
+        }
+    } else {
+        // SAFETY: as above.
+        unsafe { HANDLE_RIGHT_BUTTON_UP.hooked()(map_view as *const u32, 0, 0, 0) };
+    }
+    unsafe { SET_SELECTED_ENTITY_0.hooked()(map_view as *const u32, std::ptr::null(), true) };
+    // SAFETY: the entity is live.
+    let tile = unsafe { get_tile(entity) };
+    let how = if drop { "dropping" } else { "cancelling" };
+    let times = if tile == 0 { 0 } else { times_on_tile(tile, entity) };
+    if get_from_memory::<u8>(map_view + MAP_VIEW_MOVING) != 0 || times != times_before {
+        failures.push(format!("after {how} the {class} is on its tile {times} times, not {times_before}"));
+    }
+    check(
+        failures,
+        &format!("the {class} after {how}"),
+        &format!("local e = zoo.entity({id}) assert(e:move_to(e:tile()))"),
+    );
+}
+
+/// The writers which would put an entity back on the map raise while the player's move tool holds it.
+pub(crate) fn run_scripting_held_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SCRIPTING_HELD_LIVE";
+    let mut failures = Vec::new();
+
+    let was_running = set_running(1);
+    reset_console();
+    prepare_subjects(&mut failures);
+    if failures.is_empty() {
+        check_held_entity(&mut failures, "guest", true);
+        check_held_entity(&mut failures, "building", false);
+    }
+    if !run_load_live_zoo(&mut None) {
+        failures.push("the test zoo did not reload".to_string());
+    }
+    set_running(was_running);
+    events::clear();
+    reset_console();
+    finish_test(test_name, failures, failure_log)
 }
 
 pub(crate) fn run_scripting_changes_live_test(failure_log: &mut Option<std::fs::File>) -> bool {

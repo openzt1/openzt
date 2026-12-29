@@ -125,12 +125,21 @@ pub struct DevConfig {
     /// Milliseconds a console script may run before it is aborted (default: 5000)
     #[serde(default = "default_script_time_budget_ms")]
     pub script_time_budget_ms: u32,
+
+    /// Milliseconds event handlers may take in one game tick before the rest wait for the next (default: 20)
+    #[serde(default = "default_script_tick_budget_ms")]
+    pub script_tick_budget_ms: u32,
 }
 
 pub const DEFAULT_SCRIPT_TIME_BUDGET_MS: u32 = 5000;
+pub const DEFAULT_SCRIPT_TICK_BUDGET_MS: u32 = 20;
 
 fn default_script_time_budget_ms() -> u32 {
     DEFAULT_SCRIPT_TIME_BUDGET_MS
+}
+
+fn default_script_tick_budget_ms() -> u32 {
+    DEFAULT_SCRIPT_TICK_BUDGET_MS
 }
 
 fn default_true() -> bool {
@@ -205,6 +214,7 @@ impl Default for DevConfig {
         DevConfig {
             console_listen: "127.0.0.1:8080".to_string(),
             script_time_budget_ms: DEFAULT_SCRIPT_TIME_BUDGET_MS,
+            script_tick_budget_ms: DEFAULT_SCRIPT_TICK_BUDGET_MS,
         }
     }
 }
@@ -276,7 +286,7 @@ fn load_openzt_config_from_disk() -> OpenZTConfig {
                     };
 
                     let dev_complete = if let Some(dev) = toml_value.get("dev") {
-                        dev.get("console_listen").is_some() && dev.get("script_time_budget_ms").is_some()
+                        ["console_listen", "script_time_budget_ms", "script_tick_budget_ms"].iter().all(|key| dev.get(key).is_some())
                     } else {
                         false
                     };
@@ -558,6 +568,7 @@ warn_on_conflicts = true
         assert_eq!(parsed.dev.script_time_budget_ms, 250);
         let older: OpenZTConfig = toml::from_str("[dev]\nconsole_listen = \"127.0.0.1:1\"").unwrap();
         assert_eq!(older.dev.script_time_budget_ms, DEFAULT_SCRIPT_TIME_BUDGET_MS);
+        assert_eq!(older.dev.script_tick_budget_ms, DEFAULT_SCRIPT_TICK_BUDGET_MS);
     }
 
     #[test]
