@@ -1,4 +1,4 @@
-//! `zoo.on`: events are recorded where the game raises them, queued, and delivered at the next tick.
+//! `zoo.on`: events are recorded where the game raises them ([`super::sources`]), queued, and delivered at the next tick.
 //!
 //! Loading, starting a new game and tearing the world down raise nothing: they run under [`mute`], or while no game is
 //! running, and [`clear`] drops what the replaced world had queued.
@@ -13,6 +13,7 @@ use mlua::{Function, IntoLua, Lua, Table};
 use tracing::{error, warn};
 
 use super::format::{Output, MAX_OUTPUT_BYTES};
+use super::exhibits::Exhibit;
 use super::handles::{class_of_entity, Entity, EntityType};
 use super::limits::{is_memory_error, is_memory_full, Budget, MEMORY_LIMIT};
 use super::sandbox::LogRoom;
@@ -38,37 +39,108 @@ const MAX_HANDLERS: usize = 256;
 /// The registry table holding a state's handlers, in the order of its [`Subscriptions`].
 const HANDLERS: &str = "openzt.handlers";
 
-const MONTH_STARTED: &str = "month_started";
-const ENTITY_ADDED: &str = "entity_added";
-const ENTITY_REMOVED: &str = "entity_removed";
-const NAMES: [&str; 3] = [MONTH_STARTED, ENTITY_ADDED, ENTITY_REMOVED];
+pub(super) const MONTH_STARTED: &str = "month_started";
+pub(super) const DAY_STARTED: &str = "day_started";
+pub(super) const ENTITY_ADDED: &str = "entity_added";
+pub(super) const ENTITY_REMOVED: &str = "entity_removed";
+pub(super) const PLAYER_BUILT: &str = "player_built";
+pub(super) const ANIMAL_BOUGHT: &str = "animal_bought";
+pub(super) const ANIMAL_BORN: &str = "animal_born";
+pub(super) const EGG_HATCHED: &str = "egg_hatched";
+pub(super) const ANIMAL_GREW_UP: &str = "animal_grew_up";
+pub(super) const ANIMAL_DIED: &str = "animal_died";
+pub(super) const ANIMAL_ESCAPED: &str = "animal_escaped";
+pub(super) const GUEST_ARRIVED: &str = "guest_arrived";
+pub(super) const GUEST_LEFT: &str = "guest_left";
+pub(super) const DONATION_MADE: &str = "donation_made";
+pub(super) const PURCHASE_MADE: &str = "purchase_made";
+pub(super) const EXHIBIT_CREATED: &str = "exhibit_created";
+pub(super) const EXHIBIT_REMOVED: &str = "exhibit_removed";
+pub(super) const FENCE_BROKE: &str = "fence_broke";
+pub(super) const SHOW_STARTED: &str = "show_started";
+pub(super) const SHOW_ENDED: &str = "show_ended";
+pub(super) const RESEARCH_COMPLETED: &str = "research_completed";
+pub(super) const AWARD_GRANTED: &str = "award_granted";
+pub(super) const GOAL_CHANGED: &str = "goal_changed";
+pub(super) const MONEY_CHANGED: &str = "money_changed";
+pub(super) const RENAMED: &str = "renamed";
+pub(super) const ZOO_LOADED: &str = "zoo_loaded";
+const NAMES: [&str; 26] = [
+    MONTH_STARTED,
+    DAY_STARTED,
+    ENTITY_ADDED,
+    ENTITY_REMOVED,
+    PLAYER_BUILT,
+    ANIMAL_BOUGHT,
+    ANIMAL_BORN,
+    EGG_HATCHED,
+    ANIMAL_GREW_UP,
+    ANIMAL_DIED,
+    ANIMAL_ESCAPED,
+    GUEST_ARRIVED,
+    GUEST_LEFT,
+    DONATION_MADE,
+    PURCHASE_MADE,
+    EXHIBIT_CREATED,
+    EXHIBIT_REMOVED,
+    FENCE_BROKE,
+    SHOW_STARTED,
+    SHOW_ENDED,
+    RESEARCH_COMPLETED,
+    AWARD_GRANTED,
+    GOAL_CHANGED,
+    MONEY_CHANGED,
+    RENAMED,
+    ZOO_LOADED,
+];
+
+/// A value of an event's payload. Objects are held by what identifies them, and made handles when delivered.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Field {
+    Entity(u32),
+    Exhibit(u32),
+    Type(EntityType),
+    Integer(i64),
+    Number(f64),
+    Text(String),
+    Flag(bool),
+    Date(u16, u16, u16),
+}
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Event {
-    MonthStarted { year: u16, month: u16, day: u16 },
-    EntityAdded { id: u32 },
-    EntityRemoved { id: u32, entity_type: EntityType },
+pub(crate) struct Event {
+    name: &'static str,
+    fields: Vec<(&'static str, Field)>,
 }
 
 impl Event {
-    fn name(&self) -> &'static str {
-        match self {
-            Event::MonthStarted { .. } => MONTH_STARTED,
-            Event::EntityAdded { .. } => ENTITY_ADDED,
-            Event::EntityRemoved { .. } => ENTITY_REMOVED,
-        }
+    pub(super) fn new(name: &'static str, fields: impl IntoIterator<Item = (&'static str, Field)>) -> Self {
+        Event { name, fields: fields.into_iter().collect() }
+    }
+
+    fn entity_added(id: u32) -> Self {
+        Event::new(ENTITY_ADDED, [("entity", Field::Entity(id))])
+    }
+
+    fn entity_removed(id: u32, entity_type: EntityType) -> Self {
+        Event::new(ENTITY_REMOVED, [("id", Field::Integer(id.into())), ("type", Field::Type(entity_type))])
     }
 
     /// The table a handler is given, a new one for each call.
     fn payload(&self, lua: &Lua) -> mlua::Result<Table> {
         let payload = lua.create_table()?;
-        match self {
-            Event::MonthStarted { year, month, day } => payload.raw_set("date", date_table(lua, (*year, *month, *day))?)?,
-            Event::EntityAdded { id } => payload.raw_set("entity", Entity::new(*id).into_lua(lua)?)?,
-            Event::EntityRemoved { id, entity_type } => {
-                payload.raw_set("id", *id)?;
-                payload.raw_set("type", entity_type.clone().into_lua(lua)?)?;
-            }
+        for (key, field) in &self.fields {
+            let value = match field {
+                Field::Entity(id) => Entity::new(*id).into_lua(lua)?,
+                Field::Exhibit(identity) => Exhibit(*identity).into_lua(lua)?,
+                Field::Type(entity_type) => entity_type.clone().into_lua(lua)?,
+                Field::Integer(value) => value.into_lua(lua)?,
+                Field::Number(value) => value.into_lua(lua)?,
+                Field::Text(value) => value.as_str().into_lua(lua)?,
+                Field::Flag(value) => value.into_lua(lua)?,
+                Field::Date(year, month, day) => date_table(lua, (*year, *month, *day))?.into_lua(lua)?,
+            };
+            payload.raw_set(*key, value)?;
         }
         Ok(payload)
     }
@@ -99,13 +171,16 @@ struct Pending {
     muted: u32,
     /// Changes whenever the world the queued events happened in is replaced.
     generation: u32,
+    /// A zoo has been loaded or started, to be announced ahead of anything else at the next tick. Unlike the queued
+    /// events it outlasts the game stopping and starting, which follows a load from the main menu.
+    loaded: bool,
 }
 
 pub(crate) struct Queue(Mutex<Pending>);
 
 impl Queue {
     pub(crate) const fn new() -> Self {
-        Queue(Mutex::new(Pending { events: VecDeque::new(), resume: None, muted: 0, generation: 0 }))
+        Queue(Mutex::new(Pending { events: VecDeque::new(), resume: None, muted: 0, generation: 0, loaded: false }))
     }
 
     fn pending(&self) -> MutexGuard<'_, Pending> {
@@ -134,17 +209,30 @@ impl Queue {
     /// [`clear`](Self::clear)s, and ignores events until the returned guard is dropped.
     pub(crate) fn mute(&self) -> Mute<'_> {
         self.clear();
-        self.pending().muted += 1;
+        let mut pending = self.pending();
+        pending.muted += 1;
+        pending.loaded = false;
+        drop(pending);
         Mute(self)
     }
 
+    pub(crate) fn world_loaded(&self) {
+        self.pending().loaded = true;
+    }
+
     fn is_empty(&self) -> bool {
-        self.pending().events.is_empty()
+        let pending = self.pending();
+        pending.events.is_empty() && !pending.loaded
     }
 
     /// The generation, how many events are waiting now, and where the first of them was left.
     fn begin(&self) -> (u32, usize, Option<Resume>) {
         let mut pending = self.pending();
+        // Nothing has been delivered since the load cleared the queue, so no event is part way through.
+        if pending.loaded && pending.resume.is_none() {
+            pending.loaded = false;
+            pending.events.push_front(Event::new(ZOO_LOADED, []));
+        }
         (pending.generation, pending.events.len(), pending.resume.take())
     }
 
@@ -215,14 +303,25 @@ fn reportable_id(world: u32, entity: u32) -> Option<u32> {
 /// `entity` has joined `world`.
 pub(crate) fn entity_added(world: u32, entity: u32) {
     if let Some(id) = reportable_id(world, entity) {
-        QUEUE.push(Event::EntityAdded { id });
+        QUEUE.push(Event::entity_added(id));
     }
 }
 
 /// `entity` is leaving `world`, and can still be read.
 pub(crate) fn entity_removed(world: u32, entity: u32) {
     if let Some(id) = reportable_id(world, entity) {
-        QUEUE.push(Event::EntityRemoved { id, entity_type: EntityType::of(get_from_memory(entity + ENTITY_TYPE)) });
+        QUEUE.push(Event::entity_removed(id, EntityType::of(get_from_memory(entity + ENTITY_TYPE))));
+    }
+}
+
+pub(super) fn push(event: Event) {
+    QUEUE.push(event);
+}
+
+/// A zoo has been loaded, or a new one started.
+pub(crate) fn zoo_loaded() {
+    if !cfg!(test) && cfg!(feature = "experimental") {
+        QUEUE.world_loaded();
     }
 }
 
@@ -232,7 +331,7 @@ pub(crate) fn month_started(zoo_status: u32) {
         return;
     }
     let (year, month, day) = globals().ztgamemgr().calendar_date();
-    QUEUE.push(Event::MonthStarted { year, month, day });
+    QUEUE.push(Event::new(MONTH_STARTED, [("date", Field::Date(year, month, day))]));
 }
 
 /// Runs the handlers of the queued events, on the game thread.
@@ -329,7 +428,7 @@ impl<'a> Listener<'a> {
         for index in first..count {
             let wanted = self.lua.app_data_ref::<Subscriptions>().is_some_and(|subscriptions| {
                 let subscription = &subscriptions.0[index];
-                subscription.event == event.name() && subscription.failures < MAX_FAILURES
+                subscription.event == event.name && subscription.failures < MAX_FAILURES
             });
             // A handler may have replaced the world, which the rest of the batch then says nothing about.
             if !wanted || !current() {
@@ -372,15 +471,15 @@ impl<'a> Listener<'a> {
         let subscription = &mut subscriptions.0[index];
         if let Some(e) = exceeded {
             subscription.failures = MAX_FAILURES;
-            return Err(capped(&format!("its `{}` handler: {e}", event.name())));
+            return Err(capped(&format!("its `{}` handler: {e}", event.name)));
         }
         match result {
             Ok(()) => subscription.failures = 0,
             Err(e) => {
                 subscription.failures += 1;
-                error!("mod `{}`: `{}` handler failed: {}", self.name, event.name(), capped(&e.to_string()));
+                error!("mod `{}`: `{}` handler failed: {}", self.name, event.name, capped(&e.to_string()));
                 if subscription.failures >= MAX_FAILURES {
-                    error!("mod `{}`: `{}` handler disabled after {MAX_FAILURES} failures in a row", self.name, event.name());
+                    error!("mod `{}`: `{}` handler disabled after {MAX_FAILURES} failures in a row", self.name, event.name);
                 }
             }
         }
@@ -480,14 +579,14 @@ mod tests {
         let queue = Queue::new();
         let notes = Arc::new(Mutex::new(Vec::new()));
         let [first, second] = noting_states(&notes);
-        queue.push(Event::EntityAdded { id: 1 });
+        queue.push(added(1));
         // With no time at all, one handler runs a tick.
         for ran in 1..=3 {
             assert_eq!(deliver_within(&queue, &[&first, &second], LONG, Duration::ZERO), [None, None]);
             assert_eq!(notes.lock().unwrap().len(), ran);
         }
         // An event raised meanwhile waits behind what is left.
-        queue.push(Event::EntityAdded { id: 2 });
+        queue.push(added(2));
         deliver(&queue, &[&first, &second], LONG);
         let expected = ["first-a1", "first-b1", "second-a1", "second-b1", "first-a2", "first-b2", "second-a2", "second-b2"];
         assert_eq!(*notes.lock().unwrap(), expected);
@@ -499,7 +598,7 @@ mod tests {
         let queue = Queue::new();
         let notes = Arc::new(Mutex::new(Vec::new()));
         let [first, second] = noting_states(&notes);
-        queue.push(Event::EntityAdded { id: 1 });
+        queue.push(added(1));
         for _ in 0..3 {
             deliver_within(&queue, &[&first, &second], LONG, Duration::ZERO);
         }
@@ -512,10 +611,10 @@ mod tests {
         let queue = Queue::new();
         let notes = Arc::new(Mutex::new(Vec::new()));
         let [first, _] = noting_states(&notes);
-        queue.push(Event::EntityAdded { id: 1 });
+        queue.push(added(1));
         deliver_within(&queue, &[&first], LONG, Duration::ZERO);
         queue.clear();
-        queue.push(Event::EntityAdded { id: 2 });
+        queue.push(added(2));
         deliver(&queue, &[&first], LONG);
         assert_eq!(*notes.lock().unwrap(), ["first-a1", "first-a2", "first-b2"]);
     }
@@ -530,7 +629,7 @@ mod tests {
         });
         lua.globals().set("pause", pause.unwrap()).unwrap();
         for id in 0..8 {
-            queue.push(Event::EntityAdded { id });
+            queue.push(added(id));
         }
         let mut ticks = 0;
         while !queue.is_empty() {
@@ -541,12 +640,16 @@ mod tests {
         assert_eq!(seen(&lua), "0 1 2 3 4 5 6 7");
     }
 
+    fn added(id: u32) -> Event {
+        Event::entity_added(id)
+    }
+
     fn removed(id: u32) -> Event {
-        Event::EntityRemoved { id, entity_type: EntityType { class: "animal", kind: "lion".into(), variant: "m".into(), address: 0 } }
+        Event::entity_removed(id, EntityType { class: "animal", kind: "lion".into(), variant: "m".into(), address: 0 })
     }
 
     fn month() -> Event {
-        Event::MonthStarted { year: 2001, month: 2, day: 1 }
+        Event::new(MONTH_STARTED, [("date", Field::Date(2001, 2, 1))])
     }
 
     const RECORD: &str = "seen = {}
@@ -558,7 +661,7 @@ mod tests {
     #[test]
     fn events_are_delivered_in_order_to_states_and_handlers_in_order() {
         let queue = Queue::new();
-        for event in [removed(1), Event::EntityAdded { id: 2 }, month()] {
+        for event in [removed(1), added(2), month()] {
             queue.push(event);
         }
         let (first, second) = (state(RECORD), state(RECORD));
@@ -578,8 +681,8 @@ mod tests {
             });
             lua.globals().set("note", note.unwrap()).unwrap();
         }
-        queue.push(Event::EntityAdded { id: 1 });
-        queue.push(Event::EntityAdded { id: 2 });
+        queue.push(added(1));
+        queue.push(added(2));
         deliver(&queue, &[&first, &second], LONG);
         assert_eq!(*notes.lock().unwrap(), ["first1", "second1", "first2", "second2"]);
     }
@@ -613,8 +716,8 @@ mod tests {
             Ok(())
         });
         lua.globals().set("replace", replace.unwrap()).unwrap();
-        REPLACED.push(Event::EntityAdded { id: 1 });
-        REPLACED.push(Event::EntityAdded { id: 2 });
+        REPLACED.push(added(1));
+        REPLACED.push(added(2));
         deliver(&REPLACED, &[&lua], LONG);
         assert_eq!(seen(&lua), "1");
     }
@@ -624,11 +727,11 @@ mod tests {
         static RAISED: Queue = Queue::new();
         let lua = state("seen = {} zoo.on('entity_added', function(e) table.insert(seen, e.entity:id()) if e.entity:id() < 3 then raise(e.entity:id() + 1) end end)");
         let raise = lua.create_function(|_, id: u32| {
-            RAISED.push(Event::EntityAdded { id });
+            RAISED.push(added(id));
             Ok(())
         });
         lua.globals().set("raise", raise.unwrap()).unwrap();
-        RAISED.push(Event::EntityAdded { id: 1 });
+        RAISED.push(added(1));
         for expected in ["1", "1 2", "1 2 3", "1 2 3"] {
             deliver(&RAISED, &[&lua], LONG);
             assert_eq!(seen(&lua), expected);
@@ -644,8 +747,8 @@ mod tests {
                 if not added then added = true zoo.on('entity_added', function(e) table.insert(seen, e.entity:id()) end) end
             end)",
         );
-        queue.push(Event::EntityAdded { id: 1 });
-        queue.push(Event::EntityAdded { id: 2 });
+        queue.push(added(1));
+        queue.push(added(2));
         deliver(&queue, &[&lua], LONG);
         assert_eq!(seen(&lua), "2");
     }
@@ -660,7 +763,7 @@ mod tests {
             zoo.on('entity_added', function(e) table.insert(seen, e.entity:id()) end)",
         );
         for id in 0..12 {
-            queue.push(Event::EntityAdded { id });
+            queue.push(added(id));
         }
         assert_eq!(deliver(&queue, &[&lua], LONG), [None]);
         assert_eq!(lua.globals().get::<u32>("calls").unwrap(), MAX_FAILURES);
@@ -679,8 +782,8 @@ mod tests {
             let queue = Queue::new();
             let bad = state(&format!("zoo.on('entity_added', function() {script} end)"));
             let good = state(RECORD);
-            queue.push(Event::EntityAdded { id: 1 });
-            queue.push(Event::EntityAdded { id: 2 });
+            queue.push(added(1));
+            queue.push(added(2));
             let failures = deliver(&queue, &[&bad, &good], budget);
             assert!(failures[0].as_ref().is_some_and(|e| e.contains(expected) && e.contains("entity_added")), "{script}: {failures:?}");
             assert_eq!(failures[1], None);
@@ -691,7 +794,7 @@ mod tests {
     #[test]
     fn only_the_known_events_can_be_subscribed_to_and_not_without_end() {
         state(
-            "assert(not pcall(zoo.on, 'day_started', print))
+            "assert(not pcall(zoo.on, 'before_save', print))
             assert(not pcall(zoo.on, 'entity_added', 1))
             assert(not pcall(zoo.on, 'entity_added'))
             for _ = 1, 256 do zoo.on('entity_added', function() end) end
@@ -716,17 +819,60 @@ mod tests {
             end)",
         );
         for id in [7, 7, 8] {
-            queue.push(Event::EntityAdded { id });
+            queue.push(added(id));
         }
         deliver(&queue, &[&lua], LONG);
         assert_eq!(seen(&lua), "true entity 7 false false 7 false entity 8 false false 8");
     }
 
     #[test]
+    fn a_loaded_zoo_is_announced_first_and_once() {
+        let queue = Queue::new();
+        let lua = state(
+            "seen = {}
+            zoo.on('zoo_loaded', function() table.insert(seen, 'loaded') end)
+            zoo.on('entity_added', function(e) table.insert(seen, e.entity:id()) end)",
+        );
+        {
+            let _mute = queue.mute();
+            queue.world_loaded();
+        }
+        // The game stops and starts between a load from the main menu and the first tick.
+        queue.clear();
+        queue.push(added(1));
+        assert!(!queue.is_empty());
+        deliver(&queue, &[&lua], LONG);
+        deliver(&queue, &[&lua], LONG);
+        assert_eq!(seen(&lua), "loaded 1");
+        // A later load supersedes one not yet announced.
+        queue.world_loaded();
+        drop(queue.mute());
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn payloads_hold_what_their_event_was_recorded_with() {
+        let queue = Queue::new();
+        let lua = state(
+            "seen = {}
+            zoo.on('animal_born', function(e) table.insert(seen, `{e.animal}/{e.parent}`) end)
+            zoo.on('show_ended', function(e) table.insert(seen, `{e.exhibit}/{e.aborted}`) end)
+            zoo.on('money_changed', function(e) table.insert(seen, `{e.amount}/{e.reason}`) end)
+            zoo.on('player_built', function(e) table.insert(seen, `{e.entity}/{e.cost}`) end)",
+        );
+        queue.push(Event::new(ANIMAL_BORN, [("animal", Field::Entity(3)), ("parent", Field::Entity(4))]));
+        queue.push(Event::new(SHOW_ENDED, [("exhibit", Field::Exhibit(2)), ("aborted", Field::Flag(true))]));
+        queue.push(Event::new(MONEY_CHANGED, [("amount", Field::Number(-12.5)), ("reason", Field::Text("research".into()))]));
+        queue.push(Event::new(PLAYER_BUILT, [("cost", Field::Number(75.0))]));
+        deliver(&queue, &[&lua], LONG);
+        assert_eq!(seen(&lua), "entity 3/entity 4 exhibit 2/true -12.5/research nil/75");
+    }
+
+    #[test]
     fn the_queue_is_bounded() {
         let queue = Queue::new();
         for id in 0..MAX_QUEUED as u32 + 10 {
-            queue.push(Event::EntityAdded { id });
+            queue.push(added(id));
         }
         assert_eq!(queue.begin().1, MAX_QUEUED);
     }

@@ -13,51 +13,33 @@ use crate::util::get_from_memory;
 #[cfg(target_os = "windows")]
 use openzt_detour_macro::detour_mod;
 
-/// Detour module for PLACE_ENTITY_ON_MAP_1
-///
-/// This detour ensures that newly placed roof entities are hidden
-/// if the roofs_hidden state is true.
+/// Hides a newly placed roof while roofs are hidden. `placed` is what `ZTMapView::placeEntityOnMap` answered for
+/// `entity_addr`.
+pub(crate) fn entity_placed(entity_addr: u32, placed: u32) {
+    if placed == 0 || entity_addr == 0 || !runtime_state::get_bool("roofs_hidden") {
+        return;
+    }
+    let Some(base) = crate::resource_manager::openzt_mods::extensions::get_entity_base(entity_addr) else {
+        return;
+    };
+    for ext_key in &list_extensions_with_tag("roof") {
+        if let Some(record) = get_extension(ext_key)
+            && record.base == base
+        {
+            // SAFETY: the game has just placed the entity.
+            unsafe { *((entity_addr + 0x13f) as *mut u8) = 0 };
+            info!("Auto-hid newly placed roof entity: {} (ptr: 0x{:x})", base, entity_addr);
+            break;
+        }
+    }
+}
+
+/// Detour module for saving with roofs hidden.
 #[cfg(target_os = "windows")]
 #[detour_mod]
 pub mod roof_detours {
     use super::*;
-    use openzt_detour::generated::ztmapview::PLACE_ENTITY_ON_MAP;
     use openzt_detour::generated::ztui_gameopts::SAVE_GAME;
-
-    /// Detour for PLACE_ENTITY_ON_MAP
-    ///
-    /// After placing an entity, checks if it's a roof and hides it if needed.
-    /// The second parameter (entity_ptr) is the BFEntity that was just placed.
-    #[detour(PLACE_ENTITY_ON_MAP)]
-    unsafe extern "thiscall" fn place_entity_on_map_detour(_this: *const u32, entity_ptr: *const u32, _pos: f32, _rotation: i32) -> *const i32 {
-        // Call the original function first to place the entity
-        let result = unsafe { PLACE_ENTITY_ON_MAP_DETOUR.call(_this, entity_ptr, _pos, _rotation) };
-
-        let entity_addr = entity_ptr as u32;
-
-        // Only proceed if placement succeeded and we have a valid entity pointer
-        if !result.is_null() && entity_addr != 0 {
-            // Check if roofs are currently hidden
-            if runtime_state::get_bool("roofs_hidden") {
-                // Check if this entity has the "roof" tag
-                if let Some(base) = crate::resource_manager::openzt_mods::extensions::get_entity_base(entity_addr) {
-                    let roof_extensions = list_extensions_with_tag("roof");
-                    for ext_key in &roof_extensions {
-                        if let Some(record) = get_extension(ext_key)
-                            && record.base == base {
-                                // This is a roof entity, hide it
-                                let visible_ptr = (entity_addr + 0x13f) as *mut u8;
-                                unsafe { *visible_ptr = 0 };
-                                info!("Auto-hid newly placed roof entity: {} (ptr: 0x{:x})", base, entity_addr);
-                                break;
-                            }
-                    }
-                }
-            }
-        }
-
-        result
-    }
 
     /// Detour for SAVE_GAME
     ///
@@ -254,7 +236,7 @@ pub fn init() {
         Err(e) => tracing::error!("Failed to register roof tag: {}", e),
     }
 
-    // Initialize detours required for roof placement and saving
+    // Initialize the detour for saving with roofs hidden
     #[cfg(target_os = "windows")]
     if let Err(e) = unsafe { roof_detours::init_detours() } {
         tracing::error!("Failed to initialize roof detours: {}", e);

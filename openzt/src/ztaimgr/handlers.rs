@@ -152,6 +152,7 @@ pub unsafe fn f_kill_prey(unit: u32, done: *const bool) -> bool {
         let prey = ZTUnit(unit).get_target_unit();
         if prey != 0 {
             unsafe { call_virtual_args(prey, ENTITY_VTABLE_HIDE_PREDATOR, [0]) };
+            crate::scripting::sources::animal_dying(prey);
             ZTUnit(prey).set_is_removed(1);
             killed = true;
         }
@@ -166,6 +167,7 @@ pub unsafe fn f_die(unit: u32, done: *const bool) -> bool {
     let mut removed = false;
     if unit != 0 && unsafe { is_animal(unit) } {
         if unsafe { unit_is(unit, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTUNITTYPE) } {
+            crate::scripting::sources::animal_dying(unit);
             ZTUnit(unit).set_is_removed(1);
             let tile = unsafe { BFENTITY_GET_TILE.original()(unit as *const u32) };
             ZTUnit(unit).f_zoo_message_tile(DEATH_MESSAGE_ID, DEATH_MESSAGE_KIND as i32, tile as u32, 0, 1);

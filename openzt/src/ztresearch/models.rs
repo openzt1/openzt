@@ -358,6 +358,15 @@ impl ZTResearchProgram {
     /// `ZTResearchProgram_onCompletion.c` for the source this was reimplemented from. Returns `1` on
     /// success, `0` otherwise (vanilla's raw return value has undefined garbage in its upper 3 bytes -
     /// only the low byte, i.e. this success flag, is ever meaningful).
+    /// [`Self::on_completion`] as a cheat applies it, which is a completion only for an unfinished program.
+    pub(crate) fn complete_by_cheat(&self) {
+        let was_complete = self.is_complete();
+        self.on_completion();
+        if !was_complete {
+            crate::scripting::sources::research_completed(self);
+        }
+    }
+
     pub fn on_completion(&self) -> u32 {
         dispatch_on_completion(&mut LiveResearchEffects, self) as u32
     }
@@ -994,6 +1003,7 @@ impl ZTResearchBranch {
             return;
         }
         program.on_completion();
+        crate::scripting::sources::research_completed(program);
 
         let icon = get_research_dialog_element(RESEARCH_DIALOG_ICON_ELEMENT_ID);
         let label_present = get_research_dialog_element(RESEARCH_DIALOG_LABEL_ELEMENT_ID).is_some();
@@ -1012,6 +1022,7 @@ impl ZTResearchBranch {
         let was_current = self.current_program_ptr == program as *const ZTResearchProgram as u32;
         write_live!(program, current_progress, program.target_cost);
         program.on_completion();
+        crate::scripting::sources::research_completed(program);
         if was_current {
             self.pick_random_program();
         }

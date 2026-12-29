@@ -464,6 +464,7 @@ impl LeaveGoal {
             let total_addr = game_mgr + GAMEMGR_TOTAL_LEFT_1150;
             save_to_memory(total_addr, get_from_memory::<f32>(total_addr) + 1.0f32);
         }
+        crate::scripting::sources::unit_leaving(self.guest());
         unsafe { ZTUNIT_SET_IS_REMOVED.hooked()(self.guest() as *const u32, 1) };
         save_to_memory(self.guest() + GUEST_FLAG_339, 0u8);
         self.as_bf_goal().virtual_clear();

@@ -512,6 +512,7 @@ mod zoo_init {
         bfentitytype::init();
         settings::init();
         scripting::init();
+        scripting::sources::init();
         shortcuts::init();
         roofs::init();
 

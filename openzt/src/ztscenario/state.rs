@@ -26,7 +26,7 @@ use openzt_detour::generated::{
 
 use super::{
     eval::{elapsed_months, scenario_mgr},
-    goals::{group_offsets, simple_offsets, timer_offsets},
+    goals::{group_offsets, simple_offsets, timer_offsets, CHAIN_GOAL_VTABLE_RVA, COMPLEX_GOAL_VTABLE_RVA, SIMPLE_GOAL_VTABLE_RVA},
 };
 use std::ffi::c_void;
 
@@ -111,6 +111,33 @@ pub(super) fn vector_entry(vector: u32, index: u32) -> u32 {
     get_from_memory::<u32>(get_from_memory::<u32>(vector) + index * 4)
 }
 
+/// The place of the simple goal `goal`, counting from 1, among the scenario's simple goals in the order of its goal
+/// list, a group's children where the group stands.
+pub(crate) fn simple_goal_number(goal: u32) -> Option<u32> {
+    fn find(goals: u32, goal: u32, seen: &mut u32) -> bool {
+        let module = crate::globals::get_module_base("zoo.exe") as u32;
+        for index in 0..vector_len(goals) {
+            let entry = vector_entry(goals, index);
+            if entry == 0 {
+                continue;
+            }
+            let vtable = get_from_memory::<u32>(entry).wrapping_sub(module);
+            if vtable == SIMPLE_GOAL_VTABLE_RVA {
+                *seen += 1;
+                if entry == goal {
+                    return true;
+                }
+            } else if (vtable == COMPLEX_GOAL_VTABLE_RVA || vtable == CHAIN_GOAL_VTABLE_RVA) && find(entry + group_offsets::CHILDREN, goal, seen) {
+                return true;
+            }
+        }
+        false
+    }
+    let manager = scenario_mgr();
+    let mut seen = 0;
+    (manager != 0 && find(manager + MANAGER_GOALS_OFFSET, goal, &mut seen)).then_some(seen)
+}
+
 /// `ZTScenarioSimpleGoal::getState` (`0x41d754`): an optional goal always reads as complete.
 pub(crate) fn simple_get_state(this: u32) -> u32 {
     if get_from_memory::<i32>(this + simple_offsets::OPTIONAL) != 0 {
@@ -152,13 +179,14 @@ pub(crate) unsafe fn simple_update(this: u32) {
 /// to a different non-zero value; 0 and out-of-range values only clear it.
 pub(crate) unsafe fn simple_set_state(this: u32, state: i32) {
     let state = clamp_state(state);
-    if state == 0 {
-        save_to_memory(this + simple_offsets::STATE, 0i32);
-        return;
-    }
-    if state != get_from_memory::<i32>(this + simple_offsets::STATE) {
-        save_to_memory(this + simple_offsets::STATE, state);
-        unsafe { TRIGGER.hooked()(this as *const u32, false) };
+    let changed = state != get_from_memory::<i32>(this + simple_offsets::STATE);
+    save_to_memory(this + simple_offsets::STATE, state);
+    if changed {
+        // Ahead of what the trigger does.
+        crate::scripting::sources::goal_changed(this, state);
+        if state != 0 {
+            unsafe { TRIGGER.hooked()(this as *const u32, false) };
+        }
     }
 }
 

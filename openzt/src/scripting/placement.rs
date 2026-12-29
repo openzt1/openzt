@@ -189,7 +189,12 @@ fn tile_centre(map: u32, tile: u32) -> [i32; 3] {
 
 /// Makes an entity of `entity_type` on the tile at `(x, y)` as the player's build tool does, without its cost or undo
 /// record. `None` where the tool would not let it be placed.
-pub(super) fn spawn(entity_type: u32, class: &str, [x, y]: [i32; 2]) -> mlua::Result<Option<u32>> {
+pub(super) fn spawn(entity_type: u32, class: &str, tile: [i32; 2]) -> mlua::Result<Option<u32>> {
+    make_on(entity_type, class, tile, 0.0)
+}
+
+/// [`spawn`] charging `cost`, which also records an undo as the build tool does.
+pub(super) fn make_on(entity_type: u32, class: &str, [x, y]: [i32; 2], cost: f32) -> mlua::Result<Option<u32>> {
     // Items are records, fences, walls and paths are built by their own tools, and the helicopter is the game's.
     if FIXED.contains(&class) || class == "item" || class == "vehicle" {
         return Err(mlua::Error::runtime(format!("a {class} cannot be spawned")));
@@ -222,7 +227,7 @@ pub(super) fn spawn(entity_type: u32, class: &str, [x, y]: [i32; 2]) -> mlua::Re
     pose.apply(entity);
     // A cost of zero charges nothing, and the last argument leaves out the undo record.
     // SAFETY: the view and the entity are live, and this runs on the game thread between ticks.
-    let placed = unsafe { PLACE_ENTITY_ON_MAP.hooked()(view as *const u32, entity as *const u32, 0.0, 1) };
+    let placed = unsafe { PLACE_ENTITY_ON_MAP.hooked()(view as *const u32, entity as *const u32, cost, i32::from(cost == 0.0)) };
     if placed.is_null() {
         destroy();
         return Ok(None);

@@ -147,7 +147,7 @@ fn check_random(failures: &mut Vec<String>) {
 }
 
 /// The ids of the awards the zoo has, wherever they are kept.
-fn earned_awards() -> Vec<i32> {
+pub(super) fn earned_awards() -> Vec<i32> {
     let vector = get_module_base("zoo.exe") as u32 + AWARD_MGR_RVA + AWARD_MGR_EARNED;
     let (begin, end): (u32, u32) = (get_from_memory(vector), get_from_memory(vector + 4));
     (begin..end).step_by(4).map(get_from_memory::<i32>).chain(crate::ztawardmgr::earned_ids()).collect()
@@ -173,7 +173,7 @@ fn check_award(failures: &mut Vec<String>) -> Option<i32> {
 }
 
 /// The id and name of a research program, left incomplete: the test zoo has finished its research.
-fn unfinished_program() -> Option<(i32, String)> {
+pub(super) fn unfinished_program() -> Option<(i32, String)> {
     let manager = globals().ztresearchmgr_ptr();
     if manager.is_null() {
         return None;

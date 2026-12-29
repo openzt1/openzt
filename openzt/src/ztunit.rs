@@ -1320,6 +1320,7 @@ impl ZTUnit {
         if game_rand() % 15 == 0 {
             let tile = self.tile();
             if !crate::bftile::is_in_zoo(tile, true) {
+                crate::scripting::sources::unit_leaving(self.0);
                 self.set_is_removed(1);
                 BFUnit(self.0).update_goals();
                 return;

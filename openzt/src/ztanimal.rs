@@ -2047,6 +2047,7 @@ impl ZTAnimal {
                 crate::vanilla_list::push_back(sentinel, self.0);
                 save_to_memory(self.0 + lifecycle::ESCAPE_STAGE_A, 0u8);
                 save_to_memory(self.0 + lifecycle::ESCAPE_STAGE_B, 0u8);
+                crate::scripting::sources::animal_escaped(self.0);
             }
         }
         crate::ztui_panels::set_animal_escaped(self.0, flag != 0);
@@ -2583,6 +2584,9 @@ impl ZTAnimal {
     /// `ZTAnimal::setDying` (`0x005a5606`): stores `flag` in `+0x3a6`, tells the animal-info panel, and a dying animal
     /// leaves the panel (row and set nodes). An egg that is dying gets a hatch countdown (`+0x398`) of `15`.
     pub fn set_dying(self, flag: bool) {
+        if flag {
+            crate::scripting::sources::animal_dying(self.0);
+        }
         save_to_memory(self.0 + animal_offsets::NOT_SELECTABLE, flag as u8);
         unsafe { ANIMALINFO_SET_ANIMAL_DYING.original()(self.0 as *const u32, flag as i8) };
         if self.flag(animal_offsets::NOT_SELECTABLE) {
@@ -3633,6 +3637,7 @@ impl ZTAnimal {
             if adult != 0 && type_is_animal(adult) {
                 save_to_memory(self.0 + baby::FIELD_3AC, Self::type_field::<u32>(adult, baby::TYPE_FIELD_3E0));
             }
+            crate::scripting::sources::animal_grew_up(self.0);
         }
         drop(found);
     }
@@ -3777,6 +3782,7 @@ impl ZTAnimal {
     /// tile is not water-flagged, otherwise removes the animal.
     fn start_dying(self, ty: u32, habitat: u32) {
         use reproduce_check as repro;
+        crate::scripting::sources::animal_dying(self.0);
         save_to_memory(self.0 + repro::BYTE_DYING, 1u8);
         let name = VanillaString::from_bytes(repro::DIE_SET);
         let mut functions = PoolVec::four_byte_elements();
@@ -4713,6 +4719,7 @@ impl ZTAnimal {
             };
         }
         call_slot_1(unit, alerts::SLOT_BEFORE_REMOVE, 0);
+        crate::scripting::sources::animal_dying(unit);
         ZTUnit(unit).set_is_removed(1);
     }
 
@@ -4869,6 +4876,7 @@ impl ZTAnimal {
                 save_to_memory(baby.0 + birth::BABY_PARENT_ID, self.read::<u32>(birth::PARENT_ID));
                 save_to_memory(baby.0 + birth::BABY_PARENT_MATE, self.read::<u32>(birth::PARENT_MATE));
             }
+            crate::scripting::sources::animal_born(baby.0, self.0);
             if index == 0 {
                 first_placed = true;
             }
@@ -4887,8 +4895,12 @@ impl ZTAnimal {
     /// goes out and the animal-info panel refreshes. The link and the one-entry vector the mixer copies from live in Rust
     /// memory; vanilla builds the vector in its pool and frees it again, which the mixer never sees.
     pub fn finish_hatch(self) {
+        let was_egg = self.flag(eating::BYTE_EGG);
         save_to_memory(self.0 + eating::BYTE_EGG, 0u8);
         self.rebase_mixer_on_idle_anim();
+        if was_egg {
+            crate::scripting::sources::egg_hatched(self.0);
+        }
         unsafe {
             ZTUnit(self.0).f_zoo_message_name(eating::MESSAGE_HATCHED, 4, 1);
             ANIMALINFO_FORCE_UPDATE.original()(std::ptr::null());

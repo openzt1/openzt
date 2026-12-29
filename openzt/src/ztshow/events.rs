@@ -238,6 +238,7 @@ pub fn clear_unit_goals(this: u32) {
 
 /// `ZTShow::reinit` (`0x005a8b25`).
 pub fn reinit(this: u32) {
+    crate::scripting::sources::show_resetting(this);
     clear_unit_goals(this);
     clear_show_script_states(this);
     let state = this + 0x18;

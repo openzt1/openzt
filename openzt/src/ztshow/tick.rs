@@ -254,6 +254,7 @@ pub fn run_show(this: u32) -> i32 {
         node = get_from_memory(node);
     }
     if all_over {
+        let _completing = crate::scripting::sources::completing_show(this);
         call_stop(this);
         return 0;
     }

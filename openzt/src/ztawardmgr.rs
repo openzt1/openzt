@@ -80,17 +80,20 @@ static AWARD_MGR: LazyLock<Mutex<ZTAwardMgrState>> = LazyLock::new(|| Mutex::new
 /// inner comparisons (`*piVar4 < iVar11` / `iVar8 < iVar11`), which shift smaller existing elements
 /// rightward to make room for a larger new one at the front. The live-observed ordering is pinned by the
 /// `insert_sorted_unique_matches_live_observed_ordering` unit test.
-fn insert_sorted_unique(ids: &mut Vec<i32>, id: i32) {
+fn insert_sorted_unique(ids: &mut Vec<i32>, id: i32) -> bool {
     if ids.contains(&id) {
-        return;
+        return false;
     }
     let pos = ids.partition_point(|&x| x > id);
     ids.insert(pos, id);
+    true
 }
 
 pub fn add_award(id: i32) {
-    let mut state = AWARD_MGR.lock().unwrap();
-    insert_sorted_unique(&mut state.earned_ids, id);
+    let new = insert_sorted_unique(&mut AWARD_MGR.lock().unwrap().earned_ids, id);
+    if new {
+        crate::scripting::sources::award_granted(id);
+    }
 }
 
 /// Reimplementation of `OOAnalyzer::ZTAwardMgr::getAward`'s tree lookup, minus the raw

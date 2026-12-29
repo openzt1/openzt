@@ -172,7 +172,7 @@ pub(super) fn visible_handle(entity: u32) -> Option<Entity> {
     (entity != 0 && class_of_entity(entity).is_some()).then(|| handle_of(entity))
 }
 
-fn find_entity(id: u32) -> u32 {
+pub(super) fn find_entity(id: u32) -> u32 {
     world().map_or(0, |world| world.get_entity(id as i32, false) as u32)
 }
 
@@ -282,7 +282,7 @@ fn add_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
         let (entity, _) = changeable(this)?;
         // SAFETY: the address is a live entity's, and the slot copies the string.
         let set_name = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, *const u32)>(entity, ENTITY_SLOT_SET_NAME) };
-        unsafe { set_name(entity, name.as_ptr()) };
+        super::sources::renaming_entity(entity, || unsafe { set_name(entity, name.as_ptr()) });
         Ok(())
     });
     methods.add_method("set_visible", |_, this, visible: bool| {

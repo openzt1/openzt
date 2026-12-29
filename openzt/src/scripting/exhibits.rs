@@ -61,7 +61,7 @@ pub(super) fn handle_of(habitat: u32) -> Exhibit {
 }
 
 /// Whether `habitat` is an exhibit, rather than none or the one holding the land outside them all.
-fn is_exhibit(habitat: u32) -> bool {
+pub(super) fn is_exhibit(habitat: u32) -> bool {
     // SAFETY: a non-zero habitat of the manager's is live.
     habitat != 0 && unsafe { ref_from_memory::<ZTHabitat>(habitat) }.unknown_flag_0x2c == 0
 }
@@ -176,7 +176,8 @@ impl UserData for Exhibit {
         methods.add_method("name", |_, this, ()| Ok(decode_game_text(&this.habitat()?.exhibit_name.bytes())));
         methods.add_method("set_name", |lua, this, name: Value| {
             let name = VanillaString::from_bytes(&text::shown_name(lua, &name)?);
-            this.habitat()?.set_name(name.as_ptr() as u32);
+            let habitat = this.habitat()?;
+            super::sources::renaming_exhibit(this.address()?, || habitat.set_name(name.as_ptr() as u32));
             Ok(())
         });
         methods.add_method("entrance", |lua, this, ()| {

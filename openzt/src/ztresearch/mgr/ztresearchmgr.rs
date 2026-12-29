@@ -295,7 +295,7 @@ impl ZTResearchMgr {
         for branch in self.branches() {
             for category in branch.categories() {
                 for program in category.programs() {
-                    program.on_completion();
+                    program.complete_by_cheat();
                     if continue_program {
                         write_live!(program, current_progress, program.target_cost);
                     }

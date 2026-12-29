@@ -648,6 +648,7 @@ impl ZTGameMgr {
         }
 
         let previous_month = self.date.w_month;
+        let previous_date = self.calendar_date();
 
         let mut file_time = FILETIME::default();
         // A SystemTimeToFileTime failure is intentionally ignored (matches the decompile's own
@@ -667,6 +668,9 @@ impl ZTGameMgr {
 
         if self.date.w_month != previous_month {
             write_live!(self, day_changed_flag, true);
+        }
+        if self.calendar_date() != previous_date {
+            crate::scripting::sources::day_started(self as *const Self as u32, self.calendar_date());
         }
     }
 

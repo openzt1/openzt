@@ -7,6 +7,7 @@ mod limits;
 pub(crate) mod mod_scripts;
 mod placement;
 mod sandbox;
+pub(crate) mod sources;
 pub(crate) mod text;
 mod units;
 mod zoo;
@@ -220,6 +221,12 @@ pub(crate) fn property_names_by_type() -> Vec<String> {
             names.join(",")
         })
         .collect()
+}
+
+/// Makes an entity of `entity_type` on the tile at `tile` as the build tool does when the player pays `cost`.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn build_paying(entity_type: u32, class: &str, tile: [i32; 2], cost: f32) -> mlua::Result<Option<u32>> {
+    placement::make_on(entity_type, class, tile, cost)
 }
 
 /// The addresses of the entity types of the API's class `class`.

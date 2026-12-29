@@ -544,6 +544,7 @@ pub(crate) unsafe fn set_broken(this: u32, play_sound: bool) {
         dirty_habitat_escapability(this);
         call_slot_u32(this, VTABLE_VALIDATE_POSITION, 1);
         send_event(this, EVENT_FENCE_BROKEN, get_mw_tile(this, 0));
+        crate::scripting::sources::fence_broke(this);
         let entity_type = word(this + ENTITY_TYPE);
         if play_sound && word(this + BREAK_SOUND) == 0 && entity_type != 0 && word(entity_type + TYPE_BREAK_SOUND_NAME) != 0 {
             start_break_sound(this, entity_type);

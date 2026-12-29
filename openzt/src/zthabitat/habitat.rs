@@ -5693,6 +5693,7 @@ impl ZTHabitat {
         write_live!(self, total_donations, self.total_donations + amount);
         let ztgamemgr_ptr = globals().ztgamemgr_ptr();
         let zoostatus_ptr = (ztgamemgr_ptr as u32 + 0x10) as *mut ZooStatus;
+        let _donor = crate::scripting::sources::donating_to(self as *const Self as u32);
         unsafe { (*zoostatus_ptr).increase_donations(amount) };
         unsafe { (*ztgamemgr_ptr).add_cash(amount) };
     }
@@ -7384,6 +7385,7 @@ impl ZTHabitat {
         if self.zt_show_info_ptr == 0 {
             return;
         }
+        crate::scripting::sources::show_discarded(self as *const Self as u32);
 
         let base = get_module_base("zoo.exe") as u32;
         let currently_open_habitat: u32 = get_from_memory(base + SHOWPANEL_CURRENT_HABITAT_RVA);

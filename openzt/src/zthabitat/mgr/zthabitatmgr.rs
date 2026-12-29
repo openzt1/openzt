@@ -435,6 +435,7 @@ impl ZTHabitatMgr {
             POOLALLOC_DEALLOCATE_N_4.original()(old_buf as *const u32, (byte_capacity / 4) as i32);
         });
 
+        crate::scripting::sources::exhibit_created(self as *const Self as u32, habitat_ptr);
         unsafe { ZTUI_HABITATINFO_ADD_HABITAT.original()(habitat_ptr as *const i32) };
         let base = get_module_base("zoo.exe") as u32;
         save_to_memory::<u8>(base + HABITAT_LIST_DIRTY_RVA, 1);
@@ -3893,6 +3894,7 @@ impl ZTHabitatMgr {
         if is_pending {
             write_live!(self, pending_habitat_ptr, 0);
         } else {
+            crate::scripting::sources::exhibit_removing(self as *const Self as u32, habitat_ptr);
             let show_info_id = habitat.get_show_info_id() as u32;
             let send_event: extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32) =
                 unsafe { virtual_method(habitat_ptr, 0) };

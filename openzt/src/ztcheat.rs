@@ -566,7 +566,7 @@ fn research_cat(category_id: i32) {
         for category in branch.categories() {
             if category.id == category_id {
                 for program in category.programs() {
-                    program.on_completion();
+                    program.complete_by_cheat();
                 }
             }
         }
@@ -844,7 +844,7 @@ pub(crate) fn rename_entity(entity: u32, _old_name: u32, new_name: u32) {
         let research_mgr = unsafe { ref_from_memory::<ZTResearchMgr>(research_mgr_ptr as *const u32) };
         for &program_id in &entry.add_research {
             if let Some(program) = research_mgr.get_program(program_id) {
-                program.on_completion();
+                program.complete_by_cheat();
             }
         }
     }

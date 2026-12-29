@@ -487,7 +487,7 @@ impl ZTBuilding {
                 self.remove_member(unit);
             }
         }
-        self.credit_show();
+        self.credit_show(guest);
         true
     }
 
@@ -510,7 +510,7 @@ impl ZTBuilding {
     }
 
     /// Adds one admission at the building's price to the associated show and the zoo.
-    fn credit_show(self) {
+    fn credit_show(self, guest: u32) {
         let show: u16 = self.show_id();
         if show == 0 {
             return;
@@ -526,6 +526,7 @@ impl ZTBuilding {
         if game != 0 {
             zoo_status(game).increase_show_admission(amount);
             game_mgr(game).add_cash(amount);
+            crate::scripting::sources::purchase_made(guest, self.0, amount);
         }
     }
 
@@ -690,6 +691,7 @@ impl ZTBuilding {
         if self.show_id() == 0 {
             zoo_status(game).buy_people_food(income);
             game_mgr(game).add_cash(income);
+            crate::scripting::sources::purchase_made(guest, self.0, income);
         }
     }
 

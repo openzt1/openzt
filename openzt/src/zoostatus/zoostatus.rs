@@ -22,6 +22,7 @@
 //! i.e. it genuinely is guest-related after all. See [`ZooStatus::guest_tile_count`]'s own doc comment
 //! for the full evidence trail; `ZTGameMgr`'s own mirrored copy is renamed to match.
 
+use crate::scripting::sources;
 use crate::game_rand::rand;
 use crate::util::function_at;
 use std::{ffi::c_void, mem};
@@ -1256,10 +1257,10 @@ impl ZooStatus {
     /// questions" section) - so this mirrors the real addressing mode directly instead of guessing a row
     /// index. [`Self::flat_totals`]' slots, by contrast, are never index-scaled (`.asm` addresses them as
     /// a bare `[ECX+<offset>]`), so `flat_own`/`flat_shared` are used as-is.
-    // The eight args mirror the six raw byte-offset literals `amount`/`shared_sign` are applied to
+    // The first eight args mirror the six raw byte-offset literals `amount`/`shared_sign` are applied to
     // (see above) - a params struct would obscure the 1:1 correspondence with the `.asm` addressing.
     #[allow(clippy::too_many_arguments)]
-    fn accumulate(&self, monthly_own: u32, monthly_shared: u32, yearly_own: u32, yearly_shared: u32, flat_own: u32, flat_shared: u32, amount: f32, shared_sign: f32) {
+    fn accumulate(&self, monthly_own: u32, monthly_shared: u32, yearly_own: u32, yearly_shared: u32, flat_own: u32, flat_shared: u32, amount: f32, shared_sign: f32, category: &'static str) {
         let base = self as *const Self as u32;
         let month_offset = self.current_month_index as u32 * 4;
         let year_offset = self.current_year_index as u32 * 4;
@@ -1274,25 +1275,27 @@ impl ZooStatus {
         ] {
             save_to_memory(addr, get_from_memory::<f32>(addr) + sign * amount);
         }
+        sources::money_changed(base, shared_sign * amount, category);
     }
 
     /// `ZooStatus::spendConstruction` (`0x004d9250`). Per `ZooStatus_spendConstruction.asm` (read in
     /// full, quoted in the plan): monthly `0x1e0`(own)/`0x3f0`(shared), yearly `0x814`/`0xb84`, flat
     /// `0x10e0`/`0x110c`.
     pub fn spend_construction(&self, amount: f32) {
-        self.accumulate(0x1e0, 0x3f0, 0x814, 0xb84, 0x10e0, 0x110c, amount, -1.0);
+        self.accumulate(0x1e0, 0x3f0, 0x814, 0xb84, 0x10e0, 0x110c, amount, -1.0, "construction");
+        sources::construction_spent(self as *const Self as u32, amount);
     }
 
     /// `ZooStatus::spendBuildingUpkeep` (`0x0049bd80`). Monthly `0x690`/`0x3f0`, yearly `0xfe4`/`0xb84`,
     /// flat `0x1144`/`0x110c`.
     pub fn spend_building_upkeep(&self, amount: f32) {
-        self.accumulate(0x690, 0x3f0, 0xfe4, 0xb84, 0x1144, 0x110c, amount, -1.0);
+        self.accumulate(0x690, 0x3f0, 0xfe4, 0xb84, 0x1144, 0x110c, amount, -1.0, "upkeep");
     }
 
     /// `ZooStatus::spendGuideWages` (`0x0048bd8b`). Monthly `0x390`/`0x3f0`, yearly `0xae4`/`0xb84`, flat
     /// `0x1104`/`0x110c`.
     pub fn spend_guide_wages(&self, amount: f32) {
-        self.accumulate(0x390, 0x3f0, 0xae4, 0xb84, 0x1104, 0x110c, amount, -1.0);
+        self.accumulate(0x390, 0x3f0, 0xae4, 0xb84, 0x1104, 0x110c, amount, -1.0, "guide_wages");
     }
 
     /// `ZooStatus::buyAnimal` (`0x004e1fde`). Monthly `0x1b0`/`0x3f0`, yearly `0x7c4`/`0xb84`, flat
@@ -1307,7 +1310,8 @@ impl ZooStatus {
     /// call site needed touching - Stage 3's own accumulator group has no `ZTGameMgr` call-through site
     /// for this method.
     pub fn buy_animal(&self, amount: f32) {
-        self.accumulate(0x1b0, 0x3f0, 0x7c4, 0xb84, 0x10dc, 0x110c, amount, -1.0);
+        self.accumulate(0x1b0, 0x3f0, 0x7c4, 0xb84, 0x10dc, 0x110c, amount, -1.0, "animals");
+        sources::animal_spent(self as *const Self as u32, amount);
     }
 
     /// Reimplementation of `ZooStatus::healAnimal` (`0x0047039e`), Stage 10 - one of the five real
@@ -1318,7 +1322,7 @@ impl ZooStatus {
     /// monthly/yearly/flat `0x3f0`/`0xb84`/`0x110c`). Called from `ZTGoalHealAnimal::complete`
     /// (`0x00470261`, still a vanilla call-through - `ZTGoal*` isn't reimplemented).
     pub fn heal_animal(&self, amount: f32) {
-        self.accumulate(0x180, 0x3f0, 0x774, 0xb84, 0x10d8, 0x110c, amount, -1.0);
+        self.accumulate(0x180, 0x3f0, 0x774, 0xb84, 0x10d8, 0x110c, amount, -1.0, "animal_care");
     }
 
     /// Reimplementation of `ZooStatus::purchaseFood` (`0x0048f7e9`), Stage 10 - see [`Self::heal_animal`]'s
@@ -1337,7 +1341,7 @@ impl ZooStatus {
     /// accumulator method in this file (`Self::accumulate`'s own raw byte offsets, not the named array
     /// fields), rather than "fixing" what isn't a divergence from real vanilla.
     pub fn purchase_food(&self, amount: f32) {
-        self.accumulate(0x150, 0x3f0, 0x724, 0xb84, 0x10d4, 0x110c, amount, -1.0);
+        self.accumulate(0x150, 0x3f0, 0x724, 0xb84, 0x10d4, 0x110c, amount, -1.0, "animal_food");
     }
 
     /// Reimplementation of `ZooStatus::increaseAdmissionsIncome` (`0x004f7da4`), Stage 10 - see
@@ -1347,7 +1351,7 @@ impl ZooStatus {
     /// own monthly `0x240`, yearly `0x8b4`, flat `0x10e8`; shared monthly/yearly/flat
     /// `0x3f0`/`0xb84`/`0x110c`. Called from [`Self::create_guest`].
     pub fn increase_admissions_income(&self, amount: f32) {
-        self.accumulate(0x240, 0x3f0, 0x8b4, 0xb84, 0x10e8, 0x110c, amount, 1.0);
+        self.accumulate(0x240, 0x3f0, 0x8b4, 0xb84, 0x10e8, 0x110c, amount, 1.0, "admissions");
     }
 
     /// Reimplementation of `ZooStatus::increaseAdmissions` (`0x004f7e2f`), Stage 10 - see
@@ -1413,25 +1417,25 @@ impl ZooStatus {
     /// `ZooStatus::spendKeeperWages_1` (`0x005ad038`). Monthly `0x360`/`0x3f0`, yearly `0xa94`/`0xb84`,
     /// flat `0x1100`/`0x110c`.
     pub fn spend_keeper_wages_1(&self, amount: f32) {
-        self.accumulate(0x360, 0x3f0, 0xa94, 0xb84, 0x1100, 0x110c, amount, -1.0);
+        self.accumulate(0x360, 0x3f0, 0xa94, 0xb84, 0x1100, 0x110c, amount, -1.0, "keeper_wages");
     }
 
     /// `ZooStatus::spendMaintWages` (`0x00483d34`). Monthly `0x3c0`/`0x3f0`, yearly `0xb34`/`0xb84`, flat
     /// `0x1108`/`0x110c`.
     pub fn spend_maint_wages(&self, amount: f32) {
-        self.accumulate(0x3c0, 0x3f0, 0xb34, 0xb84, 0x1108, 0x110c, amount, -1.0);
+        self.accumulate(0x3c0, 0x3f0, 0xb34, 0xb84, 0x1108, 0x110c, amount, -1.0, "maintenance_wages");
     }
 
     /// `ZooStatus::spendMarketing` (`0x0041f368`). Monthly `0x6c0`/`0x3f0`, yearly `0x1034`/`0xb84`, flat
     /// `0x1148`/`0x110c`.
     pub fn spend_marketing(&self, amount: f32) {
-        self.accumulate(0x6c0, 0x3f0, 0x1034, 0xb84, 0x1148, 0x110c, amount, -1.0);
+        self.accumulate(0x6c0, 0x3f0, 0x1034, 0xb84, 0x1148, 0x110c, amount, -1.0, "marketing");
     }
 
     /// `ZooStatus::spendResearch` (`0x0041f3f3`). Monthly `0x4e0`/`0x3f0`, yearly `0xd14`/`0xb84`, flat
     /// `0x1120`/`0x110c`.
     pub fn spend_research(&self, amount: f32) {
-        self.accumulate(0x4e0, 0x3f0, 0xd14, 0xb84, 0x1120, 0x110c, amount, -1.0);
+        self.accumulate(0x4e0, 0x3f0, 0xd14, 0xb84, 0x1120, 0x110c, amount, -1.0, "research");
     }
 
     /// `ZooStatus::refundAnimalCost` (`0x0048d2da`). Monthly `0x330`/`0x3f0`, yearly `0xa44`/`0xb84`, flat
@@ -1439,37 +1443,38 @@ impl ZooStatus {
     /// reverses a prior spend, but vanilla adds rather than double-subtracting - see the plan's own note
     /// on this).
     pub fn refund_animal_cost(&self, amount: f32) {
-        self.accumulate(0x330, 0x3f0, 0xa44, 0xb84, 0x10fc, 0x110c, amount, 1.0);
+        self.accumulate(0x330, 0x3f0, 0xa44, 0xb84, 0x10fc, 0x110c, amount, 1.0, "animal_refunds");
     }
 
     /// `ZooStatus::refundConstruction` (`0x004f9329`). Monthly `0x300`/`0x3f0`, yearly `0x9f4`/`0xb84`,
     /// flat `0x10f8`/`0x110c`.
     pub fn refund_construction(&self, amount: f32) {
-        self.accumulate(0x300, 0x3f0, 0x9f4, 0xb84, 0x10f8, 0x110c, amount, 1.0);
+        self.accumulate(0x300, 0x3f0, 0x9f4, 0xb84, 0x10f8, 0x110c, amount, 1.0, "construction_refunds");
     }
 
     /// `ZooStatus::increaseDonations` (`0x0042ebbe`). Monthly `0x2d0`/`0x3f0`, yearly `0x9a4`/`0xb84`,
     /// flat `0x10f4`/`0x110c`.
     pub fn increase_donations(&self, amount: f32) {
-        self.accumulate(0x2d0, 0x3f0, 0x9a4, 0xb84, 0x10f4, 0x110c, amount, 1.0);
+        self.accumulate(0x2d0, 0x3f0, 0x9a4, 0xb84, 0x10f4, 0x110c, amount, 1.0, "donations");
+        sources::donation_made(self as *const Self as u32, amount);
     }
 
     /// `ZooStatus::increaseEndowment` (`0x0048442b`). Monthly `0x510`/`0x3f0`, yearly `0xd64`/`0xb84`,
     /// flat `0x1124`/`0x110c`.
     pub fn increase_endowment(&self, amount: f32) {
-        self.accumulate(0x510, 0x3f0, 0xd64, 0xb84, 0x1124, 0x110c, amount, 1.0);
+        self.accumulate(0x510, 0x3f0, 0xd64, 0xb84, 0x1124, 0x110c, amount, 1.0, "endowment");
     }
 
     /// `ZooStatus::increaseShowAdmission` (`0x005a9718`). Monthly `0x6f0`/`0x3f0`, yearly `0x1084`/`0xb84`,
     /// flat `0x114c`/`0x110c`.
     pub fn increase_show_admission(&self, amount: f32) {
-        self.accumulate(0x6f0, 0x3f0, 0x1084, 0xb84, 0x114c, 0x110c, amount, 1.0);
+        self.accumulate(0x6f0, 0x3f0, 0x1084, 0xb84, 0x114c, 0x110c, amount, 1.0, "show_admissions");
     }
 
     /// `ZooStatus::buyPeopleFood` (`0x0042df22`). Monthly `0x270`/`0x3f0`, yearly `0x904`/`0xb84`, flat
     /// `0x10ec`/`0x110c`.
     pub fn buy_people_food(&self, amount: f32) {
-        self.accumulate(0x270, 0x3f0, 0x904, 0xb84, 0x10ec, 0x110c, amount, 1.0);
+        self.accumulate(0x270, 0x3f0, 0x904, 0xb84, 0x10ec, 0x110c, amount, 1.0, "concessions");
     }
 
     /// `ZooStatus::changeEndowmentMembers` (`0x005ad160`), the one accumulator outlier - takes an `i32`
@@ -1727,6 +1732,7 @@ impl ZooStatus {
         unsafe { crate::bfentity::orientation::set_world_pos(guest, &position as *const IVec3 as u32) };
         let add_entity: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(world, WORLD_ADD_ENTITY_SLOT) };
         unsafe { add_entity(world, guest) };
+        sources::guest_arrived(guest);
 
         let game_mgr = globals().ztgamemgr();
         // Single-precision products in vanilla's order, as the game's x87 precision rounds them.

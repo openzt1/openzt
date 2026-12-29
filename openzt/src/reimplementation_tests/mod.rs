@@ -217,6 +217,7 @@ pub fn init() {
         crate::missing_content::init();
         // Registers the console's own commands (`ping`, `help`, ...), which SCRIPTING_LUAU_LIVE calls.
         crate::scripting::init();
+        crate::scripting::sources::init();
         tests::scripting::queue_startup_mod();
 
         // Installs the research `SAVE`/`LOAD` detours so the corresponding comparison tests'

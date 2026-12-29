@@ -445,6 +445,7 @@ impl WaterGoal {
 
     pub fn water_drown_complete(self) {
         self.as_goal().virtual_clear();
+        crate::scripting::sources::animal_dying(self.zt_unit());
         unsafe { ZTUNIT_SET_IS_REMOVED.hooked()(self.zt_unit() as *const u32, 1) };
         call_slot_1(self.zt_unit(), UNIT_SLOT_SET_VISIBLE, 0);
         let tile = unsafe { BFENTITY_GET_TILE.hooked()(self.zt_unit() as *const u32) as u32 };
