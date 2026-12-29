@@ -7,6 +7,7 @@ mod limits;
 pub(crate) mod mod_scripts;
 mod placement;
 mod sandbox;
+pub(crate) mod saved;
 pub(crate) mod sources;
 pub(crate) mod text;
 mod units;
@@ -277,9 +278,17 @@ fn reclaim_memory(lua: &mut Lua, failed: bool) -> bool {
         true
     });
     if full {
+        saved::capture(lua, saved::CONSOLE);
         reset_state(lua);
     }
     full
+}
+
+/// Reads the console's saved table for the zoo being saved, unless the console is running.
+fn capture_console_saved() {
+    if let Ok(lua) = LUA_CONTEXT.try_lock() {
+        saved::capture(&lua, saved::CONSOLE);
+    }
 }
 
 const STATE_RESET: &str = "The script's data filled the memory limit, so the Lua state was reset and its globals are gone.";
@@ -295,6 +304,7 @@ pub(crate) fn execute_within(code: &str, time_budget: Duration) -> Result<String
     lua.set_app_data(Output::new(MAX_OUTPUT_BYTES));
     // Otherwise a chunk's `log` has only the room event delivery left.
     lua.set_app_data(LogRoom::default());
+    saved::refresh(&lua, saved::CONSOLE);
     lua.set_app_data(Budget::new(time_budget, Instant::now()));
     // Unnamed, errors give the position in this file that loaded the chunk.
     let result = lua.load(code).set_name("=script").eval::<MultiValue>();
@@ -340,6 +350,7 @@ fn deliver_queued(queue: &events::Queue, time_budget: Duration, tick_budget: Dur
     };
     // What the console's handlers `print` has no reply to go in, so it is logged.
     lua.set_app_data(Output::new(MAX_OUTPUT_BYTES));
+    saved::refresh(&lua, saved::CONSOLE);
     let failure = mod_scripts::deliver(queue, &lua, time_budget, tick_budget);
     let output = lua.remove_app_data::<Output>().expect("set above and only borrowed inside print").finish();
     if !output.is_empty() {

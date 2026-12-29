@@ -110,7 +110,7 @@ fn live_exhibit(habitat: u32) -> Option<u32> {
     }
     let exhibits = globals().zthabitatmgr().exhibit_array();
     let found = (0..exhibits.len()).any(|index| exhibits.get_ptr(index) == habitat);
-    (found && exhibits::is_exhibit(habitat)).then(|| exhibits::handle_of(habitat).0)
+    (found && exhibits::is_exhibit(habitat)).then(|| exhibits::handle_of(habitat).identity)
 }
 
 fn record_entity(name: &'static str, key: &'static str, entity: u32) {
@@ -364,7 +364,7 @@ pub(crate) fn show_discarded(habitat: u32) {
     // SAFETY: the address is a live habitat's.
     let info = unsafe { ref_from_memory::<ZTHabitat>(habitat) }.zt_show_info_ptr;
     if info != 0 && get_from_memory::<u8>(info + SHOW_OF_SHOW_INFO + SHOW_STARTED) != 0 {
-        record_show_end(exhibits::handle_of(habitat).0, true);
+        record_show_end(exhibits::handle_of(habitat).identity, true);
     }
 }
 

@@ -46,6 +46,18 @@ impl Identities {
     fn forget(&mut self, habitat: u32) {
         self.by_habitat.remove(&habitat);
     }
+
+    /// Keeps identities up to `highest` from being given out.
+    fn reserve(&mut self, highest: u32) {
+        self.last = self.last.max(highest);
+    }
+
+    /// Gives `habitat` the identity it was saved with.
+    fn assign(&mut self, habitat: u32, identity: u32) {
+        self.by_habitat.retain(|_, &mut known| known != identity);
+        self.by_habitat.insert(habitat, identity);
+        self.reserve(identity);
+    }
 }
 
 static IDENTITIES: Mutex<Identities> = Mutex::new(Identities::new());
@@ -57,7 +69,31 @@ pub(crate) fn forget(habitat: u32) {
 }
 
 pub(super) fn handle_of(habitat: u32) -> Exhibit {
-    Exhibit(IDENTITIES.lock().unwrap().of(habitat))
+    Exhibit::new(IDENTITIES.lock().unwrap().of(habitat))
+}
+
+/// The tile a save finds the exhibit of `identity` by: the one `ZTHabitat::save` writes.
+pub(super) fn position_of(identity: u32) -> Option<[i32; 2]> {
+    let habitat = IDENTITIES.lock().unwrap().habitat(identity)?;
+    // SAFETY: an identity is forgotten when its habitat is destroyed, so this one is live.
+    let tile = *unsafe { ref_from_memory::<ZTHabitat>(habitat) }.owned_tiles().first()?;
+    Some(tile_position(tile))
+}
+
+/// Gives the loaded zoo's exhibits at `positions` the identities saved for them, and keeps every identity up to
+/// `highest`, which saved data names, from being given to another.
+pub(super) fn restore(positions: &BTreeMap<u32, [i32; 2]>, highest: u32) {
+    let mut identities = IDENTITIES.lock().unwrap();
+    identities.reserve(highest);
+    if globals().zthabitatmgr_ptr().is_null() {
+        return;
+    }
+    for (&identity, &[x, y]) in positions {
+        let habitat = globals().zthabitatmgr().get_habitat_ptr(x, y);
+        if is_exhibit(habitat) {
+            identities.assign(habitat, identity);
+        }
+    }
 }
 
 /// Whether `habitat` is an exhibit, rather than none or the one holding the land outside them all.
@@ -114,14 +150,36 @@ fn deterioration_ratio(level: u32) -> f64 {
     units::Scale { minimum: 0, maximum: MAX_DETERIORATION, inverted: false }.ratio(level.try_into().unwrap_or(MAX_DETERIORATION))
 }
 
-/// An exhibit, by the identity given to its habitat.
-pub(crate) struct Exhibit(pub u32);
+/// An exhibit, by the identity given to its habitat, and the load it was found in.
+pub(crate) struct Exhibit {
+    pub identity: u32,
+    load: u32,
+}
 
 impl Exhibit {
+    /// The exhibit with `identity` in the world as it is now.
+    pub(super) fn new(identity: u32) -> Self {
+        Exhibit { identity, load: handles::current_load() }
+    }
+
+    /// A handle read from saved state.
+    pub(super) fn restored(identity: u32, stale: bool) -> Self {
+        Exhibit { identity, load: if stale { handles::NO_LOAD } else { handles::current_load() } }
+    }
+
+    /// Whether the handle was made in the world as it is now.
+    pub(super) fn is_of_this_load(&self) -> bool {
+        self.load == handles::current_load()
+    }
+
     /// The habitat's address, an error when the handle is stale.
     pub(super) fn address(&self) -> mlua::Result<u32> {
-        let habitat = IDENTITIES.lock().unwrap().habitat(self.0);
-        habitat.ok_or_else(|| mlua::Error::runtime(format!("exhibit {} no longer exists", self.0)))
+        let identity = self.identity;
+        if !self.is_of_this_load() {
+            return Err(mlua::Error::runtime(format!("exhibit {identity} no longer exists: the zoo has been loaded again since")));
+        }
+        let habitat = IDENTITIES.lock().unwrap().habitat(identity);
+        habitat.ok_or_else(|| mlua::Error::runtime(format!("exhibit {identity} no longer exists")))
     }
 
     fn habitat(&self) -> mlua::Result<&'static ZTHabitat> {
@@ -183,7 +241,7 @@ impl UserData for Exhibit {
         methods.add_method("entrance", |lua, this, ()| {
             let tile = this.habitat()?.gate_tile_in_ptr();
             if tile == 0 {
-                return Err(mlua::Error::runtime(format!("exhibit {} has no entrance", this.0)));
+                return Err(mlua::Error::runtime(format!("exhibit {} has no entrance", this.identity)));
             }
             point_table(lua, tile_position(tile))
         });
@@ -197,18 +255,20 @@ impl UserData for Exhibit {
         methods.add_method("donations_this_month", |_, this, ()| Ok(f64::from(this.habitat()?.current_donations)));
         methods.add_method("donations_last_month", |_, this, ()| Ok(f64::from(this.habitat()?.last_donations)));
         methods.add_method("total_upkeep", |_, this, ()| Ok(f64::from(this.habitat()?.total_upkeep)));
-        methods.add_method("tank", |_, this, ()| Ok(this.habitat()?.is_tank().then_some(Tank(this.0))));
-        methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Exhibit>| Ok(this.0 == other.0));
-        methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("exhibit {}", this.0)));
+        methods.add_method("tank", |_, this, ()| {
+            Ok(this.habitat()?.is_tank().then_some(Tank(Exhibit { identity: this.identity, load: this.load })))
+        });
+        methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Exhibit>| Ok((this.identity, this.load) == (other.identity, other.load)));
+        methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("exhibit {}", this.identity)));
     }
 }
 
-/// The water of an exhibit that is a tank, by the exhibit's identity.
-pub(crate) struct Tank(u32);
+/// The water of an exhibit that is a tank, by the exhibit's handle.
+pub(crate) struct Tank(pub(super) Exhibit);
 
 impl Tank {
     fn tank(&self) -> mlua::Result<&'static ZTTankExhibit> {
-        let habitat = Exhibit(self.0).address()?;
+        let habitat = self.0.address()?;
         // SAFETY: the handle is only made for a tank, and a habitat stays the class it was built as.
         Ok(unsafe { ref_from_memory::<ZTTankExhibit>(habitat) })
     }
@@ -223,7 +283,7 @@ fn add_tank_writers<M: UserDataMethods<Tank>>(methods: &mut M) {
         let tank = this.tank()?;
         let (lowest, highest) = tank.height_limits();
         if !(lowest..=highest).contains(&height) {
-            return Err(mlua::Error::runtime(format!("tank {} is {lowest} to {highest} high, not {height}", this.0)));
+            return Err(mlua::Error::runtime(format!("tank {} is {lowest} to {highest} high, not {height}", this.0.identity)));
         }
         tank.set_tank_height(height);
         Ok(())
@@ -237,7 +297,7 @@ fn add_tank_writers<M: UserDataMethods<Tank>>(methods: &mut M) {
         }
         if *tank.is_filled() != filled {
             let refusal = if filled { "filled" } else { "drained" };
-            return Err(mlua::Error::runtime(format!("something in tank {} keeps it from being {refusal}", this.0)));
+            return Err(mlua::Error::runtime(format!("something in tank {} keeps it from being {refusal}", this.0.identity)));
         }
         Ok(())
     });
@@ -256,8 +316,8 @@ impl UserData for Tank {
         methods.add_method("water", |_, this, ()| Ok(if *this.tank()?.current_water_type() == 0 { "fresh" } else { "salt" }));
         methods.add_method("purity", |_, this, ()| Ok(purity_scale().ratio(this.tank()?.get_water_purity())));
         add_tank_writers(methods);
-        methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Tank>| Ok(this.0 == other.0));
-        methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("tank of exhibit {}", this.0)));
+        methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Tank>| Ok((this.0.identity, this.0.load) == (other.0.identity, other.0.load)));
+        methods.add_meta_method(MetaMethod::ToString, |_, this, ()| Ok(format!("tank of exhibit {}", this.0.identity)));
     }
 }
 
@@ -279,8 +339,21 @@ mod tests {
 
     #[test]
     fn a_stale_exhibit_raises() {
-        let error = Exhibit(u32::MAX).address().unwrap_err().to_string();
-        assert!(error.contains("no longer exists"), "{error}");
+        for exhibit in [Exhibit::new(u32::MAX), Exhibit::restored(1, true)] {
+            let error = exhibit.address().unwrap_err().to_string();
+            assert!(error.contains("no longer exists"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_saved_identity_goes_to_the_habitat_at_its_tile_and_is_not_reused() {
+        let mut identities = Identities::new();
+        let taken = identities.of(0x1000);
+        identities.assign(0x2000, taken);
+        assert_eq!((identities.habitat(taken), identities.by_habitat.len()), (Some(0x2000), 1));
+        identities.assign(0x3000, 9);
+        identities.reserve(12);
+        assert_eq!(identities.of(0x4000), 13);
     }
 
     #[test]

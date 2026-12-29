@@ -440,6 +440,7 @@ impl BFWorldMgr {
     pub fn remove_all_entities(&self, flag: bool) {
         // Only teardown empties the world, so nothing it does is an event.
         let _mute = crate::scripting::events::mute();
+        crate::scripting::saved::reset();
         let world_addr = self.as_addr();
         // Drop the side index before nulling slots so any reentrant `getEntity` during
         // `removeFromMap` / destructor falls back cleanly to a linear scan.

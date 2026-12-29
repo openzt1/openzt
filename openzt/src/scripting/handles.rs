@@ -184,10 +184,19 @@ pub(super) fn entity_by_id(id: u32) -> Option<Entity> {
 /// Counts the times the world has been replaced, by a load, a new game or teardown.
 static WORLD_LOAD: AtomicU32 = AtomicU32::new(0);
 
-/// Makes every entity handle stale. The IDs of the next world are not those of this one, even for the same save.
+/// Makes every entity and exhibit handle stale. The IDs of the next world are not those of this one, even for the same
+/// save.
 pub(super) fn world_replaced() {
     WORLD_LOAD.fetch_add(1, Ordering::Relaxed);
 }
+
+/// The stamp of the world as it is now.
+pub(super) fn current_load() -> u32 {
+    WORLD_LOAD.load(Ordering::Relaxed)
+}
+
+/// A stamp no world has, for a handle that was already stale when saved.
+pub(super) const NO_LOAD: u32 = u32::MAX;
 
 /// An entity of the world, by `BFEntity+0x124`, and the load it was found in.
 pub(crate) struct Entity {
@@ -198,12 +207,21 @@ pub(crate) struct Entity {
 impl Entity {
     /// The entity with `id` in the world as it is now.
     pub(super) fn new(id: u32) -> Self {
-        Entity { id, load: WORLD_LOAD.load(Ordering::Relaxed) }
+        Entity { id, load: current_load() }
+    }
+
+    pub(super) fn stale(id: u32) -> Self {
+        Entity { id, load: NO_LOAD }
+    }
+
+    /// Whether the handle was made in the world as it is now.
+    pub(super) fn is_of_this_load(&self) -> bool {
+        self.load == current_load()
     }
 
     /// Where the entity is now, an error when the handle is stale.
     pub(super) fn address(&self) -> mlua::Result<u32> {
-        if self.load != WORLD_LOAD.load(Ordering::Relaxed) {
+        if !self.is_of_this_load() {
             return Err(mlua::Error::runtime(format!("entity {} no longer exists: the zoo has been loaded again since", self.id)));
         }
         // Unit tests have no world, and use handles only for what reads nothing from the entity.

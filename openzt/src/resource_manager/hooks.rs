@@ -196,6 +196,9 @@ mod zoo_resource_mgr {
             let discovery_result = discover_mods(&paths);
             debug!("Discovered {} OpenZT mod(s)", discovery_result.openzt_mods.len());
             debug!("Discovered {} pure legacy archive(s) in /mods/", discovery_result.pure_legacy_in_mods.len());
+            for (mod_id, (_, meta)) in &discovery_result.openzt_mods {
+                crate::scripting::saved::add_installed(mod_id, &meta.version().to_string());
+            }
 
             // Parse disabled entries into mod IDs and ZTD filenames
             let (disabled_mods, disabled_ztds) = parse_disabled_entries(&config.mod_loading.disabled);

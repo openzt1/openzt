@@ -1,14 +1,17 @@
 //! The trailer OpenZT appends to a saved zoo, after the data vanilla reads (`dynamic-string-ids-plan.md`, "Save
-//! format"): the keys behind the allocated and user-content IDs the zoo holds, the mod content it uses and its custom
-//! expansion. A zoo with none of these gets no trailer. Loading such a save maps each ID to the one its key has now.
-//! Any load, trailer or not, also maps the previous IDs mods declare for their keys.
+//! format"): the keys behind the allocated and user-content IDs the zoo holds, the mod content it uses, its custom
+//! expansion and its mods' saved state (`scripting/saved.rs`). A zoo with none of these gets no trailer. Loading such a
+//! save maps each ID to the one its key has now. Any load, trailer or not, also maps the previous IDs mods declare for
+//! their keys.
 //!
 //! ```text
 //! payload | u32 payload length | 8-byte magic
-//! payload: u32 format
+//! payload: u32 format (1, or 2 with saved state)
 //!          u32 count, { u32 id, u8 kind (0 allocated, 1 user type), string key }
 //!          u32 count, { string type key, u8 kind (0 mod, 1 ztd), string name, [mod only: string version] }
 //!          u8 has expansion, [string key]
+//!          [format 2: u32 count, { string mod id, string version, string data }
+//!                     u32 count, { u32 exhibit identity, u32 tile x, u32 tile y }]
 //! string:  u32 length, bytes
 //! ```
 
@@ -26,12 +29,15 @@ use tracing::{error, warn};
 use crate::{
     expansions, missing_content,
     provenance::{self, Source},
+    scripting::saved::{self, ModData, SavedState},
     string_ids,
     util::low_byte_bool,
     ztscenerytype_config::user_type_names,
 };
 
 const FORMAT: u32 = 1;
+/// The format of a trailer which also holds saved state.
+const FORMAT_WITH_STATE: u32 = 2;
 const MAGIC: [u8; 8] = *b"OZTTRAIL";
 /// The payload length and the magic.
 const FOOTER_LENGTH: u32 = 12;
@@ -55,6 +61,7 @@ pub(crate) struct Trailer {
     /// `class/type/subtype` of each type with an entity in the world that no stock ztd defines.
     pub content: BTreeMap<Vec<u8>, Source>,
     pub expansion: Option<String>,
+    pub state: SavedState,
 }
 
 #[derive(Default)]
@@ -120,13 +127,13 @@ pub(crate) fn remap(id: u32) -> u32 {
 }
 
 /// Runs `load_file`, vanilla's read of the open save `file`, with [`remap`] answering from the mods' previous IDs and the
-/// file's trailer, then selects the trailer's expansion. A save that needs missing content fails before vanilla reads any
-/// of it.
+/// file's trailer, then selects the trailer's expansion and takes its saved state. A save that needs missing content
+/// fails before vanilla reads any of it.
 fn load(file: *const u8, load_file: impl FnOnce() -> u32) -> u32 {
     if !cfg!(feature = "experimental") || file.is_null() {
         return load_file();
     }
-    let trailer = read_trailer(file).unwrap_or_default();
+    let mut trailer = read_trailer(file).unwrap_or_default();
     if let Some(message) = missing_content::refusal(&trailer.content) {
         missing_content::report(message);
         return 0;
@@ -139,13 +146,14 @@ fn load(file: *const u8, load_file: impl FnOnce() -> u32) -> u32 {
     *REMAP.lock().unwrap() = remapping;
     let result = load_file();
     REMAP.lock().unwrap().clear();
-    if low_byte_bool(result)
-        && let Some(key) = &trailer.expansion
-    {
-        match expansions::custom_id(key) {
-            Some(id) => expansions::select(id),
-            None => warn!("The save's expansion '{key}' doesn't exist; all expansions stay selected"),
+    if low_byte_bool(result) {
+        if let Some(key) = &trailer.expansion {
+            match expansions::custom_id(key) {
+                Some(id) => expansions::select(id),
+                None => warn!("The save's expansion '{key}' doesn't exist; all expansions stay selected"),
+            }
         }
+        saved::loaded(std::mem::take(&mut trailer.state));
     }
     result
 }
@@ -250,7 +258,7 @@ fn build(noted: Noted) -> Trailer {
 
     let replaced = REPLACED_EXPANSION.lock().unwrap().clone();
     let expansion = replaced.or_else(|| expansions::selected_custom().map(|(_, key)| key));
-    Trailer { ids, content, expansion }
+    Trailer { ids, content, expansion, state: saved::to_save() }
 }
 
 fn put_u32(out: &mut Vec<u8>, value: u32) {
@@ -269,7 +277,8 @@ impl Trailer {
             return None;
         }
         let mut out = Vec::new();
-        put_u32(&mut out, FORMAT);
+        let has_state = self.state != SavedState::default();
+        put_u32(&mut out, if has_state { FORMAT_WITH_STATE } else { FORMAT });
         put_u32(&mut out, self.ids.len() as u32);
         for (&id, key) in &self.ids {
             put_u32(&mut out, id);
@@ -298,6 +307,20 @@ impl Trailer {
         out.push(u8::from(self.expansion.is_some()));
         if let Some(key) = &self.expansion {
             put_string(&mut out, key.as_bytes());
+        }
+        if has_state {
+            put_u32(&mut out, self.state.mods.len() as u32);
+            for (mod_id, data) in &self.state.mods {
+                put_string(&mut out, mod_id.as_bytes());
+                put_string(&mut out, data.version.as_bytes());
+                put_string(&mut out, &data.data);
+            }
+            put_u32(&mut out, self.state.exhibits.len() as u32);
+            for (&identity, &[x, y]) in &self.state.exhibits {
+                put_u32(&mut out, identity);
+                put_u32(&mut out, x as u32);
+                put_u32(&mut out, y as u32);
+            }
         }
         let length = out.len() as u32;
         put_u32(&mut out, length);
@@ -332,8 +355,22 @@ impl<'a> Reader<'a> {
         String::from_utf8(self.bytes()?).ok()
     }
 
+    fn state(&mut self) -> Option<SavedState> {
+        let mut state = SavedState::default();
+        for _ in 0..self.u32()? {
+            let mod_id = self.string()?;
+            state.mods.insert(mod_id, ModData { version: self.string()?, data: self.bytes()? });
+        }
+        for _ in 0..self.u32()? {
+            let identity = self.u32()?;
+            state.exhibits.insert(identity, [self.u32()? as i32, self.u32()? as i32]);
+        }
+        Some(state)
+    }
+
     fn trailer(&mut self) -> Option<Trailer> {
-        if self.u32()? != FORMAT {
+        let format = self.u32()?;
+        if format != FORMAT && format != FORMAT_WITH_STATE {
             return None;
         }
         let mut trailer = Trailer::default();
@@ -358,6 +395,9 @@ impl<'a> Reader<'a> {
         if self.u8()? != 0 {
             trailer.expansion = Some(self.string()?);
         }
+        if format == FORMAT_WITH_STATE {
+            trailer.state = self.state()?;
+        }
         self.0.is_empty().then_some(trailer)
     }
 }
@@ -381,9 +421,11 @@ mod detours {
 
     #[detour(LOAD_FILE)]
     unsafe extern "cdecl" fn load_file_detour(file: *const u8) -> u32 {
-        let mute = crate::scripting::events::mute();
-        let result = load(file, || unsafe { LOAD_FILE_DETOUR.call(file) });
-        drop(mute);
+        // Muted only once the save is accepted: a refused one leaves the zoo, and the handles to it, as they were.
+        let result = load(file, || {
+            let _mute = crate::scripting::events::mute();
+            unsafe { LOAD_FILE_DETOUR.call(file) }
+        });
         if low_byte_bool(result) {
             crate::scripting::events::zoo_loaded();
         }
@@ -429,15 +471,29 @@ mod tests {
                 (b"objects/other/tree".to_vec(), Source::Ztd("tree.ztd".into())),
             ]),
             expansion: Some("openzt:expansion/Mine".into()),
+            state: SavedState::default(),
         }
+    }
+
+    fn with_state() -> Trailer {
+        let data = ModData { version: "1.2.0".into(), data: vec![5, 0, 0, 0, 0] };
+        let state = SavedState { mods: BTreeMap::from([(String::new(), data.clone()), ("mod".into(), data)]), exhibits: BTreeMap::from([(3, [-1, 40])]) };
+        Trailer { state, ..sample() }
     }
 
     #[test]
     fn a_trailer_decodes_to_what_was_encoded() {
-        for trailer in [sample(), Trailer { expansion: Some("openzt:expansion/x".into()), ..Trailer::default() }] {
+        for trailer in [sample(), with_state(), Trailer { expansion: Some("openzt:expansion/x".into()), ..Trailer::default() }] {
             let mut file = b"world data".to_vec();
             file.extend(trailer.encode().unwrap());
             assert_eq!(decode(&file), Some((10, trailer)));
+        }
+    }
+
+    #[test]
+    fn only_saved_state_changes_the_format() {
+        for (trailer, format) in [(sample(), FORMAT), (with_state(), FORMAT_WITH_STATE)] {
+            assert_eq!(trailer.encode().unwrap()[..4], format.to_le_bytes());
         }
     }
 

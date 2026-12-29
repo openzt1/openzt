@@ -140,7 +140,7 @@ impl Event {
         for (key, field) in &self.fields {
             let value = match field {
                 Field::Entity(id) => Entity::new(*id).into_lua(lua)?,
-                Field::Exhibit(identity) => Exhibit(*identity).into_lua(lua)?,
+                Field::Exhibit(identity) => Exhibit::new(*identity).into_lua(lua)?,
                 Field::Type(entity_type) => entity_type.clone().into_lua(lua)?,
                 Field::Integer(value) => value.into_lua(lua)?,
                 Field::Number(value) => value.into_lua(lua)?,
@@ -351,6 +351,7 @@ pub(crate) fn deliver() {
         QUEUE.clear();
         return;
     }
+    super::saved::show_warning();
     let dev = get_openzt_config().dev;
     let handler_budget = Duration::from_millis(dev.script_time_budget_ms.into());
     super::deliver_queued(&QUEUE, handler_budget, Duration::from_millis(dev.script_tick_budget_ms.into()));
@@ -359,6 +360,7 @@ pub(crate) fn deliver() {
 /// [`deliver`]s everything queued, however long it takes, so that a test does not depend on the machine's speed.
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) fn deliver_all() {
+    super::saved::show_warning();
     let handler_budget = Duration::from_millis(get_openzt_config().dev.script_time_budget_ms.into());
     super::deliver_queued(&QUEUE, handler_budget, Duration::MAX);
 }

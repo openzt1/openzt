@@ -12,7 +12,7 @@ use super::events::{self, Listener, Queue};
 use super::format::{Output, MAX_OUTPUT_BYTES};
 use super::limits::{is_memory_full, Budget, MEMORY_LIMIT};
 use super::sandbox::{load_script, sandbox, LogRoom, ScriptFiles};
-use super::{limited_lua, set_memory_limit};
+use super::{limited_lua, saved, set_memory_limit};
 use crate::resource_manager::mod_config::get_openzt_config;
 
 const MAIN: &str = "main.luau";
@@ -115,10 +115,27 @@ fn run_main(mod_id: &str, files: ScriptFiles, time_budget: Duration) -> Result<L
     Ok(lua)
 }
 
+/// Reads the running mods' saved tables for the zoo being saved, unless a mod is running.
+pub(super) fn capture_saved() {
+    let Ok(scripts) = SCRIPTS.try_lock() else {
+        return;
+    };
+    for (mod_id, script) in scripts.iter() {
+        if let Script::Running(lua) = script {
+            saved::capture(lua, mod_id);
+        }
+    }
+}
+
 /// Delivers `queue` to the mods in load order and then to `console`, returning why the console exceeded a limit. A mod
 /// that exceeds one is disabled.
 pub(super) fn deliver(queue: &Queue, console: &Lua, time_budget: Duration, tick_budget: Duration) -> Option<String> {
     let mut scripts = SCRIPTS.try_lock().ok()?;
+    for (mod_id, script) in scripts.iter() {
+        if let Script::Running(lua) = script {
+            saved::refresh(lua, mod_id);
+        }
+    }
     let mut listeners: Vec<Listener> = scripts
         .iter()
         .enumerate()
@@ -134,6 +151,9 @@ pub(super) fn deliver(queue: &Queue, console: &Lua, time_budget: Duration, tick_
     for (failed, e) in failures {
         error!("mod `{failed}`: script disabled: {e}");
         if let Some((_, script)) = scripts.iter_mut().find(|(mod_id, _)| *mod_id == failed) {
+            if let Script::Running(lua) = script {
+                saved::capture(lua, &failed);
+            }
             *script = Script::Failed(e);
         }
     }

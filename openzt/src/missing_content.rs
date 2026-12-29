@@ -76,20 +76,37 @@ fn changed_sources<'a>(content: &'a BTreeMap<Vec<u8>, Source>, sources: &'a BTre
         .collect()
 }
 
-fn message(missing: &BTreeSet<String>) -> String {
-    let mut text = String::from("This zoo needs content that isn't installed: ");
-    for (index, name) in missing.iter().enumerate() {
+/// `intro`, the names and `outro`, with names left off and counted where the dialog cannot hold them all.
+fn listing<'a>(intro: &str, names: impl ExactSizeIterator<Item = &'a String>, outro: &str) -> String {
+    let length = |text: &str| encode_bounded(text, game_encoding(), usize::MAX).len();
+    let (count, mut text) = (names.len(), intro.to_string());
+    for (index, name) in names.enumerate() {
         let separator = if index == 0 { "" } else { ", " };
-        let after = missing.len() - index - 1;
+        let after = count - index - 1;
         let room_for_the_rest = if after == 0 { 0 } else { format!(", and {after} more").len() };
         let longer = format!("{text}{separator}{name}");
-        if encode_bounded(&longer, game_encoding(), usize::MAX).len() + room_for_the_rest > MESSAGE_LIMIT {
+        if length(&longer) + room_for_the_rest + length(outro) > MESSAGE_LIMIT {
             text.push_str(&format!("{separator}and {} more", after + 1));
             break;
         }
         text = longer;
     }
-    text
+    text + outro
+}
+
+fn message(missing: &BTreeSet<String>) -> String {
+    listing("This zoo needs content that isn't installed: ", missing.iter(), "")
+}
+
+/// The string ID of a dialog showing `text`. The dialog keeps the text of an ID it already shows, so each message has an
+/// ID of its own. No save holds one.
+fn message_id(text: String) -> u32 {
+    string_ids::register(&format!("openzt:message/{text}"), KeyedString::plain(text)).unwrap_or(DAMAGED_FILE_STRING_ID)
+}
+
+/// Shows the player `intro`, `names` and `outro` in an error dialog, without waiting for it to be closed.
+pub(crate) fn show_listing(intro: &str, names: &[String], outro: &str) {
+    show(message_id(listing(intro, names.iter(), outro)));
 }
 
 /// The string ID of the message refusing a save that lists `content`, or `None` if all of it is installed.
@@ -103,9 +120,7 @@ pub(crate) fn refusal(content: &BTreeMap<Vec<u8>, Source>) -> Option<u32> {
     }
     let text = message(&missing);
     error!("Refusing to load: {text}");
-    // The dialog keeps the text of an ID it already shows, so each message has an ID of its own. No save holds one.
-    let id = string_ids::register(&format!("openzt:message/{text}"), KeyedString::plain(text));
-    Some(id.unwrap_or(DAMAGED_FILE_STRING_ID))
+    Some(message_id(text))
 }
 
 pub(crate) fn log_changed(content: &BTreeMap<Vec<u8>, Source>) {
@@ -285,5 +300,8 @@ mod tests {
         assert!(text.len() <= MESSAGE_LIMIT, "{} bytes", text.len());
         let named = text.matches("mod_number_").count();
         assert!(named > 10 && text.ends_with(&format!(", and {} more", 100 - named)), "{text}");
+
+        let text = listing("Mods: ", many.iter(), ". Gone.");
+        assert!(text.len() <= MESSAGE_LIMIT && text.ends_with(" more. Gone."), "{text}");
     }
 }
