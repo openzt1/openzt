@@ -48,7 +48,9 @@ A reply holds everything the chunk `print`ed, then all of its return values sepa
 follows whatever was printed. `print` writes to the client, not to the game's output, and does not call `__tostring`.
 
 Tables are shown with sorted keys, repeated ancestors as `<cycle>` and tables nested more than 8 deep as `{...}`. A reply
-longer than 1 MiB is truncated, and a table with more than 100,000 entries is not listed.
+longer than 1 MiB is truncated, and a table with more than 100,000 entries is not listed. Formatting is also limited in
+the work it does: a table that needs more than 500,000 entry visits, or 16 MiB of copied strings, is shown as
+`<too much to format>`, as are the tables after it in the same reply or `print` call.
 
 ```lua
 print("cash", zoostats())            -- printed text comes first

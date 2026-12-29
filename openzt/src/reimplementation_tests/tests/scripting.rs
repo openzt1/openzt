@@ -1263,6 +1263,11 @@ pub(crate) fn run_scripting_luau_live_test(failure_log: &mut Option<std::fs::Fil
     let cases = [
         ("return ping()", "pong"),
         ("print('printed', ping()) return 1, nil", "printed\tpong\n1\tnil"),
+        // 10^8 visits to format, were the formatter's work not limited.
+        (
+            "local t = {} for level = 1, 8 do local u = {} for i = 1, 10 do u[{}] = t end t = u end return t, 1",
+            "<too much to format>\t1",
+        ),
         ("local x = 1", ""),
         // The game runs the x87 unit at 24-bit precision; the VM's doubles must not be rounded to it.
         ("local a, b = tonumber('16777216'), tonumber('1') return a + b", "16777217"),

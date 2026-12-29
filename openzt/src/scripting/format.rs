@@ -1,7 +1,9 @@
 //! Renders Lua values as console text. Tables are read raw, so no Lua code (metamethods included) runs.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use mlua::{Table, Value};
 
@@ -11,10 +13,17 @@ pub const MAX_OUTPUT_BYTES: usize = 1 << 20;
 pub const MAX_DEPTH: usize = 8;
 /// Sorting needs a table's entries all held at once, and each one occupies mlua's bounded reference stack.
 pub const MAX_HELD_ENTRIES: usize = 100_000;
+/// Table visits and entries one call may go through. Formatting runs on the game thread, outside the time budget.
+pub const MAX_VISITED_ENTRIES: usize = 500_000;
+/// Bytes of strings and error messages one call may copy.
+pub const MAX_COPIED_BYTES: usize = 16 << 20;
 /// How much of a table, function or userdata key (and its value) takes part in ordering.
 const SORT_TEXT_BYTES: usize = 256;
+/// A scan slower than this per entry was mostly empty slots, which the work limits do not count.
+const SLOW_SCAN_PER_ENTRY: Duration = Duration::from_micros(2);
 
 const TRUNCATED: &str = "... (output truncated)";
+const TOO_MUCH_WORK: &str = "<too much to format>";
 
 /// Text capped at a byte limit.
 pub struct Output {
@@ -54,19 +63,31 @@ impl Output {
     fn room(&self) -> usize {
         self.limit - self.text.len()
     }
+
+    /// Drops what was written after the first `length` bytes, none of which had been truncated.
+    fn rewind(&mut self, length: usize) {
+        self.text.truncate(length);
+        self.truncated = false;
+    }
 }
 
-/// Writes the values separated by tabs, as `print` does.
+/// Writes the values separated by tabs, as `print` does. A table or error that takes the call past its work limits is
+/// replaced as a whole, since what had been written of it depends on hash order.
 pub fn write_values<'a>(out: &mut Output, values: impl IntoIterator<Item = &'a Value>) {
     let mut formatter = Formatter::default();
     for (index, value) in values.into_iter().enumerate() {
-        if out.is_truncated() {
-            return;
-        }
         if index > 0 {
             out.push("\t");
         }
+        if out.is_truncated() {
+            return;
+        }
+        let start = out.text.len();
         formatter.write(out, value);
+        if formatter.is_exhausted() && matches!(value, Value::Table(_) | Value::Error(_)) {
+            out.rewind(start);
+            out.push(TOO_MUCH_WORK);
+        }
     }
 }
 
@@ -76,8 +97,29 @@ struct Formatter {
     open: Vec<*const c_void>,
     /// Entries held by the tables in `open`.
     held: usize,
-    /// Tables already found too large, so that repeated references do not walk them again.
-    too_large: HashSet<*const c_void>,
+    /// Tables found to have more entries than this, so that repeated references do not walk them again.
+    too_large: HashMap<*const c_void, usize>,
+    /// Tables which were slow to scan.
+    cache: HashMap<*const c_void, Rc<Scan>>,
+    cached_entries: usize,
+    /// Work done so far. It is counted the same whether or not the cache saved it, so that hash order cannot change
+    /// whether a value is within the limits.
+    visited: usize,
+    copied: usize,
+}
+
+struct Scan {
+    entries: Vec<(Value, Value)>,
+    /// Bytes copied to read the entries.
+    copied: usize,
+}
+
+/// Reading an error from a table copies its message.
+fn bytes_copied_reading(value: &Value) -> usize {
+    match value {
+        Value::Error(e) => e.to_string().len(),
+        _ => 0,
+    }
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -89,6 +131,51 @@ enum SortKey {
 }
 
 impl Formatter {
+    fn is_exhausted(&self) -> bool {
+        self.visited > MAX_VISITED_ENTRIES || self.copied > MAX_COPIED_BYTES
+    }
+
+    /// The table's entries, or `None` if it has more than `room` of them or the work ran out.
+    fn scan(&mut self, table: &Table, room: usize) -> Option<Rc<Scan>> {
+        let pointer = table.to_pointer();
+        if let Some(scan) = self.cache.get(&pointer) {
+            self.visited += 1 + scan.entries.len().min(room + 1);
+            self.copied += scan.copied;
+            return (scan.entries.len() <= room && !self.is_exhausted()).then(|| scan.clone());
+        }
+        if self.too_large.get(&pointer).is_some_and(|&more_than| room <= more_than) {
+            self.visited += room + 2;
+            return None;
+        }
+
+        let started = Instant::now();
+        let mut scan = Scan { entries: Vec::new(), copied: 0 };
+        self.visited += 1;
+        for (key, value) in table.pairs::<Value, Value>().flatten() {
+            let copied = bytes_copied_reading(&key) + bytes_copied_reading(&value);
+            self.visited += 1;
+            self.copied += copied;
+            scan.copied += copied;
+            if self.is_exhausted() {
+                return None;
+            }
+            if scan.entries.len() == room {
+                self.too_large.insert(pointer, room);
+                return None;
+            }
+            scan.entries.push((key, value));
+        }
+
+        let count = scan.entries.len();
+        let scan = Rc::new(scan);
+        // The cap bounds the references the cache keeps alive.
+        if started.elapsed() > SLOW_SCAN_PER_ENTRY * (count as u32 + 1) && self.cached_entries + count <= MAX_HELD_ENTRIES {
+            self.cached_entries += count;
+            self.cache.insert(pointer, scan.clone());
+        }
+        Some(scan)
+    }
+
     fn write(&mut self, out: &mut Output, value: &Value) {
         match value {
             Value::Nil => out.push("nil"),
@@ -99,6 +186,7 @@ impl Formatter {
                 // Convert no more than can fit; the extra bytes keep a split character past the limit.
                 let bytes = s.as_bytes();
                 let shown = bytes.len().min(out.room().saturating_add(4));
+                self.copied += shown;
                 out.push(&String::from_utf8_lossy(&bytes[..shown]));
             }
             Value::Table(t) => self.write_table(out, t),
@@ -108,12 +196,19 @@ impl Formatter {
             Value::Thread(_) => out.push("<thread>"),
             Value::UserData(_) => out.push("<userdata>"),
             Value::LightUserData(_) => out.push("<lightuserdata>"),
-            Value::Error(e) => out.push(&format!("<error: {e}>")),
+            Value::Error(e) => {
+                let message = e.to_string();
+                self.copied += message.len();
+                out.push(&format!("<error: {message}>"));
+            }
             Value::Other(_) => out.push("<unknown>"),
         }
     }
 
     fn write_table(&mut self, out: &mut Output, table: &Table) {
+        if self.is_exhausted() || out.is_truncated() {
+            return;
+        }
         let pointer = table.to_pointer();
         if self.open.contains(&pointer) {
             return out.push("<cycle>");
@@ -122,26 +217,30 @@ impl Formatter {
             return out.push("{...}");
         }
 
-        let room = MAX_HELD_ENTRIES - self.held;
-        let mut entries = Vec::new();
-        if !self.too_large.contains(&pointer) {
-            entries.extend(table.pairs::<Value, Value>().flatten().take(room + 1));
-        }
-        if self.too_large.contains(&pointer) || entries.len() > room {
-            self.too_large.insert(pointer);
-            return out.push("{<too many entries>}");
-        }
+        let Some(scan) = self.scan(table, MAX_HELD_ENTRIES - self.held) else {
+            if !self.is_exhausted() {
+                out.push("{<too many entries>}");
+            }
+            return;
+        };
 
-        let count = entries.len();
+        let count = scan.entries.len();
         self.held += count;
         self.open.push(pointer);
 
-        let mut sorted: Vec<_> = entries.into_iter().map(|(key, value)| (self.sort_key(&key, &value), key, value)).collect();
+        let mut sorted = Vec::with_capacity(count);
+        for (key, value) in &scan.entries {
+            let sort_key = self.sort_key(key, value);
+            if self.is_exhausted() {
+                break;
+            }
+            sorted.push((sort_key, key, value));
+        }
         sorted.sort_by(|a, b| a.0.cmp(&b.0));
 
         out.push("{");
         for (index, (_, key, value)) in sorted.iter().enumerate() {
-            if out.is_truncated() {
+            if out.is_truncated() || self.is_exhausted() {
                 break;
             }
             if index > 0 {
@@ -167,7 +266,11 @@ impl Formatter {
             Value::Boolean(b) => SortKey::Boolean(*b),
             Value::Integer(i) => number(*i as f64),
             Value::Number(n) => number(*n),
-            Value::String(s) => SortKey::String(s.as_bytes().to_vec()),
+            Value::String(s) => {
+                let bytes = s.as_bytes();
+                self.copied += bytes.len();
+                SortKey::String(if self.is_exhausted() { Vec::new() } else { bytes.to_vec() })
+            }
             _ => {
                 let mut text = Output::new(SORT_TEXT_BYTES);
                 self.write(&mut text, key);
@@ -180,7 +283,7 @@ impl Formatter {
 
 #[cfg(test)]
 mod tests {
-    use mlua::Lua;
+    use mlua::{Lua, MultiValue};
 
     use super::*;
 
@@ -265,6 +368,7 @@ mod tests {
         let lua = Lua::new();
         let table = "local t = {} for i = 1, 8 do local u = {} for j = 1, 100 do u[j] = t end t = u end return t";
         assert_eq!(render_capped(&lua, table, 1000).len(), 1000 + TRUNCATED.len());
+        assert!(render_capped(&lua, table, MAX_OUTPUT_BYTES).ends_with(TRUNCATED));
     }
 
     #[test]
@@ -273,6 +377,63 @@ mod tests {
         assert_eq!(render(&table), "{1 = {<too many entries>}, 2 = {<too many entries>}}");
         let exact = format!("return table.create({}, 0)", MAX_HELD_ENTRIES - 1);
         assert!(render(&exact).starts_with("{1 = 0, 2 = 0, "));
+    }
+
+    /// Eight levels of ten table keys sharing the level below, which is 10^8 visits to format.
+    const NESTED_TABLE_KEYS: &str =
+        "local t = {} for level = 1, 8 do local u = {} for i = 1, 10 do u[{}] = t end t = u end return t";
+
+    #[test]
+    fn nested_table_keys_stop_at_the_work_limit() {
+        assert_eq!(render(NESTED_TABLE_KEYS), TOO_MUCH_WORK);
+    }
+
+    #[test]
+    fn many_table_keys_sharing_a_large_value_stop_at_the_work_limit() {
+        let table = "local v = {} for i = 1, 4000 do v[i] = i end local t = {} for i = 1, 4000 do t[{}] = v end return t";
+        assert_eq!(render(table), TOO_MUCH_WORK);
+    }
+
+    #[test]
+    fn a_long_string_key_reached_many_times_stops_at_the_work_limit() {
+        // Every sort key of `t` copies the long key out of `inner`.
+        let table = "local inner = { [string.rep('k', 1000000)] = 1 } local t = {} for i = 1, 1000 do t[{}] = inner end return t";
+        assert_eq!(render(table), TOO_MUCH_WORK);
+    }
+
+    #[test]
+    fn large_errors_reached_many_times_stop_at_the_work_limit() {
+        let lua = Lua::new();
+        let error = Value::Error(Box::new(mlua::Error::runtime("x".repeat(1 << 20))));
+        lua.globals().set("e", error).unwrap();
+        let table = "local t = {} for i = 1, 1000 do t[i] = e end return t";
+        assert_eq!(render_capped(&lua, table, MAX_OUTPUT_BYTES), TOO_MUCH_WORK);
+    }
+
+    #[test]
+    fn the_marker_replaces_the_whole_value_and_the_limit_covers_the_call() {
+        let lua = Lua::new();
+        let chunk = format!("local big = (function() {NESTED_TABLE_KEYS} end)() return 1, big, 'two', {{}}, 3");
+        let values: MultiValue = lua.load(chunk).eval().unwrap();
+        let mut out = Output::new(MAX_OUTPUT_BYTES);
+        write_values(&mut out, &values);
+        assert_eq!(out.finish(), format!("1\t{TOO_MUCH_WORK}\ttwo\t{TOO_MUCH_WORK}\t3"));
+    }
+
+    #[test]
+    fn repeated_references_within_the_limit_are_all_written() {
+        let table = "local v = {} for i = 1, 100 do v[i] = i end local t = {} for i = 1, 100 do t[{}] = v end return t";
+        assert_eq!(render(table).matches("100 = 100").count(), 100);
+    }
+
+    #[test]
+    fn sparse_tables_reached_many_times_are_scanned_once() {
+        let table = "local sparse = {} for i = 1, 200000 do sparse['k' .. i] = true end \
+                     for k in pairs(sparse) do sparse[k] = nil end return table.create(50000, sparse)";
+        let started = Instant::now();
+        let rendered = render(table);
+        assert!(rendered.starts_with("{1 = {}, 2 = {}, ") && rendered.ends_with("50000 = {}}"));
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
     }
 
     #[test]
