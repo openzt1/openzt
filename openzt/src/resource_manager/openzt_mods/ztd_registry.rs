@@ -4,6 +4,7 @@
 //! are loaded, enabling the `ztd_loaded` patch condition to check if a ZTD was
 //! loaded earlier in the load order.
 
+use std::path::Path;
 use std::sync::LazyLock;
 use std::{collections::HashMap, sync::Mutex};
 
@@ -62,6 +63,15 @@ pub fn register_mod_ztd(mod_id: &str, ztd_filename: &str) {
 pub fn get_mod_ztd(mod_id: &str) -> Option<String> {
     let map = MOD_TO_ZTD.lock().unwrap();
     map.get(mod_id).cloned()
+}
+
+/// Whether the mod's archive is listed in `mod_loading.disabled`. Its content is loaded all the same, but its scripts are
+/// not run and it is not one of the enabled mods.
+pub fn is_mod_archive_disabled(mod_id: &str) -> bool {
+    // A mod's archive is recorded by its path, and the load order by file name.
+    let Some(path) = get_mod_ztd(mod_id) else { return false };
+    let Some(ztd) = Path::new(&path).file_name().and_then(|name| name.to_str()) else { return false };
+    ZTD_LOAD_ORDER.lock().unwrap().get(ztd).is_some_and(|&(_, status)| status == ZtdLoadStatus::Disabled)
 }
 
 /// Get the load position of a ZTD

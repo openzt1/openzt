@@ -7,6 +7,10 @@ pub trait FieldAccessorAsStringTrait {
     fn field_value(&self, field_name: &str) -> Option<FieldValue>;
     /// Adds the names [`field_value`](Self::field_value) answers, those of the deref field first.
     fn field_names(&self, names: &mut Vec<&'static str>);
+    /// [`field_names`](Self::field_names) without a value to ask.
+    fn type_field_names(names: &mut Vec<&'static str>)
+    where
+        Self: Sized;
     /// Writes `value` to the field, an error when it cannot be written or does not take such a value. `None` for a name
     /// [`field_value`](Self::field_value) does not answer.
     fn set_value(&self, field_name: &str, value: &FieldValue) -> Option<Result<(), String>>;

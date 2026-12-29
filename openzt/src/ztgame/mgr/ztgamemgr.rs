@@ -905,7 +905,7 @@ pub fn command_add_cash(amount: f32) -> mlua::Result<String> {
         return Err(mlua::Error::runtime(format!("add_cash takes a finite amount, not {amount}")));
     }
     let ptr = globals().ztgamemgr_ptr();
-    unsafe { (*ptr).add_cash(amount) };
+    crate::scripting::sources::changing_cash("script", Some("console"), || unsafe { (*ptr).add_cash(amount) });
     Ok(format!("Added ${}", amount))
 }
 

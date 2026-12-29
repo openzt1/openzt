@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use field_accessor_as_string_trait::{FieldAccessorAsStringTrait, FieldValue};
 use mlua::{IntoLua, Lua, MetaMethod, Table, UserData, UserDataMethods, UserDataRef, Value};
 
+use super::type_writes::{self, Write};
 use super::{placement, text};
 
 use crate::bfentity::geometry::{get_tile, world_map};
@@ -89,7 +90,7 @@ pub(super) fn class_of_entity(entity: u32) -> Option<&'static str> {
     class_of_vtable(get_from_memory(entity_type))
 }
 
-/// The names a type goes by, `(kind, variant)`. Animals, people, fences, walls and tank filters are named by `zt_type`
+/// The names a type goes by, `(type_name, subtype_name)`. Animals, people, fences, walls and tank filters are named by `zt_type`
 /// and vary by `zt_sub_type`; for the rest `zt_type` is only a category, and `zt_sub_type` is the name.
 fn names_of(address: u32) -> (String, String) {
     let name = |offset| decode_game_text(&object_bytes(address + offset));
@@ -148,17 +149,18 @@ pub(super) fn types_of(class: Option<&'static str>) -> impl Iterator<Item = Enti
         .chain(items.into_iter().map(|(name, item)| EntityType::item(&name, item)))
 }
 
-/// The type of `class` named `kind` and `variant`. Without a variant, the kind's default one, or else its first.
-pub(super) fn find_type(class: &'static str, kind: &str, variant: Option<&str>) -> Option<EntityType> {
-    let mut of_kind = types_of(Some(class)).filter(|entity_type| entity_type.kind == kind);
-    match variant {
-        Some(variant) => of_kind.find(|entity_type| entity_type.variant == variant),
+/// The type of `class` named `type_name` and `subtype_name`. Without a subtype name, the default one of that type name,
+/// or else its first.
+pub(super) fn find_type(class: &'static str, type_name: &str, subtype_name: Option<&str>) -> Option<EntityType> {
+    let mut of_name = types_of(Some(class)).filter(|entity_type| entity_type.type_name == type_name);
+    match subtype_name {
+        Some(subtype_name) => of_name.find(|entity_type| entity_type.subtype_name == subtype_name),
         None => {
-            let of_kind: Vec<EntityType> = of_kind.collect();
+            let of_name: Vec<EntityType> = of_name.collect();
             let is_default = |entity_type: &&EntityType| {
-                class != ITEM && decode_game_text(&object_bytes(entity_type.address + TYPE_DEFAULT_SUBTYPE)) == entity_type.variant
+                class != ITEM && decode_game_text(&object_bytes(entity_type.address + TYPE_DEFAULT_SUBTYPE)) == entity_type.subtype_name
             };
-            of_kind.iter().find(is_default).or_else(|| of_kind.first()).cloned()
+            of_name.iter().find(is_default).or_else(|| of_name.first()).cloned()
         }
     }
 }
@@ -187,6 +189,7 @@ static WORLD_LOAD: AtomicU32 = AtomicU32::new(0);
 /// Makes every entity and exhibit handle stale. The IDs of the next world are not those of this one, even for the same
 /// save.
 pub(super) fn world_replaced() {
+    super::type_writes::world_replaced();
     WORLD_LOAD.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -327,27 +330,27 @@ fn add_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
 #[derive(Debug, Clone)]
 pub(crate) struct EntityType {
     pub class: &'static str,
-    pub kind: String,
-    pub variant: String,
+    pub type_name: String,
+    pub subtype_name: String,
     /// Where the type was last found.
     pub address: u32,
 }
 
 impl PartialEq for EntityType {
     fn eq(&self, other: &Self) -> bool {
-        (self.class, &self.kind, &self.variant) == (other.class, &other.kind, &other.variant)
+        (self.class, &self.type_name, &self.subtype_name) == (other.class, &other.type_name, &other.subtype_name)
     }
 }
 
 impl EntityType {
     /// Reads the `BFEntityType` at `address`.
     pub(crate) fn of(address: u32) -> Self {
-        let (kind, variant) = names_of(address);
-        EntityType { class: class_of_vtable(get_from_memory(address)).unwrap_or_default(), kind, variant, address }
+        let (type_name, subtype_name) = names_of(address);
+        EntityType { class: class_of_vtable(get_from_memory(address)).unwrap_or_default(), type_name, subtype_name, address }
     }
 
     fn item(name: &[u8], address: u32) -> Self {
-        EntityType { class: ITEM, kind: decode_game_text(name), variant: String::new(), address }
+        EntityType { class: ITEM, type_name: decode_game_text(name), subtype_name: String::new(), address }
     }
 
     fn is_item(&self) -> bool {
@@ -358,7 +361,7 @@ impl EntityType {
         if self.is_item() {
             return crate::ztitem::all_items()
                 .into_iter()
-                .find(|(name, _)| decode_game_text(name) == self.kind)
+                .find(|(name, _)| decode_game_text(name) == self.type_name)
                 .map(|(_, item)| item)
                 .ok_or_else(|| mlua::Error::runtime(format!("{self} is not loaded")));
         }
@@ -373,7 +376,7 @@ impl EntityType {
     /// The extension data a mod attached to this type.
     fn extension(&self) -> mlua::Result<Option<ExtensionRecord>> {
         let address = self.resolve()?;
-        let base = if self.is_item() { Some(format!("legacy.items.{}", self.kind)) } else { get_type_base(address) };
+        let base = if self.is_item() { Some(format!("legacy.items.{}", self.type_name)) } else { get_type_base(address) };
         Ok(base.and_then(|base| get_extension_by_base(&base)))
     }
 
@@ -394,12 +397,17 @@ impl EntityType {
         self.record()?.field_value(key).ok_or_else(|| mlua::Error::runtime(format!("{self} has no property `{key}`")))
     }
 
-    fn set_property(&self, key: &str, value: &FieldValue) -> mlua::Result<()> {
+    /// [`write_property`](Self::write_property) of a value the game can take.
+    pub(super) fn set_property(&self, key: &str, value: &FieldValue) -> mlua::Result<()> {
         let record = self.record()?;
-        let refused = |e: String| mlua::Error::runtime(format!("{self} property `{key}`: {e}"));
-        check_limit(self.class, key, value, |field| record.field_value(field)).map_err(refused)?;
-        let written = record.set_value(key, value).ok_or_else(|| mlua::Error::runtime(format!("{self} has no property `{key}`")))?;
-        written.map_err(refused)
+        check_limit(self.class, key, value, |field| record.field_value(field))
+            .map_err(|e| mlua::Error::runtime(format!("{self} property `{key}`: {e}")))?;
+        self.write_property(key, value)
+    }
+
+    pub(super) fn write_property(&self, key: &str, value: &FieldValue) -> mlua::Result<()> {
+        let written = self.record()?.set_value(key, value).ok_or_else(|| mlua::Error::runtime(format!("{self} has no property `{key}`")))?;
+        written.map_err(|e| mlua::Error::runtime(format!("{self} property `{key}`: {e}")))
     }
 
     fn name(&self) -> mlua::Result<String> {
@@ -408,13 +416,13 @@ impl EntityType {
         Ok(decode_game_text(&crate::string_registry::load_game_bytes(name_id)))
     }
 
-    fn is_available(&self) -> mlua::Result<bool> {
+    pub(super) fn is_available(&self) -> mlua::Result<bool> {
         let address = self.resolve()?;
         Ok(self.is_item() || get_from_memory::<u8>(address + TYPE_AVAILABLE) != 0)
     }
 
     /// Locks or unlocks the type, as research does.
-    fn set_available(&self, available: bool) -> mlua::Result<()> {
+    pub(super) fn set_available(&self, available: bool) -> mlua::Result<()> {
         let address = self.resolve()?;
         if !self.is_item() {
             // SAFETY: the address is a loaded entity type's.
@@ -430,7 +438,7 @@ impl EntityType {
 
 impl std::fmt::Display for EntityType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "entity type {}/{}", self.kind, self.variant)
+        write!(f, "entity type {}/{}", self.type_name, self.subtype_name)
     }
 }
 
@@ -553,17 +561,17 @@ fn value_of(value: Value, depth: u32) -> mlua::Result<FieldValue> {
 impl UserData for EntityType {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("class", |_, this, ()| Ok(this.class));
-        methods.add_method("kind", |_, this, ()| Ok(this.kind.clone()));
-        methods.add_method("variant", |_, this, ()| Ok(this.variant.clone()));
+        methods.add_method("type_name", |_, this, ()| Ok(this.type_name.clone()));
+        methods.add_method("subtype_name", |_, this, ()| Ok(this.subtype_name.clone()));
         methods.add_method("name", |_, this, ()| this.name());
         methods.add_method("has_tag", |_, this, tag: String| Ok(this.extension()?.is_some_and(|record| record.extension.tags().contains(&tag))));
         methods.add_method("attribute", |_, this, key: String| {
             Ok(this.extension()?.and_then(|record| record.extension.attributes().get(&key).cloned()))
         });
         methods.add_method("get", |lua, this, key: String| property_value(lua, this.property(&key)?));
-        methods.add_method("set", |_, this, (key, value): (String, Value)| this.set_property(&key, &value_of(value, 0)?));
+        methods.add_method("set", |lua, this, (key, value): (String, Value)| type_writes::write(lua, this, Write::Property(key, value_of(value, 0)?)));
         methods.add_method("is_available", |_, this, ()| this.is_available());
-        methods.add_method("set_available", |_, this, available: bool| this.set_available(available));
+        methods.add_method("set_available", |lua, this, available: bool| type_writes::write(lua, this, Write::Available(available)));
         methods.add_method("entities", |_, this, ()| {
             let address = this.resolve()?;
             let of_type = all_entities().filter(|&(entity, _)| get_from_memory::<u32>(entity + ENTITY_TYPE) == address);

@@ -53,6 +53,7 @@ use crate::{
     ztresearch::ZTResearchMgr,
     ztanimaltype,
     ztanimaltype_config::int_list,
+    scripting::sources,
 };
 
 /// `GLOBAL_BFUIMgr`, an object, as an RVA.
@@ -433,8 +434,8 @@ pub(crate) unsafe fn trigger03(this: u32, completing: bool) {
     unsafe {
         match field(this, simple_offsets::TRULEB) {
             0 => donate(amount),
-            1 => add_cash(amount),
-            2 => set_cash(amount),
+            1 => sources::changing_cash("scenario", None, || add_cash(amount)),
+            2 => sources::changing_cash("scenario", None, || set_cash(amount)),
             _ => {}
         }
     }

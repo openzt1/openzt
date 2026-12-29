@@ -8,7 +8,7 @@ use mlua::{Lua, Table, UserDataRef, Value};
 
 use super::events::game_running;
 use super::handles::{self, tile_argument, EntityType};
-use super::{placement, text};
+use super::{placement, saved, sources, text};
 use crate::encoding_utils::decode_game_text;
 use crate::globals::globals;
 use crate::util::ref_from_memory;
@@ -45,25 +45,27 @@ fn money(amount: f64) -> mlua::Result<f32> {
     Ok(held)
 }
 
-/// Adds the writers of `zoo.cash` to its table.
-pub(super) fn add_cash_writers(lua: &Lua, cash: &Table) -> mlua::Result<()> {
+/// Adds the writers of `zoo.cash` to its table, for scripts of `mod_id`.
+pub(super) fn add_cash_writers(lua: &Lua, cash: &Table, mod_id: &str) -> mlua::Result<()> {
+    let setter = mod_id.to_string();
     cash.raw_set(
         "set_balance",
-        lua.create_function(|_, amount: f64| {
+        lua.create_function(move |_, amount: f64| {
             let amount = money(amount)?;
             require_game()?;
             // SAFETY: a running game has a game manager, and this runs on the game thread.
-            unsafe { triggers::set_cash(amount) };
+            sources::changing_cash("script", Some(&setter), || unsafe { triggers::set_cash(amount) });
             Ok(())
         })?,
     )?;
+    let adder = mod_id.to_string();
     cash.raw_set(
         "add",
-        lua.create_function(|_, amount: f64| {
+        lua.create_function(move |_, amount: f64| {
             let amount = money(amount)?;
             require_game()?;
             // SAFETY: as above.
-            unsafe { triggers::add_cash(amount) };
+            sources::changing_cash("script", Some(&adder), || unsafe { triggers::add_cash(amount) });
             Ok(())
         })?,
     )?;
@@ -82,8 +84,10 @@ pub(super) fn add_cash_writers(lua: &Lua, cash: &Table) -> mlua::Result<()> {
     )
 }
 
-/// Adds the writers of `zoo.status` to its table. `status` is the running game's finances and ratings.
-pub(super) fn add_status_writers(lua: &Lua, table: &Table, status: fn() -> mlua::Result<&'static ZooStatus>) -> mlua::Result<()> {
+/// Adds the writers of `zoo.status` to its table. `status` is the running game's finances and ratings, and `owner` the
+/// name the state's saved data is kept under.
+pub(super) fn add_status_writers(lua: &Lua, table: &Table, status: fn() -> mlua::Result<&'static ZooStatus>, owner: &str) -> mlua::Result<()> {
+    let owner = owner.to_string();
     table.raw_set(
         "set_max_guests",
         lua.create_function(move |_, value: i32| {
@@ -91,6 +95,7 @@ pub(super) fn add_status_writers(lua: &Lua, table: &Table, status: fn() -> mlua:
                 return Err(mlua::Error::runtime(format!("the most guests is not negative, as {value} is")));
             }
             status()?.set_max_guests(value);
+            saved::set_max_guests(&owner, value);
             Ok(())
         })?,
     )?;

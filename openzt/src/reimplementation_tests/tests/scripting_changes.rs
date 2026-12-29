@@ -176,6 +176,75 @@ fn check_values(failures: &mut Vec<String>) {
     );
 }
 
+/// `Fence:set_condition`, and `Exhibit:fences` held to what the game counts towards each exhibit's deterioration.
+fn check_fences(failures: &mut Vec<String>) {
+    check(
+        failures,
+        "a fence's condition",
+        "local life = fence:type():get('life')
+        local half = math.round(life / 2) / life
+        fence:set_condition(0.5)
+        near(fence:condition(), half, 'condition')
+        fence:set_condition(0)
+        assert(fence:is_broken() and fence:condition() == 0)
+        fence:set_condition(0.5)
+        assert(not fence:is_broken(), 'not repaired')
+        near(fence:condition(), half, 'repaired condition')
+        fence:set_condition(1)
+        assert(fence:condition() == 1, `{fence:condition()}`)
+        fence:set_condition(0.0001)
+        assert(not fence:is_broken() and fence:condition() > 0, 'a fence with something left is not broken')
+        fence:repair()
+        raises('a ratio is 0 to 1', fence.set_condition, fence, 1.5)
+        raises('is for fence', fence.set_condition, building, 1)
+        local wall = zoo.entities('tank_wall')[1]
+        assert(wall, 'the zoo has no tank wall')
+        raises('does not wear', wall.set_condition, wall, 0.5)",
+    );
+    check(
+        failures,
+        "an exhibit's fences",
+        "local fences = zoo.entities('fence')
+        for _, f in fences do f:repair() end
+        local exhibits = zoo.exhibits()
+        local listed = {}
+        for i, x in exhibits do
+            listed[i] = x:fences()
+            assert(x:deterioration() == 0, `{x:name()} is worn before any fence is`)
+        end
+        local counted, others, shared = 0, 0, 0
+        for _, f in fences do
+            local lists = 0
+            for i in exhibits do
+                if table.find(listed[i], f) then lists += 1 end
+            end
+            if (lists > 0 and counted < 60) or (lists == 0 and others < 20) then
+                if pcall(f.set_condition, f, 0) then
+                    if lists > 0 then counted += 1 else others += 1 end
+                    if lists > 1 then shared += 1 end
+                    for i, x in exhibits do
+                        local expected = if table.find(listed[i], f) then 1 else 0
+                        assert(x:deterioration() == expected, `{f} broken leaves {x:name()} at {x:deterioration()}, not {expected}`)
+                    end
+                    f:repair()
+                end
+            end
+        end
+        assert(counted > 10, `only {counted} fences of exhibits could be broken`)
+        local t
+        for _, f in home:fences() do
+            t = f:type()
+            if t:get('decayed_life') > 0 and pcall(f.set_condition, f, t:get('decayed_life') / t:get('life')) then
+                assert(home:deterioration() == 0.5, `a worn fence leaves it at {home:deterioration()}`)
+                f:repair()
+                assert(home:deterioration() == 0)
+                return
+            end
+        end
+        error('no fence of the exhibit can be worn')",
+    );
+}
+
 /// Fences, tanks, staff and visibility.
 fn check_structures(failures: &mut Vec<String>) {
     check(
@@ -388,8 +457,8 @@ fn check_types_and_items(failures: &mut Vec<String>) {
         "local items = zoo.types('item')
         assert(#items > 5, `{#items} items`)
         for _, item in items do
-            assert(item:class() == 'item' and item:variant() == '' and item:name() ~= nil and item:is_available())
-            assert(zoo.find_type('item', item:kind()) == item)
+            assert(item:class() == 'item' and item:subtype_name() == '' and item:name() ~= nil and item:is_available())
+            assert(zoo.find_type('item', item:type_name()) == item)
             assert(#item:entities() == 0 and not item:has_tag('no.such.tag'))
             assert(type(item:get('hunger_delta')) == 'number' and type(item:get('consume_now')) == 'boolean')
             assert(type(item:get('icon')) == 'string')
@@ -489,7 +558,12 @@ fn check_persistence(failures: &mut Vec<String>) {
         end
         assert(goal, 'no path to walk to')
         assert(walker:goal() == 'random')
-        assert(not walker:walk_to({ x = -1, y = -1 }))",
+        assert(not walker:walk_to({ x = -1, y = -1 }))
+        for _, f in home:fences() do
+            if f ~= fence and pcall(f.set_condition, f, 0.6) then worn = f break end
+        end
+        assert(worn, 'no fence of the exhibit can be worn')
+        worn_to = worn:condition()",
     );
     let before = saved_state(failures);
     // The game moves needs as it goes, so only that it does not recompute them is checked, shortly after writing them.
@@ -505,7 +579,8 @@ fn check_persistence(failures: &mut Vec<String>) {
         assert(guest:bathroom() <= 0.35, `bathroom became {guest:bathroom()}`)",
     );
     simulate(DAY_MS);
-    check(failures, "after a day", "assert(not leaver:exists() or leaver:is_leaving(), 'the guest changed their mind')");
+    check(failures, "after a day", "assert(not leaver:exists() or leaver:is_leaving(), 'the guest changed their mind')
+        assert(worn:condition() <= worn_to or worn:condition() == 1, `the fence went from {worn_to} to {worn:condition()}`)");
     let after = saved_state(failures);
     // A maintenance worker may have repaired the fence.
     let without_fence = |state: &str| state.rsplit_once(' ').map(|(rest, _)| rest.to_string());
@@ -523,8 +598,10 @@ fn check_persistence(failures: &mut Vec<String>) {
         guest:leave()
         needs = { animal:happiness(), animal:hunger(), animal:health(), guest:thirst(), guest:hunger() }
         assigned_name = home:name()
+        worn:set_condition(0.6)
+        worn_to = worn:condition()
         ids = {}
-        for _, name in { 'animal', 'guest', 'keeper', 'building', 'mover', 'turner', 'hidden', 'fence', 'ill' } do
+        for _, name in { 'animal', 'guest', 'keeper', 'building', 'mover', 'turner', 'hidden', 'fence', 'ill', 'worn' } do
             ids[name] = _G[name]:id()
         end",
     );
@@ -558,6 +635,7 @@ fn check_persistence(failures: &mut Vec<String>) {
         near(pool:tank():purity(), 0.25, 'purity')
         assert(guest:is_leaving(), 'the guest forgot they were leaving')
         assert(keeper:assigned_exhibits()[1]:name() == assigned_name)
+        assert(worn:condition() == worn_to, `the fence is at {worn:condition()}, not {worn_to}`)
         home = animal:exhibit()",
     );
 }
@@ -806,6 +884,7 @@ pub(crate) fn run_scripting_changes_live_test(failure_log: &mut Option<std::fs::
     if failures.is_empty() {
         check_values(&mut failures);
         check_structures(&mut failures);
+        check_fences(&mut failures);
         check_placement(&mut failures);
         check_types_and_items(&mut failures);
         check_walk(&mut failures);

@@ -258,10 +258,10 @@ fn entity_of_class(id: u32, classes: &[&str]) -> Option<Entity> {
     entity_by_id(id).filter(|entity| of_class(entity, classes, "").is_ok())
 }
 
-/// The name of the animal species `id`, as `EntityType:kind` gives it.
+/// The name of the animal species `id`, as `EntityType:type_name` gives it.
 fn species_name(id: u32) -> Option<String> {
     let entity_type = crate::ztanimaltype::type_from_id(id);
-    (entity_type != 0).then(|| EntityType::of(entity_type).kind)
+    (entity_type != 0).then(|| EntityType::of(entity_type).type_name)
 }
 
 /// A fence's condition: `1.0` for one which does not wear, `0.0` once broken.
@@ -394,6 +394,12 @@ fn add_fence_methods<M: UserDataMethods<Entity>>(methods: &mut M) {
     });
 }
 
+/// The condition a fence of `life` is given for `ratio` of it, which leaves one of any ratio above `0.0` unbroken.
+fn condition_of_ratio(ratio: f64, life: i32) -> mlua::Result<i32> {
+    let condition = written(Scale { minimum: 0, maximum: life, inverted: false }, ratio)?;
+    Ok(if ratio > 0.0 { condition.max(1) } else { 0 })
+}
+
 /// The need of the building which sells the item record at `item`, under which its buyer carries it. A building that
 /// satisfies several is taken for the one the item itself changes.
 fn need_of_item(item: u32, name: &str) -> Option<&'static [u8]> {
@@ -444,7 +450,7 @@ fn add_guest_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
             return Err(mlua::Error::runtime(format!("{} is not an item", *item)));
         }
         let record = item.resolve()?;
-        Ok(need_of_item(record, &item.kind).is_some_and(|need| guest.give_item(record, need)))
+        Ok(need_of_item(record, &item.type_name).is_some_and(|need| guest.give_item(record, need)))
     });
     methods.add_method("think", |_, this, thought: Value| {
         // The console's strings have no ID to be saved as, so only a text will do here.
@@ -523,6 +529,18 @@ fn add_fence_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
         unsafe { crate::ztfence::set_healthy(fence) };
         Ok(())
     });
+    methods.add_method("set_condition", |_, this, ratio: f64| {
+        let (fence, _) = of_class(this, FENCES, "set_condition")?;
+        // SAFETY: the address is a live fence's.
+        unsafe {
+            let life = crate::ztfence::condition_and_life(fence).map_or(0, |(_, life)| life);
+            if life <= 0 || !(crate::ztfence::is_broken(fence) || crate::ztfence::can_deteriorate(fence)) {
+                return Err(mlua::Error::runtime(format!("entity {} is a fence that does not wear", this.id)));
+            }
+            crate::ztfence::set_condition(fence, condition_of_ratio(ratio, life)?);
+        }
+        Ok(())
+    });
 }
 
 fn add_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
@@ -590,6 +608,16 @@ mod tests {
             [(false, 40, 40, 1.0), (false, 10, 40, 0.25), (false, 0, 40, 0.0), (true, 40, 40, 0.0), (false, 0, 0, 1.0), (true, 0, 0, 0.0)]
         {
             assert_eq!(condition_ratio(broken, condition, life), expected, "{broken} {condition} {life}");
+        }
+    }
+
+    #[test]
+    fn only_a_ratio_of_none_leaves_a_fence_no_condition() {
+        for (ratio, expected) in [(0.0, 0), (0.001, 1), (0.25, 10), (1.0, 40)] {
+            assert_eq!(condition_of_ratio(ratio, 40).unwrap(), expected, "{ratio}");
+        }
+        for ratio in [-0.1, 1.1, f64::NAN] {
+            assert!(condition_of_ratio(ratio, 40).is_err(), "{ratio}");
         }
     }
 

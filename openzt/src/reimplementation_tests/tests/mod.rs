@@ -13,6 +13,8 @@ pub(crate) mod scripting_behaviors;
 pub(crate) mod scripting_changes;
 pub(crate) mod scripting_events;
 pub(crate) mod scripting_saved;
+pub(crate) mod scripting_sample;
+pub(crate) mod scripting_types;
 pub(crate) mod string_ids;
 pub(crate) mod load_string;
 pub(crate) mod missing_content;

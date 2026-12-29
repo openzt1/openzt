@@ -203,13 +203,13 @@ unsafe fn call_vanilla_cdecl(address: u32, args: &[u32]) {
 pub(crate) unsafe fn set_cash(amount: f32) {
     let game_mgr = pointer_variable(GLOBAL_ZTGAMEMGR_RVA);
     let cash = get_from_memory::<f32>(game_mgr + game_mgr::CASH);
-    unsafe { GAME_MGR_ADD_CASH.hooked()(game_mgr as *const u32, amount - cash) };
+    crate::scripting::sources::changing_cash("scenario", None, || unsafe { GAME_MGR_ADD_CASH.hooked()(game_mgr as *const u32, amount - cash) });
 }
 
 /// `ZTScenarioMgr::addCash` (`0x60ccc2`, `stdcall(f32)`): `ZTGameMgr::addCash(amount)`.
 pub(crate) unsafe fn add_cash(amount: f32) {
     let game_mgr = pointer_variable(GLOBAL_ZTGAMEMGR_RVA);
-    unsafe { GAME_MGR_ADD_CASH.hooked()(game_mgr as *const u32, amount) };
+    crate::scripting::sources::changing_cash("scenario", None, || unsafe { GAME_MGR_ADD_CASH.hooked()(game_mgr as *const u32, amount) });
 }
 
 /// `ZTScenarioMgr::resumeScenario` (`0x58fb34`): a manager that is not running becomes running and runs `commonSetup` over the

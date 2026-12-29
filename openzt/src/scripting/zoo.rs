@@ -2,7 +2,7 @@
 
 use mlua::{Lua, Table};
 
-use super::actions;
+use super::{actions, saved};
 use super::events::date_table;
 use super::handles::{self, Entity, EntityType, CLASSES};
 use crate::bfentity::geometry::{footprint_tiles, get_tile};
@@ -53,7 +53,7 @@ fn ratio(points: i32) -> f64 {
     f64::from(points.clamp(0, 100)) / 100.0
 }
 
-fn status_table(lua: &Lua) -> mlua::Result<Table> {
+fn status_table(lua: &Lua, owner: &str) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     let add = |name: &str, read: fn(&ZooStatus) -> f64| {
         table.raw_set(name, lua.create_function(move |_, ()| Ok(read(zoo_status()?)))?)
@@ -85,12 +85,12 @@ fn status_table(lua: &Lua) -> mlua::Result<Table> {
             Ok(globals().zthabitatmgr().get_num_species())
         })?,
     )?;
-    actions::add_status_writers(lua, &table, zoo_status)?;
+    actions::add_status_writers(lua, &table, zoo_status, owner)?;
     table.set_readonly(true);
     Ok(table)
 }
 
-fn cash_table(lua: &Lua) -> mlua::Result<Table> {
+fn cash_table(lua: &Lua, mod_id: &str) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     table.raw_set(
         "balance",
@@ -99,13 +99,13 @@ fn cash_table(lua: &Lua) -> mlua::Result<Table> {
             Ok(f64::from(globals().ztgamemgr().cash()))
         })?,
     )?;
-    actions::add_cash_writers(lua, &table)?;
+    actions::add_cash_writers(lua, &table, mod_id)?;
     table.set_readonly(true);
     Ok(table)
 }
 
-/// Adds the lookups and the zoo's state to the API table of `lua`.
-pub(super) fn register(lua: &Lua, api: &Table) -> mlua::Result<()> {
+/// Adds the lookups and the zoo's state to the API table of `lua`, for the mod `mod_id` or the console.
+pub(super) fn register(lua: &Lua, api: &Table, mod_id: &str, console: bool) -> mlua::Result<()> {
     for (name, classes) in [
         ("animals", &["animal"] as &'static [&'static str]),
         ("guests", &["guest"]),
@@ -125,8 +125,8 @@ pub(super) fn register(lua: &Lua, api: &Table) -> mlua::Result<()> {
     api.raw_set("types", lua.create_function(|_, class: Option<String>| Ok(handles::types_of(optional_class(class)?).collect::<Vec<EntityType>>()))?)?;
     api.raw_set(
         "find_type",
-        lua.create_function(|_, (class, kind, variant): (String, String, Option<String>)| {
-            Ok(handles::find_type(class_named(&class)?, &kind, variant.as_deref()))
+        lua.create_function(|_, (class, type_name, subtype_name): (String, String, Option<String>)| {
+            Ok(handles::find_type(class_named(&class)?, &type_name, subtype_name.as_deref()))
         })?,
     )?;
     api.raw_set(
@@ -137,8 +137,8 @@ pub(super) fn register(lua: &Lua, api: &Table) -> mlua::Result<()> {
         })?,
     )?;
     api.raw_set("is_paused", lua.create_function(|_, ()| Ok(get_from_memory::<u8>(get_module_base("zoo.exe") as u32 + APP_SIM_HELD_RVA) != 0))?)?;
-    api.raw_set("cash", cash_table(lua)?)?;
-    api.raw_set("status", status_table(lua)?)?;
+    api.raw_set("cash", cash_table(lua, mod_id)?)?;
+    api.raw_set("status", status_table(lua, if console { saved::CONSOLE } else { mod_id })?)?;
     actions::register(lua, api)
 }
 

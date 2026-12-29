@@ -356,7 +356,7 @@ pub(crate) fn run_ztmapview_remove_entity_test(failure_log: &mut Option<std::fs:
                 local e = zoo.spawn(type, tile)
                 if e then return e end
             end
-            error(`no tile takes {type:kind()}`)
+            error(`no tile takes {type:type_name()}`)
         end
         local scenery
         for _, e in zoo.entities('scenery') do

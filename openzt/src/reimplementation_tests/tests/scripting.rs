@@ -100,9 +100,9 @@ pub(crate) fn run_scripting_events_live_test(failure_log: &mut Option<std::fs::F
     let subscribed = execute_lua(
         "local zoo = require('@openzt')
         seen, months, again = {}, {}, false
-        zoo.on('entity_removed', function(e) table.insert(seen, `removed {e.id} {e.type:kind()} {e.type:variant()}`) end)
+        zoo.on('entity_removed', function(e) table.insert(seen, `removed {e.id} {e.type:type_name()} {e.type:subtype_name()}`) end)
         zoo.on('entity_added', function(e)
-            table.insert(seen, `added {e.entity:id()} {e.entity:exists()} {e.entity:type():kind()}`)
+            table.insert(seen, `added {e.entity:id()} {e.entity:exists()} {e.entity:type():type_name()}`)
             if again then
                 again = false
                 assert(test_readd_entity())
@@ -328,7 +328,7 @@ pub(crate) fn run_scripting_zoo_live_test(failure_log: &mut Option<std::fs::File
         for i, t in types do
             -- Items are records of their own, checked by SCRIPTING_CHANGES_LIVE.
             if t:class() == 'item' then continue end
-            local label = `{t:class()} {t:kind()}/{t:variant()}`
+            local label = `{t:class()} {t:type_name()}/{t:subtype_name()}`
             local count = 0
             for key in string.gmatch(test_property_names(i), '[^,]+') do
                 local ok, e = pcall(t.get, t, key)
@@ -337,14 +337,14 @@ pub(crate) fn run_scripting_zoo_live_test(failure_log: &mut Option<std::fs::File
             end
             assert(count > 30, `{label} has {count} properties`)
             local zt_type, sub_type = t:get('zt_type'), t:get('zt_sub_type')
-            local with_variant = t:kind() == zt_type and t:variant() == sub_type
-            assert(with_variant or (t:variant() == '' and t:kind() == sub_type), label)
-            assert(with_variant == (table.find({ 'animal', 'guest', 'keeper', 'maintenance_worker', 'tour_guide', 'vehicle', 'fence', 'tank_wall' }, t:class()) ~= nil
+            local has_subtypes = t:type_name() == zt_type and t:subtype_name() == sub_type
+            assert(has_subtypes or (t:subtype_name() == '' and t:type_name() == sub_type), label)
+            assert(has_subtypes == (table.find({ 'animal', 'guest', 'keeper', 'maintenance_worker', 'tour_guide', 'vehicle', 'fence', 'tank_wall' }, t:class()) ~= nil
                 or string.find(zt_type, 'filter', 1, true) ~= nil or sub_type == ''), `{label}: named from {zt_type}/{sub_type}`)
             assert(type(t:get('footprintx')) == 'number' and type(t:get('movable')) == 'boolean', label)
             assert(type(t:name()) == 'string' and type(t:is_available()) == 'boolean', label)
             assert(t:has_tag('no.such.tag') == false and t:attribute('no.such.attribute') == nil, label)
-            assert(zoo.find_type(t:class(), t:kind(), t:variant()) == t, label)
+            assert(zoo.find_type(t:class(), t:type_name(), t:subtype_name()) == t, label)
             assert(not pcall(t.get, t, 'no_such_property') and not pcall(t.get, t, 'vtable'), label)
         end
         local animal = zoo.animals()[1]:type()
@@ -353,7 +353,7 @@ pub(crate) fn run_scripting_zoo_live_test(failure_log: &mut Option<std::fs::File
         assert(type(animal:get('compatible_terrain')) == 'table' and type(animal:get('elements')) == 'table')
         assert(animal:name() ~= '' and #animal:entities() > 0)
         for _, e in animal:entities() do assert(e:type() == animal) end
-        assert(zoo.find_type('animal', animal:kind()):kind() == animal:kind())",
+        assert(zoo.find_type('animal', animal:type_name()):type_name() == animal:type_name())",
     );
 
     // A tag a mod attaches to one of the zoo's types.
@@ -592,7 +592,7 @@ pub(crate) fn run_scripting_exhibits_live_test(failure_log: &mut Option<std::fs:
                 local total, kinds = 0, {{}}
                 for _, a in x:animals() do
                     total += a:happiness()
-                    kinds[a:type():kind()] = true
+                    kinds[a:type():type_name()] = true
                 end
                 assert(math.abs(x:average_happiness() - total / math.max(1, #x:animals())) < 1e-9)
                 for _, species in x:species() do
@@ -849,7 +849,7 @@ pub(crate) fn run_scripting_units_live_test(failure_log: &mut Option<std::fs::Fi
                 assert(e:sell_price() == {sell_price}, `sell price {{e:sell_price()}}`)
                 assert(e:prey() == {prey})
                 assert(e:gender() == 'male' or e:gender() == 'female', e:gender())
-                local variant = e:type():variant()
+                local variant = e:type():subtype_name()
                 assert(e:is_young() == (string.sub(variant, 1, 1) == 'y') and (variant ~= 'm' or e:gender() == 'male') and (variant ~= 'f' or e:gender() == 'female'))
                 assert(e:is_sick() == {sick} and e:is_escaped() == {escaped} and e:is_boxed() == {boxed} and e:is_egg() == {egg} and e:is_dying() == {dying})
                 assert(type(e:is_sleeping()) == 'boolean')
@@ -1012,7 +1012,7 @@ pub(crate) fn run_scripting_units_live_test(failure_log: &mut Option<std::fs::Fi
     let animal_type: u32 = get_from_memory(animal + 0x128);
     let species: u32 = get_from_memory(animal_type + 0x1ec);
     with_value(guest + guest_offsets::FAVOURITE_SPECIES, species, || {
-        check_entity(&mut failures, "favourite of", guest_id, &format!("assert(e:favourite_species() == zoo.entity({animal_id}):type():kind(), e:favourite_species())"));
+        check_entity(&mut failures, "favourite of", guest_id, &format!("assert(e:favourite_species() == zoo.entity({animal_id}):type():type_name(), e:favourite_species())"));
     });
     // Seen twice, listed once.
     let seen = guest + guest_offsets::SAVED_IDS;
@@ -1021,7 +1021,7 @@ pub(crate) fn run_scripting_units_live_test(failure_log: &mut Option<std::fs::Fi
         for _ in 0..2 {
             crate::std_vectors::word_insert_n(seen, get_from_memory(seen + 4), &species as *const u32 as u32, 1);
         }
-        check_entity(&mut failures, "species seen by", guest_id, &format!("local seen = e:seen_species() assert(#seen == 1 and seen[1] == zoo.entity({animal_id}):type():kind())"));
+        check_entity(&mut failures, "species seen by", guest_id, &format!("local seen = e:seen_species() assert(#seen == 1 and seen[1] == zoo.entity({animal_id}):type():type_name())"));
         // The insert may have moved the storage, which the guest then keeps.
         save_to_memory(seen + 4, get_from_memory::<u32>(seen));
     });
@@ -1223,7 +1223,7 @@ pub(crate) fn queue_startup_mod() {
     const MAIN: &str = "local zoo = require('@openzt')
         assert(#zoo.types('animal') > 0 and #zoo.types('building') > 0, 'no types')
         local animal = zoo.types('animal')[1]
-        assert(zoo.find_type('animal', animal:kind(), animal:variant()) == animal)
+        assert(zoo.find_type('animal', animal:type_name(), animal:subtype_name()) == animal)
         animal:set('attractiveness', animal:get('attractiveness'))
         local item = zoo.types('item')[1]
         assert(item, 'no items')
@@ -1231,8 +1231,8 @@ pub(crate) fn queue_startup_mod() {
     mod_scripts::queue("live.startup", [("scripts/main.luau", MAIN.as_bytes())]);
 }
 
-/// Mods' scripts run once, when the game has loaded its types, which it does only at startup. Setting up a game then
-/// reads each entity type from its configuration again, but not the items.
+/// Mods' scripts run once, when the game has loaded its types, which it does only at startup. What is written to a type
+/// later is gone once the world is replaced, whether or not the game reads it again: it does not re-read the items.
 pub(crate) fn run_scripting_startup_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "SCRIPTING_STARTUP_LIVE";
     let mut failures = Vec::new();
@@ -1270,8 +1270,7 @@ pub(crate) fn run_scripting_startup_live_test(failure_log: &mut Option<std::fs::
         &mut failures,
         "after a first load",
         "assert(animal:get('attractiveness') == attractiveness, `the animal type kept {animal:get('attractiveness')}`)
-        assert(item:get('hunger_delta') == delta + 1000, `the item has {item:get('hunger_delta')}`)
-        item:set('hunger_delta', delta)",
+        assert(item:get('hunger_delta') == delta, `the item has {item:get('hunger_delta')}`)",
     );
     events::clear();
     reset_console();

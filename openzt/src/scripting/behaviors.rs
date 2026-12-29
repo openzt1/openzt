@@ -91,7 +91,7 @@ impl Outcome {
 }
 
 /// The second argument of a behaviour function.
-struct Call {
+pub(super) struct Call {
     first_tick: bool,
     data: Table,
     args: Vec<Vec<u8>>,
@@ -123,6 +123,11 @@ impl UserData for Call {
         });
         methods.add_method("string", |_, this, index: i64| Ok(decode_game_text(this.argument(index)?)));
     }
+}
+
+#[cfg(test)]
+pub(super) fn sample_call(lua: &Lua) -> Call {
+    Call { first_tick: true, data: lua.create_table().unwrap(), args: Vec::new() }
 }
 
 /// The name behaviour data calls `name` of the mod `mod_id` by.

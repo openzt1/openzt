@@ -12,7 +12,7 @@ use super::events::{self, Listener, Queue};
 use super::format::{Output, MAX_OUTPUT_BYTES};
 use super::limits::{is_memory_full, Budget, MEMORY_LIMIT};
 use super::sandbox::{load_script, sandbox, LogRoom, ScriptFiles};
-use super::{behaviors, limited_lua, saved, set_memory_limit};
+use super::{behaviors, limited_lua, saved, set_memory_limit, type_writes};
 use crate::resource_manager::mod_config::get_openzt_config;
 
 const MAIN: &str = "main.luau";
@@ -61,6 +61,7 @@ pub(crate) fn run_queued_within(time_budget: Duration) {
     let queued = std::mem::take(&mut *QUEUE.lock().unwrap());
     for (mod_id, files) in queued {
         behaviors::forget_owner(&mod_id);
+        type_writes::forget_mod(&mod_id);
         let script = match run_main(&mod_id, files, time_budget) {
             Ok(lua) => {
                 info!("mod `{mod_id}`: ran scripts/{MAIN}");
@@ -90,6 +91,7 @@ pub(crate) fn status(mod_id: &str) -> Option<Result<(), String>> {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) fn unload(mod_id: &str) {
     behaviors::forget_owner(mod_id);
+    type_writes::forget_mod(mod_id);
     SCRIPTS.lock().unwrap().retain(|(id, _)| id != mod_id);
 }
 
@@ -100,6 +102,7 @@ fn run_main(mod_id: &str, files: ScriptFiles, time_budget: Duration) -> Result<L
 
     lua.set_app_data(LogRoom::default());
     lua.set_app_data(Budget::new(time_budget, Instant::now()));
+    type_writes::record(&lua);
     let result = load_script(&lua, &files, MAIN).and_then(|main| main.call::<()>(()));
     let budget = lua.remove_app_data::<Budget>().expect("set above and only borrowed while the script runs");
 
@@ -107,12 +110,17 @@ fn run_main(mod_id: &str, files: ScriptFiles, time_budget: Duration) -> Result<L
     // An abort that the script caught still fails it.
     let failure = if budget.is_exceeded() { Some(budget.error()) } else { result.err() };
     if let Some(e) = failure {
+        type_writes::discard(&lua);
         let mut message = Output::new(MAX_OUTPUT_BYTES);
         message.push(&e.to_string());
         return Err(message.finish());
     }
-    if is_memory_full(&lua).map_err(|e| format!("garbage collection failed: {e}"))? {
-        return Err("the script's data filled the memory limit".to_string());
+    match is_memory_full(&lua) {
+        Ok(false) => type_writes::keep(&lua, mod_id),
+        full => {
+            type_writes::discard(&lua);
+            return Err(full.map_or_else(|e| format!("garbage collection failed: {e}"), |_| "the script's data filled the memory limit".to_string()));
+        }
     }
     set_memory_limit(&lua, MEMORY_LIMIT);
     Ok(lua)

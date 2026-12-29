@@ -282,6 +282,11 @@ pub(crate) unsafe fn condition_and_life(this: u32) -> Option<(i32, i32)> {
     fence_type(this).map(|entity_type| (condition(this), type_int(entity_type, TYPE_LIFE)))
 }
 
+/// Whether the fence's type is a habitat fence, which alone is ever worth fixing.
+pub(crate) unsafe fn is_habitat_fence(this: u32) -> bool {
+    fence_type(this).is_some_and(|entity_type| type_flag(entity_type, TYPE_HABITAT_FENCE))
+}
+
 /// `ZTFence::getDeterioration` (`0x606787`): `5000` when broken, else the condition as a percentage of the type's life.
 pub(crate) unsafe fn get_deterioration(this: u32) -> i32 {
     if byte(this + BROKEN) != 0 {
@@ -501,6 +506,37 @@ pub(crate) unsafe fn set_healthy(this: u32) {
     unsafe {
         dirty_habitat_escapability(this);
         call_slot_u32(this, VTABLE_VALIDATE_POSITION, 1);
+    }
+}
+
+/// Gives the fence the condition `target`, out of its type's life, as though it had worn to it: `0` breaks it, and a
+/// broken fence given more is repaired first. Its strength follows, and passing the type's decayed life announces it as
+/// wear does. The caller has checked that it can wear.
+pub(crate) unsafe fn set_condition(this: u32, target: i32) {
+    unsafe {
+        let Some(entity_type) = fence_type(this) else { return };
+        let life = type_int(entity_type, TYPE_LIFE);
+        if target <= 0 {
+            set_broken(this, true);
+            return;
+        }
+        let decayed = type_int(entity_type, TYPE_DECAYED_LIFE);
+        let broken = is_broken(this);
+        let was_worn = !broken && condition(this) <= decayed;
+        if broken {
+            set_healthy(this);
+        }
+        // A fence at `MAX_CONDITION` never deteriorates, which only a type with that much life is meant to have.
+        let target = if target == MAX_CONDITION && life != MAX_CONDITION { target - 1 } else { target.min(life) };
+        let lost = type_int(entity_type, TYPE_STRENGTH_LOSS).saturating_mul(life.saturating_sub(target));
+        save_to_memory(this + CONDITION, target as u32);
+        save_to_memory(this + STRENGTH, type_int(entity_type, TYPE_STRENGTH).saturating_sub(lost).max(1) as u32);
+        dirty_habitat_escapability(this);
+        call_slot_u32(this, VTABLE_VALIDATE_POSITION, 1);
+        if !was_worn && target <= decayed {
+            let worn = !type_flag(entity_type, TYPE_ELECTRIFIED) || is_electrified(this);
+            send_event(this, if worn { EVENT_FENCE_WORN } else { EVENT_FENCE_BROKEN }, get_mw_tile(this, 0));
+        }
     }
 }
 

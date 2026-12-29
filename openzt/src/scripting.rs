@@ -1,5 +1,7 @@
 mod actions;
 pub(crate) mod behaviors;
+#[cfg(any(test, feature = "reimplementation-tests"))]
+pub(crate) mod definitions;
 pub(crate) mod events;
 pub(crate) mod exhibits;
 mod format;
@@ -11,6 +13,7 @@ mod sandbox;
 pub(crate) mod saved;
 pub(crate) mod sources;
 pub(crate) mod text;
+pub(crate) mod type_writes;
 mod units;
 mod zoo;
 

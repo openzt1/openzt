@@ -380,7 +380,12 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
     }
 
     if cfg!(feature = "experimental") {
-        crate::scripting::mod_scripts::queue(&mod_id, file_map.iter().map(|(path, data)| (path.as_str(), data.as_ref())));
+        crate::scripting::saved::add_installed(&mod_id, &meta.version().to_string());
+        if crate::resource_manager::openzt_mods::ztd_registry::is_mod_archive_disabled(&mod_id) {
+            info!("Mod `{mod_id}`: its archive is disabled, so its scripts do not run");
+        } else {
+            crate::scripting::mod_scripts::queue(&mod_id, file_map.iter().map(|(path, data)| (path.as_str(), data.as_ref())));
+        }
     }
 
     Ok((meta.ztd_type().clone(), Some(source)))

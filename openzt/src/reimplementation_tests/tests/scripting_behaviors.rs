@@ -317,7 +317,7 @@ fn measure_cost(failures: &mut Vec<String>, failure_log: &mut Option<std::fs::Fi
 }
 
 fn run(failures: &mut Vec<String>, failure_log: &mut Option<std::fs::File>, path: &Path) -> Result<(), String> {
-    let kind = execute_lua("return require('@openzt').animals()[1]:type():kind()")?;
+    let kind = execute_lua("return require('@openzt').animals()[1]:type():type_name()")?;
     load_patch_mod(&kind)?;
     events::clear();
     check(failures, "registering", BEHAVIORS);

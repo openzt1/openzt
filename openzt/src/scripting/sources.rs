@@ -132,6 +132,23 @@ pub(crate) fn money_changed(zoo_status: u32, change: f32, reason: &'static str) 
     }
 }
 
+/// Runs `change`, which changes the cash without the finance report, and reports what it changed it by. `mod_id` is the
+/// script's which asked for it.
+pub(crate) fn changing_cash(reason: &'static str, mod_id: Option<&str>, change: impl FnOnce()) {
+    if !recording() {
+        return change();
+    }
+    let cash = || globals().ztgamemgr().cash();
+    let before = cash();
+    change();
+    let amount = cash() - before;
+    if amount != 0.0 {
+        let fields = [("amount", Field::Number(amount.into())), ("reason", Field::Text(reason.into()))];
+        let mod_id = mod_id.map(|mod_id| ("mod", Field::Text(mod_id.into())));
+        events::push(Event::new(events::MONEY_CHANGED, fields.into_iter().chain(mod_id)));
+    }
+}
+
 /// Makes donations recorded until the guard drops ones to the exhibit at `habitat`.
 pub(crate) fn donating_to(habitat: u32) -> Restore<u32> {
     Restore(&DONOR, DONOR.replace(habitat))
@@ -227,12 +244,13 @@ fn undoing() -> Restore<Spending> {
     Restore(&SPENDING, outer)
 }
 
-/// `baby` has been born of `father` and the mate the game records for it.
-pub(crate) fn animal_born(baby: u32, father: u32) {
+/// `baby` has been born of `father` and the mate the game records for it, or laid as an egg.
+pub(crate) fn animal_born(baby: u32, father: u32, egg: bool) {
     let Some(id) = live_id(baby) else { return };
     let mother = handles::find_entity(get_from_memory(father + ANIMAL_MATE_ID));
     let parent = live_id(mother).or_else(|| live_id(father)).map(|parent| ("parent", Field::Entity(parent)));
-    events::push(Event::new(events::ANIMAL_BORN, [("animal", Field::Entity(id))].into_iter().chain(parent)));
+    let name = if egg { events::EGG_LAID } else { events::ANIMAL_BORN };
+    events::push(Event::new(name, [("animal", Field::Entity(id))].into_iter().chain(parent)));
 }
 
 pub(crate) fn egg_hatched(animal: u32) {

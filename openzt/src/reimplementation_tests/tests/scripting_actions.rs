@@ -338,8 +338,8 @@ fn check_thought_and_persistence(failures: &mut Vec<String>, award: Option<i32>,
         failures.push(format!("after loading, guest {id} thinks {after:?} {text:?}, from {before:?}"));
     }
     let loaded_max_guests: i32 = get_from_memory(zoo_status() + MAX_GUESTS);
-    if loaded_max_guests == 4321 {
-        failures.push("a load kept the most guests a script set".to_string());
+    if loaded_max_guests != 4321 {
+        failures.push(format!("after a load the most guests are {loaded_max_guests}, not those the script set"));
     }
     check(
         failures,

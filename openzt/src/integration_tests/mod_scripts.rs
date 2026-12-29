@@ -3,12 +3,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::resource_manager::openzt_mods::load_open_zt_mod;
+use crate::resource_manager::openzt_mods::ztd_registry::{register_ztd, ZtdLoadStatus};
 use crate::resource_manager::ztd::ZtdArchive;
-use crate::scripting::mod_scripts;
+use crate::scripting::{mod_scripts, saved};
 
 use super::TestResult;
 
-crate::integration_tests![test_mod_scripts_load_from_archives];
+crate::integration_tests![test_mod_scripts_load_from_archives, test_a_disabled_archive_runs_no_scripts];
 
 /// Writes a mod holding these files to `path` and loads it as the game does.
 fn load_mod(path: &Path, mod_id: &str, files: &[(&str, &str)]) -> anyhow::Result<()> {
@@ -74,6 +75,34 @@ fn check() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A mod whose archive is listed as disabled has its content loaded, but runs no scripts and is not one of the enabled mods.
+fn check_disabled_archive() -> Result<(), String> {
+    const MOD: &str = "scripting_disabled";
+    let path = std::env::temp_dir().join(format!("openzt_{MOD}_{}.ztd", std::process::id()));
+    let name = path.file_name().and_then(|name| name.to_str()).ok_or("the path has no name")?;
+    register_ztd(name, ZtdLoadStatus::Disabled);
+    let loaded = load_mod(&path, MOD, &[("scripts/main.luau", "print('ran')")]);
+    let _ = std::fs::remove_file(&path);
+    loaded.map_err(|e| format!("could not load {MOD}: {e:#}"))?;
+    mod_scripts::run_queued_within(Duration::from_millis(500));
+
+    if let Some(status) = mod_scripts::status(MOD) {
+        return Err(format!("its script ran: {status:?}"));
+    }
+    if saved::enabled_mods().contains_key(MOD) {
+        return Err("it is listed as enabled".to_string());
+    }
+    Ok(())
+}
+
+fn test_a_disabled_archive_runs_no_scripts() -> TestResult {
+    let test_name = "test_a_disabled_archive_runs_no_scripts";
+    match check_disabled_archive() {
+        Ok(()) => TestResult::pass(test_name),
+        Err(e) => TestResult::fail(test_name, e),
+    }
 }
 
 fn test_mod_scripts_load_from_archives() -> TestResult {

@@ -3,11 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
-use openzt_detour::generated::bfapp::LOAD_STRING;
+use openzt_detour::generated::{bfapp::LOAD_STRING, ztui_gameopts::START_NEW_GAME};
 
 use super::scripting_changes::{check, set_running};
 use crate::{
     globals::get_module_base,
+    resource_manager::openzt_mods::loading::add_new_mod_id,
     reimplementation_tests::{
         battery::detour_zoo_main::run_load_live_zoo,
         harness::finish_test,
@@ -29,6 +30,9 @@ const LOOPING: &str = "live.saved.looping";
 const BROKEN: &str = "live.saved.broken";
 const DISABLED: &str = "live.saved.disabled";
 const ABSENT: &str = "live.saved.absent";
+/// Counted as a loaded mod, which stays so.
+const CAPPER: &str = "live.saved.capper";
+const MAX_GUESTS: u32 = 0x68;
 
 /// Fills its table at a new month, and reports what of it a load gave back.
 const RUNNING_MAIN: &str = "
@@ -217,6 +221,63 @@ fn check_saved_state(first: &Path, second: &Path, failures: &mut Vec<String>) ->
     Ok(())
 }
 
+fn max_guests() -> i32 {
+    let manager: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + GAME_MGR_RVA);
+    get_from_memory(manager + GAME_MGR_ZOO_STATUS + MAX_GUESTS)
+}
+
+/// A cap on the guests a script set is saved as data of its mod, applied after a load unless the mod is disabled or
+/// gone, and dropped with the mod. The trailer lists the enabled mods.
+fn check_max_guests(path: &Path, failures: &mut Vec<String>) -> Result<(), String> {
+    if !run_load_live_zoo(&mut None) {
+        return Err("could not reload the test zoo".to_string());
+    }
+    set_running(1);
+    let default = max_guests();
+    let cap = default + 234;
+    check(failures, "capping the guests", &format!("zoo.status.set_max_guests({cap})"));
+    save_zoo_file(path)?;
+    let (world, trailer) = trailer_of(path)?;
+    if trailer.state.mods.get("").and_then(|data| data.max_guests) != Some(cap) {
+        failures.push(format!("the zoo holds {:?}, not the console's cap {cap}", trailer.state.mods));
+    }
+    if trailer.mods.get(CAPPER).map(String::as_str) != Some("1.0.0") || [DISABLED, ABSENT].iter().any(|mod_id| trailer.mods.contains_key(*mod_id)) {
+        failures.push(format!("the zoo lists the mods {:?}", trailer.mods));
+    }
+
+    for (owner, applied, kept) in [("", cap, true), (CAPPER, cap, true), (DISABLED, default, true), (ABSENT, default, false)] {
+        let mut owned = trailer.clone();
+        owned.state.mods.clear();
+        owned.state.mods.insert(owner.to_string(), saved::ModData { version: "1.0.0".into(), data: Vec::new(), max_guests: Some(cap) });
+        let mut file = world.clone();
+        file.extend(owned.encode().ok_or("an empty trailer")?);
+        // With a game running and, as from the main menu, without one.
+        for running in [1, 0] {
+            std::fs::write(path, &file).map_err(|e| e.to_string())?;
+            set_running(running);
+            let shown = load_and_tick(path)?;
+            if max_guests() != applied {
+                failures.push(format!("a cap of `{owner}` loaded with running {running} gives {}, not {applied}", max_guests()));
+            }
+            if shown.iter().any(|text| text.contains(ABSENT)) == kept {
+                failures.push(format!("a cap of `{owner}`: loading showed {shown:?}"));
+            }
+        }
+        save_zoo_file(path)?;
+        let (_, again) = trailer_of(path)?;
+        let held = again.state.mods.get(owner).and_then(|data| data.max_guests);
+        if held != kept.then_some(cap) {
+            failures.push(format!("a cap of `{owner}` was saved again as {held:?}"));
+        }
+    }
+
+    unsafe { START_NEW_GAME.hooked()(c"freeform/beach.scn".as_ptr(), 75_000) };
+    if max_guests() != default {
+        failures.push(format!("a new game has the cap {}, not {default}", max_guests()));
+    }
+    Ok(())
+}
+
 /// With no mod holding data, a zoo which had none is saved without any.
 fn check_nothing_to_record(path: &Path, failures: &mut Vec<String>) -> Result<(), String> {
     if !run_load_live_zoo(&mut None) {
@@ -252,6 +313,12 @@ pub(crate) fn run_scripting_saved_live_test(failure_log: &mut Option<std::fs::Fi
         mod_scripts::unload(mod_id);
         saved::forget_installed(mod_id);
     });
+    reset_console();
+    add_new_mod_id(CAPPER);
+    saved::add_installed(CAPPER, "1.0.0");
+    saved::add_installed(DISABLED, "1.0.0");
+    let result = result.and_then(|()| check_max_guests(&paths[0], &mut failures));
+    saved::forget_installed(DISABLED);
     reset_console();
     if let Err(e) = result.and_then(|()| check_nothing_to_record(&paths[0], &mut failures)) {
         failures.push(e);

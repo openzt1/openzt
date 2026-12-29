@@ -30,6 +30,7 @@ use crate::{
     },
     resource_manager::lazyresourcemap::get_file,
     save_trailer::{self, IdKey},
+    scripting::saved,
     string_ids::{self, KeyedString},
     string_registry::{self, GLOBAL_BFAPP},
     util::{get_from_memory, save_to_memory},
@@ -417,12 +418,16 @@ fn forget_user_species() {
     }
 }
 
-/// A zoo of stock content saves as vanilla saves it.
+/// A zoo of stock content saves as vanilla saves it, with a trailer only to list the enabled mods, if there are any.
 fn check_stock_save(failures: &mut Vec<String>) -> Result<(), String> {
     forget_user_species();
     let port = capture_world_save()?.0;
     let vanilla = vanilla_world_save()?;
-    if port != vanilla {
+    let mods = saved::enabled_mods();
+    let expected = save_trailer::Trailer { mods, ..Default::default() };
+    let mut expected_bytes = vanilla.clone();
+    expected_bytes.extend(expected.encode().unwrap_or_default());
+    if port != expected_bytes {
         let trailer = save_trailer::decode(&port).map(|(_, trailer)| trailer);
         failures.push(format!("a stock zoo saved {} bytes, vanilla {}, trailer {trailer:?}", port.len(), vanilla.len()));
     }
@@ -931,7 +936,7 @@ fn check_save_trailer(failures: &mut Vec<String>) -> Result<(), String> {
     result
 }
 
-/// `SAVE_TRAILER_LIVE`: a stock zoo's save is vanilla's; a custom expansion, mod content, an allocated ID in every field
+/// `SAVE_TRAILER_LIVE`: a stock zoo's save is vanilla's but for the list of enabled mods; a custom expansion, mod content, an allocated ID in every field
 /// of `docs/string-id-fields.md` and a user-type ID are all listed in the trailer after it.
 pub(crate) fn run_save_trailer_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "SAVE_TRAILER_LIVE";

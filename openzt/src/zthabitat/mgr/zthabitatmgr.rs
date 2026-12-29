@@ -4408,32 +4408,7 @@ impl ZTHabitatMgr {
             let needs_major_repair: u8 = get_from_memory(fence_ptr + 0x164);
             let level: u32 = if needs_major_repair != 0 { 2 } else { 1 };
 
-            let tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(fence_ptr as *const u32) } as u32;
-
-            let mut near_habitat_ptr = 0;
-            if tile_ptr != 0 {
-                let tile = get_from_memory::<BFTile>(tile_ptr);
-                let candidate = self.get_habitat_ptr(tile.pos.x, tile.pos.y);
-                if candidate != 0 && unsafe { ref_from_memory::<ZTHabitat>(candidate) }.unknown_flag_0x2c == 0 {
-                    near_habitat_ptr = candidate;
-                }
-            }
-
-            let mut far_habitat_ptr = 0;
-            if tile_ptr != 0 {
-                let rotation: u32 = get_from_memory(fence_ptr + 0x12c);
-                let neighbour_ptr = world.get_neighbour_ptr_raw(tile_ptr, rotation);
-                if neighbour_ptr != 0 {
-                    let opposite = rotation.wrapping_sub(4) & 7;
-                    let neighbour_tile = get_from_memory::<BFTile>(neighbour_ptr);
-                    if ZTHabitat::tile_fence_in_direction(&neighbour_tile, opposite) == 0 {
-                        let candidate = self.get_habitat_ptr(neighbour_tile.pos.x, neighbour_tile.pos.y);
-                        if candidate != 0 && unsafe { ref_from_memory::<ZTHabitat>(candidate) }.unknown_flag_0x2c == 0 {
-                            far_habitat_ptr = candidate;
-                        }
-                    }
-                }
-            }
+            let [near_habitat_ptr, far_habitat_ptr] = self.habitats_of_fence(fence_ptr);
 
             if near_habitat_ptr != 0 {
                 unsafe { ref_from_memory::<ZTHabitat>(near_habitat_ptr) }.set_deterioration(level);
@@ -4442,6 +4417,44 @@ impl ZTHabitatMgr {
                 unsafe { ref_from_memory::<ZTHabitat>(far_habitat_ptr) }.set_deterioration(level);
             }
         }
+    }
+
+    /// The habitats [`Self::recalculate_deterioration`] counts the fence at `fence_ptr` towards once it is worn: that of
+    /// its tile, and that across its edge unless a fence faces it from there. `0` for none.
+    fn habitats_of_fence(&self, fence_ptr: u32) -> [u32; 2] {
+        let world = globals().ztworldmgr();
+        let exhibit_at = |x, y| {
+            let candidate = self.get_habitat_ptr(x, y);
+            let is_exhibit = candidate != 0 && unsafe { ref_from_memory::<ZTHabitat>(candidate) }.unknown_flag_0x2c == 0;
+            if is_exhibit { candidate } else { 0 }
+        };
+        let tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(fence_ptr as *const u32) } as u32;
+        if tile_ptr == 0 {
+            return [0, 0];
+        }
+        let tile = get_from_memory::<BFTile>(tile_ptr);
+        let near = exhibit_at(tile.pos.x, tile.pos.y);
+
+        let rotation: u32 = get_from_memory(fence_ptr + 0x12c);
+        let neighbour_ptr = world.get_neighbour_ptr_raw(tile_ptr, rotation);
+        if neighbour_ptr == 0 {
+            return [near, 0];
+        }
+        let neighbour_tile = get_from_memory::<BFTile>(neighbour_ptr);
+        if ZTHabitat::tile_fence_in_direction(&neighbour_tile, rotation.wrapping_sub(4) & 7) != 0 {
+            return [near, 0];
+        }
+        [near, exhibit_at(neighbour_tile.pos.x, neighbour_tile.pos.y)]
+    }
+
+    /// The habitat fences [`Self::recalculate_deterioration`] counts towards the habitat at `habitat`, worn or not.
+    pub(crate) fn fences_of(&self, habitat: u32) -> Vec<u32> {
+        let world = globals().ztworldmgr();
+        world
+            .entity_array()
+            .filter(|&fence| fence != 0 && unsafe { entity_type_matches(fence, RVA_FENCE_TYPE_CHECK_ARG) && crate::ztfence::is_habitat_fence(fence) })
+            .filter(|&fence| self.habitats_of_fence(fence).contains(&habitat))
+            .collect()
     }
 
     /// Ports `ZTHabitatMgr::recalculateCharacteristics` (`ZTHabitatMgr_recalculateCharacteristics.c`/`.asm`):

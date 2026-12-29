@@ -1,4 +1,5 @@
-//! `zoo.saved`: one table of state per mod, kept in the save's trailer.
+//! `zoo.saved`: one table of state per mod, kept in the save's trailer, with what else a mod's saved data is: the cap it
+//! set on the number of guests.
 //!
 //! The data is held here as bytes, which are what is saved for a mod whose script isn't running. A running mod's table is
 //! filled from them before the first script runs after a load or new game, and read back into them when the zoo is saved.
@@ -13,10 +14,15 @@ use tracing::{error, warn};
 
 use super::exhibits::{self, Exhibit, Tank};
 use super::handles::{self, Entity, EntityType};
+use crate::globals::globals;
 use crate::resource_manager::openzt_mods::loading::get_mod_ids;
+use crate::resource_manager::openzt_mods::ztd_registry::is_mod_archive_disabled;
+use crate::util::ref_from_memory;
+use crate::zoostatus::ZooStatus;
 
 /// The bytes one mod's table may take in a save.
 const LIMIT: usize = 256 * 1024;
+const GAME_MGR_ZOO_STATUS: u32 = 0x10;
 /// Tables one inside another.
 const MAX_DEPTH: usize = 32;
 /// Problems with one table that are each logged.
@@ -37,7 +43,10 @@ pub(crate) struct SavedState {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ModData {
     pub version: String,
+    /// The encoded table, empty for none.
     pub data: Vec<u8>,
+    /// The most guests the mod set, if it was the last to.
+    pub max_guests: Option<i32>,
 }
 
 struct Store {
@@ -93,6 +102,48 @@ pub(crate) fn text_in(mod_id: &str, key: &str) -> Option<String> {
 
 fn is_installed(mod_id: &str) -> bool {
     mod_id == CONSOLE || INSTALLED.lock().unwrap().contains_key(mod_id) || get_mod_ids().iter().any(|loaded| loaded == mod_id)
+}
+
+/// The version of each OpenZT mod whose content and scripts are loaded, by its ID.
+pub(crate) fn enabled_mods() -> BTreeMap<String, String> {
+    let installed = INSTALLED.lock().unwrap().clone();
+    get_mod_ids()
+        .into_iter()
+        .filter(|mod_id| !is_mod_archive_disabled(mod_id))
+        .map(|mod_id| {
+            let version = installed.get(&mod_id).cloned().unwrap_or_default();
+            (mod_id, version)
+        })
+        .collect()
+}
+
+/// Records that `mod_id` has set the most guests, which the zoo is saved with from here on.
+pub(super) fn set_max_guests(mod_id: &str, max_guests: i32) {
+    let mut store = store();
+    store.mods.retain(|_, data| {
+        data.max_guests = None;
+        !data.data.is_empty()
+    });
+    store.mods.entry(mod_id.to_string()).or_default().max_guests = Some(max_guests);
+}
+
+/// The cap to apply: that of the console, or of a mod which is enabled.
+fn max_guests_to_apply() -> Option<i32> {
+    let enabled = enabled_mods();
+    let store = store();
+    let mut caps = store.mods.iter().filter(|(mod_id, _)| *mod_id == CONSOLE || enabled.contains_key(*mod_id));
+    caps.find_map(|(_, data)| data.max_guests)
+}
+
+/// Puts the saved cap on the number of guests in place of the one the game set the zoo up with.
+pub(crate) fn apply_max_guests() {
+    let game = globals().ztgamemgr_ptr() as u32;
+    if let Some(max_guests) = max_guests_to_apply()
+        && game != 0
+    {
+        // SAFETY: the game manager embeds its `ZooStatus`.
+        unsafe { ref_from_memory::<ZooStatus>((game + GAME_MGR_ZOO_STATUS) as *const u32) }.set_max_guests(max_guests);
+    }
 }
 
 fn name_of(mod_id: &str) -> &str {
@@ -165,7 +216,7 @@ fn fill(lua: &Lua, mod_id: &str, defaults: &[u8]) -> mlua::Result<()> {
     let table: Table = lua.named_registry_value(TABLE)?;
     table.clear()?;
     let data = store().mods.get(mod_id).map(|saved| saved.data.clone());
-    for encoded in std::iter::once(defaults).chain(data.as_deref()) {
+    for encoded in std::iter::once(defaults).chain(data.as_deref().filter(|data| !data.is_empty())) {
         for (key, value) in entries(encoded) {
             table.raw_set(to_lua(lua, &key)?, to_lua(lua, &value)?)?;
         }
@@ -187,10 +238,13 @@ pub(super) fn capture(lua: &Lua, mod_id: &str) {
                 error!("mod `{name}`: not saved: {problem}");
             }
             let mut store = store();
-            if entries(&data).is_empty() {
-                store.mods.remove(mod_id);
-            } else {
+            if !entries(&data).is_empty() {
                 store.mods.entry(mod_id.to_string()).or_default().data = data;
+            } else if let Some(kept) = store.mods.get_mut(mod_id) {
+                kept.data = Vec::new();
+                if kept.max_guests.is_none() {
+                    store.mods.remove(mod_id);
+                }
             }
         }
         Ok(None) => error!("mod `{name}`: its saved table takes more than {LIMIT} bytes, so the zoo keeps what it had"),
@@ -263,7 +317,7 @@ fn exhibits_named<'a>(mods: impl Iterator<Item = &'a ModData>) -> BTreeSet<u32> 
         }
     }
     let mut found = BTreeSet::new();
-    for data in mods {
+    for data in mods.filter(|data| !data.data.is_empty()) {
         match decode(&data.data) {
             Some(item) => visit(&item, &mut found),
             None => error!("Some mod's saved data can't be read"),
@@ -284,7 +338,7 @@ enum Item {
     Entity { id: u32, stale: bool },
     Exhibit { identity: u32, stale: bool },
     Tank { identity: u32, stale: bool },
-    Type { class: &'static str, kind: String, variant: String },
+    Type { class: &'static str, type_name: String, subtype_name: String },
 }
 
 const BOOL: u8 = 0;
@@ -343,11 +397,11 @@ fn put(out: &mut Vec<u8>, item: &Item) {
         Item::Entity { id, stale } => put_handle(out, ENTITY, *id, *stale),
         Item::Exhibit { identity, stale } => put_handle(out, EXHIBIT, *identity, *stale),
         Item::Tank { identity, stale } => put_handle(out, TANK, *identity, *stale),
-        Item::Type { class, kind, variant } => {
+        Item::Type { class, type_name, subtype_name } => {
             out.push(TYPE);
             put_bytes(out, class.as_bytes());
-            put_bytes(out, kind.as_bytes());
-            put_bytes(out, variant.as_bytes());
+            put_bytes(out, type_name.as_bytes());
+            put_bytes(out, subtype_name.as_bytes());
         }
     }
 }
@@ -474,7 +528,7 @@ impl Encoder {
                 } else if let Ok(tank) = value.borrow::<Tank>() {
                     Item::Tank { identity: tank.0.identity, stale: !tank.0.is_of_this_load() }
                 } else if let Ok(entity_type) = value.borrow::<EntityType>() {
-                    Item::Type { class: entity_type.class, kind: entity_type.kind.clone(), variant: entity_type.variant.clone() }
+                    Item::Type { class: entity_type.class, type_name: entity_type.type_name.clone(), subtype_name: entity_type.subtype_name.clone() }
                 } else {
                     return Err(Refused::Value("only handles to game objects can be saved, not a `Text` or other userdata".to_string()));
                 }
@@ -541,9 +595,9 @@ impl<'a> Reader<'a> {
             TYPE => {
                 let class = self.bytes()?;
                 let class = handles::CLASSES.into_iter().find(|known| known.as_bytes() == class)?;
-                let kind = String::from_utf8(self.bytes()?.to_vec()).ok()?;
-                let variant = String::from_utf8(self.bytes()?.to_vec()).ok()?;
-                Item::Type { class, kind, variant }
+                let type_name = String::from_utf8(self.bytes()?.to_vec()).ok()?;
+                let subtype_name = String::from_utf8(self.bytes()?.to_vec()).ok()?;
+                Item::Type { class, type_name, subtype_name }
             }
             _ => return None,
         })
@@ -585,7 +639,9 @@ fn to_lua(lua: &Lua, item: &Item) -> mlua::Result<Value> {
         Item::Exhibit { identity, stale } => Exhibit::restored(*identity, *stale).into_lua(lua)?,
         Item::Tank { identity, stale } => Tank(Exhibit::restored(*identity, *stale)).into_lua(lua)?,
         // Found by its names when first used.
-        Item::Type { class, kind, variant } => EntityType { class, kind: kind.clone(), variant: variant.clone(), address: 0 }.into_lua(lua)?,
+        Item::Type { class, type_name, subtype_name } => {
+            EntityType { class, type_name: type_name.clone(), subtype_name: subtype_name.clone(), address: 0 }.into_lua(lua)?
+        }
     })
 }
 
@@ -606,7 +662,7 @@ mod tests {
         source.raw_set("gone", Entity::stale(8)).unwrap();
         source.raw_set("exhibit", Exhibit::new(3)).unwrap();
         source.raw_set("tank", Tank(Exhibit::new(4))).unwrap();
-        source.raw_set("type", EntityType { class: "animal", kind: "lion".into(), variant: "m".into(), address: 0 }).unwrap();
+        source.raw_set("type", EntityType { class: "animal", type_name: "lion".into(), subtype_name: "m".into(), address: 0 }).unwrap();
         let (data, problems) = encode(&source).unwrap();
         assert_eq!(problems, Vec::<String>::new());
 
@@ -621,11 +677,11 @@ mod tests {
             assert(buffer.tostring(copy.b) == 'ab\\0c' and copy.v == vector.create(1, 2, 3))
             assert(tostring(copy.animal) == 'entity 7' and copy.animal:exists() and not copy.gone:exists())
             assert(tostring(copy.exhibit) == 'exhibit 3' and tostring(copy.tank) == 'tank of exhibit 4')
-            assert(copy.type:kind() == 'lion' and copy.type:variant() == 'm' and copy.type:class() == 'animal')",
+            assert(copy.type:type_name() == 'lion' and copy.type:subtype_name() == 'm' and copy.type:class() == 'animal')",
         )
         .exec()
         .unwrap();
-        let named = exhibits_named([ModData { version: String::new(), data }].iter());
+        let named = exhibits_named([ModData { data, ..ModData::default() }].iter());
         assert_eq!(named, BTreeSet::from([3, 4]));
     }
 
@@ -724,6 +780,16 @@ mod tests {
         lua.load("table.clear(saved)").exec().unwrap();
         capture(&lua, mod_id);
         assert_eq!(data_in_store(mod_id), None);
+
+        // A cap on the guests is kept with or without a table, and by the last mod to set it.
+        set_max_guests(mod_id, 40);
+        capture(&lua, mod_id);
+        assert_eq!(data_in_store(mod_id), Some(ModData { max_guests: Some(40), ..ModData::default() }));
+        set_max_guests("test.other", 50);
+        assert_eq!(data_in_store(mod_id), None);
+        assert_eq!(data_in_store("test.other").and_then(|data| data.max_guests), Some(50));
+        reset();
+        assert_eq!(data_in_store("test.other"), None);
     }
 
     fn data_in_store(mod_id: &str) -> Option<ModData> {

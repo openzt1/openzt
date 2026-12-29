@@ -1,17 +1,20 @@
 //! The trailer OpenZT appends to a saved zoo, after the data vanilla reads (`dynamic-string-ids-plan.md`, "Save
 //! format"): the keys behind the allocated and user-content IDs the zoo holds, the mod content it uses, its custom
-//! expansion and its mods' saved state (`scripting/saved.rs`). A zoo with none of these gets no trailer. Loading such a
-//! save maps each ID to the one its key has now. Any load, trailer or not, also maps the previous IDs mods declare for
-//! their keys.
+//! expansion, the enabled mods and their saved state (`scripting/saved.rs`). A zoo saved with no mod enabled and with
+//! none of the rest gets no trailer. Loading such a save maps each ID to the one its key has now. Any load, trailer or
+//! not, also maps the previous IDs mods declare for their keys. The list of mods is only a record: what differs from it
+//! is logged.
 //!
 //! ```text
 //! payload | u32 payload length | 8-byte magic
-//! payload: u32 format (1, or 2 with saved state)
+//! payload: u32 format (1)
 //!          u32 count, { u32 id, u8 kind (0 allocated, 1 user type), string key }
 //!          u32 count, { string type key, u8 kind (0 mod, 1 ztd), string name, [mod only: string version] }
 //!          u8 has expansion, [string key]
-//!          [format 2: u32 count, { string mod id, string version, string data }
-//!                     u32 count, { u32 exhibit identity, u32 tile x, u32 tile y }]
+//!          u32 count, { string mod id, string version }                       the enabled mods
+//!          u32 count, { string mod id, string version, string data,
+//!                       u8 has guest cap, [u32 most guests] }                   the mods' saved state
+//!          u32 count, { u32 exhibit identity, u32 tile x, u32 tile y }
 //! string:  u32 length, bytes
 //! ```
 
@@ -24,7 +27,7 @@ use std::{
 
 use openzt_detour::generated::standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, FSEEK, FTELL};
 use openzt_detour_macro::detour_mod;
-use tracing::{error, warn};
+use tracing::{error, info, warn};
 
 use crate::{
     expansions, missing_content,
@@ -36,8 +39,6 @@ use crate::{
 };
 
 const FORMAT: u32 = 1;
-/// The format of a trailer which also holds saved state.
-const FORMAT_WITH_STATE: u32 = 2;
 const MAGIC: [u8; 8] = *b"OZTTRAIL";
 /// The payload length and the magic.
 const FOOTER_LENGTH: u32 = 12;
@@ -61,6 +62,8 @@ pub(crate) struct Trailer {
     /// `class/type/subtype` of each type with an entity in the world that no stock ztd defines.
     pub content: BTreeMap<Vec<u8>, Source>,
     pub expansion: Option<String>,
+    /// The version of each enabled mod, by its ID.
+    pub mods: BTreeMap<String, String>,
     pub state: SavedState,
 }
 
@@ -133,12 +136,19 @@ fn load(file: *const u8, load_file: impl FnOnce() -> u32) -> u32 {
     if !cfg!(feature = "experimental") || file.is_null() {
         return load_file();
     }
-    let mut trailer = read_trailer(file).unwrap_or_default();
+    let read = read_trailer(file);
+    let had_trailer = read.is_some();
+    let mut trailer = read.unwrap_or_default();
     if let Some(message) = missing_content::refusal(&trailer.content) {
         missing_content::report(message);
         return 0;
     }
     missing_content::log_changed(&trailer.content);
+    if had_trailer {
+        for difference in mod_differences(&trailer.mods, &saved::enabled_mods()) {
+            info!("Since the zoo was saved, {difference}");
+        }
+    }
     let mut remapping = string_ids::alias_remapping();
     // An ID the trailer lists is the key it names, not a previous ID.
     remapping.retain(|id, _| !trailer.ids.contains_key(id));
@@ -156,6 +166,16 @@ fn load(file: *const u8, load_file: impl FnOnce() -> u32) -> u32 {
         saved::loaded(std::mem::take(&mut trailer.state));
     }
     result
+}
+
+/// How the enabled mods, `now`, differ from those `saved` with a zoo.
+fn mod_differences(saved: &BTreeMap<String, String>, now: &BTreeMap<String, String>) -> Vec<String> {
+    let gone = saved.iter().filter_map(|(mod_id, version)| match now.get(mod_id) {
+        None => Some(format!("mod `{mod_id}` {version} is no longer enabled")),
+        Some(current) => (current != version).then(|| format!("mod `{mod_id}` has changed from version {version} to {current}")),
+    });
+    let added = now.iter().filter(|(mod_id, _)| !saved.contains_key(*mod_id)).map(|(mod_id, version)| format!("mod `{mod_id}` {version} has been enabled"));
+    gone.chain(added).collect()
 }
 
 /// The trailer of the open save `file`, which is left where it was.
@@ -258,7 +278,7 @@ fn build(noted: Noted) -> Trailer {
 
     let replaced = REPLACED_EXPANSION.lock().unwrap().clone();
     let expansion = replaced.or_else(|| expansions::selected_custom().map(|(_, key)| key));
-    Trailer { ids, content, expansion, state: saved::to_save() }
+    Trailer { ids, content, expansion, mods: saved::enabled_mods(), state: saved::to_save() }
 }
 
 fn put_u32(out: &mut Vec<u8>, value: u32) {
@@ -277,8 +297,7 @@ impl Trailer {
             return None;
         }
         let mut out = Vec::new();
-        let has_state = self.state != SavedState::default();
-        put_u32(&mut out, if has_state { FORMAT_WITH_STATE } else { FORMAT });
+        put_u32(&mut out, FORMAT);
         put_u32(&mut out, self.ids.len() as u32);
         for (&id, key) in &self.ids {
             put_u32(&mut out, id);
@@ -308,19 +327,26 @@ impl Trailer {
         if let Some(key) = &self.expansion {
             put_string(&mut out, key.as_bytes());
         }
-        if has_state {
-            put_u32(&mut out, self.state.mods.len() as u32);
-            for (mod_id, data) in &self.state.mods {
-                put_string(&mut out, mod_id.as_bytes());
-                put_string(&mut out, data.version.as_bytes());
-                put_string(&mut out, &data.data);
+        put_u32(&mut out, self.mods.len() as u32);
+        for (mod_id, version) in &self.mods {
+            put_string(&mut out, mod_id.as_bytes());
+            put_string(&mut out, version.as_bytes());
+        }
+        put_u32(&mut out, self.state.mods.len() as u32);
+        for (mod_id, data) in &self.state.mods {
+            put_string(&mut out, mod_id.as_bytes());
+            put_string(&mut out, data.version.as_bytes());
+            put_string(&mut out, &data.data);
+            out.push(u8::from(data.max_guests.is_some()));
+            if let Some(max_guests) = data.max_guests {
+                put_u32(&mut out, max_guests as u32);
             }
-            put_u32(&mut out, self.state.exhibits.len() as u32);
-            for (&identity, &[x, y]) in &self.state.exhibits {
-                put_u32(&mut out, identity);
-                put_u32(&mut out, x as u32);
-                put_u32(&mut out, y as u32);
-            }
+        }
+        put_u32(&mut out, self.state.exhibits.len() as u32);
+        for (&identity, &[x, y]) in &self.state.exhibits {
+            put_u32(&mut out, identity);
+            put_u32(&mut out, x as u32);
+            put_u32(&mut out, y as u32);
         }
         let length = out.len() as u32;
         put_u32(&mut out, length);
@@ -359,7 +385,9 @@ impl<'a> Reader<'a> {
         let mut state = SavedState::default();
         for _ in 0..self.u32()? {
             let mod_id = self.string()?;
-            state.mods.insert(mod_id, ModData { version: self.string()?, data: self.bytes()? });
+            let (version, data) = (self.string()?, self.bytes()?);
+            let max_guests = if self.u8()? != 0 { Some(self.u32()? as i32) } else { None };
+            state.mods.insert(mod_id, ModData { version, data, max_guests });
         }
         for _ in 0..self.u32()? {
             let identity = self.u32()?;
@@ -369,8 +397,7 @@ impl<'a> Reader<'a> {
     }
 
     fn trailer(&mut self) -> Option<Trailer> {
-        let format = self.u32()?;
-        if format != FORMAT && format != FORMAT_WITH_STATE {
+        if self.u32()? != FORMAT {
             return None;
         }
         let mut trailer = Trailer::default();
@@ -395,9 +422,10 @@ impl<'a> Reader<'a> {
         if self.u8()? != 0 {
             trailer.expansion = Some(self.string()?);
         }
-        if format == FORMAT_WITH_STATE {
-            trailer.state = self.state()?;
+        for _ in 0..self.u32()? {
+            trailer.mods.insert(self.string()?, self.string()?);
         }
+        trailer.state = self.state()?;
         self.0.is_empty().then_some(trailer)
     }
 }
@@ -471,14 +499,16 @@ mod tests {
                 (b"objects/other/tree".to_vec(), Source::Ztd("tree.ztd".into())),
             ]),
             expansion: Some("openzt:expansion/Mine".into()),
+            mods: BTreeMap::new(),
             state: SavedState::default(),
         }
     }
 
     fn with_state() -> Trailer {
-        let data = ModData { version: "1.2.0".into(), data: vec![5, 0, 0, 0, 0] };
-        let state = SavedState { mods: BTreeMap::from([(String::new(), data.clone()), ("mod".into(), data)]), exhibits: BTreeMap::from([(3, [-1, 40])]) };
-        Trailer { state, ..sample() }
+        let data = ModData { version: "1.2.0".into(), data: vec![5, 0, 0, 0, 0], max_guests: None };
+        let capped = ModData { data: Vec::new(), max_guests: Some(250), ..data.clone() };
+        let state = SavedState { mods: BTreeMap::from([(String::new(), capped), ("mod".into(), data)]), exhibits: BTreeMap::from([(3, [-1, 40])]) };
+        Trailer { mods: BTreeMap::from([("mod".into(), "1.2.0".into()), ("other".into(), String::new())]), state, ..sample() }
     }
 
     #[test]
@@ -491,10 +521,31 @@ mod tests {
     }
 
     #[test]
-    fn only_saved_state_changes_the_format() {
-        for (trailer, format) in [(sample(), FORMAT), (with_state(), FORMAT_WITH_STATE)] {
-            assert_eq!(trailer.encode().unwrap()[..4], format.to_le_bytes());
+    fn there_is_one_format() {
+        for trailer in [sample(), with_state()] {
+            assert_eq!(trailer.encode().unwrap()[..4], FORMAT.to_le_bytes());
         }
+        let mut second = sample().encode().unwrap();
+        second[0] = 2;
+        assert_eq!(decode(&second), None);
+    }
+
+    #[test]
+    fn an_enabled_mod_is_worth_a_trailer() {
+        let trailer = Trailer { mods: BTreeMap::from([("mod".into(), "1.0.0".into())]), ..Trailer::default() };
+        assert_eq!(decode(&trailer.encode().unwrap()), Some((0, trailer)));
+    }
+
+    #[test]
+    fn differences_of_the_enabled_mods_are_each_named() {
+        let mods = |list: &[(&str, &str)]| list.iter().map(|&(mod_id, version)| (mod_id.to_string(), version.to_string())).collect::<BTreeMap<_, _>>();
+        let saved = mods(&[("gone", "1"), ("same", "1"), ("updated", "1")]);
+        let now = mods(&[("new", "3"), ("same", "1"), ("updated", "2")]);
+        assert_eq!(
+            mod_differences(&saved, &now),
+            ["mod `gone` 1 is no longer enabled", "mod `updated` has changed from version 1 to 2", "mod `new` 3 has been enabled"]
+        );
+        assert!(mod_differences(&now, &now).is_empty());
     }
 
     #[test]

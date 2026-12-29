@@ -1,0 +1,6 @@
+name = "Zoo inspector"
+description = "Each month an inspector scores every exhibit, pays a grant for a new best and warns about the worst."
+authors = ["OpenZT"]
+mod_id = "openzt.inspector"
+version = "1.0.0"
+ztd_type = "openzt"

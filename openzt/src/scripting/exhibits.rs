@@ -201,12 +201,16 @@ fn add_member_methods<M: UserDataMethods<Exhibit>>(methods: &mut M) {
     methods.add_method("species", |_, this, ()| {
         let mut species: Vec<String> = Vec::new();
         for animal in standing_in(this.address()?, "animal") {
-            let kind = EntityType::of(get_from_memory(animal + handles::ENTITY_TYPE)).kind;
-            if !species.contains(&kind) {
-                species.push(kind);
+            let type_name = EntityType::of(get_from_memory(animal + handles::ENTITY_TYPE)).type_name;
+            if !species.contains(&type_name) {
+                species.push(type_name);
             }
         }
         Ok(species)
+    });
+    methods.add_method("fences", |_, this, ()| {
+        let fences = globals().zthabitatmgr().fences_of(this.address()?);
+        Ok(fences.into_iter().filter_map(handles::visible_handle).collect::<Vec<_>>())
     });
     methods.add_method("scenery", |_, this, ()| this.members("scenery"));
     methods.add_method("buildings", |_, this, ()| this.members("building"));

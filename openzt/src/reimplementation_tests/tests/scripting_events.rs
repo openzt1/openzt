@@ -14,6 +14,7 @@ use openzt_detour::generated::{
     ztmapview::{REMOVE_SELECTED_ENTITY as DELETE_KEY, SET_SELECTED_ENTITY_0, UNDO_LAST_ACTION_0},
     ztui_general::REMOVE_SELECTED_ENTITY as SELL_BUTTON,
     ztshow::{CLEAR_SHOW_SCRIPT_STATES, RUN, START, STOP_1},
+    ztscenariomgr::ADD_CASH as SCENARIO_ADD_CASH,
     ztui_gameopts::START_NEW_GAME,
     zoostatus::{F_CREATE_GUEST, INCREASE_ENDOWMENT, SPEND_CONSTRUCTION, SPEND_RESEARCH},
 };
@@ -29,13 +30,14 @@ use crate::reimplementation_tests::battery::detour_zoo_main::run_load_live_zoo;
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::finish_test;
 use crate::reimplementation_tests::scenario_dialog_recorder;
-use crate::scripting::{build_paying, events, execute_within, force_onto, reset_console, sources};
+use crate::scripting::{build_paying, definitions, events, execute_within, force_onto, reset_console, sources};
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::zoostatus::ZooStatus;
 use crate::ztanimal::ZTAnimal;
 use crate::zthabitat::tank_exhibit::ZTTankExhibit;
 use crate::zthabitatmgr::ZTHabitat;
+use crate::ztgame::mgr::ztgamemgr::command_add_cash;
 
 const ENTITY_NAME: u32 = 0x108;
 const ENTITY_TYPE: u32 = 0x128;
@@ -44,6 +46,8 @@ const MAX_GUESTS: u32 = 0x68;
 const AWARD_MGR_RVA: u32 = 0x0023_90e8;
 /// An animal type's birth chance in percent.
 const TYPE_BIRTH_PERCENT: u32 = 0x278;
+/// An animal type's flag for laying eggs.
+const TYPE_LAYS_EGGS: u32 = 0x404;
 /// A young animal's countdown to growing up.
 const ANIMAL_GROWTH_COUNTDOWN: u32 = 0x32c;
 const SHOW_STARTED: u32 = 0x1f;
@@ -57,15 +61,25 @@ const MAPVIEW_CONFIRMS: u32 = 0x456;
 
 const SETUP: &str = "names = {
     'month_started', 'day_started', 'entity_added', 'entity_removed', 'player_built', 'animal_bought', 'animal_born',
-    'egg_hatched', 'animal_grew_up', 'animal_died', 'animal_escaped', 'guest_arrived', 'guest_left', 'donation_made',
+    'egg_laid', 'egg_hatched', 'animal_grew_up', 'animal_died', 'animal_escaped', 'guest_arrived', 'guest_left', 'donation_made',
     'purchase_made', 'exhibit_created', 'exhibit_removed', 'fence_broke', 'show_started', 'show_ended',
     'research_completed', 'award_granted', 'goal_changed', 'money_changed', 'renamed', 'zoo_loaded',
     'player_sold', 'player_removed', 'animal_fell_sick', 'animal_recaptured',
 }
 seen = {}
+-- What a payload had that the definition file does not give it, or lacked that it does.
+misshapen = {}
 for _, name in names do
     seen[name] = {}
-    zoo.on(name, function(e) table.insert(seen[name], e) end)
+    zoo.on(name, function(e)
+        table.insert(seen[name], e)
+        for key in e do
+            if declared[name][key] == nil then table.insert(misshapen, `{name}.{key} is not defined`) end
+        end
+        for key, optional in declared[name] do
+            if not optional and e[key] == nil then table.insert(misshapen, `{name} has no {key}`) end
+        end
+    end)
 end
 function clear_seen()
     for _, name in names do table.clear(seen[name]) end
@@ -108,6 +122,15 @@ fn base() -> u32 {
 
 fn zoo_status() -> u32 {
     globals().ztgamemgr_ptr() as u32 + ZOO_STATUS
+}
+
+/// The Lua table of the fields the definition file gives each event, each with whether it may be nil.
+fn declared_payloads() -> String {
+    let events = events::NAMES.map(|name| {
+        let fields: String = definitions::payload_of(name).into_iter().map(|(field, optional)| format!("{field} = {optional}, ")).collect();
+        format!("{name} = {{ {fields}}},")
+    });
+    format!("declared = {{ {} }}", events.concat())
 }
 
 /// What `code` returns, or a failure.
@@ -156,6 +179,31 @@ fn check_money(failures: &mut Vec<String>) {
         },
         "assert(#seen.money_changed == 2, `{#seen.money_changed} events`)
         assert(money('research') == -12 and money('endowment') == 5)",
+    );
+    expect(
+        failures,
+        "cash set by a script",
+        |failures| check(failures, "adding", "zoo.cash.add(5) zoo.cash.set_balance(zoo.cash.balance() - 2) zoo.cash.add(0)"),
+        "assert(#seen.money_changed == 2, `{#seen.money_changed} events`)
+        local added, set = table.unpack(seen.money_changed)
+        assert(added.amount == 5 and added.reason == 'script' and added.mod == 'console', `{added.amount} {added.reason} {added.mod}`)
+        assert(set.amount == -2 and set.reason == 'script' and set.mod == 'console', `{set.amount} {set.reason}`)",
+    );
+    expect(
+        failures,
+        "cash added by a scenario",
+        |_| unsafe { SCENARIO_ADD_CASH.hooked()(7.0) },
+        "local e = one('money_changed') assert(e.amount == 7 and e.reason == 'scenario' and e.mod == nil, `{e.amount} {e.reason}`)",
+    );
+    expect(
+        failures,
+        "cash added by the console's command",
+        |failures| {
+            if let Err(e) = command_add_cash(3.0) {
+                failures.push(format!("add_cash: {e}"));
+            }
+        },
+        "local e = one('money_changed') assert(e.amount == 3 and e.reason == 'script' and e.mod == 'console', `{e.amount} {e.reason}`)",
     );
     expect(
         failures,
@@ -258,7 +306,7 @@ fn check_animals(failures: &mut Vec<String>) {
     check(
         failures,
         "young animals",
-        "local young = zoo.find_type('animal', animal:type():kind(), 'y')
+        "local young = zoo.find_type('animal', animal:type():type_name(), 'y')
         assert(young, 'the species has no young')
         young_one, young_two, young_three = spawn_in(young, home:tiles()), spawn_in(young, home:tiles()), spawn_in(young, home:tiles())",
     );
@@ -279,8 +327,30 @@ fn check_animals(failures: &mut Vec<String>) {
         },
         "local born = seen.animal_born
         assert(#born >= 1 and #born == #seen.entity_added, `{#born} births of {#seen.entity_added} entities`)
-        for _, e in born do assert(e.animal:exists() and e.parent ~= nil and e.parent ~= e.animal) end",
+        for _, e in born do assert(e.animal:exists() and e.parent ~= nil and e.parent ~= e.animal) end
+        none('egg_laid')
+        baby = born[1].animal",
     );
+    let baby = address(failures, "baby");
+    if baby != 0 {
+        let baby_type: u32 = get_from_memory(baby + ENTITY_TYPE);
+        let lays: u8 = get_from_memory(baby_type + TYPE_LAYS_EGGS);
+        save_to_memory(baby_type + TYPE_LAYS_EGGS, 1u8);
+        expect(
+            failures,
+            "an egg being laid",
+            |failures| {
+                if !unsafe { F_CHECK_REPRODUCTION.hooked()(parent as *const i32) } {
+                    failures.push("the animal could not lay an egg".to_string());
+                }
+            },
+            "local laid = seen.egg_laid
+            assert(#laid >= 1 and #laid == #seen.entity_added, `{#laid} eggs of {#seen.entity_added} entities`)
+            for _, e in laid do assert(e.animal:is_egg() and e.parent ~= nil) end
+            none('animal_born')",
+        );
+        save_to_memory(baby_type + TYPE_LAYS_EGGS, lays);
+    }
     save_to_memory(parent_type + TYPE_BIRTH_PERCENT, chance);
     expect(
         failures,
@@ -416,7 +486,7 @@ fn check_removals(failures: &mut Vec<String>) {
         beast = spawn_in(animal:type(), home:tiles())
         scripted = spawn_in(shop_model, around(building:tile(), 20))
         shed_id, guard_id, beast_id = shed:id(), guard:id(), beast:id()
-        shed_kind = shed:type():kind()",
+        shed_kind = shed:type():type_name()",
     );
     let [shed, guard, kept, beast] = ["shed", "guard", "kept", "beast"].map(|name| address(failures, name));
     if [shed, guard, kept, beast].contains(&0) {
@@ -433,7 +503,7 @@ fn check_removals(failures: &mut Vec<String>) {
         "selling a building",
         |_| press_delete(shed),
         "local e = one('player_sold')
-        assert(e.id == shed_id and e.type:kind() == shed_kind and e.refund > 0, `{e.id} for {e.refund}`)
+        assert(e.id == shed_id and e.type:type_name() == shed_kind and e.refund > 0, `{e.id} for {e.refund}`)
         assert(math.abs(money('construction_refunds') - e.refund) < 0.01)
         none('player_removed')
         assert(not shed:exists())",
@@ -796,7 +866,7 @@ pub(crate) fn run_scripting_gameplay_events_live_test(failure_log: &mut Option<s
     let accumulated = tick_accumulators().map(|address| (address, get_from_memory::<u32>(address)));
     reset_console();
     prepare_subjects(&mut failures);
-    check(&mut failures, "registering handlers", SETUP);
+    check(&mut failures, "registering handlers", &format!("{} {SETUP}", declared_payloads()));
     if failures.is_empty() {
         check_money(&mut failures);
         check_building(&mut failures);
@@ -810,6 +880,7 @@ pub(crate) fn run_scripting_gameplay_events_live_test(failure_log: &mut Option<s
         check_progress(&mut failures);
         check_show(&mut failures);
         check_loading(&mut failures);
+        check(&mut failures, "the payloads", "assert(#misshapen == 0, table.concat(misshapen, '; '))");
     }
 
     if !run_load_live_zoo(&mut None) {

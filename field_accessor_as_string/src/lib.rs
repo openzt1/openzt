@@ -74,7 +74,8 @@ pub fn set_fields(input: TokenStream) -> TokenStream {
             set_error_match = quote! {self.#deref_field.set_field(field_name, value)};
             is_error_match = quote! {false || self.#deref_field.is_field(field_name)};
             value_error_match = quote! {self.#deref_field.field_value(field_name)};
-            base_names = quote! {self.#deref_field.field_names(names);};
+            let deref_type = &field.ty;
+            base_names = quote! {<#deref_type as field_accessor_as_string_trait::FieldAccessorAsStringTrait>::type_field_names(names);};
             write_error_match = quote! {self.#deref_field.set_value(field_name, value)};
             deref_field_exists = true;
             continue;
@@ -132,6 +133,9 @@ pub fn set_fields(input: TokenStream) -> TokenStream {
                 }
             }
             fn field_names(&self, names: &mut Vec<&'static str>) {
+                <Self as field_accessor_as_string_trait::FieldAccessorAsStringTrait>::type_field_names(names);
+            }
+            fn type_field_names(names: &mut Vec<&'static str>) {
                 #base_names
                 names.extend_from_slice(&[#(stringify!(#value_names)),*]);
             }

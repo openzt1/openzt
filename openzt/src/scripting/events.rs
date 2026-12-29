@@ -50,6 +50,7 @@ pub(super) const ANIMAL_FELL_SICK: &str = "animal_fell_sick";
 pub(super) const ANIMAL_RECAPTURED: &str = "animal_recaptured";
 pub(super) const ANIMAL_BOUGHT: &str = "animal_bought";
 pub(super) const ANIMAL_BORN: &str = "animal_born";
+pub(super) const EGG_LAID: &str = "egg_laid";
 pub(super) const EGG_HATCHED: &str = "egg_hatched";
 pub(super) const ANIMAL_GREW_UP: &str = "animal_grew_up";
 pub(super) const ANIMAL_DIED: &str = "animal_died";
@@ -69,7 +70,7 @@ pub(super) const GOAL_CHANGED: &str = "goal_changed";
 pub(super) const MONEY_CHANGED: &str = "money_changed";
 pub(super) const RENAMED: &str = "renamed";
 pub(super) const ZOO_LOADED: &str = "zoo_loaded";
-const NAMES: [&str; 30] = [
+pub(crate) const NAMES: [&str; 31] = [
     MONTH_STARTED,
     DAY_STARTED,
     ENTITY_ADDED,
@@ -81,6 +82,7 @@ const NAMES: [&str; 30] = [
     ANIMAL_RECAPTURED,
     ANIMAL_BOUGHT,
     ANIMAL_BORN,
+    EGG_LAID,
     EGG_HATCHED,
     ANIMAL_GREW_UP,
     ANIMAL_DIED,
@@ -329,6 +331,8 @@ pub(super) fn push(event: Event) {
 /// A zoo has been loaded, or a new one started.
 pub(crate) fn zoo_loaded() {
     if !cfg!(test) && cfg!(feature = "experimental") {
+        // Only now is the game done setting the zoo up, which reads the cap on the guests from its settings.
+        super::saved::apply_max_guests();
         QUEUE.world_loaded();
     }
 }
@@ -655,7 +659,7 @@ mod tests {
     }
 
     fn removed(id: u32) -> Event {
-        Event::entity_removed(id, EntityType { class: "animal", kind: "lion".into(), variant: "m".into(), address: 0 })
+        Event::entity_removed(id, EntityType { class: "animal", type_name: "lion".into(), subtype_name: "m".into(), address: 0 })
     }
 
     fn month() -> Event {
@@ -664,7 +668,7 @@ mod tests {
 
     const RECORD: &str = "seen = {}
         zoo.on('entity_added', function(e) table.insert(seen, 'a' .. e.entity:id()) end)
-        zoo.on('entity_removed', function(e) table.insert(seen, `r{e.id}:{e.type:kind()}:{e.type:variant()}`) end)
+        zoo.on('entity_removed', function(e) table.insert(seen, `r{e.id}:{e.type:type_name()}:{e.type:subtype_name()}`) end)
         zoo.on('month_started', function(e) table.insert(seen, `m{e.date.year}-{e.date.month}-{e.date.day}`) end)
         zoo.on('entity_added', function(e) table.insert(seen, 'b' .. e.entity:id()) end)";
 

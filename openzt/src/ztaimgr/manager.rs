@@ -62,13 +62,13 @@ pub unsafe fn bfaimgr_save(this: u32, file: *const i8) -> bool {
     events && first && second
 }
 
-/// `BFWorldMgr` habitat-pointer vector begin/end, and the `BFWorldMgr` vtable slot run first when loading.
-pub(super) const WORLD_HABITAT_BEGIN: u32 = 0x98;
-pub(super) const WORLD_HABITAT_END: u32 = 0x9c;
+/// `BFWorldMgr` entity type vector begin/end, and the `BFWorldMgr` vtable slot run first when loading.
+pub(super) const WORLD_TYPES_BEGIN: u32 = 0x98;
+pub(super) const WORLD_TYPES_END: u32 = 0x9c;
 pub(super) const WORLD_VTABLE_PRE_LOAD: u32 = 0x4;
-/// Habitat vtable slots: a check returning a success byte, then a no-argument finish step.
-pub(super) const HABITAT_VTABLE_CHECK: u32 = 0x10;
-pub(super) const HABITAT_VTABLE_FINISH: u32 = 0x58;
+/// `BFEntityType` vtable slots: `loadData`, returning a success byte, then `loadResources`.
+pub(super) const TYPE_VTABLE_LOAD_DATA: u32 = 0x10;
+pub(super) const TYPE_VTABLE_LOAD_RESOURCES: u32 = 0x58;
 /// Entity vtable slots run for each entity on load: `(0, 0)` reset, no-argument refresh, `(1, 0, 1)` unit fixup.
 pub(super) const ENTITY_VTABLE_RESET: u32 = 0x110;
 pub(super) const ENTITY_VTABLE_LOAD_REFRESH: u32 = 0x10c;
@@ -79,7 +79,8 @@ pub(super) const OFFSET_ENTITY_VECTOR_END: u32 = 0xe0;
 pub(super) const OFFSET_ENTITY_FLAG: u32 = 0xe8;
 
 /// `BFAIMgr::loadData(full)`: post-load pass over the world. When `full`, runs the world managers pre-load
-/// step first. Every habitat is checked (result ANDed over the low bytes) and finished, then every entity is
+/// step first. Every entity type loads its configuration again (the results ANDed over the low bytes) and its
+/// resources, then every entity is
 /// reset and, on a full load, has its byte vector truncated, its flag set, is refreshed, and gets the unit
 /// fixup if its type is a `ZTUnitType`. The `this` pointer is unused.
 pub unsafe fn bfaimgr_load_data(full: bool) -> bool {
@@ -88,18 +89,22 @@ pub unsafe fn bfaimgr_load_data(full: bool) -> bool {
     if full {
         unsafe { call_virtual_args(world, WORLD_VTABLE_PRE_LOAD, [0]) };
     }
-    let mut cursor = get_from_memory::<u32>(world + WORLD_HABITAT_BEGIN);
-    while cursor != get_from_memory::<u32>(world + WORLD_HABITAT_END) {
-        let habitat = get_from_memory::<u32>(cursor);
-        if habitat != 0 {
-            ok &= unsafe { call_virtual_args(habitat, HABITAT_VTABLE_CHECK, []) } & 0xff != 0;
+    let mut cursor = get_from_memory::<u32>(world + WORLD_TYPES_BEGIN);
+    while cursor != get_from_memory::<u32>(world + WORLD_TYPES_END) {
+        let entity_type = get_from_memory::<u32>(cursor);
+        if entity_type != 0 {
+            ok &= unsafe { call_virtual_args(entity_type, TYPE_VTABLE_LOAD_DATA, []) } & 0xff != 0;
         }
         cursor += 4;
     }
-    cursor = get_from_memory::<u32>(world + WORLD_HABITAT_BEGIN);
-    while cursor != get_from_memory::<u32>(world + WORLD_HABITAT_END) {
-        unsafe { call_virtual_args(get_from_memory::<u32>(cursor), HABITAT_VTABLE_FINISH, []) };
+    cursor = get_from_memory::<u32>(world + WORLD_TYPES_BEGIN);
+    while cursor != get_from_memory::<u32>(world + WORLD_TYPES_END) {
+        unsafe { call_virtual_args(get_from_memory::<u32>(cursor), TYPE_VTABLE_LOAD_RESOURCES, []) };
         cursor += 4;
+    }
+    // Before the entities copy from their types.
+    if cfg!(feature = "experimental") {
+        crate::scripting::type_writes::types_reloaded();
     }
     cursor = get_from_memory::<u32>(world + WORLD_ENTITY_BEGIN);
     while cursor != get_from_memory::<u32>(world + WORLD_ENTITY_END) {

@@ -4885,7 +4885,7 @@ impl ZTAnimal {
                 save_to_memory(baby.0 + birth::BABY_PARENT_ID, self.read::<u32>(birth::PARENT_ID));
                 save_to_memory(baby.0 + birth::BABY_PARENT_MATE, self.read::<u32>(birth::PARENT_MATE));
             }
-            crate::scripting::sources::animal_born(baby.0, self.0);
+            crate::scripting::sources::animal_born(baby.0, self.0, Self::type_field::<u8>(baby_type, birth::TYPE_LAYS_EGGS) != 0);
             if index == 0 {
                 first_placed = true;
             }
