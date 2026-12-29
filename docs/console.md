@@ -84,8 +84,9 @@ window without focus. Commands wait while:
 - the game is in fullscreen and lacks focus (likely, not confirmed).
 
 If no reply arrives within 3 seconds, the client says that the game may not be processing commands and keeps waiting;
-switching to the game usually lets it continue. A queued command still runs then, even if the client has quit. The
-terminal UI shows no such notice.
+switching to the game usually lets it continue. A command that has been sent still runs then, even if the client has
+quit. The client sends `ping()` before anything else, so on a stalled game it is usually the ping that waits: the notice
+then says that your command has not been sent, and quitting means it never runs. The terminal UI shows no such notice.
 
 The queue is run by a hook on `ZTApp::updateSim`, ahead of its own early return (no game running, or the simulation
 held). `BFGameApp::doEachLoop` (`0x0041a5ff`, app vtable `+0x30`) calls `updateSim` (`+0x48`) whenever enough real time

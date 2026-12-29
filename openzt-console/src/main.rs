@@ -1,7 +1,7 @@
 use clap::Parser;
-use nanospinner::Spinner;
+use nanospinner::{Spinner, SpinnerHandle};
 use openzt_console::{Response, read_response, write_request};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -14,9 +14,36 @@ const EXIT_CONNECTION_ERROR: u8 = 2;
 
 /// How long a reply may take before the user is told why it might.
 const PATIENCE: Duration = Duration::from_secs(3);
-const NO_REPLY_NOTICE: &str = "No reply yet: the game is not processing commands, or this one is still running. \
-Commands wait while the game is minimised, playing a movie, or in the background with a dialog open or in fullscreen; \
-switching to the game usually lets it continue. Still waiting. A queued command runs even if you quit now.";
+macro_rules! when_commands_wait {
+    () => {
+        "Commands wait while the game is minimised, playing a movie, or in the background with a dialog open or in \
+fullscreen; switching to the game usually lets it continue. Still waiting. "
+    };
+}
+/// For a command or script that has been sent.
+const NO_REPLY_NOTICE: &str = concat!(
+    "No reply yet: the game is not processing commands, or this one is still running. ",
+    when_commands_wait!(),
+    "A queued command runs even if you quit now."
+);
+/// For the `ping()` that is sent ahead of the first command.
+const PING_NOTICE: &str = concat!(
+    "No reply to the first ping yet: the game is not processing commands. ",
+    when_commands_wait!(),
+    "No command has been sent, so if you quit now it never runs."
+);
+/// [`PING_NOTICE`] for a spinner, which cannot redraw a wrapped line.
+const PING_SPINNER_NOTICE: &str = "No reply: switch to the game. Command not sent; quit now and it never runs";
+
+/// When and how to tell the user that a reply is late.
+#[derive(Clone, Copy)]
+struct Notices<'a> {
+    patience: Duration,
+    /// Whether stdout is a terminal; a spinner draws nothing otherwise.
+    terminal: bool,
+    /// Shows a notice, on the spinner if one is given.
+    report: &'a dyn Fn(Option<&SpinnerHandle>, &str),
+}
 
 /// OpenZT Lua Console - Interactive runtime scripting console for Zoo Tycoon
 ///
@@ -43,7 +70,15 @@ struct Cli {
 }
 
 fn main() -> ExitCode {
-    match run(&Cli::parse()) {
+    let notices = Notices {
+        patience: PATIENCE,
+        terminal: io::stdout().is_terminal(),
+        report: &|spinner, notice| match spinner {
+            Some(spinner) => spinner.update(notice),
+            None => eprintln!("{notice}"),
+        },
+    };
+    match run(&Cli::parse(), io::stdin().lock(), notices) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(EXIT_LUA_ERROR),
         Err(err) => {
@@ -54,16 +89,16 @@ fn main() -> ExitCode {
 }
 
 /// Returns `false` if a command or script run for `--oneshot`/`--file` raised a Lua error.
-fn run(cli: &Cli) -> io::Result<bool> {
+fn run(cli: &Cli, input: impl BufRead, notices: Notices) -> io::Result<bool> {
     // Read before connecting, so a bad path fails without waiting for the game.
     let script = match &cli.file {
         Some(path) => Some(read_script(path)?),
         None => cli.oneshot.clone(),
     };
-    let mut stream = wait_for_ready(&cli.host, cli.wait)?;
+    let mut stream = wait_for_ready(&cli.host, cli.wait, notices)?;
     match script {
-        Some(code) => run_once(&mut stream, &code),
-        None => run_interactive(&mut stream, &cli.host).map(|()| true),
+        Some(code) => run_once(&mut stream, &code, notices),
+        None => run_interactive(&mut stream, &cli.host, input, notices).map(|()| true),
     }
 }
 
@@ -91,7 +126,7 @@ fn execute(stream: &mut TcpStream, code: &str, patience: Duration, on_silence: i
 }
 
 /// Connects and sends `ping()` until the game answers.
-fn wait_for_ready(host: &str, wait: bool) -> io::Result<TcpStream> {
+fn wait_for_ready(host: &str, wait: bool, notices: Notices) -> io::Result<TcpStream> {
     let spinner = wait.then(|| Spinner::new("Waiting for console to initialise...").start());
 
     loop {
@@ -102,9 +137,9 @@ fn wait_for_ready(host: &str, wait: bool) -> io::Result<TcpStream> {
             if let Some(ref spinner) = spinner {
                 spinner.update("Waiting for server to respond...");
             }
-            let response = execute(&mut stream, "ping()", PATIENCE, || match spinner {
-                Some(ref spinner) => spinner.update("The game is not processing commands; try switching to it..."),
-                None => eprintln!("{NO_REPLY_NOTICE}"),
+            let response = execute(&mut stream, "ping()", notices.patience, || {
+                let shown = spinner.as_ref().filter(|_| notices.terminal);
+                (notices.report)(shown, if shown.is_some() { PING_SPINNER_NOTICE } else { PING_NOTICE });
             })?;
             if response.ok && response.text == "pong" {
                 Ok(stream)
@@ -125,8 +160,8 @@ fn wait_for_ready(host: &str, wait: bool) -> io::Result<TcpStream> {
     }
 }
 
-fn run_once(stream: &mut TcpStream, code: &str) -> io::Result<bool> {
-    let response = execute(stream, code, PATIENCE, || eprintln!("{NO_REPLY_NOTICE}"))?;
+fn run_once(stream: &mut TcpStream, code: &str, notices: Notices) -> io::Result<bool> {
+    let response = execute(stream, code, notices.patience, || (notices.report)(None, NO_REPLY_NOTICE))?;
     if response.ok {
         print!("{}", response.text);
         io::stdout().flush()?;
@@ -136,9 +171,9 @@ fn run_once(stream: &mut TcpStream, code: &str) -> io::Result<bool> {
     Ok(response.ok)
 }
 
-fn run_interactive(stream: &mut TcpStream, host: &str) -> io::Result<()> {
+fn run_interactive(stream: &mut TcpStream, host: &str, input: impl BufRead, notices: Notices) -> io::Result<()> {
     println!("Connected to server at {host}");
-    let mut lines = io::stdin().lock().lines();
+    let mut lines = input.lines();
 
     loop {
         print!("Enter a command: ");
@@ -154,7 +189,7 @@ fn run_interactive(stream: &mut TcpStream, host: &str) -> io::Result<()> {
             continue;
         }
 
-        let response = execute(stream, trimmed, PATIENCE, || eprintln!("{NO_REPLY_NOTICE}"))?;
+        let response = execute(stream, trimmed, notices.patience, || (notices.report)(None, NO_REPLY_NOTICE))?;
         println!("Server response: {}", response.text);
     }
 
@@ -166,6 +201,7 @@ mod tests {
     use super::*;
     use openzt_console::{read_request, write_response};
     use std::net::TcpListener;
+    use std::sync::mpsc::Receiver;
     use std::thread::JoinHandle;
 
     /// A stand-in game on a free port. Each entry of `connections` serves one connection, answering its requests with
@@ -191,6 +227,30 @@ mod tests {
         (host, server)
     }
 
+    /// A game that answers a ping and one command, each only once the client has reported that it is waiting. Returns
+    /// each request with whether that report was on the spinner, and its text.
+    fn stalled_server(noticed: Receiver<(bool, String)>) -> (String, JoinHandle<Vec<(String, bool, String)>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            ["pong", ""]
+                .map(|reply| {
+                    let request = read_request(&mut stream).unwrap().unwrap();
+                    let (on_spinner, notice) = noticed.recv_timeout(Duration::from_secs(10)).expect("no notice");
+                    write_response(&mut stream, &ok(reply)).unwrap();
+                    (request, on_spinner, notice)
+                })
+                .into()
+        });
+        (host, server)
+    }
+
+    fn run_promptly(cli: &Cli) -> io::Result<bool> {
+        let report = |_: Option<&SpinnerHandle>, _: &str| {};
+        run(cli, io::empty(), Notices { patience: PATIENCE, terminal: false, report: &report })
+    }
+
     fn ok(text: &str) -> Response {
         Response { ok: true, text: text.to_string() }
     }
@@ -204,7 +264,7 @@ mod tests {
         for succeeded in [true, false] {
             let reply = Response { ok: succeeded, text: "reply".to_string() };
             let (host, server) = fake_server(vec![vec![ok("pong"), reply]]);
-            assert_eq!(run(&cli(&host, &["--oneshot", "return 1"])).unwrap(), succeeded);
+            assert_eq!(run_promptly(&cli(&host, &["--oneshot", "return 1"])).unwrap(), succeeded);
             assert_eq!(server.join().unwrap(), ["ping()", "return 1"]);
         }
     }
@@ -215,7 +275,7 @@ mod tests {
         let script = format!("-- {}\nreturn 1\n", "long ".repeat(1000));
         std::fs::write(&path, format!("\u{feff}{script}")).unwrap();
         let (host, server) = fake_server(vec![vec![ok("pong"), ok("1")]]);
-        let result = run(&cli(&host, &["--file", path.to_str().unwrap()]));
+        let result = run_promptly(&cli(&host, &["--file", path.to_str().unwrap()]));
         std::fs::remove_file(&path).unwrap();
         assert!(result.unwrap());
         assert_eq!(server.join().unwrap(), ["ping()".to_string(), script]);
@@ -223,18 +283,18 @@ mod tests {
 
     #[test]
     fn missing_file_fails_without_connecting() {
-        let err = run(&cli("127.0.0.1:0", &["--wait", "--file", "no/such/script.lua"])).unwrap_err();
+        let err = run_promptly(&cli("127.0.0.1:0", &["--wait", "--file", "no/such/script.lua"])).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 
     #[test]
     fn a_dropped_ping_is_an_error_unless_waiting() {
         let (host, server) = fake_server(vec![vec![]]);
-        assert!(run(&cli(&host, &["--oneshot", "return 1"])).is_err());
+        assert!(run_promptly(&cli(&host, &["--oneshot", "return 1"])).is_err());
         server.join().unwrap();
 
         let (host, server) = fake_server(vec![vec![], vec![ok("pong"), ok("")]]);
-        assert!(run(&cli(&host, &["--wait", "--oneshot", "return 1"])).unwrap());
+        assert!(run_promptly(&cli(&host, &["--wait", "--oneshot", "return 1"])).unwrap());
         assert_eq!(server.join().unwrap(), ["ping()", "ping()", "return 1"]);
     }
 
@@ -258,6 +318,38 @@ mod tests {
         let response = execute(&mut stream, "quick", Duration::from_secs(10), || panic!("a prompt reply was reported"));
         assert_eq!(response.unwrap(), ok("prompt"));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn only_a_sent_command_is_said_to_run_after_quitting() {
+        let path = std::env::temp_dir().join(format!("openzt-console-stall-{}.lua", std::process::id()));
+        std::fs::write(&path, "return 1").unwrap();
+        let file = path.to_str().unwrap();
+        // Arguments, standard input, whether stdout is a terminal, and whether the ping's notice goes on the spinner.
+        let cases: [(&[&str], &str, bool, bool); 6] = [
+            (&["--oneshot", "return 1"], "", true, false),
+            (&["--file", file], "", true, false),
+            (&[], "return 1\nquit\n", true, false),
+            (&["--wait", "--oneshot", "return 1"], "", true, true),
+            (&["--wait", "--oneshot", "return 1"], "", false, false),
+            (&["--wait"], "return 1\n", true, true),
+        ];
+        for (args, input, terminal, on_spinner) in cases {
+            let (sender, noticed) = mpsc::channel();
+            let (host, server) = stalled_server(noticed);
+            let report = |spinner: Option<&SpinnerHandle>, notice: &str| {
+                sender.send((spinner.is_some(), notice.to_string())).unwrap();
+            };
+            let notices = Notices { patience: Duration::from_millis(20), terminal, report: &report };
+            assert!(run(&cli(&host, args), input.as_bytes(), notices).unwrap());
+            let ping_notice = if on_spinner { PING_SPINNER_NOTICE } else { PING_NOTICE };
+            let expected = [
+                ("ping()".to_string(), on_spinner, ping_notice.to_string()),
+                ("return 1".to_string(), false, NO_REPLY_NOTICE.to_string()),
+            ];
+            assert_eq!(server.join().unwrap(), expected, "{args:?}");
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
