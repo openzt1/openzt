@@ -23,7 +23,7 @@ use openzt_detour::generated::{
     bfuimgr::{GET_ELEMENT_0, GET_ELEMENT_1},
     standalone::{
         ADD_TRICK, CHANGE_MARKETING_FUNDING, CLICK_NCBUILDING_UPGRADE, CLICK_UNDO,
-        COMMIT_IF_POSSIBLE, DECREASE_ADMISSION, FCLOSE, FOPEN, HIDE_SHOW_PANEL, INCREASE_ADMISSION,
+        COMMIT_IF_POSSIBLE, DECREASE_ADMISSION, FCLOSE, FOPEN, FORCE_RESEARCH, HIDE_SHOW_PANEL, INCREASE_ADMISSION,
         MOVE_TRICK_DOWN, MOVE_TRICK_UP, REMOVE_TRICK, SET_SHOW_TIMES, WRITE_BYTES_TO_FILE,
     },
     uielement::GET_SCREEN_POS,
@@ -63,7 +63,11 @@ use crate::{
     save_trailer,
     util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_string::{object_bytes, VanillaString},
+    ztscenario::manager::mgr_offsets,
 };
+
+/// `GLOBAL_ZTScenarioMgr` (`0x00638ff8`).
+const SCENARIO_MGR_RVA: u32 = 0x0023_8ff8;
 
 pub(crate) use crate::sim_script_parser::{
     ActionKind, AdmissionOp, AutoDialog, BulldozeTarget, DialogAnswer, EdgeDir, EntitySelector,
@@ -534,6 +538,9 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         ActionKind::Upgrade { selector, index } => exec_upgrade(selector, *index),
         ActionKind::Undo => exec_undo(),
         ActionKind::ForceFence { type_spec, tx, ty, edge } => exec_force_fence(type_spec, *tx, *ty, *edge),
+        ActionKind::StartScenario { path, cash } => exec_start_scenario(path, *cash),
+        ActionKind::ForceResearch => exec_force_research(),
+        ActionKind::TerraformMode { on } => exec_terraform_mode(*on),
         ActionKind::Reload { mode } => exec_reload(*mode),
         ActionKind::Tolerance { command, argument } => super::tolerance::execute(command, argument).map(|detail| ExecOutcome {
             result: "ok".to_string(),
@@ -765,6 +772,56 @@ fn exec_place(type_spec: &str, rotation: Option<u32>, target: &PlaceTarget) -> R
             entity: label,
         })
     }
+}
+
+fn exec_start_scenario(path: &str, cash: i32) -> Result<ExecOutcome, String> {
+    let path_cstr = std::ffi::CString::new(path).map_err(|e| format!("scenario path contains NUL: {e}"))?;
+    unsafe { ztui_gameopts::START_NEW_GAME.hooked()(path_cstr.as_ptr(), cash) };
+    let manager: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + SCENARIO_MGR_RVA);
+    let loaded = object_bytes(manager + mgr_offsets::PATH);
+    let running = get_from_memory::<u32>(manager + mgr_offsets::STATE) == 0;
+    Ok(ExecOutcome {
+        result: if running && loaded.eq_ignore_ascii_case(path.as_bytes()) { "ok" } else { "refused" }.to_string(),
+        tile: "-".to_string(),
+        entity_tile: "-".to_string(),
+        entity: path.to_string(),
+    })
+}
+
+/// The developer panel's "force research" button.
+fn exec_force_research() -> Result<ExecOutcome, String> {
+    unsafe { FORCE_RESEARCH.hooked()() };
+    Ok(ExecOutcome {
+        result: "ok".to_string(),
+        tile: "-".to_string(),
+        entity_tile: "-".to_string(),
+        entity: "-".to_string(),
+    })
+}
+
+fn exec_terraform_mode(on: bool) -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("getMapview() returned null".to_string());
+    }
+    let mode: u32 = get_from_memory(mapview + MAPVIEW_TERRAFORM_MODE);
+    if mode == 0 {
+        return Err("ZTMapView+0x3f8 (ZTTerraformMode) is null".to_string());
+    }
+    unsafe {
+        if on {
+            SET_TEMP_ENTITY.hooked()(mapview as *const u32, std::ptr::null(), std::ptr::null(), false, true, true);
+            ztterraformmode::ACTIVATE.hooked()(mode as *const u32);
+        } else {
+            ztterraformmode::EXIT_OVERRIDE.hooked()(mode as *const u32);
+        }
+    }
+    Ok(ExecOutcome {
+        result: if (get_from_memory::<u8>(mode + 0x04) != 0) == on { "ok" } else { "refused" }.to_string(),
+        tile: "-".to_string(),
+        entity_tile: "-".to_string(),
+        entity: "-".to_string(),
+    })
 }
 
 /// What placing a fence does after its checks: a new fence on the tile edge, added to the world.

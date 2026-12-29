@@ -1,0 +1,28 @@
+# Angry dinosaurs penned round food stands: rampaging ones walk into buildings and turn them to rubble
+# (ZTBuilding::turnToRubble), and go for buildings (ZTGoalTargetBuilding).
+zoo maps/scn25.zoo
+ticks 400
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+2 place bgrstnd at 22,23 expect ok
+3 place drkstnd at 25,23 expect ok
+4 place vendfood at 23,26 expect ok
+5 place bench at 26,25 expect ok
+6 place giftcart at 24,22 expect ok
+12 drag dzbar from 20,20 edge n to 29,20 edge n expect ok
+13 drag dzbar from 29,20 edge e to 29,29 edge e expect ok
+14 drag dzbar from 29,29 edge s to 20,29 edge s expect ok
+15 drag dzbar from 20,29 edge w to 20,20 edge w expect ok
+16 place tritops/m near 22,22 radius 3 expect ok
+17 place tritops/f at 27,22 expect ok
+18 place deino/m at 22,27 expect ok
+19 place deino/f at 27,27 expect ok
+20 place trex/m at 24,24 expect ok
+21 place allo/m at 26,26 expect ok
+22 place tritops/m at 21,24 expect ok
+23 place deino/m at 28,24 expect ok
+30 place maint near 32,24 radius 3 expect ok
+250 reload expect ok

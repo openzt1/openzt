@@ -1,0 +1,25 @@
+# Strong animals in a small pen over a long run: fences wear out and break, animals test the broken ones
+# (ZTFence::getDoesNotDeteriorate) and maintenance workers repair them.
+zoo maps/default.zoo
+ticks 1500
+dt 2000
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+2 drag chainlnk from 26,35 edge n to 33,35 edge n expect ok
+3 drag chainlnk from 33,35 edge e to 33,42 edge e expect ok
+4 drag chainlnk from 33,42 edge s to 26,42 edge s expect ok
+5 drag chainlnk from 26,42 edge w to 26,35 edge w expect ok
+6 place elephant/m at 28,38 expect ok
+7 place elephant/f at 30,38 expect ok
+8 place brhino/m at 29,39 expect ok
+9 place brhino/f at 31,40 expect ok
+10 place hippo/m at 29,37 expect ok
+11 place elephant/m at 31,38 expect ok
+12 place grizzly/m at 27,40 expect ok
+13 place grizzly/f at 28,40 expect ok
+300 place maint near 36,38 radius 3 expect ok
+302 place maint near 36,40 radius 3 expect ok
+600 reload expect ok
+900 reload expect ok

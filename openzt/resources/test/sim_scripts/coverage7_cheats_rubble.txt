@@ -1,0 +1,35 @@
+# Cheat names: "Zeta Psi" sends guests out of what they are doing, "The Rock" turns every building to
+# rubble, which is then sold. Reloads put guests back into the slots of the buildings they are using.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 1100
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+2 place keeper near entrance radius 20 expect ok
+3 place maint/m near entrance radius 20 expect ok
+5 place bgrstnd near entrance radius 20 expect ok
+6 place gstand near entrance radius 30 expect ok
+7 place bench near entrance radius 20 expect ok
+8 place bench near entrance radius 20 expect ok
+9 place picnic near entrance radius 20 expect ok
+10 place carousal near entrance radius 30 expect ok
+11 place drkstnd near entrance radius 20 expect ok
+200 reload expect ok
+# Buildings in use cannot be moved.
+250 move entity bench -1 near entrance radius 25 expect refused
+300 reload expect ok
+350 move entity picnic -1 near entrance radius 25 expect refused
+400 reload expect ok
+500 reload expect ok
+550 rename entity man 0 "Zeta Psi" expect ok
+600 reload expect ok
+700 reload expect ok
+800 remove entity keeper -1 expect ok
+900 rename entity maint -1 "The Rock" expect ok
+950 reload expect ok
+960 bulldoze entity brubls1 0 expect ok
+961 bulldoze entity brubble1 0 expect ok
+962 bulldoze entity brubble2 0 expect ok
+963 undo expect refused

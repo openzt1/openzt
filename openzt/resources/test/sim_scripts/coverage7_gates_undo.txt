@@ -1,0 +1,43 @@
+# A tank built against a pen's gate (ZTHabitatMgr::findBestPlaceForGate), upgrading a tank wall
+# (ZTTankWall::morph), a path undone with the terraform tool selected (BFMap::clearSavedPath), a pen wall
+# replaced by a picket fence, which would delete the habitat (ZTMapView::isUndoing), and a pen on a slope.
+zoo maps/default.zoo
+ticks 500
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+2 drag chainlnk from 38,35 edge n to 43,35 edge n expect ok
+3 drag chainlnk from 43,35 edge e to 43,40 edge e expect ok
+4 drag chainlnk from 43,40 edge s to 38,40 edge s expect ok
+5 drag chainlnk from 37,35 edge e to 37,40 edge e expect ok
+6 move_gate fence 37,37 e expect ok
+8 drag tankwal1 from 32,35 edge n to 37,35 edge n expect ok
+9 drag tankwal1 from 32,40 edge s to 37,40 edge s expect ok
+10 drag tankwal1 from 32,35 edge w to 32,40 edge w expect ok
+11 drag tankwal1 from 37,35 edge e to 37,40 edge e expect ok
+20 place filter1 at 34,34 expect ok
+21 bulldoze entity filter1 0 dialog yes expect ok
+22 undo expect ok
+30 drag tankwal2 from 37,35 edge e to 37,40 edge e expect ok
+31 undo expect ok
+
+40 drag asphpath from 26,30 to 33,30 expect ok
+41 terraform_mode on expect ok
+42 undo expect ok
+43 terraform_mode off expect ok
+
+50 drag chainlnk from 40,46 edge n to 45,46 edge n expect ok
+51 drag chainlnk from 45,46 edge e to 45,51 edge e expect ok
+52 drag chainlnk from 45,51 edge s to 40,51 edge s expect ok
+53 drag chainlnk from 40,51 edge w to 40,46 edge w expect ok
+55 drag wpicket from 40,46 edge n to 45,46 edge n expect ok
+56 undo expect ok
+
+# A pen over a raised patch, so placing its gate looks at sloped tiles (BFTile::isGentlySloped).
+60 terraform raise smooth brush 3 steps 2 at 26,50 expect ok
+61 drag chainlnk from 24,48 edge n to 29,48 edge n expect ok
+62 drag chainlnk from 29,48 edge e to 29,53 edge e expect ok
+63 drag chainlnk from 29,53 edge s to 24,53 edge s expect ok
+64 drag chainlnk from 24,53 edge w to 24,48 edge w expect ok

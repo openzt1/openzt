@@ -1,0 +1,16 @@
+# Forced research, then new games started from three scenarios: their [start] keys run the zoo resets
+# (finances, scenery, guests, animal counts, guesticide), heal every fence and set and add cash.
+# Scenario 27's map has tank filters, which the scenery reset resets too.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 300
+dt 500
+save_every 25
+auto_dialog accept
+
+0 cash 500000
+5 force_research expect ok
+20 start_scenario scenario/scn03/scn03.scn expect ok
+100 reload expect ok
+150 start_scenario scenario/scn27/scn27.scn expect ok
+200 reload expect ok
+250 start_scenario freeform/airport.scn cash 60000 expect ok

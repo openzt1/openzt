@@ -1,0 +1,13 @@
+# Cliffs raised round the changing room while guests are on their way back to it, so a returning guest's
+# next step is blocked (ZTGoalBuildingReturn::invalidateTarget).
+zoo Saved Games/Zoomania 85e.zoo
+ticks 90
+dt 500
+save_every 45
+auto_dialog accept
+
+0 cash 500000
+4 terraform raise cliff brush 5 steps 3 at 117,47 expect ok
+6 terraform raise cliff brush 5 steps 3 at 127,47 expect ok
+8 terraform raise cliff brush 5 steps 3 at 122,42 expect ok
+10 terraform raise cliff brush 5 steps 3 at 122,52 expect ok

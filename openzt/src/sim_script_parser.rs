@@ -336,6 +336,11 @@ pub(crate) enum ActionKind {
     Undo,
     /// Adds a fence without the placement check, for a layout no player action can build.
     ForceFence { type_spec: String, tx: i32, ty: i32, edge: EdgeDir },
+    /// The "new game" path of the scenario and freeform screens; a `cash` below zero leaves the scenario's own.
+    StartScenario { path: String, cash: i32 },
+    ForceResearch,
+    /// Selects or puts away the terraform tool, for what a player does with it selected.
+    TerraformMode { on: bool },
     Reload { mode: ReloadMode },
     Tolerance { command: String, argument: String },
 }
@@ -1195,6 +1200,26 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             let edge = EdgeDir::parse(rest.get(2).ok_or("missing edge for 'force_fence'")?)?;
             (ActionKind::ForceFence { type_spec, tx, ty, edge }, 3, true)
         }
+        "start_scenario" => {
+            let path = (*rest.first().ok_or("missing scenario path for 'start_scenario'")?).to_string();
+            let with_cash = rest.get(1).is_some_and(|token| token.eq_ignore_ascii_case("cash"));
+            let cash = if with_cash {
+                let token = *rest.get(2).ok_or("missing amount after 'cash'")?;
+                token.parse::<i32>().map_err(|_| format!("invalid cash '{token}' (expected i32)"))?
+            } else {
+                -1
+            };
+            (ActionKind::StartScenario { path, cash }, if with_cash { 3 } else { 1 }, true)
+        }
+        "force_research" => (ActionKind::ForceResearch, 0, true),
+        "terraform_mode" => {
+            let on = match *rest.first().ok_or("missing 'on' or 'off' for 'terraform_mode'")? {
+                "on" => true,
+                "off" => false,
+                other => return Err(format!("invalid terraform_mode state '{other}' (expected on/off)")),
+            };
+            (ActionKind::TerraformMode { on }, 1, true)
+        }
         "tolerance" => {
             let command = rest.first().ok_or("missing command for 'tolerance'")?.to_ascii_lowercase();
             let argument = rest.get(1).filter(|token| !token.eq_ignore_ascii_case("expect")).map(|token| token.to_string()).unwrap_or_default();
@@ -1272,6 +1297,31 @@ mod tests {
         assert_eq!(script.tick_dialogs[0].tick, 30);
         assert_eq!(script.tick_dialogs[0].answers, vec![DialogAnswer::Ok, DialogAnswer::Yes]);
         assert_eq!(script.max_tick(), Some(30));
+    }
+
+    #[test]
+    fn parses_start_scenario_and_force_research() {
+        let script = Script::parse(
+            "3 start_scenario scenario/scn03/scn03.scn expect ok
+4 start_scenario a.scn cash 500 expect ok
+5 force_research expect ok
+",
+        )
+        .expect("valid script");
+        assert_eq!(script.actions[0].kind, ActionKind::StartScenario { path: "scenario/scn03/scn03.scn".to_string(), cash: -1 });
+        assert_eq!(script.actions[1].kind, ActionKind::StartScenario { path: "a.scn".to_string(), cash: 500 });
+        assert_eq!(script.actions[2].kind, ActionKind::ForceResearch);
+    }
+
+    #[test]
+    fn parses_terraform_mode() {
+        let script = Script::parse("1 terraform_mode on expect ok
+2 terraform_mode off expect ok
+").expect("valid script");
+        assert_eq!(script.actions[0].kind, ActionKind::TerraformMode { on: true });
+        assert_eq!(script.actions[1].kind, ActionKind::TerraformMode { on: false });
+        assert!(Script::parse("1 terraform_mode maybe expect ok
+").is_err());
     }
 
     #[test]
