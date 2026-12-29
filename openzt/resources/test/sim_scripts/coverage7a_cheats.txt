@@ -1,0 +1,23 @@
+# Cheat names, typed by renaming guests, a maintenance worker and an exhibit, and a test cheat-name table (the stock game
+# ships none), saved and loaded with the names used so far.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 500
+dt 500
+save_every 25
+auto_dialog accept
+
+0 cash 500000
+1 add_resource skeepr_openzt_test.cfg coverage7a_names.cfg expect ok
+2 init_cheats expect ok
+3 place maint/m near entrance radius 20 expect ok
+5 rename entity man 0 "Openzt Tester" expect ok
+10 rename entity woman 0 "Openzt Tester" expect ok
+50 reload expect ok
+60 rename entity man 1 "Openzt Tester" expect ok
+100 rename entity man 0 "Alfred H" expect ok
+150 rename entity man 1 "Russell C" expect ok
+200 rename entity man 2 "Marwan Jubran" expect ok
+250 rename entity man 0 "Akiyama" expect ok
+300 rename entity maint -1 "George W" expect ok
+350 rename habitat at 17,53 "Copralite Corner" expect ok
+400 reload expect ok

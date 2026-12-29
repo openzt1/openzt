@@ -20,6 +20,7 @@ use openzt_detour::generated::{
     bfentity::SET_WORLD_POS,
     bfmap::{TILE_TO_WORLD, WORLD_TO_VIRTUAL},
     bfscenariomgr,
+    ztcheat::INIT as INIT_CHEATS,
     bfuimgr::{GET_ELEMENT_0, GET_ELEMENT_1},
     standalone::{
         ADD_TRICK, CHANGE_MARKETING_FUNDING, CLICK_NCBUILDING_UPGRADE, CLICK_UNDO,
@@ -54,9 +55,12 @@ use openzt_detour::generated::{
     ztworldmgr,
 };
 
-use super::sim_trace::{
-    create_entity_from_type, current_cash, start_game_mgr, temp_entity_valid, tile_sub_to_screen,
-    tile_to_screen, with_pinned_client_cursor, world_entity_count,
+use super::{
+    sim_trace::{
+        create_entity_from_type, current_cash, start_game_mgr, temp_entity_valid, tile_sub_to_screen,
+        tile_to_screen, with_pinned_client_cursor, world_entity_count,
+    },
+    synthetic_config::SyntheticConfig,
 };
 use crate::{
     globals::{get_module_base, globals},
@@ -68,6 +72,8 @@ use crate::{
 
 /// `GLOBAL_ZTScenarioMgr` (`0x00638ff8`).
 const SCENARIO_MGR_RVA: u32 = 0x0023_8ff8;
+/// `[AI] useAttractionAttractiveness` (`0x0063b088`), as `ZTApp::initInstance` leaves it.
+const ATTRACTION_ATTRACTIVENESS_RVA: u32 = 0x0023_b088;
 
 pub(crate) use crate::sim_script_parser::{
     ActionKind, AdmissionOp, AutoDialog, BulldozeTarget, DialogAnswer, EdgeDir, EntitySelector,
@@ -541,6 +547,9 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         ActionKind::StartScenario { path, cash } => exec_start_scenario(path, *cash),
         ActionKind::ForceResearch => exec_force_research(),
         ActionKind::TerraformMode { on } => exec_terraform_mode(*on),
+        ActionKind::AddResource { resource, file } => exec_add_resource(resource, file),
+        ActionKind::InitCheats => exec_init_cheats(),
+        ActionKind::AttractionAttractiveness { on } => exec_attraction_attractiveness(*on),
         ActionKind::Reload { mode } => exec_reload(*mode),
         ActionKind::Tolerance { command, argument } => super::tolerance::execute(command, argument).map(|detail| ExecOutcome {
             result: "ok".to_string(),
@@ -822,6 +831,27 @@ fn exec_terraform_mode(on: bool) -> Result<ExecOutcome, String> {
         entity_tile: "-".to_string(),
         entity: "-".to_string(),
     })
+}
+
+fn done(entity: String) -> Result<ExecOutcome, String> {
+    Ok(ExecOutcome { result: "ok".to_string(), tile: "-".to_string(), entity_tile: "-".to_string(), entity })
+}
+
+fn exec_add_resource(resource: &str, file: &Path) -> Result<ExecOutcome, String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("failed to read {}: {e}", file.display()))?;
+    // Registered for the rest of the process: the game may read it again on a reload.
+    std::mem::forget(SyntheticConfig::from_bytes(resource, &bytes));
+    done(resource.to_string())
+}
+
+fn exec_init_cheats() -> Result<ExecOutcome, String> {
+    unsafe { INIT_CHEATS.hooked()() };
+    done("-".to_string())
+}
+
+fn exec_attraction_attractiveness(on: bool) -> Result<ExecOutcome, String> {
+    save_to_memory(get_module_base("zoo.exe") as u32 + ATTRACTION_ATTRACTIVENESS_RVA, u32::from(on));
+    done("-".to_string())
 }
 
 /// What placing a fence does after its checks: a new fence on the tile edge, added to the world.

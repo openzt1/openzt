@@ -341,6 +341,12 @@ pub(crate) enum ActionKind {
     ForceResearch,
     /// Selects or puts away the terraform tool, for what a player does with it selected.
     TerraformMode { on: bool },
+    /// Serves a file beside the script as the game resource `resource`.
+    AddResource { resource: String, file: std::path::PathBuf },
+    /// Reads the cheat-name table from the `skeepr*.cfg` resources again, which vanilla only does at boot.
+    InitCheats,
+    /// `[AI] useAttractionAttractiveness` of `zoo.ini`, which the game only reads at boot.
+    AttractionAttractiveness { on: bool },
     Reload { mode: ReloadMode },
     Tolerance { command: String, argument: String },
 }
@@ -417,7 +423,13 @@ enum ParsedLine {
 impl Script {
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
         let text = fs::read_to_string(path).map_err(|e| format!("failed to read script {}: {e}", path.display()))?;
-        Self::parse(&text)
+        let mut script = Self::parse(&text)?;
+        for action in &mut script.actions {
+            if let ActionKind::AddResource { file, .. } = &mut action.kind {
+                *file = path.parent().unwrap_or(Path::new("")).join(&file);
+            }
+        }
+        Ok(script)
     }
 
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
@@ -1212,6 +1224,20 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             (ActionKind::StartScenario { path, cash }, if with_cash { 3 } else { 1 }, true)
         }
         "force_research" => (ActionKind::ForceResearch, 0, true),
+        "add_resource" => {
+            let resource = (*rest.first().ok_or("missing resource path for 'add_resource'")?).to_string();
+            let file = (*rest.get(1).ok_or("missing file for 'add_resource'")?).into();
+            (ActionKind::AddResource { resource, file }, 2, true)
+        }
+        "init_cheats" => (ActionKind::InitCheats, 0, true),
+        "attraction_attractiveness" => {
+            let on = match *rest.first().ok_or("missing 'on' or 'off' for 'attraction_attractiveness'")? {
+                "on" => true,
+                "off" => false,
+                other => return Err(format!("invalid attraction_attractiveness state '{other}' (expected on/off)")),
+            };
+            (ActionKind::AttractionAttractiveness { on }, 1, true)
+        }
         "terraform_mode" => {
             let on = match *rest.first().ok_or("missing 'on' or 'off' for 'terraform_mode'")? {
                 "on" => true,
@@ -1297,6 +1323,20 @@ mod tests {
         assert_eq!(script.tick_dialogs[0].tick, 30);
         assert_eq!(script.tick_dialogs[0].answers, vec![DialogAnswer::Ok, DialogAnswer::Yes]);
         assert_eq!(script.max_tick(), Some(30));
+    }
+
+    #[test]
+    fn parses_resource_and_setting_actions() {
+        let script = Script::parse(
+            "3 add_resource skeepr_test.cfg names.cfg expect ok
+4 init_cheats expect ok
+5 attraction_attractiveness on expect ok",
+        )
+        .unwrap();
+        assert_eq!(script.actions[0].kind, ActionKind::AddResource { resource: "skeepr_test.cfg".to_string(), file: "names.cfg".into() });
+        assert_eq!(script.actions[1].kind, ActionKind::InitCheats);
+        assert_eq!(script.actions[2].kind, ActionKind::AttractionAttractiveness { on: true });
+        assert!(Script::parse("3 add_resource only_one expect ok").is_err());
     }
 
     #[test]

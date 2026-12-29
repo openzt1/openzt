@@ -1,0 +1,31 @@
+# coverage7_helicopter.txt saved and loaded while the DRT helicopter flies out, tranquillises and flies home
+# (ZTHelicopter::validateBuilding).
+zoo maps/default.zoo
+ticks 500
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+1 force_research expect ok
+3 drag tankwal1 from 36,30 edge n to 43,30 edge n expect ok
+4 drag tankwal1 from 43,30 edge e to 43,50 edge e expect ok
+5 drag tankwal1 from 43,50 edge s to 36,50 edge s expect ok
+6 drag tankwal1 from 36,50 edge w to 36,30 edge w expect ok
+10 drag dzbar from 52,36 edge n to 58,36 edge n expect ok
+11 drag dzbar from 58,36 edge e to 58,42 edge e expect ok
+12 drag dzbar from 58,42 edge s to 52,42 edge s expect ok
+13 drag dzbar from 52,42 edge w to 52,36 edge w expect ok
+15 place trex/m at 55,39 expect ok
+16 place iguano/m at 54,38 expect ok
+20 place helibase at 26,38 expect ok
+30 bulldoze fence 52,39 w expect ok
+31 bulldoze fence 52,40 w expect ok
+32 bulldoze fence 52,38 w expect ok
+45 reload expect ok
+60 reload expect ok
+70 reload expect ok
+90 reload expect ok
+100 reload expect ok
+130 reload expect ok
+200 reload expect ok

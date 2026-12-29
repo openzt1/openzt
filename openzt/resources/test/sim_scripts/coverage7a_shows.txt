@@ -1,0 +1,37 @@
+# A running show disturbed: one trick repeated until it bores, a performer picked up mid-trick, the toys its tricks need
+# removed.
+zoo Saved Games/baseline-show-simple.zoo
+ticks 2000
+dt 500
+save_every 100
+auto_dialog accept
+
+0 cash 500000
+8 show_frequency continuous at 16,92 expect ok
+25 place dolball near entity dolphin 0 radius 10 expect ok
+26 place showhoop near entity dolphin 0 radius 10 expect ok
+27 show_trick add 1 dolphin at 16,92 expect any
+28 show_trick add 1 dolphin at 16,92 expect any
+29 show_trick add 1 dolphin at 16,92 expect any
+30 show_trick add 1 dolphin at 16,92 expect any
+31 show_trick add 1 dolphin at 16,92 expect any
+32 show_trick add 2 dolphin at 16,92 expect any
+33 show_trick add 3 dolphin at 16,92 expect any
+34 show_trick add 1 dolphin at 16,92 expect any
+35 show_trick add 1 dolphin at 16,92 expect any
+36 show_trick add 1 dolphin at 16,92 expect any
+37 show_trick add 1 dolphin at 16,92 expect any
+38 show_trick add 1 dolphin at 16,92 expect any
+200 move entity dolphin 0 near entity dolphin 0 radius 4 expect any
+320 move entity trainer 0 near entity dolphin 0 radius 6 expect any
+600 reload expect ok
+900 bulldoze entity dolball 0 expect any
+901 bulldoze entity showhoop 0 expect any
+902 bulldoze entity dolball 0 expect any
+903 bulldoze entity showhoop 0 expect any
+904 bulldoze entity dolball 0 expect any
+905 bulldoze entity showhoop 0 expect any
+906 bulldoze entity dolball 0 expect any
+907 bulldoze entity showhoop 0 expect any
+1100 show_frequency continuous at 16,92 expect any
+1600 reload expect ok

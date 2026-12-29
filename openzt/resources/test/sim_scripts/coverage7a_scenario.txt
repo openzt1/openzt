@@ -1,0 +1,15 @@
+# A test scenario (coverage7a_scenario.scn) with the rules and triggers no shipped save reaches, reloaded and then won.
+# It has no timer, which would keep it from ending.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 500
+dt 500
+save_every 25
+auto_dialog accept
+
+0 cash 500000
+1 add_resource scenario/scn19/scn19.scn coverage7a_scenario.scn expect ok
+2 start_scenario scenario/scn19/scn19.scn expect ok
+100 reload expect ok
+200 reload expect ok
+300 cash 9000000
+450 reload expect any

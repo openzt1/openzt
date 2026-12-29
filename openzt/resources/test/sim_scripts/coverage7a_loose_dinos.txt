@@ -1,0 +1,33 @@
+# Dinosaurs loose among the guests: once one rampages, the guests that see it leave their grandstands.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 1500
+dt 500
+save_every 150
+auto_dialog accept
+
+0 cash 900000
+1 force_research expect ok
+2 place deino/m near entrance radius 30 expect any
+3 place deino/f near entrance radius 30 expect any
+4 place deino/m near entrance radius 30 expect any
+5 place deino/f near entrance radius 30 expect any
+6 place trex/m near entrance radius 30 expect any
+7 place trex/f near entrance radius 30 expect any
+8 place allo/m near entrance radius 30 expect any
+9 place allo/f near entrance radius 30 expect any
+10 place deino/m near entrance radius 30 expect any
+11 place deino/f near entrance radius 30 expect any
+12 place trex/m near entrance radius 30 expect any
+13 place allo/m near entrance radius 30 expect any
+20 place gstand near entrance radius 30 expect any
+21 place gstand near entrance radius 30 expect any
+22 place gstand near entrance radius 30 expect any
+300 place deino/m near entity man 0 radius 6 expect any
+301 place deino/f near entity man 0 radius 6 expect any
+302 place allo/m near entity man 0 radius 6 expect any
+600 place deino/m near entity man 0 radius 6 expect any
+601 place deino/f near entity man 0 radius 6 expect any
+602 place allo/m near entity man 0 radius 6 expect any
+900 place deino/m near entity man 0 radius 6 expect any
+901 place deino/f near entity man 0 radius 6 expect any
+902 place allo/m near entity man 0 radius 6 expect any

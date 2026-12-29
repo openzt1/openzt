@@ -1,0 +1,44 @@
+# Guests among stands, restrooms, cans and attractions, picked up and dropped beside them once they want something, with
+# the attraction-attractiveness setting on and the cheat names that make neighbours puke or run screaming.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 1500
+dt 500
+save_every 100
+auto_dialog accept
+
+0 cash 500000
+1 attraction_attractiveness on expect ok
+2 place bgrstnd near entrance radius 20 expect ok
+3 place drkstnd near entrance radius 20 expect ok
+4 place bathroom near entrance radius 20 expect ok
+5 place trshcan near entrance radius 20 expect ok
+6 place trshcan near entrance radius 25 expect ok
+7 place carousal near entrance radius 30 expect ok
+8 place gstand near entrance radius 30 expect ok
+9 place maint near entrance radius 20 expect ok
+10 place maint near entrance radius 20 expect ok
+11 place bench near entrance radius 20 expect ok
+300 move entity man 0 near entity bgrstnd -1 radius 2 expect any
+301 move entity woman 0 near entity drkstnd -1 radius 2 expect any
+302 move entity man 1 near entity bathroom -1 radius 2 expect any
+303 move entity woman 1 near entity bgrstnd -1 radius 2 expect any
+304 move entity man 2 near entity drkstnd -1 radius 2 expect any
+305 move entity woman 2 near entity bathroom -1 radius 2 expect any
+400 rename entity man 0 "Stinky" expect ok
+410 rename entity man 1 "rpro" expect ok
+420 rename entity man 2 "Boogyman" expect ok
+500 reload expect ok
+600 move entity man 3 near entity bgrstnd -1 radius 2 expect any
+601 move entity woman 3 near entity drkstnd -1 radius 2 expect any
+602 move entity man 4 near entity bathroom -1 radius 2 expect any
+603 move entity woman 4 near entity bgrstnd -1 radius 2 expect any
+800 move entity man 5 near entity bgrstnd -1 radius 2 expect any
+801 move entity woman 5 near entity drkstnd -1 radius 2 expect any
+802 move entity man 6 near entity bathroom -1 radius 2 expect any
+803 move entity woman 6 near entity bgrstnd -1 radius 2 expect any
+1000 move entity man 7 near entity bgrstnd -1 radius 2 expect any
+1001 move entity woman 7 near entity drkstnd -1 radius 2 expect any
+1002 move entity man 8 near entity bathroom -1 radius 2 expect any
+1003 move entity woman 8 near entity bgrstnd -1 radius 2 expect any
+1200 move entity man 9 near entity bgrstnd -1 radius 2 expect any
+1201 move entity woman 9 near entity drkstnd -1 radius 2 expect any

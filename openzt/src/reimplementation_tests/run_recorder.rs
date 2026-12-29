@@ -87,10 +87,13 @@ pub(super) fn init(call_graph: &Path) -> Result<(), String> {
         let mut patch = entry;
         if is_hooked(entry) {
             hooked_before = entry;
-            if harness.contains(&entry) {
+            // With the ports off the jump itself is watched, also under a harness detour: the registered trampoline can be
+            // that of a switched-off port on the same address, which never runs.
+            if !ports_off {
+                if !harness.contains(&entry) {
+                    continue;
+                }
                 patch = openzt_detour::trampoline_for(entry).ok_or_else(|| format!("no trampoline for {entry:#x}"))? as u32;
-            } else if !ports_off {
-                continue;
             }
         } else if entry < hooked_before + 5 {
             // Inside the jump patched over the function before it.
