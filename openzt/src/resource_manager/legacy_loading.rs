@@ -372,6 +372,12 @@ pub fn load_resources(
     info!("Extra handling took an extra: {:.2?}", elapsed);
 }
 
+/// Loads an archive the way boot does, for live tests.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn load_ztd_for_tests(resource: &Path) -> anyhow::Result<()> {
+    handle_ztd(resource, &[]).map(|_| ())
+}
+
 fn handle_ztd(resource: &Path, disabled_ztds: &[String]) -> anyhow::Result<i32> {
     let mut zip = ZtdArchive::new(resource)?;
     let ztd_filename = resource.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_lowercase();

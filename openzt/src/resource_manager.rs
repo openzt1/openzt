@@ -7,6 +7,8 @@ pub(crate) mod lazyresourcemap;
 pub mod legacy_loading;
 #[cfg(not(feature = "integration-tests"))]
 mod legacy_loading;
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) use legacy_loading::load_ztd_for_tests;
 pub(crate) mod openzt_mods;
 mod string_prepass;
 pub(crate) mod vanilla_lookup;

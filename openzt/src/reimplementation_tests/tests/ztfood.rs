@@ -47,7 +47,7 @@ fn compare<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &s
     }
 }
 
-fn food_types() -> Vec<u32> {
+pub(super) fn food_types() -> Vec<u32> {
     let world = globals().ztworldmgr();
     let tag = get_module_base("zoo.exe") as u32 + FOOD_TAG_RVA;
     (world.entity_type_array_start..world.entity_type_array_end)
@@ -63,7 +63,7 @@ fn food_types() -> Vec<u32> {
         .collect()
 }
 
-fn allocate() -> u32 {
+pub(super) fn allocate() -> u32 {
     Box::leak(vec![0xcdcd_cdcdu32; ZTSCENERY_SIZE / 4].into_boxed_slice()).as_mut_ptr() as u32
 }
 
