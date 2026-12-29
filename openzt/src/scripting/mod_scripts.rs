@@ -84,6 +84,12 @@ pub(crate) fn status(mod_id: &str) -> Option<Result<(), String>> {
     })
 }
 
+/// Drops a mod a test loaded, with the handlers it registered.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn unload(mod_id: &str) {
+    SCRIPTS.lock().unwrap().retain(|(id, _)| id != mod_id);
+}
+
 fn run_main(mod_id: &str, files: ScriptFiles, time_budget: Duration) -> Result<Lua, String> {
     let lua = limited_lua();
     let files = Arc::new(files);
@@ -331,6 +337,19 @@ mod tests {
         assert_eq!(status("queue.no_scripts"), None);
         let ran: Vec<String> = SCRIPTS.lock().unwrap().iter().map(|(id, _)| id.clone()).filter(|id| id.starts_with("queue.")).collect();
         assert_eq!(ran, ["queue.first", "queue.failing", "queue.looping", "queue.last", "queue.bom"], "mods run in the order they loaded");
+    }
+
+    #[test]
+    fn a_mod_cannot_show_a_literal_string() {
+        assert_fails(&[(MAIN, "require('@openzt').message('literal')")], LONG, "zoo.text");
+        assert_fails(&[(MAIN, "require('@openzt').text('no-such-message')")], LONG, "no such message");
+    }
+
+    #[test]
+    fn what_changes_the_zoo_needs_a_running_game() {
+        for call in ["cash.set_balance(1)", "cash.add(1)", "cash.donate(1)", "status.set_max_guests(1)", "grant_award(1)", "complete_research('x')"] {
+            assert_fails(&[(MAIN, &format!("require('@openzt').{call}"))], LONG, "no game is running");
+        }
     }
 
     #[test]

@@ -193,7 +193,8 @@ fn resolve(ids: &BTreeMap<u32, IdKey>) -> BTreeMap<u32, u32> {
     ids.iter()
         .filter_map(|(&saved_id, key)| {
             let current = match key {
-                IdKey::Allocated(key) => string_ids::id_of(key),
+                // A script's text is given its ID when first used, which may not have happened yet this session.
+                IdKey::Allocated(key) => string_ids::id_of(key).or_else(|| crate::scripting::text::register_saved_key(key)),
                 IdKey::User(name) => user_ids.get(name).copied(),
             };
             let id = current.or_else(|| stand_in(&mut stand_ins, saved_id, key, &saved))?;

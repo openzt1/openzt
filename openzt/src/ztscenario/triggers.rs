@@ -190,7 +190,7 @@ unsafe fn element(id: i32) -> u32 {
     crate::bfuimgr::get_element(id)
 }
 
-unsafe fn show_message(text: &VanillaString, priority: i32) {
+pub(crate) unsafe fn show_message(text: &VanillaString, priority: i32) {
     unsafe { DISPLAY_MESSAGE_1.hooked()(bfuimgr(), text.as_ptr() as *const i32, priority, std::ptr::null(), std::ptr::null(), true, false) };
 }
 
@@ -392,8 +392,35 @@ unsafe fn trigger02_keys(this: u32, completing: bool) {
     unsafe { do_dialog(this, field(this, simple_offsets::TARGB), completing) };
 }
 
-unsafe fn add_cash(amount: f32) {
+pub(crate) unsafe fn add_cash(amount: f32) {
     unsafe { ADD_CASH.hooked()(globals().ztgamemgr_ptr() as *const u32, amount) };
+}
+
+/// Cash recorded as a donation.
+pub(crate) unsafe fn donate(amount: f32) {
+    let zoo_status = globals().ztgamemgr_ptr() as u32 + ZTGAMEMGR_ZOO_STATUS;
+    unsafe {
+        INCREASE_DONATIONS.hooked()(zoo_status as *const u32, amount);
+        add_cash(amount);
+    }
+}
+
+pub(crate) unsafe fn set_cash(amount: f32) {
+    let current = get_from_memory::<f32>(globals().ztgamemgr_ptr() as u32 + ZTGAMEMGR_CASH);
+    unsafe { add_cash(amount - current) };
+}
+
+fn award_mgr() -> *const u32 {
+    (base() + GLOBAL_ZTAWARDMGR_RVA) as *const u32
+}
+
+pub(crate) unsafe fn add_award(award: i32) {
+    unsafe { ADD_AWARD.hooked()(award_mgr(), award) };
+}
+
+/// The `[name id, tooltip id]` of the award, or `0` when no award has the id.
+pub(crate) unsafe fn award_payload(award: i32) -> u32 {
+    unsafe { GET_AWARD.hooked()(award_mgr(), award) as u32 }
 }
 
 /// `trigger03` (`0x5a13c5`): `truleb` 0 donates `targa` (it counts as a donation and as cash), 1 adds `targa` cash, 2 sets cash
@@ -403,15 +430,11 @@ pub(crate) unsafe fn trigger03(this: u32, completing: bool) {
         return;
     }
     let amount = field(this, simple_offsets::TARGA) as f32;
-    let game_mgr = globals().ztgamemgr_ptr() as u32;
     unsafe {
         match field(this, simple_offsets::TRULEB) {
-            0 => {
-                INCREASE_DONATIONS.hooked()((game_mgr + ZTGAMEMGR_ZOO_STATUS) as *const u32, amount);
-                add_cash(amount);
-            }
+            0 => donate(amount),
             1 => add_cash(amount),
-            2 => add_cash(amount - get_from_memory::<f32>(game_mgr + ZTGAMEMGR_CASH)),
+            2 => set_cash(amount),
             _ => {}
         }
     }
@@ -611,11 +634,10 @@ pub(crate) unsafe fn trigger05(this: u32, completing: bool) {
 /// and `targb` is positive, shows string `targb` over the award's name id at priority 4.
 pub(crate) unsafe fn trigger06(this: u32, completing: bool) {
     let award = field(this, simple_offsets::TARGA);
-    let award_mgr = (base() + GLOBAL_ZTAWARDMGR_RVA) as *const u32;
     if field(this, simple_offsets::TRULEB) == 0 {
-        unsafe { ADD_AWARD.hooked()(award_mgr, award) };
+        unsafe { add_award(award) };
     }
-    let payload = unsafe { GET_AWARD.hooked()(award_mgr, award) } as u32;
+    let payload = unsafe { award_payload(award) };
     let message_id = field(this, simple_offsets::TARGB);
     if completing || payload == 0 || message_id <= 0 {
         return;

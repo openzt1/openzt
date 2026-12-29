@@ -2,7 +2,8 @@
 
 use mlua::{Lua, Table};
 
-use super::events::{date_table, game_running};
+use super::actions;
+use super::events::date_table;
 use super::handles::{self, Entity, EntityType, CLASSES};
 use crate::bfentity::geometry::{footprint_tiles, get_tile};
 use crate::globals::{get_module_base, globals};
@@ -41,9 +42,7 @@ fn entities_at(x: i32, y: i32) -> Vec<Entity> {
 
 /// The finances and ratings of the running game.
 fn zoo_status() -> mlua::Result<&'static ZooStatus> {
-    if !game_running() {
-        return Err(mlua::Error::runtime("no game is running"));
-    }
+    actions::require_game()?;
     let status = globals().ztgamemgr_ptr() as u32 + GAME_MGR_ZOO_STATUS;
     // SAFETY: a running game has a game manager, which embeds its `ZooStatus`.
     Ok(unsafe { ref_from_memory::<ZooStatus>(status as *const u32) })
@@ -86,6 +85,7 @@ fn status_table(lua: &Lua) -> mlua::Result<Table> {
             Ok(globals().zthabitatmgr().get_num_species())
         })?,
     )?;
+    actions::add_status_writers(lua, &table, zoo_status)?;
     table.set_readonly(true);
     Ok(table)
 }
@@ -99,6 +99,7 @@ fn cash_table(lua: &Lua) -> mlua::Result<Table> {
             Ok(f64::from(globals().ztgamemgr().cash()))
         })?,
     )?;
+    actions::add_cash_writers(lua, &table)?;
     table.set_readonly(true);
     Ok(table)
 }
@@ -137,7 +138,8 @@ pub(super) fn register(lua: &Lua, api: &Table) -> mlua::Result<()> {
     )?;
     api.raw_set("is_paused", lua.create_function(|_, ()| Ok(get_from_memory::<u8>(get_module_base("zoo.exe") as u32 + APP_SIM_HELD_RVA) != 0))?)?;
     api.raw_set("cash", cash_table(lua)?)?;
-    api.raw_set("status", status_table(lua)?)
+    api.raw_set("status", status_table(lua)?)?;
+    actions::register(lua, api)
 }
 
 #[cfg(test)]

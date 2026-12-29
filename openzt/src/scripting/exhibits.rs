@@ -7,14 +7,15 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use mlua::{MetaMethod, UserData, UserDataMethods, UserDataRef};
+use mlua::{MetaMethod, UserData, UserDataMethods, UserDataRef, Value};
 
 use super::handles::{self, point_table, tile_position, Entity, EntityType};
-use super::units;
+use super::{text, units};
 use crate::bfentity::geometry::get_tile;
 use crate::encoding_utils::decode_game_text;
 use crate::globals::globals;
 use crate::util::{get_from_memory, ref_from_memory};
+use crate::vanilla_string::VanillaString;
 use crate::zthabitatmgr::{ZTHabitat, ZTTankExhibit};
 use crate::ztanimal::ZTAnimal;
 
@@ -173,6 +174,11 @@ impl UserData for Exhibit {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("exists", |_, this, ()| Ok(this.address().is_ok()));
         methods.add_method("name", |_, this, ()| Ok(decode_game_text(&this.habitat()?.exhibit_name.bytes())));
+        methods.add_method("set_name", |lua, this, name: Value| {
+            let name = VanillaString::from_bytes(&text::shown_name(lua, &name)?);
+            this.habitat()?.set_name(name.as_ptr() as u32);
+            Ok(())
+        });
         methods.add_method("entrance", |lua, this, ()| {
             let tile = this.habitat()?.gate_tile_in_ptr();
             if tile == 0 {

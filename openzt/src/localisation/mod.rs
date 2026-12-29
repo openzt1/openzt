@@ -260,6 +260,14 @@ impl Localisation {
         self.mods.get(mod_id)?.format(message, attribute, args)
     }
 
+    /// [`ModBundles::format_checked`] for `mod_id`, whose lack of the message is an error too.
+    pub(crate) fn format_checked(&self, mod_id: &str, message: &str, attribute: Option<&str>, args: &FluentArgs) -> Result<String, String> {
+        self.mods
+            .get(mod_id)
+            .and_then(|bundles| bundles.format_checked(message, attribute, args))
+            .unwrap_or_else(|| Err("the mod's locale files have no such message".to_string()))
+    }
+
     /// The text a reference written in `current_mod` stands for, or the reference itself if nothing has it.
     pub(crate) fn resolve(&self, current_mod: &str, reference: &str, args: Option<&FluentArgs>) -> String {
         Reference::parse(reference)

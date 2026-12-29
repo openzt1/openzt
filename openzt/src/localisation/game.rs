@@ -28,7 +28,7 @@ use crate::{
 };
 
 /// The longest text `BFApp::loadString` writes, and so the longest the game's readers expect.
-const MAX_TEXT_BYTES: usize = LOAD_STRING_CAPACITY - 1;
+pub(crate) const MAX_TEXT_BYTES: usize = LOAD_STRING_CAPACITY - 1;
 
 /// The mod strings already refused as formats.
 static REFUSED: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(Mutex::default);
@@ -178,6 +178,11 @@ pub(crate) fn resolve(mod_id: &str, reference: &str, variant: Option<&str>) -> S
         Some(variant) => localisation.resolve_variant(mod_id, reference, variant),
         None => localisation.resolve(mod_id, reference, None),
     }
+}
+
+/// [`Localisation::format_checked`].
+pub(crate) fn format_checked(mod_id: &str, message: &str, attribute: Option<&str>, args: &FluentArgs) -> Result<String, String> {
+    LOCALISATION.read().unwrap().format_checked(mod_id, message, attribute, args)
 }
 
 /// What ported code puts into a string, in the game's bytes.

@@ -5,7 +5,7 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfmap::TILE_TO_WORLD,
-    ztmapview::{CLEAR_CONFLICTING_ENTITIES, PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY_FROM_MAP, SET_CURRENT_COST, SET_ENTITY_POSITION},
+    ztmapview::{CLEAR_CONFLICTING_ENTITIES, PLACE_ENTITY_ON_MAP, PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY_FROM_MAP, SET_CURRENT_COST, SET_ENTITY_POSITION},
 };
 
 use super::handles::{ENTITY_ID, ENTITY_ROTATION, ENTITY_TYPE, TILE_POSITION};
@@ -30,6 +30,8 @@ const SLOT_ADD_TO_MAP: u32 = 0x74;
 const SLOT_REMOVE_FROM_MAP: u32 = 0x78;
 const SLOT_VALIDATE_POSITION: u32 = 0x84;
 const SLOT_DROP: u32 = 0xc8;
+const SLOT_SCALAR_DESTRUCTOR: u32 = 0x18;
+const TYPE_SLOT_CREATE: u32 = 0x24;
 
 /// Fences, tank walls and paths are part of their tile's edges or ground: they are not moved or turned.
 const FIXED: [&str; 3] = ["fence", "tank_wall", "path"];
@@ -137,40 +139,95 @@ fn remove_from_map(entity: u32, keep_contents: bool) {
     unsafe { remove(entity, u32::from(keep_contents)) };
 }
 
-/// The pose the move tool would give the entity at `position` facing `rotation`, or `None` where it would not let it
-/// be dropped. Leaves the entity as it was.
-fn placement(entity: u32, position: [i32; 3], rotation: u32) -> mlua::Result<Option<Pose>> {
-    let view = map_view()? as *const u32;
-    let test = || {
-        let was = Pose::of(entity);
-        face(entity, rotation);
-        // The move tool's record of what it holds: the cost at +4, whether it may be dropped at +8, the entity at +0x10.
-        let mut held = [0u32; 6];
-        held[4] = entity;
-        let [x, y, z] = position.map(|axis| axis as u32);
-        // SAFETY: the record and the entity outlive the calls, which run on the game thread.
-        let found = unsafe {
-            SET_ENTITY_POSITION.original()(view, held.as_mut_ptr() as i32, x as usize as *const c_void, y, z, 0);
-            let allowed = (std::ptr::addr_of!(held[2]).read_volatile() & 0xff) != 0;
-            allowed.then(|| Pose::of(entity))
-        };
-        was.apply(entity);
-        // The check highlights what is in the way and shows a cost.
-        unsafe {
-            CLEAR_CONFLICTING_ENTITIES.original()(view, std::ptr::null());
-            SET_CURRENT_COST.original()(view, 0.0);
-        }
-        found
+/// The move tool's check of an entity at `position` facing `rotation`: the pose it would give it, or `None` where it
+/// would not let it be dropped. Leaves the entity as it was.
+fn check_pose(view: u32, entity: u32, position: [i32; 3], rotation: u32) -> Option<Pose> {
+    let view = view as *const u32;
+    let was = Pose::of(entity);
+    face(entity, rotation);
+    // The move tool's record of what it holds: the cost at +4, whether it may be dropped at +8, the entity at +0x10.
+    let mut held = [0u32; 6];
+    held[4] = entity;
+    let [x, y, z] = position.map(|axis| axis as u32);
+    // SAFETY: the record and the entity outlive the calls, which run on the game thread.
+    let found = unsafe {
+        SET_ENTITY_POSITION.original()(view, held.as_mut_ptr() as i32, x as usize as *const c_void, y, z, 0);
+        let allowed = (std::ptr::addr_of!(held[2]).read_volatile() & 0xff) != 0;
+        allowed.then(|| Pose::of(entity))
     };
+    was.apply(entity);
+    // The check highlights what is in the way and shows a cost.
+    unsafe {
+        CLEAR_CONFLICTING_ENTITIES.original()(view, std::ptr::null());
+        SET_CURRENT_COST.original()(view, 0.0);
+    }
+    found
+}
+
+/// [`check_pose`] for an entity on the map.
+fn placement(entity: u32, position: [i32; 3], rotation: u32) -> mlua::Result<Option<Pose>> {
+    let view = map_view()?;
     if is_unit(entity) {
         // A unit does not stand in its own way from another tile.
-        return Ok(test());
+        return Ok(check_pose(view, entity, position, rotation));
     }
     // Anything else has to be off the map to be tested, keeping what it holds.
     remove_from_map(entity, true);
-    let found = test();
+    let found = check_pose(view, entity, position, rotation);
     without_placement_check(|| add_to_map(entity));
     Ok(found)
+}
+
+/// The world position of the middle of `tile`.
+fn tile_centre(map: u32, tile: u32) -> [i32; 3] {
+    const CENTRE: [i32; 3] = [0x20, 0x20, 0];
+    let mut position = [0i32; 3];
+    // SAFETY: the tile is the map's, and the arrays are three words each.
+    unsafe { TILE_TO_WORLD.hooked()(map as *const u32, position.as_mut_ptr(), (tile + TILE_POSITION) as *const i32, CENTRE.as_ptr()) };
+    position
+}
+
+/// Makes an entity of `entity_type` on the tile at `(x, y)` as the player's build tool does, without its cost or undo
+/// record. `None` where the tool would not let it be placed.
+pub(super) fn spawn(entity_type: u32, class: &str, [x, y]: [i32; 2]) -> mlua::Result<Option<u32>> {
+    // Items are records, fences, walls and paths are built by their own tools, and the helicopter is the game's.
+    if FIXED.contains(&class) || class == "item" || class == "vehicle" {
+        return Err(mlua::Error::runtime(format!("a {class} cannot be spawned")));
+    }
+    // The player cannot delete food or rubble either, but the game makes and removes them itself.
+    if matches!(class, "scenery" | "building") && get_from_memory::<u8>(entity_type + TYPE_DELETABLE) == 0 {
+        return Err(mlua::Error::runtime("this is a permanent part of a zoo"));
+    }
+    let map = map()?;
+    let view = map_view()?;
+    let tile = tile_at(map, x, y);
+    if tile == 0 {
+        return Ok(None);
+    }
+    // SAFETY: the address is a loaded entity type's.
+    let create = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(entity_type, TYPE_SLOT_CREATE) };
+    let entity = unsafe { create(entity_type, 0) };
+    if entity == 0 {
+        return Err(mlua::Error::runtime("the game could not make the entity"));
+    }
+    let destroy = || {
+        // SAFETY: the entity was made above and is not on the map.
+        let destructor = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(entity, SLOT_SCALAR_DESTRUCTOR) };
+        unsafe { destructor(entity, 1) };
+    };
+    let Some(pose) = check_pose(view, entity, tile_centre(map, tile), get_from_memory(entity + ENTITY_ROTATION)) else {
+        destroy();
+        return Ok(None);
+    };
+    pose.apply(entity);
+    // A cost of zero charges nothing, and the last argument leaves out the undo record.
+    // SAFETY: the view and the entity are live, and this runs on the game thread between ticks.
+    let placed = unsafe { PLACE_ENTITY_ON_MAP.hooked()(view as *const u32, entity as *const u32, 0.0, 1) };
+    if placed.is_null() {
+        destroy();
+        return Ok(None);
+    }
+    Ok(Some(entity))
 }
 
 /// Picks the entity up and drops it at `pose`, or back where it was if the map refuses it there.
@@ -228,11 +285,7 @@ pub(super) fn move_to(entity: u32, class: &str, [x, y]: [i32; 2]) -> mlua::Resul
     if class == "animal" && ZTAnimal(entity).is_dying() {
         return Ok(false);
     }
-    const CENTRE: [i32; 3] = [0x20, 0x20, 0];
-    let mut position = [0i32; 3];
-    // SAFETY: the tile is the map's, and the arrays are three words each.
-    unsafe { TILE_TO_WORLD.hooked()(map as *const u32, position.as_mut_ptr(), (tile + TILE_POSITION) as *const i32, CENTRE.as_ptr()) };
-    let found = placement(entity, position, get_from_memory(entity + ENTITY_ROTATION))?;
+    let found = placement(entity, tile_centre(map, tile), get_from_memory(entity + ENTITY_ROTATION))?;
     Ok(found.is_some_and(|pose| relocate(entity, class, pose)))
 }
 

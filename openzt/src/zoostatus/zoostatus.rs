@@ -1667,6 +1667,11 @@ impl ZooStatus {
         }
     }
 
+    /// Not saved: [`Self::init`] reads it from the settings again.
+    pub(crate) fn set_max_guests(&self, value: i32) {
+        write_live!(self, max_guests, value);
+    }
+
     /// `ZooStatus::fCreateGuest` (`0x004f6e3c`): unless the zoo is at `max_guests`, a guest of a random guest type
     /// arrives on the entrance tile, or without one on a random tile flagged for arrivals, and pays admission (half
     /// price for a child). Then `ZTCheat::guestEnters` runs. Nothing happens without an arrival tile or a guest type.

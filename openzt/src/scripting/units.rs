@@ -8,18 +8,19 @@
 use std::mem::offset_of;
 
 use field_accessor_as_string_trait::FieldValue;
-use mlua::{Table, UserDataMethods, UserDataRef};
-use openzt_detour::generated::ztbuilding::SET_COST;
+use mlua::{Table, UserDataMethods, UserDataRef, Value};
+use openzt_detour::generated::{ztbuilding::SET_COST, ztthoughtmgr::ADD_THOUGHT};
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::System::Time::FileTimeToSystemTime;
 
 use super::events::date_table;
 use super::exhibits::Exhibit;
 use super::handles::{class_of_entity, entity_by_id, tile_argument, Entity, EntityType};
-use super::placement;
+use super::{placement, text};
 use crate::bfgoal::{BFCogGoal, UNIT_COG_GOAL_OFFSET};
 use crate::bfunit::bfunit_offsets;
 use crate::encoding_utils::decode_game_text;
+use crate::globals::globals;
 use crate::util::{get_from_memory, low_byte_bool, ref_from_memory, virtual_method};
 use crate::zthabitatmgr::ZTHabitat;
 use crate::ztworld::mgr::registries_and_shows::type_satisfies;
@@ -444,6 +445,22 @@ fn add_guest_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
         }
         let record = item.resolve()?;
         Ok(need_of_item(record, &item.kind).is_some_and(|need| guest.give_item(record, need)))
+    });
+    methods.add_method("think", |_, this, thought: Value| {
+        // The console's strings have no ID to be saved as, so only a text will do here.
+        let Value::UserData(thought) = thought else {
+            return Err(mlua::Error::runtime("a thought is saved, so it is a text from zoo.text, not a string"));
+        };
+        let thought = text::borrowed(&thought)?;
+        let guest = guest(this, "think")?;
+        let manager = globals().ztthoughtmgr_ptr() as *const u32;
+        if manager.is_null() {
+            return Err(mlua::Error::runtime("this game keeps no thoughts"));
+        }
+        let id = thought.string_id()?;
+        // SAFETY: the manager and the guest are live, and this runs on the game thread.
+        unsafe { ADD_THOUGHT.hooked()(manager, id, guest.0 as *const u32, std::ptr::null(), std::ptr::null()) };
+        Ok(())
     });
     methods.add_method("leave", |_, this, ()| {
         guest(this, "leave")?.decide_to_leave();

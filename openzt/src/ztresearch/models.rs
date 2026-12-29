@@ -1006,6 +1006,17 @@ impl ZTResearchBranch {
         show_research_dialog(icon, label_present);
     }
 
+    /// Completes one of the branch's programs as [`Self::update`] does when its funding reaches its cost, without the
+    /// dialog, and picks the branch's next program if it was the current one.
+    pub(crate) fn complete(&self, program: &ZTResearchProgram) {
+        let was_current = self.current_program_ptr == program as *const ZTResearchProgram as u32;
+        write_live!(program, current_progress, program.target_cost);
+        program.on_completion();
+        if was_current {
+            self.pick_random_program();
+        }
+    }
+
     /// `ZTResearchBranch::pickRandomProgram` (`0x005b09f6`). Clears the selection, then takes the first unfinished
     /// program already in progress among the researchable categories. Failing that, draws one from the game's `rand`
     /// stream among the unfinished programs whose `priority` does not exceed the lowest.

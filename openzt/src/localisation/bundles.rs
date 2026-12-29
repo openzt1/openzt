@@ -193,6 +193,18 @@ impl ModBundles {
         })
     }
 
+    /// The message formatted with `args` from the first locale that has it, an error if that locale's text asks for
+    /// something `args` lacks. `None` if no locale has it.
+    pub(super) fn format_checked(&self, message: &str, attribute: Option<&str>, args: &FluentArgs) -> Option<Result<String, String>> {
+        self.chain.iter().find_map(|locale| {
+            let (text, errors) = self.format_in(locale, message, attribute, Some(args))?;
+            Some(match errors.is_empty() {
+                true => Ok(text),
+                false => Err(errors.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),
+            })
+        })
+    }
+
     /// The `variant` attribute or the value of the message, from the first locale that has either: its value is preferred
     /// over another language's attribute.
     pub(super) fn format_variant(&self, message: &str, variant: &str) -> Option<String> {

@@ -1,3 +1,4 @@
+mod actions;
 pub(crate) mod events;
 pub(crate) mod exhibits;
 mod format;
@@ -6,6 +7,7 @@ mod limits;
 pub(crate) mod mod_scripts;
 mod placement;
 mod sandbox;
+pub(crate) mod text;
 mod units;
 mod zoo;
 
@@ -160,7 +162,7 @@ fn new_lua() -> Lua {
         })
         .unwrap();
     lua.globals().set("print", print).unwrap();
-    sandbox::register_api(&lua, "console").unwrap();
+    sandbox::register_api(&lua, "console", true).unwrap();
     lua
 }
 

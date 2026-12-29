@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use field_accessor_as_string_trait::{FieldAccessorAsStringTrait, FieldValue};
 use mlua::{IntoLua, Lua, MetaMethod, Table, UserData, UserDataMethods, UserDataRef, Value};
 
-use super::placement;
+use super::{placement, text};
 
 use crate::bfentity::geometry::{get_tile, world_map};
 use crate::bfentitytype::{map_bfentitytype, ZTEntityTypeClass};
@@ -15,7 +15,7 @@ use crate::provenance::{SUBTYPE_NAME_OFFSET, TYPE_NAME_OFFSET};
 use crate::resource_manager::openzt_mods::extensions::{get_extension_by_base, get_type_base, ExtensionRecord};
 use crate::type_setters::type_id;
 use crate::util::{get_from_memory, ref_from_memory, virtual_method};
-use crate::vanilla_string::object_bytes;
+use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::ztitem::ZTItem;
 use crate::ztworld::mgr::BFWorldMgr;
 
@@ -31,6 +31,7 @@ const TYPE_IS_TRANSIENT: u32 = 0x6d;
 const TYPE_DEFAULT_SUBTYPE: u32 = 0x10;
 const TYPE_AVAILABLE: u32 = 0xcc;
 const ENTITY_SLOT_SET_VISIBLE: u32 = 0xcc;
+const ENTITY_SLOT_SET_NAME: u32 = 0x1c;
 const TYPE_SLOT_SET_AVAILABLE: u32 = 0x3c;
 const ITEM: &str = "item";
 
@@ -276,6 +277,14 @@ fn changeable(entity: &Entity) -> mlua::Result<(u32, &'static str)> {
 }
 
 fn add_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
+    methods.add_method("set_name", |lua, this, name: Value| {
+        let name = VanillaString::from_bytes(&text::shown_name(lua, &name)?);
+        let (entity, _) = changeable(this)?;
+        // SAFETY: the address is a live entity's, and the slot copies the string.
+        let set_name = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, *const u32)>(entity, ENTITY_SLOT_SET_NAME) };
+        unsafe { set_name(entity, name.as_ptr()) };
+        Ok(())
+    });
     methods.add_method("set_visible", |_, this, visible: bool| {
         let (entity, _) = changeable(this)?;
         // SAFETY: the address is a live entity's.

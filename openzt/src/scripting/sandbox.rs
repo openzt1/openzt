@@ -87,10 +87,11 @@ fn log(lua: &Lua, mod_id: &str, write: impl FnOnce(&mut Output)) -> mlua::Result
     Ok(())
 }
 
-/// Makes `require("@openzt")` return the API, logging as `mod_id`.
-pub fn register_api(lua: &Lua, mod_id: &str) -> mlua::Result<()> {
+/// Makes `require("@openzt")` return the API, logging as `mod_id`. The console's API also shows literal strings.
+pub fn register_api(lua: &Lua, mod_id: &str, console: bool) -> mlua::Result<()> {
     let api = lua.create_table()?;
     api.raw_set("version", API_VERSION)?;
+    super::text::register_api(lua, &api, mod_id, console)?;
     let mod_id = mod_id.to_string();
     api.raw_set("log", lua.create_function(move |lua, message: LuaString| log(lua, &mod_id, |line| line.push(&message.to_string_lossy())))?)?;
     super::events::register(lua, &api)?;
@@ -117,7 +118,7 @@ pub fn sandbox(lua: &Lua, mod_id: &str, files: Arc<ScriptFiles>) -> mlua::Result
     let id = mod_id.to_string();
     globals.raw_set("print", lua.create_function(move |lua, args: MultiValue| log(lua, &id, |line| write_values(line, &args)))?)?;
     globals.raw_set("require", lua.create_require_function(ScriptRequirer { files, at: Vec::new() })?)?;
-    register_api(lua, mod_id)?;
+    register_api(lua, mod_id, false)?;
     lua.sandbox(true)
 }
 

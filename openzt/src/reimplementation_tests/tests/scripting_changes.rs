@@ -28,17 +28,17 @@ const GAME_TICK_MS_RVA: u32 = 0x0023_94b8;
 const SCENARIO_MGR_RVA: u32 = 0x0023_8ff8;
 const SCENARIO_TICK_MS: u32 = 0x14;
 /// A day of the game's calendar, in the milliseconds `updateSim` takes.
-const DAY_MS: u32 = 12_000;
+pub(super) const DAY_MS: u32 = 12_000;
 const TICK_MS: u32 = 55;
 
 /// Where the scenario and game managers count the milliseconds toward their next step, which a load does not reset.
-fn tick_accumulators() -> [u32; 2] {
+pub(super) fn tick_accumulators() -> [u32; 2] {
     let base = get_module_base("zoo.exe") as u32;
     [get_from_memory::<u32>(base + SCENARIO_MGR_RVA) + SCENARIO_TICK_MS, base + GAME_TICK_MS_RVA]
 }
 
 /// Ticks the whole simulation for `milliseconds`.
-fn simulate(milliseconds: u32) {
+pub(super) fn simulate(milliseconds: u32) {
     let app = get_module_base("zoo.exe") as u32 + APP_RVA;
     for _ in 0..milliseconds / TICK_MS {
         // SAFETY: the game's app and managers are live, and this runs on the game thread.
@@ -46,7 +46,7 @@ fn simulate(milliseconds: u32) {
     }
 }
 
-fn set_running(running: u8) -> u8 {
+pub(super) fn set_running(running: u8) -> u8 {
     let manager: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + GAME_MGR_RVA);
     let was = get_from_memory(manager + GAME_MGR_RUNNING);
     save_to_memory(manager + GAME_MGR_RUNNING, running);
@@ -55,7 +55,7 @@ fn set_running(running: u8) -> u8 {
 
 /// Runs `code` with `zoo` the API and `raises(text, f, ...)` asserting that a call errors with `text`. Globals last from
 /// one call to the next.
-fn check(failures: &mut Vec<String>, what: &str, code: &str) {
+pub(super) fn check(failures: &mut Vec<String>, what: &str, code: &str) {
     let code = format!(
         "zoo = require('@openzt')
         function raises(text, f, ...)
@@ -73,7 +73,7 @@ fn check(failures: &mut Vec<String>, what: &str, code: &str) {
 }
 
 /// The entities of the test zoo the changes are made to, one of each class, placed where the zoo lacks one.
-fn prepare_subjects(failures: &mut Vec<String>) {
+pub(super) fn prepare_subjects(failures: &mut Vec<String>) {
     let paths: Vec<u32> = globals()
         .ztworldmgr()
         .entity_array()
@@ -438,6 +438,41 @@ fn saved_state(failures: &mut Vec<String>) -> String {
     })
 }
 
+/// Orders an animal across its exhibit. The order is a random walk's goal, which the animal's own AI may replace before it
+/// has left its tile, so it is given again whenever that happens.
+fn check_walk(failures: &mut Vec<String>) {
+    check(
+        failures,
+        "ordering a walk",
+        "animal:set_health(1) animal:set_hunger(0)
+        function order_walk()
+            local start, goal, far = animal:tile(), nil, 0
+            for _, t in home:tiles() do
+                local reach = math.max(math.abs(t.x - start.x), math.abs(t.y - start.y))
+                if reach > far and reach <= 5 and animal:walk_to(t) then far, goal = reach, t end
+            end
+            assert(goal and animal:walk_to(goal), 'no tile in the exhibit to walk to')
+            function walk_away(t) return math.max(math.abs(t.x - goal.x), math.abs(t.y - goal.y)) end
+            walk_far, orders = far, orders + 1
+        end
+        walked, orders = false, 0
+        order_walk()",
+    );
+    for _ in 0..80 {
+        simulate(250);
+        check(
+            failures,
+            "watching the walk",
+            "walked = animal:goal() == 'random' and walk_away(animal:tile()) < walk_far
+            if not walked and animal:goal() ~= 'random' then order_walk() end",
+        );
+        if execute_within("return walked", Duration::from_secs(60)).as_deref() == Ok("true") {
+            break;
+        }
+    }
+    check(failures, "the walk", "assert(walked, `the animal came no closer, after {orders} orders`)");
+}
+
 /// The changes a day of the simulation leaves, then what a save and load keeps.
 fn check_persistence(failures: &mut Vec<String>) {
     check(
@@ -454,21 +489,8 @@ fn check_persistence(failures: &mut Vec<String>) {
         end
         assert(goal, 'no path to walk to')
         assert(walker:goal() == 'random')
-        assert(not walker:walk_to({ x = -1, y = -1 }))
-        local function away(t) return math.max(math.abs(t.x - goal_of_animal.x), math.abs(t.y - goal_of_animal.y)) end
-        local start, far = animal:tile(), 0
-        for _, t in home:tiles() do
-            local reach = math.max(math.abs(t.x - start.x), math.abs(t.y - start.y))
-            if reach > far and reach <= 5 and animal:walk_to(t) then far, goal_of_animal = reach, t end
-        end
-        assert(goal_of_animal and animal:walk_to(goal_of_animal), 'no tile in the exhibit to walk to')
-        walk_away, walk_far, walk_closest = away, far, far",
+        assert(not walker:walk_to({ x = -1, y = -1 }))",
     );
-    for _ in 0..40 {
-        simulate(250);
-        check(failures, "watching the walk", "walk_closest = math.min(walk_closest, walk_away(animal:tile()))");
-    }
-    check(failures, "the walk", "assert(walk_closest < walk_far, `the animal came no closer than {walk_closest} of {walk_far}`)");
     let before = saved_state(failures);
     // The game moves needs as it goes, so only that it does not recompute them is checked, shortly after writing them.
     simulate(TICK_MS * 4);
@@ -786,6 +808,7 @@ pub(crate) fn run_scripting_changes_live_test(failure_log: &mut Option<std::fs::
         check_structures(&mut failures);
         check_placement(&mut failures);
         check_types_and_items(&mut failures);
+        check_walk(&mut failures);
         check_persistence(&mut failures);
         check_removal(&mut failures);
     }
