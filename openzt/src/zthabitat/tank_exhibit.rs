@@ -1635,10 +1635,11 @@ impl ZTTankExhibit {
     fn remove_entity_from_map(map_view: u32, entity: u32, sell_value_offset: u32) {
         let vtable: u32 = get_from_memory(entity);
         let sell_value: extern "thiscall" fn(u32) -> f32 = unsafe { function_at(get_from_memory::<u32>(vtable + sell_value_offset)) };
-        unsafe {
-            PREPARE_TO_DELETE_ENTITY.original()(map_view as *const u32, entity as *const u32);
-            REMOVE_ENTITY_FROM_MAP.original()(map_view as *const u32, entity as *const i32, sell_value(entity), 0, std::ptr::null(), 0);
-        }
+        unsafe { PREPARE_TO_DELETE_ENTITY.original()(map_view as *const u32, entity as *const u32) };
+        let value = sell_value(entity);
+        crate::scripting::sources::player_removing(entity, || unsafe {
+            REMOVE_ENTITY_FROM_MAP.original()(map_view as *const u32, entity as *const i32, value, 0, std::ptr::null(), 0);
+        });
     }
 
     /// Ports `ZTTankExhibit::levelAllTiles` (`0x0045bbbb`): selects the highest owned tile (first one on a

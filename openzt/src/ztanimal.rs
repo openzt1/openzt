@@ -1454,12 +1454,20 @@ impl ZTAnimal {
         self.set_need(animal_offsets::HUNGER, value);
     }
 
+    /// Writes the sick byte, which is where an animal falls sick.
+    fn write_sick(self, sick: bool) {
+        if sick && !self.flag(animal_offsets::SICK) {
+            crate::scripting::sources::animal_fell_sick(self.0);
+        }
+        save_to_memory(self.0 + animal_offsets::SICK, u8::from(sick));
+    }
+
     /// Sets the health. An animal at its type's least is sick, as in `updateStatusVariables`.
     pub(crate) fn set_health(self, value: i32) {
         self.set_need(animal_offsets::HEALTH, value);
         let Some(ty) = self.animal_type() else { return };
         let sick = value == Self::type_field::<i32>(ty, type_offsets::HEALTH_MIN);
-        save_to_memory(self.0 + animal_offsets::SICK, u8::from(sick));
+        self.write_sick(sick);
         if sick {
             self.set_terrain_mode(0, 0);
         }
@@ -2043,6 +2051,7 @@ impl ZTAnimal {
                     }
                     node = next;
                 }
+                crate::scripting::sources::animal_recaptured(self.0);
             } else {
                 crate::vanilla_list::push_back(sentinel, self.0);
                 save_to_memory(self.0 + lifecycle::ESCAPE_STAGE_A, 0u8);
@@ -2995,7 +3004,7 @@ impl ZTAnimal {
         self.fold_need(ty, status::HEALTH);
         save_to_memory(self.0 + status::HEALTH.1, 0u32);
         let at_minimum = self.health() == Self::type_field::<i32>(ty, status::HEALTH.3);
-        save_to_memory(self.0 + animal_offsets::SICK, at_minimum as u8);
+        self.write_sick(at_minimum);
         if at_minimum {
             save_to_memory(self.0 + animal_offsets::HEALTH, Self::type_field::<i32>(ty, status::HEALTH.3));
             self.call_set_terrain_mode(0, 0);
@@ -3362,7 +3371,7 @@ impl ZTAnimal {
         save_to_memory(self.0 + health::COUNTDOWN, period.wrapping_sub(1));
         let name_message = |id: u32| ZTUnit(self.0).f_zoo_message_name(id, 2, 0);
         let get_sick = |this: Self| {
-            save_to_memory(this.0 + health::BYTE_SICK, 1u8);
+            this.write_sick(true);
             save_to_memory(this.0 + animal_offsets::HEALTH, Self::type_field::<i32>(ty, health::TYPE_SICK_HEALTH));
             this.set_terrain_mode(0, 0);
         };

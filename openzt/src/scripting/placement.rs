@@ -187,6 +187,21 @@ fn tile_centre(map: u32, tile: u32) -> [i32; 3] {
     position
 }
 
+/// Puts the entity on the tile at `(x, y)` without asking whether it may stand there.
+#[cfg(feature = "reimplementation-tests")]
+pub(super) fn force_onto(entity: u32, [x, y]: [i32; 2]) -> mlua::Result<bool> {
+    let map = map()?;
+    let tile = tile_at(map, x, y);
+    if tile == 0 {
+        return Ok(false);
+    }
+    let mut pose = Pose::of(entity);
+    pose.position[..3].copy_from_slice(&tile_centre(map, tile));
+    remove_from_map(entity, true);
+    pose.apply(entity);
+    Ok(without_placement_check(|| add_to_map(entity)))
+}
+
 /// Makes an entity of `entity_type` on the tile at `(x, y)` as the player's build tool does, without its cost or undo
 /// record. `None` where the tool would not let it be placed.
 pub(super) fn spawn(entity_type: u32, class: &str, tile: [i32; 2]) -> mlua::Result<Option<u32>> {

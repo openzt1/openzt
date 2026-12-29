@@ -11,7 +11,7 @@ use openzt_detour::generated::{
         zthabitat::{
             GENERATE_FACES,
         },
-        ztmapview::{ADD_UNDO_ACTION, REMOVE_ENTITY as ZTMAPVIEW_REMOVE_ENTITY, SET_SELECTED_ENTITY_0 as ZTMAPVIEW_SET_SELECTED_ENTITY_0},
+        ztmapview::{ADD_UNDO_ACTION, SET_SELECTED_ENTITY_0 as ZTMAPVIEW_SET_SELECTED_ENTITY_0},
         zttankwall::SET_IS_COMBINED_CONNECTOR,
         ztui_buyh::REFRESH as ZTUI_BUYH_REFRESH,
         ztui_tankmodify::FETCH_VALUES_FROM_TANK as ZTUI_TANKMODIFY_FETCH_VALUES_FROM_TANK,
@@ -3968,7 +3968,7 @@ impl ZTHabitatMgr {
         if get_from_memory::<u8>(mapview_ptr + 0x378) == 0 {
             let (begin, end) = (walls[0], walls[1]);
             for slot in (begin..end).step_by(4) {
-                unsafe { ZTMAPVIEW_REMOVE_ENTITY.original()(mapview_ptr as *const u32, get_from_memory::<u32>(slot) as *const i32, 0) };
+                crate::ztmapview::removal::remove_entity(mapview_ptr, get_from_memory::<u32>(slot), 0);
             }
         }
         free_event_vector_buffer(walls[0], walls[2].wrapping_sub(walls[0]));

@@ -44,6 +44,10 @@ pub(super) const DAY_STARTED: &str = "day_started";
 pub(super) const ENTITY_ADDED: &str = "entity_added";
 pub(super) const ENTITY_REMOVED: &str = "entity_removed";
 pub(super) const PLAYER_BUILT: &str = "player_built";
+pub(super) const PLAYER_SOLD: &str = "player_sold";
+pub(super) const PLAYER_REMOVED: &str = "player_removed";
+pub(super) const ANIMAL_FELL_SICK: &str = "animal_fell_sick";
+pub(super) const ANIMAL_RECAPTURED: &str = "animal_recaptured";
 pub(super) const ANIMAL_BOUGHT: &str = "animal_bought";
 pub(super) const ANIMAL_BORN: &str = "animal_born";
 pub(super) const EGG_HATCHED: &str = "egg_hatched";
@@ -65,12 +69,16 @@ pub(super) const GOAL_CHANGED: &str = "goal_changed";
 pub(super) const MONEY_CHANGED: &str = "money_changed";
 pub(super) const RENAMED: &str = "renamed";
 pub(super) const ZOO_LOADED: &str = "zoo_loaded";
-const NAMES: [&str; 26] = [
+const NAMES: [&str; 30] = [
     MONTH_STARTED,
     DAY_STARTED,
     ENTITY_ADDED,
     ENTITY_REMOVED,
     PLAYER_BUILT,
+    PLAYER_SOLD,
+    PLAYER_REMOVED,
+    ANIMAL_FELL_SICK,
+    ANIMAL_RECAPTURED,
     ANIMAL_BOUGHT,
     ANIMAL_BORN,
     EGG_HATCHED,

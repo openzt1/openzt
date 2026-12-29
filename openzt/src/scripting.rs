@@ -229,6 +229,12 @@ pub(crate) fn build_paying(entity_type: u32, class: &str, tile: [i32; 2], cost: 
     placement::make_on(entity_type, class, tile, cost)
 }
 
+/// Puts the entity on the tile at `tile` whether or not it may stand there.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn force_onto(entity: u32, tile: [i32; 2]) -> mlua::Result<bool> {
+    placement::force_onto(entity, tile)
+}
+
 /// The addresses of the entity types of the API's class `class`.
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) fn types_of_class(class: &'static str) -> Vec<u32> {

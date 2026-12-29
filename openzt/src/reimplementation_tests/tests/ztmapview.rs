@@ -1,10 +1,20 @@
-//! Compares `ZTMapView::check_tank_placement` against real vanilla.
+//! Compares `ZTMapView::check_tank_placement` and `ZTMapView::removeEntity` against real vanilla.
 
 use glam::i32::IVec3;
-use openzt_detour::generated::ztmapview::CHECK_TANK_PLACEMENT;
+use openzt_detour::generated::ztmapview::{CHECK_TANK_PLACEMENT, REMOVE_ENTITY};
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::time::Duration;
 use tracing::error;
+
+use super::scripting_changes::{check, prepare_subjects};
+use crate::globals::get_module_base;
+use crate::reimplementation_tests::battery::detour_zoo_main::run_load_live_zoo;
+use crate::reimplementation_tests::harness::finish_test;
+use crate::reimplementation_tests::scenario_dialog_recorder;
+use crate::scripting::{execute_within, reset_console};
+use crate::zoostatus::ZooStatus;
+use crate::ztmapview::removal::{detour_status, NO_REFUNDS_RVA};
 
 use crate::bfentitytype::{zt_entity_type_class_is, ZTEntityTypeClass};
 use crate::globals::globals;
@@ -255,4 +265,163 @@ pub(crate) fn run_ztmapview_temp_entities_live_test(failure_log: &mut Option<std
     }
 
     crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
+}
+
+const CASH: u32 = 0x0c;
+const ZOO_STATUS: u32 = 0x10;
+const MAPVIEW_UNDO_ACTIONS: u32 = 0x374 + 0x8;
+/// The map view's flag to ask before selling or firing.
+const MAPVIEW_CONFIRMS: u32 = 0x456;
+
+/// What a removal did: the words of the game manager's money it changed, as `(offset, value)`, the undo actions it
+/// added, whether the entity left the world and what the player was asked.
+#[derive(Debug, PartialEq)]
+struct Removal {
+    money: Vec<(u32, u32)>,
+    undo_actions: u32,
+    gone: bool,
+    dialogs: Vec<String>,
+}
+
+fn undo_actions(map_view: u32) -> u32 {
+    let sentinel: u32 = get_from_memory(map_view + MAPVIEW_UNDO_ACTIONS);
+    let mut node: u32 = get_from_memory(sentinel);
+    let mut count = 0;
+    while node != sentinel {
+        node = get_from_memory(node);
+        count += 1;
+    }
+    count
+}
+
+/// Runs a removal of `entity`, then puts the money back so that the next starts from the same.
+fn observe(map_view: u32, entity: u32, remove: impl FnOnce()) -> Removal {
+    let manager = globals().ztgamemgr_ptr() as u32;
+    let words: Vec<u32> = std::iter::once(CASH)
+        .chain((0..std::mem::size_of::<ZooStatus>() as u32 / 4).map(|word| ZOO_STATUS + word * 4))
+        .collect();
+    let before: Vec<u32> = words.iter().map(|&offset| get_from_memory(manager + offset)).collect();
+    let actions = undo_actions(map_view);
+    let id: i32 = get_from_memory(entity + 0x124);
+    scenario_dialog_recorder::begin_capture();
+    remove();
+    let dialogs = scenario_dialog_recorder::end_capture();
+    let money: Vec<(u32, u32)> = words
+        .iter()
+        .zip(&before)
+        .filter_map(|(&offset, &old)| {
+            let new: u32 = get_from_memory(manager + offset);
+            (new != old).then(|| {
+                save_to_memory(manager + offset, old);
+                (offset, new)
+            })
+        })
+        .collect();
+    Removal {
+        money,
+        undo_actions: undo_actions(map_view).wrapping_sub(actions),
+        gone: globals().ztworldmgr().get_entity(id, false) as u32 != entity,
+        dialogs,
+    }
+}
+
+/// ZTMAPVIEW_REMOVE_ENTITY_REAL_VS_PORT: pairs of a building, scenery, an animal and a keeper placed in the loaded zoo,
+/// one of each pair removed by vanilla and the other by the port, with and without undo, with sales free, and with the
+/// player declining. Reloads the zoo afterwards.
+pub(crate) fn run_ztmapview_remove_entity_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTMAPVIEW_REMOVE_ENTITY_REAL_VS_PORT";
+    let mut failures: Vec<String> = detour_status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| format!("{name} is not enabled")).collect();
+
+    let view = crate::bfuimgr::map_view();
+    let free_address = get_module_base("zoo.exe") as u32 + NO_REFUNDS_RVA;
+    let (asks, free_was): (u8, u8) = (get_from_memory(view + MAPVIEW_CONFIRMS), get_from_memory(free_address));
+    reset_console();
+    prepare_subjects(&mut failures);
+    check(
+        &mut failures,
+        "placing",
+        "local function around(t)
+            local tiles = {}
+            for r = 1, 25 do
+                for dx = -r, r do
+                    for dy = -r, r do
+                        if math.max(math.abs(dx), math.abs(dy)) == r then table.insert(tiles, { x = t.x + dx, y = t.y + dy }) end
+                    end
+                end
+            end
+            return tiles
+        end
+        local function place(type, tiles)
+            for _, tile in tiles do
+                local e = zoo.spawn(type, tile)
+                if e then return e end
+            end
+            error(`no tile takes {type:kind()}`)
+        end
+        local scenery
+        for _, e in zoo.entities('scenery') do
+            if e:type():get('deletable') then scenery = e:type() break end
+        end
+        assert(scenery, 'the zoo has no scenery which can be deleted')
+        local shop
+        for _, e in zoo.buildings() do
+            if e:type():get('deletable') then shop = e:type() break end
+        end
+        assert(shop, 'the zoo has no building which can be deleted')
+        local kinds = { shop, scenery, animal:type(), keeper:type() }
+        local places = { around(building:tile()), around(building:tile()), home:tiles(), around(building:tile()) }
+        pairs_of = {}
+        for index, type in kinds do
+            pairs_of[index] = {}
+            for _ = 1, 8 do table.insert(pairs_of[index], place(type, places[index])) end
+        end",
+    );
+
+    if failures.is_empty() {
+        for (index, class) in ["building", "scenery", "animal", "keeper"].into_iter().enumerate() {
+            let mut entity = |number: usize| {
+                let code = format!("return pairs_of[{}][{number}]:id()", index + 1);
+                let id: i32 = execute_within(&code, Duration::from_secs(60)).ok().and_then(|id| id.parse().ok()).unwrap_or(0);
+                globals().ztworldmgr().get_entity(id, false) as u32
+            };
+            let subjects: Vec<u32> = (1..=8).map(&mut entity).collect();
+            if subjects.contains(&0) {
+                failures.push(format!("a {class} is missing"));
+                continue;
+            }
+            // (delete at once, free, ask and be declined)
+            let cases = [(0i8, 0u8, false), (1, 0, false), (0, 1, false), (0, 0, true)];
+            for (pair, (delete, free, declined)) in subjects.chunks(2).zip(cases) {
+                save_to_memory(free_address, free);
+                save_to_memory(view + MAPVIEW_CONFIRMS, u8::from(declined));
+                let real = observe(view, pair[0], || unsafe { REMOVE_ENTITY.vanilla()(view as *const u32, pair[0] as *const i32, delete) });
+                let port = observe(view, pair[1], || unsafe { REMOVE_ENTITY.hooked()(view as *const u32, pair[1] as *const i32, delete) });
+                save_to_memory(free_address, free_was);
+                if real != port {
+                    failures.push(format!("{class}, delete {delete}, free {free}, declined {declined}: real {real:?}, port {port:?}"));
+                }
+                // Declining keeps what was asked about, which animals and keepers always are.
+                let asked = declined && (matches!(class, "animal" | "keeper") || !real.dialogs.is_empty());
+                if real.gone == asked || (asked && real.dialogs.len() != 1) {
+                    failures.push(format!("{class}, delete {delete}, free {free}, declined {declined}: {real:?}"));
+                }
+                // A keeper pays nothing back, and nothing does where sales are free.
+                if delete == 0 && !declined && real.money.is_empty() != (free != 0 || class == "keeper") {
+                    failures.push(format!("{class}, free {free}: {} words of money changed", real.money.len()));
+                }
+            }
+        }
+        // A null entity is left alone.
+        unsafe {
+            REMOVE_ENTITY.vanilla()(view as *const u32, std::ptr::null(), 0);
+            REMOVE_ENTITY.hooked()(view as *const u32, std::ptr::null(), 0);
+        }
+    }
+
+    save_to_memory(view + MAPVIEW_CONFIRMS, asks);
+    reset_console();
+    if !run_load_live_zoo(&mut None) {
+        failures.push("the test zoo did not reload".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
 }

@@ -6,12 +6,13 @@ use std::time::Duration;
 use openzt_detour::generated::{
     bfscenariomgr::ADD_GOAL,
     standalone::{CHANGE_ANIMAL_NAME, OPERATOR_NEW},
-    ztanimal::{DO_BABY_TO_ADULT_CHECK, F_CHECK_REPRODUCTION},
+    ztanimal::{DO_BABY_TO_ADULT_CHECK, DO_ESCAPED_CHECK, DO_HEALTH_CHECK, F_CHECK_REPRODUCTION, UPDATE_STATUS_VARIABLES},
     ztbuilding::REMOVE_USER,
     ztgoalleave,
     zthabitat::{self, ACCEPT_DONATION},
     zthabitatmgr::{GET_ZOO_ENTRANCE_TILE, REMOVE_HABITAT_0},
-    ztmapview::{SET_SELECTED_ENTITY_0, UNDO_LAST_ACTION_0},
+    ztmapview::{REMOVE_SELECTED_ENTITY as DELETE_KEY, SET_SELECTED_ENTITY_0, UNDO_LAST_ACTION_0},
+    ztui_general::REMOVE_SELECTED_ENTITY as SELL_BUTTON,
     ztshow::{CLEAR_SHOW_SCRIPT_STATES, RUN, START, STOP_1},
     ztui_gameopts::START_NEW_GAME,
     zoostatus::{F_CREATE_GUEST, INCREASE_ENDOWMENT, SPEND_CONSTRUCTION, SPEND_RESEARCH},
@@ -27,11 +28,13 @@ use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::battery::detour_zoo_main::run_load_live_zoo;
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::finish_test;
-use crate::scripting::{build_paying, events, execute_within, reset_console, sources};
+use crate::reimplementation_tests::scenario_dialog_recorder;
+use crate::scripting::{build_paying, events, execute_within, force_onto, reset_console, sources};
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::zoostatus::ZooStatus;
 use crate::ztanimal::ZTAnimal;
+use crate::zthabitat::tank_exhibit::ZTTankExhibit;
 use crate::zthabitatmgr::ZTHabitat;
 
 const ENTITY_NAME: u32 = 0x108;
@@ -45,12 +48,19 @@ const TYPE_BIRTH_PERCENT: u32 = 0x278;
 const ANIMAL_GROWTH_COUNTDOWN: u32 = 0x32c;
 const SHOW_STARTED: u32 = 0x1f;
 const SCENARIO_GOALS: u32 = 0x34;
+const ANIMAL_HEALTH: u32 = 0x2b8;
+const ANIMAL_HEALTH_PENDING: u32 = 0x2bc;
+const ANIMAL_HEALTH_COUNTDOWN: u32 = 0x2f8;
+const ANIMAL_ESCAPE_COUNTDOWN: u32 = 0x304;
+/// The map view's flag to ask before selling or firing.
+const MAPVIEW_CONFIRMS: u32 = 0x456;
 
 const SETUP: &str = "names = {
     'month_started', 'day_started', 'entity_added', 'entity_removed', 'player_built', 'animal_bought', 'animal_born',
     'egg_hatched', 'animal_grew_up', 'animal_died', 'animal_escaped', 'guest_arrived', 'guest_left', 'donation_made',
     'purchase_made', 'exhibit_created', 'exhibit_removed', 'fence_broke', 'show_started', 'show_ended',
     'research_completed', 'award_granted', 'goal_changed', 'money_changed', 'renamed', 'zoo_loaded',
+    'player_sold', 'player_removed', 'animal_fell_sick', 'animal_recaptured',
 }
 seen = {}
 for _, name in names do
@@ -205,7 +215,7 @@ fn check_building(failures: &mut Vec<String>) {
         "undoing",
         |_| unsafe { UNDO_LAST_ACTION_0.hooked()(crate::bfuimgr::map_view() as *const u32) },
         "assert(not placed:exists(), 'the animal was not removed')
-        none('player_built', 'animal_bought')
+        none('player_built', 'animal_bought', 'player_sold', 'player_removed')
         assert(#seen.entity_removed >= 1)",
     );
     expect(
@@ -325,7 +335,186 @@ fn check_animals(failures: &mut Vec<String>) {
         "local e = one('animal_escaped')
         assert(e.animal == animal and e.exhibit == home, `{e.animal} from {e.exhibit}`)",
     );
-    ZTAnimal(parent).set_escaped(0);
+    // It stands in its exhibit, so the next escape check takes it back.
+    expect(
+        failures,
+        "found inside an exhibit",
+        |_| {
+            for _ in 0..2 {
+                save_to_memory(parent + ANIMAL_ESCAPE_COUNTDOWN, 0u32);
+                unsafe { DO_ESCAPED_CHECK.hooked()(parent as *const u32) };
+            }
+        },
+        "assert(one('animal_recaptured').animal == animal)",
+    );
+    ZTAnimal(first).set_escaped(1);
+    expect(
+        failures,
+        "boxing an escaped animal",
+        |_| {
+            ZTAnimal(first).box_animal();
+            ZTAnimal(first).box_animal();
+        },
+        "assert(one('animal_recaptured').animal == young_one)",
+    );
+}
+
+/// An animal made sick by a script, by its needs and by its health check.
+fn check_sickness(failures: &mut Vec<String>) {
+    check(failures, "a patient", "patient = spawn_in(animal:type(), home:tiles())");
+    let patient = address(failures, "patient");
+    if patient == 0 {
+        return;
+    }
+    let cure = || ZTAnimal(patient).set_sick(false);
+    let fell_sick = "assert(one('animal_fell_sick').animal == patient and patient:is_sick())";
+    cure();
+    expect(failures, "sick by script", |failures| check(failures, "set_sick", "patient:set_sick(true) patient:set_sick(true)"), fell_sick);
+    cure();
+    expect(
+        failures,
+        "sick by its needs",
+        |_| {
+            save_to_memory(patient + ANIMAL_HEALTH_PENDING, -100_000i32);
+            unsafe {
+                UPDATE_STATUS_VARIABLES.hooked()(patient as *const u32);
+                UPDATE_STATUS_VARIABLES.hooked()(patient as *const u32);
+            }
+        },
+        fell_sick,
+    );
+    cure();
+    expect(
+        failures,
+        "sick by its health check",
+        |_| {
+            save_to_memory(patient + ANIMAL_HEALTH, 0i32);
+            for _ in 0..2 {
+                save_to_memory(patient + ANIMAL_HEALTH_COUNTDOWN, 0u32);
+                unsafe { DO_HEALTH_CHECK.hooked()(patient as *const u32) };
+            }
+        },
+        fell_sick,
+    );
+}
+
+/// The player's removals, each as its button or key makes it, and those which are not the player's.
+fn check_removals(failures: &mut Vec<String>) {
+    let view = crate::bfuimgr::map_view();
+    let asks: u8 = get_from_memory(view + MAPVIEW_CONFIRMS);
+    save_to_memory(view + MAPVIEW_CONFIRMS, 0u8);
+    check(
+        failures,
+        "things to remove",
+        "shop_model = nil
+        for _, e in zoo.buildings() do
+            if e:type():get('deletable') then shop_model = e:type() break end
+        end
+        shed = spawn_in(shop_model, around(building:tile(), 20))
+        guard = spawn_in(keeper:type(), around(building:tile(), 20))
+        kept = spawn_in(keeper:type(), around(building:tile(), 20))
+        beast = spawn_in(animal:type(), home:tiles())
+        scripted = spawn_in(shop_model, around(building:tile(), 20))
+        shed_id, guard_id, beast_id = shed:id(), guard:id(), beast:id()
+        shed_kind = shed:type():kind()",
+    );
+    let [shed, guard, kept, beast] = ["shed", "guard", "kept", "beast"].map(|name| address(failures, name));
+    if [shed, guard, kept, beast].contains(&0) {
+        save_to_memory(view + MAPVIEW_CONFIRMS, asks);
+        return;
+    }
+    let select = |entity: u32| unsafe { SET_SELECTED_ENTITY_0.hooked()(view as *const u32, entity as *const u32, true) };
+    let press_delete = |entity: u32| {
+        select(entity);
+        unsafe { DELETE_KEY.hooked()(view as *const u32, 0) };
+    };
+    expect(
+        failures,
+        "selling a building",
+        |_| press_delete(shed),
+        "local e = one('player_sold')
+        assert(e.id == shed_id and e.type:kind() == shed_kind and e.refund > 0, `{e.id} for {e.refund}`)
+        assert(math.abs(money('construction_refunds') - e.refund) < 0.01)
+        none('player_removed')
+        assert(not shed:exists())",
+    );
+    expect(
+        failures,
+        "firing a keeper",
+        |_| press_delete(guard),
+        "assert(one('player_removed').id == guard_id)
+        none('player_sold')
+        assert(not guard:exists())",
+    );
+    expect(
+        failures,
+        "selling an animal with the panel's button",
+        |_| {
+            select(beast);
+            unsafe { SELL_BUTTON.hooked()() };
+        },
+        "local e = one('player_sold')
+        assert(e.id == beast_id and e.refund > 0, `{e.id} for {e.refund}`)
+        assert(math.abs(money('animal_refunds') - e.refund) < 0.01)
+        none('player_removed')",
+    );
+    save_to_memory(view + MAPVIEW_CONFIRMS, 1u8);
+    expect(
+        failures,
+        "declining to fire",
+        |failures| {
+            scenario_dialog_recorder::begin_capture();
+            press_delete(kept);
+            let dialogs = scenario_dialog_recorder::end_capture();
+            if dialogs.len() != 1 {
+                failures.push(format!("firing asked {dialogs:?}"));
+            }
+        },
+        "none('player_sold', 'player_removed', 'entity_removed')
+        assert(kept:exists())",
+    );
+    save_to_memory(view + MAPVIEW_CONFIRMS, 0u8);
+    expect(
+        failures,
+        "removal by a script",
+        |failures| check(failures, "remove and fire", "scripted:remove() kept:fire()"),
+        "assert(#seen.entity_removed == 2)
+        none('player_sold', 'player_removed')",
+    );
+    check_tank_sell_off(failures);
+    save_to_memory(view + MAPVIEW_CONFIRMS, asks);
+}
+
+/// A tank sells off what may not stand in it.
+fn check_tank_sell_off(failures: &mut Vec<String>) {
+    check(failures, "something to strand", "stranded = spawn_in(shop_model, around(building:tile(), 20)) stranded_id = stranded:id()");
+    let stranded = address(failures, "stranded");
+    let tank_tiles = tiles(failures, "pool:tiles()");
+    let Some(&[x, y]) = tank_tiles.first() else { return };
+    let tank = globals().zthabitatmgr().get_habitat_ptr(x, y);
+    if stranded == 0 || tank == 0 {
+        failures.push("there is no tank to sell off from".to_string());
+        return;
+    }
+    if !tank_tiles.iter().any(|&tile| matches!(force_onto(stranded, tile), Ok(true))) {
+        failures.push("no tank tile would hold the building".to_string());
+        return;
+    }
+    expect(
+        failures,
+        "a tank selling off",
+        // SAFETY: the address is a live tank exhibit's.
+        |_| {
+            unsafe { ref_from_memory::<ZTTankExhibit>(tank) }.remove_illegal_entities(1, false);
+        },
+        "assert(not stranded:exists(), 'the building was not sold off')
+        local found
+        for _, e in seen.player_sold do
+            if e.id == stranded_id then found = e end
+        end
+        assert(found and found.refund > 0)
+        assert(#seen.player_sold + #seen.player_removed == #seen.entity_removed)",
+    );
 }
 
 /// Guests arriving, buying and leaving.
@@ -613,6 +802,8 @@ pub(crate) fn run_scripting_gameplay_events_live_test(failure_log: &mut Option<s
         check_building(&mut failures);
         check_donations(&mut failures);
         check_animals(&mut failures);
+        check_sickness(&mut failures);
+        check_removals(&mut failures);
         check_guests(&mut failures);
         check_exhibits(&mut failures);
         check_renaming(&mut failures);

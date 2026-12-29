@@ -14,7 +14,7 @@ use openzt_detour::{
             WRITE_BYTES_TO_FILE,
         },
         ztcheat::{CLEAR, ENTITY_REMOVED, GUEST_ENTERS, INIT, LOAD, RENAME_ENTITY, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
-        ztmapview::{PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY as MAPVIEW_REMOVE_ENTITY},
+        ztmapview::PREPARE_TO_DELETE_ENTITY,
     },
     FunctionDef,
 };
@@ -518,7 +518,7 @@ pub(crate) fn george_w() {
     let mapview = crate::bfuimgr::map_view() as *const u32;
     for entity in foliage {
         unsafe { PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32) };
-        unsafe { MAPVIEW_REMOVE_ENTITY.original()(mapview, entity as *const i32, 1) };
+        crate::ztmapview::removal::remove_entity(mapview as u32, entity, 1);
     }
     save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 0u8);
     let game_mgr_ptr: u32 = get_from_memory(base() + GAME_MGR_RVA);
@@ -670,7 +670,7 @@ fn kill_dinos() {
     let mapview = crate::bfuimgr::map_view() as *const u32;
     for entity in dinos {
         unsafe { PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32) };
-        unsafe { MAPVIEW_REMOVE_ENTITY.original()(mapview, entity as *const i32, 1) };
+        crate::ztmapview::removal::remove_entity(mapview as u32, entity, 1);
     }
     save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 0u8);
 }

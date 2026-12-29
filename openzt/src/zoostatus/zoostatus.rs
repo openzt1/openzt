@@ -1444,12 +1444,14 @@ impl ZooStatus {
     /// on this).
     pub fn refund_animal_cost(&self, amount: f32) {
         self.accumulate(0x330, 0x3f0, 0xa44, 0xb84, 0x10fc, 0x110c, amount, 1.0, "animal_refunds");
+        sources::refunded(self as *const Self as u32, amount);
     }
 
     /// `ZooStatus::refundConstruction` (`0x004f9329`). Monthly `0x300`/`0x3f0`, yearly `0x9f4`/`0xb84`,
     /// flat `0x10f8`/`0x110c`.
     pub fn refund_construction(&self, amount: f32) {
         self.accumulate(0x300, 0x3f0, 0x9f4, 0xb84, 0x10f8, 0x110c, amount, 1.0, "construction_refunds");
+        sources::refunded(self as *const Self as u32, amount);
     }
 
     /// `ZooStatus::increaseDonations` (`0x0042ebbe`). Monthly `0x2d0`/`0x3f0`, yearly `0x9a4`/`0xb84`,

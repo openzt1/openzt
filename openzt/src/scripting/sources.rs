@@ -14,7 +14,7 @@ use tracing::error;
 
 use super::events::{self, game_running, Event, Field};
 use super::exhibits;
-use super::handles::{self, class_of_entity, ENTITY_ID};
+use super::handles::{self, class_of_entity, EntityType, ENTITY_ID, ENTITY_TYPE};
 use crate::encoding_utils::decode_game_text;
 use crate::globals::{get_module_base, globals};
 use crate::util::{get_from_memory, ref_from_memory};
@@ -56,6 +56,8 @@ thread_local! {
     static SPENDING: Cell<Spending> = const { Cell::new(Spending { undoing: false, placing: false, built: 0.0, bought: 0.0 }) };
     /// The exhibit a donation is being made to.
     static DONOR: Cell<u32> = const { Cell::new(0) };
+    /// What the player has been paid back in the removal under way.
+    static REFUND: Cell<f32> = const { Cell::new(0.0) };
     /// The show whose performers are all through their scripts, while it is stopped.
     static COMPLETING: Cell<u32> = const { Cell::new(0) };
 }
@@ -172,6 +174,32 @@ pub(crate) fn animal_spent(zoo_status: u32, amount: f32) {
     }
 }
 
+/// `zoo_status` has paid `amount` back for something taken out of the zoo.
+pub(crate) fn refunded(zoo_status: u32, amount: f32) {
+    if is_live_zoo_status(zoo_status) {
+        REFUND.set(REFUND.get() + amount);
+    }
+}
+
+/// Runs a removal of `entity` by the player, reporting it as sold if money came back for it and as removed if none did.
+/// Nothing is reported where the player declines to go on, or for what an undo removes.
+pub(crate) fn player_removing(entity: u32, remove: impl FnOnce()) {
+    let Some(id) = live_id(entity).filter(|_| !SPENDING.get().undoing) else { return remove() };
+    // Read first: removing a gate makes its type that of a plain fence.
+    let entity_type = EntityType::of(get_from_memory(entity + ENTITY_TYPE));
+    let outer = REFUND.replace(0.0);
+    remove();
+    let refund = REFUND.replace(outer);
+    if handles::find_entity(id) == entity {
+        return;
+    }
+    let fields = [("id", Field::Integer(id.into())), ("type", Field::Type(entity_type))];
+    events::push(match refund > 0.0 {
+        true => Event::new(events::PLAYER_SOLD, fields.into_iter().chain([("refund", Field::Number(refund.into()))])),
+        false => Event::new(events::PLAYER_REMOVED, fields),
+    });
+}
+
 /// Runs the map view's placing of `entity`, and reports what was paid for it.
 fn placing(entity: u32, place: impl FnOnce() -> *const i32) -> *const i32 {
     let outer = SPENDING.get();
@@ -213,6 +241,15 @@ pub(crate) fn egg_hatched(animal: u32) {
 
 pub(crate) fn animal_grew_up(animal: u32) {
     record_entity(events::ANIMAL_GREW_UP, "animal", animal);
+}
+
+pub(crate) fn animal_fell_sick(animal: u32) {
+    record_entity(events::ANIMAL_FELL_SICK, "animal", animal);
+}
+
+/// `animal`, which had escaped, is boxed or inside an exhibit again.
+pub(crate) fn animal_recaptured(animal: u32) {
+    record_entity(events::ANIMAL_RECAPTURED, "animal", animal);
 }
 
 /// Called before `animal` is marked dying or removed by a death, which is reported the first time only.

@@ -262,6 +262,80 @@ pub fn init() {
     tank_placement::init();
     undo_buffer::init();
     temp_entities::init();
+    removal::init();
+}
+
+/// The player's removal, `ZTMapView::removeEntity` (`0x0050a432`): the bulldozer, the delete key, the panels' sell and
+/// fire buttons, a tank merge and the cheats which clear things all go through it.
+pub(crate) mod removal {
+    use openzt_detour::generated::ztmapview::{REMOVE_ENTITY, REMOVE_ENTITY_FROM_MAP};
+    use openzt_detour_macro::detour_mod;
+
+    use crate::{
+        globals::get_module_base,
+        type_setters::{is_cast_class, UNIT_TAG_RVA},
+        util::{get_from_memory, virtual_method},
+    };
+
+    const ENTITY_TYPE: u32 = 0x128;
+    const SCENERY_TAG_RVA: u32 = 0x0023_8670;
+    /// Set where removals neither pay nor ask for confirmation.
+    pub(crate) const NO_REFUNDS_RVA: u32 = 0x0023_b954;
+    const SCENERY_SLOT_SELL_VALUE: u32 = 0x120;
+    const UNIT_SLOT_SELL_VALUE: u32 = 0x2a4;
+
+    fn sell_value(entity: u32) -> f32 {
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        let slot = if entity_type == 0 {
+            return 0.0;
+        } else if is_cast_class(entity_type, SCENERY_TAG_RVA) {
+            SCENERY_SLOT_SELL_VALUE
+        } else if is_cast_class(entity_type, UNIT_TAG_RVA) {
+            UNIT_SLOT_SELL_VALUE
+        } else {
+            return 0.0;
+        };
+        // SAFETY: the entity is live and its class has the slot.
+        let value = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> f32>(entity, slot) };
+        unsafe { value(entity) }
+    }
+
+    /// Removes `entity` for what it sells for. `delete` destroys it at once; without it the removal can be undone.
+    pub(crate) fn remove_entity(map_view: u32, entity: u32, delete: i8) {
+        if entity == 0 {
+            return;
+        }
+        let value = sell_value(entity);
+        let free = get_from_memory::<u8>(get_module_base("zoo.exe") as u32 + NO_REFUNDS_RVA) != 0;
+        let value = if free { 0.0 } else { value };
+        // A flag in a pointer-sized argument: whether to ask the player first.
+        let ask = u32::from(!free) as *const i32;
+        crate::scripting::sources::player_removing(entity, || {
+            // SAFETY: the view and the entity are live.
+            unsafe { REMOVE_ENTITY_FROM_MAP.original()(map_view as *const u32, entity as *const i32, value, delete, ask, 0) };
+        });
+    }
+
+    #[detour_mod]
+    mod detours {
+        use super::*;
+
+        #[detour(REMOVE_ENTITY)]
+        unsafe extern "thiscall" fn remove_entity_detour(this: *const u32, entity: *const i32, delete: i8) {
+            remove_entity(this as u32, entity as u32, delete);
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            tracing::error!("Failed to initialise the removal detour: {e:?}");
+        }
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
 }
 
 /// The map view's undo buffer: `ZTMapView::checkUndoBuffer` (`0x004fa68c`) and `ZTUndoBuffer::removeAction`
