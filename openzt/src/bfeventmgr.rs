@@ -11,10 +11,10 @@
 //! | `+0x0c` | vector B, same shape |
 //! | `+0x18` | pointer to the *current* vector (`postEvent` appends here) |
 //! | `+0x1c` | pointer to the *next* vector (`getEvents` reads here; `update` drains it) |
-//! | `+0x20`/`+0x24`/`+0x28` | a listener tree `{head, size, byte}`; the head is a `0x14`-byte pool node |
+//! | `+0x20`/`+0x24`/`+0x28` | a `set<u16>` `{head, size, byte}` of event codes; nodes are `0x14` bytes |
 //!
-//! The tree is dead: nothing inserts into it, and `load` only checks it to skip events whose key it holds, so
-//! `load` always keeps the event. It is still built by the constructor and torn down by `bfaimgr_destruct`.
+//! `load` reads and drops every saved event whose code the set holds; the other functions ignore it. The constructor
+//! leaves it empty and it is filled outside this module (7 codes in a running game); `bfaimgr_destruct` tears it down.
 //!
 //! ## Event countdown
 //! A record's `+0x18` word is its remaining ticks. `update` moves every record of the *next* vector whose
@@ -40,6 +40,7 @@ use tracing::error;
 use crate::{
     bfevent::{self, BFEVENT_SIZE},
     util::{get_from_memory, save_to_memory},
+    vanilla_rbtree,
     vanilla_vector::push_words,
 };
 
@@ -59,8 +60,9 @@ const RESERVED_BYTES: u32 = 0xaf0;
 /// First save version that carries event payloads (`BFEvent::load`'s gate, and `BFEventMgr::load`'s).
 const MIN_SAVE_VERSION_EXCLUSIVE: u32 = 0x60;
 
-/// Record fields the manager reads: the target id, the countdown, and the kind byte.
+/// Record fields the manager reads: the target id, the event code, the countdown, and the kind byte.
 const RECORD_TARGET: u32 = 0x0c;
+const RECORD_CODE: u32 = 0x16;
 const RECORD_COUNTDOWN: u32 = 0x18;
 const RECORD_KIND: u32 = 0x1b;
 
@@ -93,7 +95,7 @@ fn record_count(vector: u32) -> i32 {
     (get_from_memory::<u32>(vector + 4).wrapping_sub(get_from_memory::<u32>(vector)) as i32) / BFEVENT_SIZE as i32
 }
 
-/// `BFEventMgr::BFEventMgr()` (`0x0052603f`): empty vectors, current = A and next = B, an empty listener tree
+/// `BFEventMgr::BFEventMgr()` (`0x0052603f`): empty vectors, current = A and next = B, an empty filtered-code set
 /// (head from `PoolAlloc`, self-linked), then `init`. The tree's flag byte is stale stack data in vanilla; it is
 /// zeroed here. Returns `this`.
 pub fn construct(this: u32) -> u32 {
@@ -231,7 +233,7 @@ fn read_bytes(buffer: *mut u8, size: u32, file: *const u32) -> bool {
 }
 
 /// `BFEventMgr::load(file, version)` (`0x00594d17`): for versions above `0x60`, empties each vector and reads its
-/// count and records (the listener tree is empty, so every record is kept), then the current-vector byte. A failed
+/// count and records, keeping those whose code is not in the set at `+0x20`, then the current-vector byte. A failed
 /// record read returns false at once and leaves the pointers as they were.
 pub fn load(this: u32, file: *const u32, version: u32) -> bool {
     if version <= MIN_SAVE_VERSION_EXCLUSIVE {
@@ -251,7 +253,9 @@ pub fn load(this: u32, file: *const u32, version: u32) -> bool {
             if !ok {
                 return false;
             }
-            push_record(vector, read_record(address));
+            if vanilla_rbtree::rb_u16_map_find(this + OFFSET_TREE_HEAD, get_from_memory(address + RECORD_CODE)).is_none() {
+                push_record(vector, read_record(address));
+            }
         }
     }
     let mut current_is_first = 0u8;

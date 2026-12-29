@@ -77,6 +77,7 @@ mod run_recorder;
 /// Fills fresh `operator_new` blocks with a known byte while a live test asks for it.
 #[cfg(target_os = "windows")]
 pub(crate) mod alloc_poison;
+mod deterministic_heap;
 
 /// Records what a live test hands to vanilla's `operator_delete`.
 #[cfg(target_os = "windows")]
@@ -411,6 +412,12 @@ pub fn init() {
 
         if sim_trace::requested() || command_line_report::requested() {
             sim_trace::install_remaining_ports();
+        }
+        // Before the ports are switched off, so the boot of either side allocates from the same arena.
+        if sim_trace::requested() {
+            if let Err(error) = deterministic_heap::install() {
+                error!("{error}");
+            }
         }
         // Custom expansions, which the battery leaves out.
         if std::env::var_os("OPENZT_TEST_EXPANSIONS").is_some() {

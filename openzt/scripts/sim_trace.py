@@ -136,6 +136,8 @@ def run(side, label, args, dump=None, mask=None, record=False):
         env["OPENZT_TEST_ZOO"] = args.zoo
     if side == "vanilla":
         env["OPENZT_DETOURS_OFF"] = VANILLA_OFF
+    elif getattr(args, "off", None):
+        env["OPENZT_DETOURS_OFF"] = args.off
     if args.poison:
         env["OPENZT_TYPE_SNAPSHOT_POISON"] = "1"
     if args.real_clock:
@@ -734,6 +736,7 @@ def main():
     parser.add_argument("--record", nargs="?", const="port", choices=["vanilla", "port"],
                         help="compare a recorded run of this side (default port) with an unrecorded one; ignores --a/--b")
     parser.add_argument("--real-clock", action="store_true")
+    parser.add_argument("--off", help="switch these port detours off on the port side (an OPENZT_DETOURS_OFF spec)")
     parser.add_argument("--script", help="run scripted player actions from this file (OPENZT_SIM_SCRIPT)")
     parser.add_argument("--suite", action="store_true",
                         help="run every script in openzt/resources/test/sim_scripts/ with its header settings")

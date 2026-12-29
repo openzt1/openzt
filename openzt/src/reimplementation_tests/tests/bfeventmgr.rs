@@ -13,6 +13,7 @@ use crate::bfeventmgr::live_support;
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::reimplementation_tests::io_redirect;
 use crate::util::{get_from_memory, save_to_memory};
+use crate::vanilla_rbtree;
 
 const RECORD: u32 = 0x1c;
 
@@ -284,6 +285,31 @@ pub(crate) fn run_bfeventmgr_save_load_test(failure_log: &mut Option<std::fs::Fi
     let relative = |block: u32| [rel(get_from_memory(block + 0x18), block), rel(get_from_memory(block + 0x1c), block)];
     if relative(loaded_port) != relative(source_port) {
         failures.push(format!("round trip: current/next {:x?} != saved {:x?}", relative(loaded_port), relative(source_port)));
+    }
+
+    // `load` reads the records whose code the set at `+0x20` holds, and drops them.
+    let (real, port) = (constructed(true), constructed(false));
+    for block in [real, port] {
+        for code in [0x2714u16, 0x2716] {
+            vanilla_rbtree::rb_u16_map_find_or_insert_with(block + 0x20, code, 0x14, |_| {});
+        }
+    }
+    io_redirect::begin_replay(real_bytes.clone());
+    let real_ret = live_support::load(real as *const u32, file, VERSION);
+    let real_pos = io_redirect::replay_position();
+    io_redirect::end_replay();
+    io_redirect::begin_replay(real_bytes.clone());
+    let port_ret = unsafe { LOAD.hooked()(port as *const u32, file, VERSION) };
+    let port_pos = io_redirect::replay_position();
+    io_redirect::end_replay();
+    if real_ret != port_ret || real_pos != port_pos {
+        failures.push(format!("filtered load: real=({real_ret}, pos {real_pos}) port=({port_ret}, pos {port_pos})"));
+    }
+    compare("filtered load", &state(real), &state(port), &mut failures);
+    let kept = record_count(real) + record_count(real + 0x0c);
+    let saved = record_count(source_real) + record_count(source_real + 0x0c);
+    if kept == 0 || kept >= saved {
+        failures.push(format!("filtered load: vanilla kept {kept} of {saved} records, so the filter was not exercised"));
     }
 
     // Version gate: nothing is read and nothing changes.

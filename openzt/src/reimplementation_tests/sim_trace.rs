@@ -426,6 +426,9 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
     let delta = number("OPENZT_SIM_DT", 55);
     let seed = number("OPENZT_SIM_SEED", 0x1234_5678);
     let save_every = number("OPENZT_SIM_SAVE_EVERY", 1).max(1);
+    if super::deterministic_heap::game_thread() != Some(GetCurrentThreadId()) {
+        return Err("the deterministic heap is not installed on the game thread".to_string());
+    }
     let dumps: Vec<u32> = std::env::var("OPENZT_SIM_DUMP").unwrap_or_default().split(',').filter_map(|tick| tick.trim().parse().ok()).collect();
 
     // Before the load, so that timestamps it takes come from the same clock the ticks do.
@@ -531,6 +534,9 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
         let _ = sim_script::write_actions_tsv(directory, &action_log);
     }
     loop_result?;
+    if super::deterministic_heap::filled() {
+        return Err("the deterministic heap filled up, so addresses no longer repeat".to_string());
+    }
     if draws {
         fs::write(directory.join("draws.tsv"), draw_trace::report()).map_err(io_error)?;
     }

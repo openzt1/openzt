@@ -1,0 +1,8 @@
+# Events pending at a reload: `BFEventMgr::load` must drop the codes its filter set holds.
+zoo Saved Games/Zoomania 85e.zoo
+ticks 50
+dt 500
+save_every 50
+auto_dialog decline
+
+16 reload expect any
