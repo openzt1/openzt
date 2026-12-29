@@ -21,8 +21,7 @@ def trailer(path):
         at += size
         return payload[at - size:at].decode("latin-1")
 
-    # Format 2 goes on with mods' saved state, which nothing here reads.
-    if number() not in (1, 2):
+    if number() != 1:
         raise ValueError(f"{path.name}: unknown trailer format")
     ids, content = {}, {}
     for _ in range(number()):

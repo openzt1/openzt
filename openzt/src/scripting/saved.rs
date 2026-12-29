@@ -5,7 +5,7 @@
 //! filled from them before the first script runs after a load or new game, and read back into them when the zoo is saved.
 //! Neither runs any Lua: the table is reached only by raw access.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::c_void;
 use std::sync::{Mutex, MutexGuard};
 
@@ -75,6 +75,8 @@ struct Saved {
     defaults: Vec<u8>,
     /// The store's generation the table holds.
     filled: Option<u64>,
+    /// The generation it could not be filled with.
+    failed: Option<u64>,
 }
 
 fn store() -> MutexGuard<'static, Store> {
@@ -166,7 +168,7 @@ fn saved(lua: &Lua, mod_id: &str, defaults: &Table) -> mlua::Result<Table> {
     let Some(known) = known else {
         let table = lua.create_table()?;
         lua.set_named_registry_value(TABLE, &table)?;
-        lua.set_app_data(Saved { defaults, filled: None });
+        lua.set_app_data(Saved { defaults, filled: None, failed: None });
         refresh(lua, mod_id);
         return Ok(table);
     };
@@ -189,18 +191,23 @@ fn saved(lua: &Lua, mod_id: &str, defaults: &Table) -> mlua::Result<Table> {
     Ok(table)
 }
 
-/// Fills the state's table again if the zoo has been replaced since it was filled.
+/// Fills the state's table again if the zoo has been replaced since it was filled. One which can't be filled is not tried
+/// again for that zoo, and is not read back when it is saved.
 pub(super) fn refresh(lua: &Lua, mod_id: &str) {
     let generation = store().generation;
     let defaults = match lua.app_data_ref::<Saved>() {
-        Some(saved) if saved.filled != Some(generation) => saved.defaults.clone(),
+        Some(saved) if saved.filled != Some(generation) && saved.failed != Some(generation) => saved.defaults.clone(),
         _ => return,
     };
-    if let Err(e) = without_memory_limit(lua, || fill(lua, mod_id, &defaults)) {
-        error!("mod `{}`: its saved table could not be filled: {e}", name_of(mod_id));
+    let result = without_memory_limit(lua, || fill(lua, mod_id, &defaults));
+    if let Err(e) = &result {
+        error!("mod `{}`: its saved table could not be filled, so saving keeps what the zoo had: {e}", name_of(mod_id));
     }
     if let Some(mut saved) = lua.app_data_mut::<Saved>() {
-        saved.filled = Some(generation);
+        match result {
+            Ok(()) => saved.filled = Some(generation),
+            Err(_) => saved.failed = Some(generation),
+        }
     }
 }
 
@@ -214,14 +221,68 @@ fn without_memory_limit<T>(lua: &Lua, run: impl FnOnce() -> mlua::Result<T>) -> 
 /// The table holds the defaults, and over them what the zoo saved, key by key.
 fn fill(lua: &Lua, mod_id: &str, defaults: &[u8]) -> mlua::Result<()> {
     let table: Table = lua.named_registry_value(TABLE)?;
-    table.clear()?;
+    // Before any table it holds is given new contents.
+    if table.is_readonly() {
+        return Err(mlua::Error::runtime("it is frozen"));
+    }
     let data = store().mods.get(mod_id).map(|saved| saved.data.clone());
-    for encoded in std::iter::once(defaults).chain(data.as_deref().filter(|data| !data.is_empty())) {
-        for (key, value) in entries(encoded) {
-            table.raw_set(to_lua(lua, &key)?, to_lua(lua, &value)?)?;
+    let data = data.filter(|data| !data.is_empty()).map(|data| entries(&data)).unwrap_or_default();
+    let mut filled = HashSet::from([table.to_pointer()]);
+    replace_contents(lua, &table, Some(&table), &overlay(entries(defaults), data), &mut filled)
+}
+
+/// `saved` over `defaults`, key by key. Where both have a table, the tables the default one holds are there too, so that a
+/// script which holds one of the defaults' tables holds it in every zoo.
+fn overlay(defaults: Vec<(Item, Item)>, saved: Vec<(Item, Item)>) -> Vec<(Item, Item)> {
+    let mut contents = saved;
+    for (key, default) in defaults {
+        match contents.iter_mut().find(|(found, _)| *found == key) {
+            Some((_, value)) => add_tables(value, default),
+            None => contents.push((key, default)),
         }
     }
-    Ok(())
+    contents
+}
+
+fn add_tables(value: &mut Item, default: Item) {
+    let (Item::Table(entries), Item::Table(defaults)) = (value, default) else {
+        return;
+    };
+    for (key, default) in defaults.into_iter().filter(|(_, default)| matches!(default, Item::Table(_))) {
+        match entries.iter_mut().find(|(found, _)| *found == key) {
+            Some((_, value)) => add_tables(value, default),
+            None => entries.push((key, default)),
+        }
+    }
+}
+
+/// Gives `table` the entries `contents`. `held` is the table a script may have taken from the same place, and the tables
+/// in it are kept where `contents` has one under the same key. `filled` are those already given contents.
+fn replace_contents(lua: &Lua, table: &Table, held: Option<&Table>, contents: &[(Item, Item)], filled: &mut HashSet<*const c_void>) -> mlua::Result<()> {
+    let mut values = Vec::with_capacity(contents.len());
+    for (key, value) in contents {
+        let key = to_lua(lua, key)?;
+        let value = match value {
+            Item::Table(contents) => {
+                let held = match held.map(|held| held.raw_get::<Value>(&key)).transpose()? {
+                    Some(Value::Table(held)) if !filled.contains(&held.to_pointer()) => Some(held),
+                    _ => None,
+                };
+                let table = match &held {
+                    Some(held) if !held.is_readonly() && held.metatable().is_none() => held.clone(),
+                    _ => lua.create_table()?,
+                };
+                filled.insert(table.to_pointer());
+                filled.extend(held.as_ref().map(Table::to_pointer));
+                replace_contents(lua, &table, held.as_ref(), contents, filled)?;
+                Value::Table(table)
+            }
+            value => to_lua(lua, value)?,
+        };
+        values.push((key, value));
+    }
+    table.clear()?;
+    values.into_iter().try_for_each(|(key, value)| table.raw_set(key, value))
 }
 
 /// Reads the state's table into the store, which keeps what it had if the table is too big or predates the zoo.
@@ -790,6 +851,124 @@ mod tests {
         assert_eq!(data_in_store("test.other").and_then(|data| data.max_guests), Some(50));
         reset();
         assert_eq!(data_in_store("test.other"), None);
+
+        a_held_table_follows_the_zoo();
+        a_table_which_cannot_be_filled_is_not_saved();
+    }
+
+    fn state_with(mod_id: &str, code: &str) -> Lua {
+        let lua = limited_lua();
+        let api = lua.create_table().unwrap();
+        register(&lua, &api, mod_id, false).unwrap();
+        lua.globals().set("zoo", &api).unwrap();
+        run(&lua, code);
+        lua
+    }
+
+    fn run(lua: &Lua, code: &str) {
+        lua.load(code).exec().unwrap();
+    }
+
+    fn load_zoo(lua: &Lua, mod_id: &str, data: &ModData) {
+        store().replace(BTreeMap::from([(mod_id.to_string(), data.clone())]));
+        refresh(lua, mod_id);
+    }
+
+    fn a_held_table_follows_the_zoo() {
+        let mod_id = "test.held";
+        let lua = state_with(
+            mod_id,
+            "saved = zoo.saved({ seen = {}, deep = { counts = { lions = 0 } }, frozen = { inner = {} } })
+            seen, deep, counts, frozen, inner = saved.seen, saved.deep, saved.deep.counts, saved.frozen, saved.frozen.inner
+            saved.seen.first = true
+            saved.extra = { n = 1 }
+            saved.plain = { 1 }
+            extra = saved.extra",
+        );
+        capture(&lua, mod_id);
+        let first = data_in_store(mod_id).unwrap();
+
+        // A new game: the defaults' tables are the ones held, and others are gone.
+        reset();
+        refresh(&lua, mod_id);
+        run(
+            &lua,
+            "assert(saved.seen == seen and saved.deep == deep and saved.deep.counts == counts and saved.frozen == frozen)
+            assert(seen.first == nil and saved.extra == nil and saved.plain == nil)
+            seen.new = true counts.lions = 4",
+        );
+        capture(&lua, mod_id);
+        let second = data_in_store(mod_id).unwrap();
+
+        // The first zoo again: a table it has where there is none now is a new one.
+        load_zoo(&lua, mod_id, &first);
+        run(
+            &lua,
+            "assert(saved.seen == seen and seen.first and seen.new == nil and counts.lions == 0)
+            assert(saved.extra ~= extra and saved.extra.n == 1)
+            extra = saved.extra",
+        );
+        load_zoo(&lua, mod_id, &second);
+        run(&lua, "assert(seen.new and seen.first == nil and counts.lions == 4 and saved.extra == nil)");
+        load_zoo(&lua, mod_id, &first);
+        run(&lua, "extra = saved.extra");
+        load_zoo(&lua, mod_id, &first);
+        run(&lua, "assert(saved.extra == extra)");
+
+        // A held table is saved.
+        run(&lua, "seen.later = true");
+        capture(&lua, mod_id);
+        load_zoo(&lua, mod_id, &data_in_store(mod_id).unwrap());
+        run(&lua, "assert(seen.later and seen.first)");
+
+        // Frozen tables and ones with a metatable are replaced, and those they hold kept.
+        run(&lua, "table.freeze(frozen) setmetatable(deep, {})");
+        load_zoo(&lua, mod_id, &second);
+        run(
+            &lua,
+            "assert(saved.frozen ~= frozen and saved.frozen.inner == inner and not table.isfrozen(saved.frozen))
+            assert(saved.deep ~= deep and saved.deep.counts == counts and counts.lions == 4 and not getmetatable(saved.deep))",
+        );
+
+        // One under two keys keeps one of them.
+        run(&lua, "saved.seen = { a = { n = 1 } } saved.other = { a = { n = 2 } }");
+        capture(&lua, mod_id);
+        let apart = data_in_store(mod_id).unwrap();
+        run(&lua, "shared = {} saved.seen = shared saved.other = shared");
+        load_zoo(&lua, mod_id, &apart);
+        run(
+            &lua,
+            "assert(saved.seen ~= saved.other and saved.seen.a ~= saved.other.a)
+            assert(saved.seen == shared or saved.other == shared)
+            assert(saved.seen.a.n == 1 and saved.other.a.n == 2)",
+        );
+
+        // A default's table is there when the zoo's data has the one around it and not it.
+        run(&lua, "counts = saved.deep.counts saved.deep.counts = nil");
+        capture(&lua, mod_id);
+        load_zoo(&lua, mod_id, &data_in_store(mod_id).unwrap());
+        run(&lua, "assert(saved.deep.counts ~= nil and saved.deep.counts.lions == 0)");
+        reset();
+    }
+
+    fn a_table_which_cannot_be_filled_is_not_saved() {
+        let mod_id = "test.stuck";
+        let lua = state_with(mod_id, "saved = zoo.saved({ seen = {} }) seen = saved.seen saved.zoo = 1");
+        capture(&lua, mod_id);
+        let first = data_in_store(mod_id).unwrap();
+        run(&lua, "saved.zoo = 2");
+        capture(&lua, mod_id);
+        let second = data_in_store(mod_id).unwrap();
+
+        load_zoo(&lua, mod_id, &first);
+        run(&lua, "table.freeze(saved)");
+        load_zoo(&lua, mod_id, &second);
+        // Nothing of it was changed, and saving keeps what the zoo had.
+        run(&lua, "assert(saved.zoo == 1 and saved.seen == seen)");
+        refresh(&lua, mod_id);
+        capture(&lua, mod_id);
+        assert_eq!(data_in_store(mod_id), Some(second));
+        reset();
     }
 
     fn data_in_store(mod_id: &str) -> Option<ModData> {

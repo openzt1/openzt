@@ -6,6 +6,9 @@
 //! is also what the game does with a name nothing knows.
 //!
 //! What a call keeps between ticks is dropped when the game reuses or destroys its call object ([`forget`]).
+//!
+//! A function runs inside the world's walk of its entities, which a removal would leave on freed memory, so the entities
+//! it removes go once the walk is over ([`remove_deferred`]).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -16,10 +19,10 @@ use mlua::{AnyUserData, Function, Lua, Table, UserData, UserDataFields, UserData
 use tracing::{error, info};
 
 use super::format::{Output, MAX_OUTPUT_BYTES};
-use super::handles::{self, class_of_entity};
+use super::handles::{self, class_of_entity, ENTITY_ID};
 use super::limits::{is_memory_error, is_memory_full, Budget, MEMORY_LIMIT};
 use super::sandbox::LogRoom;
-use super::{mod_scripts, saved, set_memory_limit};
+use super::{mod_scripts, placement, saved, set_memory_limit};
 use crate::encoding_utils::decode_game_text;
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_string::object_bytes;
@@ -60,6 +63,17 @@ static CALLS: Mutex<BTreeMap<u32, Running>> = Mutex::new(BTreeMap::new());
 static CALL_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// The unit whose behaviour function is running, or 0.
 static RUNNING_UNIT: AtomicU32 = AtomicU32::new(0);
+/// The entities to remove once every unit has been updated, by ID.
+static REMOVALS: Mutex<Vec<(u32, Removal)>> = Mutex::new(Vec::new());
+
+/// How an entity whose removal is put off is to be removed.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Removal {
+    /// `Entity:remove` and `Staff:fire`.
+    Script,
+    /// The name cheats which delete things.
+    Cheat,
+}
 
 fn behaviors() -> MutexGuard<'static, BTreeMap<Vec<u8>, Behavior>> {
     BEHAVIORS.lock().unwrap()
@@ -67,6 +81,44 @@ fn behaviors() -> MutexGuard<'static, BTreeMap<Vec<u8>, Behavior>> {
 
 fn calls() -> MutexGuard<'static, BTreeMap<u32, Running>> {
     CALLS.lock().unwrap()
+}
+
+fn removals() -> MutexGuard<'static, Vec<(u32, Removal)>> {
+    REMOVALS.lock().unwrap()
+}
+
+/// Queues the removal of the entity at `entity` if a behaviour function is running. False when the caller is to remove it
+/// now.
+pub(crate) fn defer_removal(entity: u32, removal: Removal) -> bool {
+    if RUNNING_UNIT.load(Ordering::Relaxed) == 0 {
+        return false;
+    }
+    removals().push((get_from_memory(entity + ENTITY_ID), removal));
+    true
+}
+
+/// Makes the removals put off, of the entities which are still there. Nothing may be walking the world's entities.
+pub(crate) fn remove_deferred() {
+    let queued = std::mem::take(&mut *removals());
+    for (id, removal) in queued {
+        let entity = handles::find_entity(id);
+        if entity == 0 {
+            continue;
+        }
+        match removal {
+            Removal::Script => {
+                if let Err(e) = placement::delete(entity) {
+                    error!("A behaviour function's removal failed: {e}");
+                }
+            }
+            Removal::Cheat => crate::ztcheat::delete_for_nothing(&[entity]),
+        }
+    }
+}
+
+/// The world the queued IDs belong to is gone.
+pub(super) fn drop_removals() {
+    removals().clear();
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

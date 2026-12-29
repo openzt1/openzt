@@ -15,7 +15,7 @@ pub(super) fn read_global_pointer(rva: u32) -> u32 {
 
 /// `BFAIMgr::update(dt)`: advances the tick accumulator, flushes the path cache on its interval, removes
 /// flagged entities, ticks every entity and pumps the event manager. A zero divisor is a divide fault in
-/// vanilla; here it skips the tick instead.
+/// vanilla; here it skips the tick instead. The removals behaviour functions asked for are made last.
 pub unsafe fn bfaimgr_update(this: u32, dt: u32) {
     let divisor = get_from_memory::<u32>(this + OFFSET_AI_TICK_DIVISOR);
     if divisor == 0 {
@@ -41,6 +41,7 @@ pub unsafe fn bfaimgr_update(this: u32, dt: u32) {
         }
     }
     crate::bfeventmgr::update(this + OFFSET_EVENT_MGR);
+    crate::scripting::behaviors::remove_deferred();
 }
 
 /// `ZTAIMgr::update(dt)`: pumps the maintenance task pool and the show manager, then the base update.

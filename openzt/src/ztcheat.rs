@@ -26,6 +26,7 @@ use crate::{
     globals::get_module_base,
     pool_vec::PoolVec,
     resource_manager::vanilla_lookup,
+    scripting::behaviors::{self, Removal},
     sound::{sndsound, Sound},
     type_setters::{class_name, for_each_entity, get_type, is_cast_class, set_available, type_id, world},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
@@ -504,8 +505,24 @@ pub(crate) fn poo_rock() {
     });
 }
 
-/// `georgeW` (`0x00607174`): removes every foliage scenery entity via `ZTMapView::prepareToDeleteEntity` +
-/// `ZTMapView::removeEntity(entity, true)`, then refunds $300 construction and adds $300 cash.
+/// Removes `entities` as `georgeW` and `killDinos` do, via `ZTMapView::prepareToDeleteEntity` +
+/// `ZTMapView::removeEntity(entity, true)` while `DAT_0063b954` is set. A behaviour function which renames something to
+/// one of their names runs inside the walk of the world's entities, so the removals are then queued.
+pub(crate) fn delete_for_nothing(entities: &[u32]) {
+    save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 1u8);
+    let mapview = crate::bfuimgr::map_view() as *const u32;
+    for &entity in entities {
+        if behaviors::defer_removal(entity, Removal::Cheat) {
+            continue;
+        }
+        unsafe { PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32) };
+        crate::ztmapview::removal::remove_entity(mapview as u32, entity, 1);
+    }
+    save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 0u8);
+}
+
+/// `georgeW` (`0x00607174`): [`delete_for_nothing`] of every foliage scenery entity, then refunds $300 construction and
+/// adds $300 cash.
 pub(crate) fn george_w() {
     let mut foliage = Vec::new();
     for_each_entity(|entity| {
@@ -514,13 +531,7 @@ pub(crate) fn george_w() {
             foliage.push(entity);
         }
     });
-    save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 1u8);
-    let mapview = crate::bfuimgr::map_view() as *const u32;
-    for entity in foliage {
-        unsafe { PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32) };
-        crate::ztmapview::removal::remove_entity(mapview as u32, entity, 1);
-    }
-    save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 0u8);
+    delete_for_nothing(&foliage);
     let game_mgr_ptr: u32 = get_from_memory(base() + GAME_MGR_RVA);
     let game_mgr = unsafe { ref_from_memory::<ZTGameMgr>(game_mgr_ptr as *const u32) };
     let zoo_status = unsafe { ref_from_memory::<crate::zoostatus::ZooStatus>((game_mgr_ptr + 0x10) as *const u32) };
@@ -656,8 +667,7 @@ fn deer_bear() {
     });
 }
 
-/// `killDinos` (`0x00607757`): removes every dinosaur animal (`family_id == 1`) via `ZTMapView::prepareToDeleteEntity`
-/// + `ZTMapView::removeEntity(entity, true)` while `DAT_0063b954` is set.
+/// `killDinos` (`0x00607757`): [`delete_for_nothing`] of every dinosaur animal (`family_id == 1`).
 fn kill_dinos() {
     let mut dinos = Vec::new();
     for_each_entity(|entity| {
@@ -666,13 +676,7 @@ fn kill_dinos() {
             dinos.push(entity);
         }
     });
-    save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 1u8);
-    let mapview = crate::bfuimgr::map_view() as *const u32;
-    for entity in dinos {
-        unsafe { PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32) };
-        crate::ztmapview::removal::remove_entity(mapview as u32, entity, 1);
-    }
-    save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 0u8);
+    delete_for_nothing(&dinos);
 }
 
 /// `ZTWorldMgr::rubbleAllBuildings` (`0x0060d694`): collects every distinct building from the building map in

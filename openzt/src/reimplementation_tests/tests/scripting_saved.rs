@@ -278,6 +278,41 @@ fn check_max_guests(path: &Path, failures: &mut Vec<String>) -> Result<(), Strin
     Ok(())
 }
 
+/// A table a script holds is still the one saved after a new game and after a load.
+fn check_held_tables(path: &Path, failures: &mut Vec<String>) -> Result<(), String> {
+    if !run_load_live_zoo(&mut None) {
+        return Err("could not reload the test zoo".to_string());
+    }
+    set_running(1);
+    check(
+        failures,
+        "holding tables",
+        "held = zoo.saved({ seen = {} })
+        seen = held.seen
+        seen.first, held.extra = true, { n = 1 }
+        extra = held.extra",
+    );
+    save_zoo_file(path)?;
+
+    unsafe { START_NEW_GAME.hooked()(c"freeform/beach.scn".as_ptr(), 75_000) };
+    set_running(1);
+    events::deliver_all();
+    check(failures, "a held table in a new game", "assert(held.seen == seen and seen.first == nil and held.extra == nil) seen.new = true");
+
+    load_and_tick(path)?;
+    check(
+        failures,
+        "a held table after a load",
+        "assert(held.seen == seen and seen.first and seen.new == nil)
+        assert(held.extra ~= extra and held.extra.n == 1)
+        seen.later = true",
+    );
+    save_zoo_file(path)?;
+    load_and_tick(path)?;
+    check(failures, "a held table which was saved", "assert(held.seen == seen and seen.first and seen.later) table.clear(held)");
+    Ok(())
+}
+
 /// With no mod holding data, a zoo which had none is saved without any.
 fn check_nothing_to_record(path: &Path, failures: &mut Vec<String>) -> Result<(), String> {
     if !run_load_live_zoo(&mut None) {
@@ -319,6 +354,8 @@ pub(crate) fn run_scripting_saved_live_test(failure_log: &mut Option<std::fs::Fi
     saved::add_installed(DISABLED, "1.0.0");
     let result = result.and_then(|()| check_max_guests(&paths[0], &mut failures));
     saved::forget_installed(DISABLED);
+    reset_console();
+    let result = result.and_then(|()| check_held_tables(&paths[0], &mut failures));
     reset_console();
     if let Err(e) = result.and_then(|()| check_nothing_to_record(&paths[0], &mut failures)) {
         failures.push(e);

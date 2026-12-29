@@ -2268,6 +2268,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "SCRIPTING_SAMPLE_LIVE", run: tests::scripting_sample::run_scripting_sample_live_test },
             RegisteredTest { name: "SCRIPTING_BEHAVIOR_LIVE", run: tests::scripting_behaviors::run_scripting_behavior_live_test },
             RegisteredTest { name: "SCRIPTING_BEHAVIOR_SAVE_LIVE", run: tests::scripting_behaviors::run_scripting_behavior_save_live_test },
+            RegisteredTest { name: "SCRIPTING_BEHAVIOR_REMOVAL_LIVE", run: tests::scripting_behaviors::run_scripting_behavior_removal_live_test },
             RegisteredTest { name: "ZTMAPVIEW_REMOVE_ENTITY_REAL_VS_PORT", run: tests::ztmapview::run_ztmapview_remove_entity_test },
             RegisteredTest { name: "SCRIPTING_STARTUP_LIVE", run: tests::scripting::run_scripting_startup_live_test },
             RegisteredTest { name: "ZTHABITATMGR_RUST_ALLOCATION_LIFECYCLE", run: tests::zthabitatmgr::run_zthabitatmgr_rust_allocation_lifecycle_test },

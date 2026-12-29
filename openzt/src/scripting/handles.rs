@@ -190,6 +190,7 @@ static WORLD_LOAD: AtomicU32 = AtomicU32::new(0);
 /// save.
 pub(super) fn world_replaced() {
     super::type_writes::world_replaced();
+    super::behaviors::drop_removals();
     WORLD_LOAD.fetch_add(1, Ordering::Relaxed);
 }
 

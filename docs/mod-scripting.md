@@ -108,6 +108,17 @@ One table per mod, saved with the zoo. After a load or a new game its contents a
 over them, key by key at the top level. It holds plain data and handles; a value which can't be saved (a function, say)
 is left out of the save and logged. A mod can keep 256 KiB.
 
+You may hold on to a table inside it, as they are filled in place:
+
+```lua
+local saved = zoo.saved({ seen = {} })
+local seen = saved.seen -- good in every zoo
+```
+
+A table at a path the defaults give stays good, unless a zoo saved something other than a table there. Any other is only
+good while the zoo loaded has a table at its path, so look it up when you use it. Don't freeze the saved table: it can't
+be filled then, and saving keeps what the zoo had.
+
 `main.luau` runs before any zoo, so what it writes to the table does not reach one: read and write it in handlers.
 
 The data of a mod which is disabled or has failed is kept. A mod which is no longer installed is named to the player when
@@ -193,7 +204,8 @@ is removed, disabled or has failed, and in the game without OpenZT; and a save k
 call placed early in a set cuts off everything after it.
 
 A function runs every tick for every unit running the call, so keep it cheap. `call.data` isn't saved: after a load the
-call starts again with `first_tick`. A function can't `remove`, `move_to` or `walk_to` its own unit.
+call starts again with `first_tick`. A function can't `remove`, `move_to` or `walk_to` its own unit. When it removes
+another entity (`remove`, `fire`), that happens after all units have been updated; the handle stays valid until then.
 
 ## Example
 

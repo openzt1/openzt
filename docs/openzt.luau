@@ -108,7 +108,8 @@ export type Entity = {
     is_selected: (self: Entity) -> boolean,
     exhibit: (self: Entity) -> Exhibit?, -- the one whose tile it stands on
     -- As the player's delete button, with no refund. A building's users are turned out, paying as they go. Permanent
-    -- scenery raises.
+    -- scenery raises. From a behaviour function it takes effect after all units have been updated: the handle stays
+    -- valid until then, and removing it again does nothing.
     remove: (self: Entity) -> (),
 }
 
@@ -197,7 +198,7 @@ export type Staff = Unit & {
     assigned_exhibits: (self: Staff) -> { Exhibit },
     assign: (self: Staff, exhibit: Exhibit) -> boolean, -- false where the game would not let this one serve it
     unassign: (self: Staff, exhibit: Exhibit) -> (),
-    fire: (self: Staff) -> (),
+    fire: (self: Staff) -> (), -- as `remove`: from a behaviour function, after all units have been updated
 }
 
 export type Building = Entity & {
@@ -406,7 +407,8 @@ export type Events = {
 -- save keeps the call after the mod is removed. So put your calls last. A function that exceeds the time or memory limit
 -- disables its mod.
 --
--- It cannot `remove`, `move_to` or `walk_to` its own unit.
+-- It cannot `remove`, `move_to` or `walk_to` its own unit. What it removes (with `remove` or `fire`, or a name which is
+-- one of the game's cheats) leaves the world after all units have been updated.
 export type Call = {
     first_tick: boolean, -- true again after a load
     data: { [string]: any }, -- lasts as long as this call; not saved
@@ -468,8 +470,14 @@ export type Zoo = {
     -- The mod's one table of state, kept with the zoo. Every call returns the same table, a later one adding the
     -- defaults it has none of yet; `defaults` itself is copied. When a zoo is loaded or a new one started, its contents
     -- are replaced before the next event: the defaults, and over them what the zoo saved, key by key at the top level.
-    -- So a table inside it is replaced too, and one with a default comes back if set to nil. In `main.luau` there is no
-    -- zoo yet, and what is written there does not reach one.
+    -- So one with a default comes back if set to nil, and so does a table the defaults have inside another. In
+    -- `main.luau` there is no zoo yet, and what is written there does not reach one.
+    --
+    -- Tables inside it are filled in place, so a script may hold on to one. One at a path where the defaults have a
+    -- table stays good for good, unless a zoo saved something other than a table there. Any other stays good only while
+    -- the zoo loaded has a table at its path: otherwise it is no longer part of the saved table. A table held under two
+    -- keys stays under one of them, and a frozen one or one with a metatable is replaced by a new one. If the saved
+    -- table itself is frozen it can't be filled: that is logged, and saving keeps what the zoo had.
     --
     -- It is saved as it is when the zoo is saved: booleans, numbers, strings, buffers, vectors, handles to entities,
     -- exhibits, tanks and entity types, and tables of these without metatables, keyed by strings, numbers and booleans.

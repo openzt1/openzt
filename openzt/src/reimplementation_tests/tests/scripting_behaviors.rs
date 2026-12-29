@@ -6,12 +6,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use openzt_detour::generated::bfbehaviorset::{CLEAR, EXECUTE, LOAD_0, SET_NAME};
+use openzt_detour::generated::{
+    bfaimgr::UPDATE as BFAIMGR_UPDATE,
+    bfbehaviorset::{CLEAR, EXECUTE, LOAD_0, SET_NAME},
+};
 
 use super::scripting_changes::{check, set_running};
 use crate::{
     bfbehaviorset::live_support as sets,
-    globals::globals,
+    globals::{get_module_base, globals},
     reimplementation_tests::{
         battery::detour_zoo_main::run_load_live_zoo,
         harness::finish_test,
@@ -20,7 +23,7 @@ use crate::{
     resource_manager::{mod_config::get_openzt_config, openzt_mods::load_open_zt_mod, ztd::ZtdArchive},
     scripting::{events, execute_lua, mod_scripts, reset_console, set_time_budget},
     type_setters::{is_cast_class, UNIT_TAG_RVA},
-    util::{get_from_memory, virtual_method},
+    util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_string::VanillaString,
 };
 
@@ -32,6 +35,9 @@ const ENTITY_TYPE: u32 = 0x128;
 const ENTITY_ID: u32 = 0x124;
 const SLOT_UPDATE: u32 = 0x28;
 const TYPE_CONFIG_FILE: u32 = 0x80;
+/// The entity's AI time slot and its behaviour countdown.
+const ENTITY_TIMERS: [u32; 2] = [0x148, 0x14c];
+const AI_MGR_RVA: u32 = 0x0023_8098;
 /// An argument of 32 bytes, one more than the game's parser holds.
 const LONG_ARGUMENT: &str = "abcdefghijklmnopqrstuvwxyz012345";
 
@@ -386,5 +392,207 @@ pub(crate) fn run_scripting_behavior_save_live_test(failure_log: &mut Option<std
         }
         Err(e) => failures.push(e),
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+const REMOVERS: &str = "
+zoo = require('@openzt')
+ticks, notes = {}, {}
+zoo.behavior('count', function(unit)
+    ticks[unit:id()] = (ticks[unit:id()] or 0) + 1
+    return 'running'
+end)
+zoo.behavior('remove', function(unit, call)
+    local victim = zoo.entity(call:number(1))
+    victim:remove()
+    victim:remove()
+    table.insert(notes, `{victim:exists()}`)
+    return 'next'
+end)
+zoo.behavior('fire', function(unit, call)
+    local victim = zoo.entity(call:number(1))
+    victim:fire()
+    table.insert(notes, `{victim:exists()}`)
+    return 'next'
+end)
+zoo.behavior('spawn', function()
+    spawned = place('keeper')
+    table.insert(notes, `{zoo.entity(spawned) ~= nil}`)
+    return 'next'
+end)
+zoo.behavior('permanent', function()
+    for _, scenery in zoo.entities('scenery') do
+        if not scenery:type():get('deletable') then
+            local ok, e = pcall(scenery.remove, scenery)
+            table.insert(notes, `{not ok and string.find(tostring(e), 'permanent', 1, true) ~= nil}`)
+            break
+        end
+    end
+    return 'next'
+end)
+zoo.behavior('rename', function(unit)
+    scenery_count = #zoo.entities('scenery')
+    unit:set_name('George W')
+    table.insert(notes, `{#zoo.entities('scenery') == scenery_count}`)
+    return 'next'
+end)
+function male(class)
+    for _, kind in zoo.types(class) do
+        if kind:subtype_name() == 'm' then
+            return kind
+        end
+    end
+    error(`there is no male {class}`)
+end
+function place(class, kind)
+    local origin = zoo.guests()[1]:tile()
+    kind = kind or zoo.types(class)[1]
+    for reach = 1, 20 do
+        for x = -reach, reach do
+            for y = -reach, reach do
+                local made = zoo.spawn(kind, { x = origin.x + x, y = origin.y + y })
+                if made then
+                    return made:id()
+                end
+            end
+        end
+    end
+    error(`nowhere to place a {class}`)
+end";
+
+fn evaluate(code: &str) -> Result<String, String> {
+    execute_lua(code).map_err(|e| format!("`{code}`: {e}"))
+}
+
+fn place(class: &str) -> Result<u32, String> {
+    let id = evaluate(&format!("return place('{class}')"))?;
+    id.parse().map_err(|_| format!("the ID of a {class}: {id}"))
+}
+
+/// Gives the unit with `id` a set whose one call is `call`, due at the next tick of the world.
+fn give_call(id: u32, call: &str) -> Result<u32, String> {
+    let unit = entity_with_id(id);
+    if unit == 0 {
+        return Err(format!("there is no unit {id}"));
+    }
+    let set = rename_set(unit, "openztRemoval");
+    sets::push_list(set, call.as_bytes());
+    sets::set_flags(set, [0, 1, 0, 0, 1]);
+    for offset in ENTITY_TIMERS {
+        save_to_memory(unit + offset, 0u32);
+    }
+    Ok(set)
+}
+
+/// One `BFAIMgr::update`, which updates every entity of the world.
+fn tick_world() {
+    let manager: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + AI_MGR_RVA);
+    // SAFETY: the game's AI manager is live, and this runs on the game thread.
+    unsafe { BFAIMGR_UPDATE.hooked()(manager as *const u32, 55) };
+}
+
+fn expect_value(failures: &mut Vec<String>, what: &str, code: &str, expected: &str) {
+    let got = evaluate(code);
+    if got.as_deref() != Ok(expected) {
+        failures.push(format!("{what}: `{code}` is {got:?}, not {expected:?}"));
+    }
+}
+
+/// A behaviour function removes a unit the world's update has yet to reach, or has passed. Every other unit is still
+/// updated once, and the removed one goes when they all have been.
+fn check_removal(failures: &mut Vec<String>, what: &str, remove_newest: bool) -> Result<(), String> {
+    check(failures, "registering", REMOVERS);
+    let older = place("keeper")?;
+    let remover = place("keeper")?;
+    let skipped = place("keeper")?;
+    let newest = place("keeper")?;
+    let victim = if remove_newest { newest } else { older };
+    for id in [older, skipped, newest] {
+        give_call(id, "console.count()")?;
+    }
+    give_call(remover, &format!("console.remove({victim})"))?;
+    tick_world();
+
+    expect_value(failures, what, "return table.concat(notes, ' ')", "true");
+    for (name, id) in [("older", older), ("skipped", skipped), ("newest", newest)] {
+        expect_value(failures, &format!("{what}: ticks of the {name} unit"), &format!("return ticks[{id}]"), "1");
+    }
+    expect_value(failures, what, &format!("return require('@openzt').entity({victim}) == nil"), "true");
+    reset_console();
+    Ok(())
+}
+
+/// The other writers a behaviour function has which add to the world's entities or remove from them.
+fn check_other_writers(failures: &mut Vec<String>) -> Result<(), String> {
+    check(failures, "registering", REMOVERS);
+    let [firer, fired, spawner, refused] = [place("keeper")?, place("keeper")?, place("keeper")?, place("keeper")?];
+    let cheat = evaluate("return place('maintenance_worker', male('maintenance_worker'))")?;
+    let cheat: u32 = cheat.parse().map_err(|_| format!("the ID of a maintenance worker: {cheat}"))?;
+    give_call(firer, &format!("console.fire({fired})"))?;
+    give_call(spawner, "console.spawn()")?;
+    give_call(refused, "console.permanent()")?;
+    give_call(cheat, "console.rename()")?;
+    tick_world();
+
+    // Fired, spawned, refused and renamed, in the order their units were made.
+    expect_value(failures, "the other writers", "return table.concat(notes, ' ')", "true true true true");
+    expect_value(failures, "fire", &format!("return require('@openzt').entity({fired}) == nil"), "true");
+    expect_value(failures, "spawn", "return require('@openzt').entity(spawned) ~= nil", "true");
+    expect_value(failures, "the George W cheat", "return #require('@openzt').entities('scenery') < scenery_count", "true");
+    reset_console();
+    Ok(())
+}
+
+/// Removals a function asked for outside the world's update, which leaves them queued.
+fn check_queue(failures: &mut Vec<String>) -> Result<(), String> {
+    check(failures, "registering", REMOVERS);
+    let remover = place("keeper")?;
+    let gone = place("keeper")?;
+    execute(give_call(remover, &format!("console.remove({gone})"))?);
+    expect_value(failures, "a queued removal", &format!("return require('@openzt').entity({gone}) ~= nil"), "true");
+    check(failures, "removing it first", &format!("zoo.entity({gone}):remove() assert(zoo.entity({gone}) == nil)"));
+    tick_world();
+
+    let guest = evaluate("return require('@openzt').guests()[1]:id()")?;
+    let remover = place("keeper")?;
+    execute(give_call(remover, &format!("console.remove({guest})"))?);
+    if !run_load_live_zoo(&mut None) {
+        return Err("could not load the test zoo again".to_string());
+    }
+    set_running(1);
+    tick_world();
+    expect_value(failures, "a removal queued before a load", &format!("return require('@openzt').entity({guest}) ~= nil"), "true");
+    reset_console();
+    Ok(())
+}
+
+fn run_removal(failures: &mut Vec<String>) -> Result<(), String> {
+    check_removal(failures, "removing an earlier entity", false)?;
+    check_removal(failures, "removing the newest entity", true)?;
+    check_other_writers(failures)?;
+    check_queue(failures)
+}
+
+/// `SCRIPTING_BEHAVIOR_REMOVAL_LIVE`: entities a behaviour function removes leave the world once its units have all been
+/// updated.
+pub(crate) fn run_scripting_behavior_removal_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SCRIPTING_BEHAVIOR_REMOVAL_LIVE";
+    let mut failures = Vec::new();
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not load the test zoo".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let was_running = set_running(1);
+    events::clear();
+    reset_console();
+    if let Err(e) = run_removal(&mut failures) {
+        failures.push(e);
+    }
+    reset_console();
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not reload the test zoo".to_string());
+    }
+    set_running(was_running);
+    events::clear();
     finish_test(test_name, failures, failure_log)
 }

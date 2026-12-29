@@ -8,7 +8,7 @@ use openzt_detour::generated::{
     ztmapview::{CLEAR_CONFLICTING_ENTITIES, PLACE_ENTITY_ON_MAP, PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY_FROM_MAP, SET_CURRENT_COST, SET_ENTITY_POSITION},
 };
 
-use super::behaviors;
+use super::behaviors::{self, Removal};
 use super::handles::{ENTITY_ID, ENTITY_ROTATION, ENTITY_TYPE, TILE_POSITION};
 use crate::bfentity::geometry::{get_tile, tile_at, world_map};
 use crate::bfentity::orientation::set_direction;
@@ -77,10 +77,19 @@ fn refuse_held(entity: u32) -> mlua::Result<()> {
     Ok(())
 }
 
-/// Deletes the entity as the player's delete button does, with no refund, undo record or confirmation.
+/// [`delete`]s the entity, or queues it to be when a behaviour function asks.
 pub(super) fn remove(entity: u32) -> mlua::Result<()> {
     behaviors::refuse_running(entity)?;
     refuse_permanent(entity)?;
+    map_view()?;
+    if behaviors::defer_removal(entity, Removal::Script) {
+        return Ok(());
+    }
+    delete(entity)
+}
+
+/// Deletes the entity as the player's delete button does, with no refund, undo record or confirmation.
+pub(super) fn delete(entity: u32) -> mlua::Result<()> {
     let view = map_view()? as *const u32;
     let id: u32 = get_from_memory(entity + ENTITY_ID);
     crate::ztcheat::entity_removed(entity);
