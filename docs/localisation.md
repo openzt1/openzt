@@ -61,7 +61,7 @@ A `name` that is not a reference still displays, and logs a deprecation warning 
 
 | Attribute | Used for | Without it |
 |---|---|---|
-| `.long` | the long help of a `cHelpID`, habitat or location | the message's text |
+| `.long` | the long help of a `cHelpID`, habitat or location; an animal message about a female | the message's text |
 | `.the` | a scenery type's name with its article ("the Rock"), used in animal complaints | the message's text |
 | `.gender` | `$species-gender`, see below | empty |
 
@@ -80,7 +80,8 @@ Each message is taken from the first of these locales of your mod that has it:
 3. the mod's `default_locale`;
 4. `en-US`.
 
-If none has it, the game shows the reference as written, for example `@red-panda`.
+If none has it, the game shows the reference as written, for example `@red-panda`. A replaced game string
+("Replacing game strings") stays the game's own instead.
 
 ## What the game can show
 
@@ -132,17 +133,7 @@ it shows another locale's text that needs no arguments, or else the reference, s
 
 Funding level names are passed `$money` too, but the game does not yet use it on screen.
 
-The remaining variables belong to strings the game asks for by a fixed number, which a mod can't replace yet:
-
-| Text | Arguments |
-|---|---|
-| donation | `$money` |
-| murky water, habitat messages, guide and keeper habitat goals | `$habitat` |
-| thoughts, unit messages, keeper and helicopter animal goals, rubble name | `$name` |
-| tank fill blocker, keeper show goal | `$species`, `$species-gender` |
-| messages naming two things, such as "cannot reach" | `$first`, `$second` |
-| staff eaten | `$staff`, `$animal` |
-| animal left exhibit | `$animal`, `$habitat` |
+The game's other variables belong to its own strings, which you replace by name (next section).
 
 Fluent can't read the attributes of a message passed as a variable, so a species' `.gender` is passed beside its name:
 
@@ -150,6 +141,147 @@ Fluent can't read the attributes of a message passed as a variable, so a species
 snow-leopard = Schneeleopard
     .gender = masculine
 ```
+
+So `$species-gender` is only set for a species whose name is a mod's message. It is empty for the game's own animals, so
+give a selector on it a default that reads well without a gender.
+
+## Replacing game strings
+
+A message with one of the names below replaces that string of the game, in every mod that has `locales/`. No reference or
+config is needed:
+
+```ftl
+game-donation = Der Besucherverein spendet Ihnen { $money }.
+game-thought-animal-happy = { $name } sieht glücklich aus.
+game-thought-hungry = Ich habe Hunger.
+```
+
+Names starting with `game-` are reserved for this: one that is not listed here replaces nothing, and a warning says so.
+
+- A locale without the message falls back as under "Languages". If no mod has it in any of those locales, the game's own
+  string is used.
+- If two mods have the same name, the one later in the load order wins, and a warning names both.
+- A message that uses variables is shown where OpenZT writes the text. Anywhere else the game reads that string itself,
+  it shows its own. It may use only the variables listed for its name; otherwise it is not used.
+- A message without variables replaces the string everywhere, so it must have the same `%` specifiers as the game's
+  string in the language being played, in the same order: usually one `%s` where the English string names something, two
+  for a message naming two things, and none otherwise. A message that doesn't is not used, and the log says what was
+  expected. `find_strings("text")` in the console shows a game string with its specifiers.
+- `game-staff-eaten`, `game-animal-escaped-into-exhibit`, `game-rubble-name`, `game-marine-show-soon` and
+  `game-show-ended` may also write `%1s` and `%2s`, which stand for the first and second name wherever they are put.
+- For the animal messages, the game has a second string for female animals. `.long` serves it; without one, the
+  message's value does.
+
+```ftl
+game-animal-very-sick = { $name } ist sehr krank. Er braucht einen Pfleger.
+    .long = { $name } ist sehr krank. Sie braucht einen Pfleger.
+```
+
+Names are permanent: they won't be renamed or removed.
+
+### Notices
+
+| Name | Arguments | When the game shows it |
+|---|---|---|
+| `game-donation` | `$money` | a foundation gives the zoo money |
+| `game-no-donation` | - | no foundation gives anything |
+| `game-water-too-murky` | `$habitat` | the water of a tank is too dirty to see into |
+| `game-tank-fill-blocked` | `$species`, `$species-gender` | a tank can't be filled while an animal of this species is in it |
+| `game-exhibit-unreachable-by-staff` | `$habitat` | staff can't get to an exhibit |
+| `game-exhibit-entrance-blocked` | `$habitat` | the gate of an exhibit is blocked |
+| `game-marine-show-soon` | `$habitat` | a show will start shortly |
+| `game-show-ended` | `$habitat` | a show is over |
+| `game-cannot-reach` | `$first`, `$second` | a keeper or animal (`$first`) can't get to something (`$second`) |
+| `game-healing-delays-show` | `$first`, `$second` | an animal (`$first`) is being healed and will miss the show in `$second` |
+| `game-staff-eaten` | `$staff`, `$animal` | an animal eats a member of staff |
+| `game-animal-escaped-into-exhibit` | `$animal`, `$habitat` | a loose animal walks into another exhibit |
+| `game-rubble-name` | `$name` | the name of the rubble left of something destroyed |
+| `game-guests-trapped` | `$name` | guests can't get out of a building |
+| `game-animals-trapped` | `$name` | animals can't get out of a building |
+
+### What staff are doing
+
+| Name | Arguments | When the game shows it |
+|---|---|---|
+| `game-keeper-heading-to-exhibit` | `$habitat` | a keeper walks to an exhibit |
+| `game-keeper-tranquilizing` | `$name` | a keeper or the helicopter is putting an escaped animal to sleep |
+| `game-keeper-containing` | `$name` | a keeper is boxing up an escaped animal |
+| `game-keeper-running-show` | `$species`, `$species-gender` | a keeper is running a show |
+| `game-guide-heading-to-exhibit` | `$habitat` | a guide walks to an exhibit |
+
+### Animal messages
+
+These take `.long` for female animals. `game-drowning` and `game-drowned` can also be about guests and staff.
+
+| Name | Arguments | When the game shows it |
+|---|---|---|
+| `game-animal-escaped` | `$name` | an animal has escaped |
+| `game-animal-taken-away` | `$name` | an animal is removed for being badly treated |
+| `game-animal-unhappy` | `$name` | an animal is unhappy |
+| `game-animal-very-sick` | `$name` | an animal is badly sick |
+| `game-animal-ill` | `$name` | an animal falls ill |
+| `game-animal-infected` | `$name` | an animal catches an illness from another |
+| `game-animal-no-food` | `$name` | an animal finds nothing to eat |
+| `game-animal-dislikes-exhibit` | `$name` | an animal does not like its exhibit |
+| `game-animal-birth` | `$name` | an animal has a baby |
+| `game-animal-hatched` | `$name` | an egg hatches |
+| `game-animal-died-of-age` | `$name` | an animal dies of old age |
+| `game-drowning` | `$name` | someone is drowning |
+| `game-drowned` | `$name` | someone has drowned |
+
+### Guest thoughts
+
+`$name` is the animal, building or exhibit the thought is about.
+
+| Name | Arguments | When the game shows it |
+|---|---|---|
+| `game-thought-hungry` | - | hungry |
+| `game-thought-no-food` | - | can't find food |
+| `game-thought-thirsty` | - | thirsty |
+| `game-thought-no-drink` | - | can't find a drink |
+| `game-thought-needs-restroom` | - | needs a restroom |
+| `game-thought-no-restroom` | - | can't find a restroom |
+| `game-thought-tired` | - | tired |
+| `game-thought-no-seat` | - | can't find a seat |
+| `game-thought-holding-trash` | - | has trash to throw away |
+| `game-thought-wants-souvenir` | - | wants a souvenir |
+| `game-thought-no-gift-shop` | - | can't find a gift shop |
+| `game-thought-prices-low` | `$name` | the prices of a building are low |
+| `game-thought-prices-high` | `$name` | the prices of a building are high |
+| `game-thought-place-crowded` | `$name` | a building is too full |
+| `game-thought-lovely-area` | - | likes the surroundings |
+| `game-thought-zoo-crowded` | - | the zoo is too full |
+| `game-thought-bad-smell` | - | something smells |
+| `game-thought-likes-grouping` | - | likes how the animals are grouped |
+| `game-thought-view-blocked` | `$name` | can't see an animal past the crowd |
+| `game-thought-many-sick-animals` | - | many animals in an exhibit are sick |
+| `game-thought-animal-sick` | `$name` | an animal looks sick |
+| `game-thought-animal-overjoyed` | `$name` | an animal is as happy as it gets |
+| `game-thought-animal-happy` | `$name` | an animal is happy |
+| `game-thought-animal-pleased` | `$name` | an animal is fairly content |
+| `game-thought-animal-upset` | `$name` | an animal is somewhat unhappy |
+| `game-thought-animal-angry` | `$name` | an animal is unhappy |
+| `game-thought-animal-furious` | `$name` | an animal is as unhappy as it gets |
+| `game-thought-egg` | `$name` | looking at an egg |
+| `game-thought-show-awful` | - | a show was very bad |
+| `game-thought-show-fair` | - | a show was all right |
+| `game-thought-show-good` | - | a show was good |
+| `game-thought-show-great` | - | a show was excellent |
+| `game-thought-trick-puzzling` | - | a trick went wrong |
+| `game-thought-trick-good` | - | a trick was good |
+| `game-thought-trick-amazing` | - | a trick was excellent |
+| `game-thought-animal-loose` | `$name` | an animal has escaped nearby |
+| `game-thought-flee-exhibit` | - | must get out of an exhibit |
+| `game-thought-attacked` | `$name` | was attacked by an animal |
+| `game-thought-electrocuted` | `$name` | got a shock from a fence |
+| `game-thought-drowning` | - | is drowning |
+| `game-thought-in-water` | - | does not want to be in the water |
+| `game-thought-feeling-ill` | - | feels sick |
+| `game-thought-leaving-animals-loose` | - | leaves because animals are loose |
+| `game-thought-leaving-unimpressed` | - | leaves, not very impressed |
+| `game-thought-leaving-unhappy` | - | leaves, not liking the zoo |
+| `game-thought-leaving-disgusted` | - | leaves, disliking the zoo a lot |
+| `game-thought-seen-everything` | - | leaves, having seen it all |
 
 ## Console commands
 

@@ -46,6 +46,7 @@ pub(crate) mod bfoverlay;
 pub(crate) mod ztambient;
 pub(crate) mod ztfood;
 pub(crate) mod fluent_arguments;
+pub(crate) mod named_strings;
 pub(crate) mod ztrubble;
 pub(crate) mod ztpath;
 pub(crate) mod zttankfilter;

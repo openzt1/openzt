@@ -2,7 +2,7 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::encoding_utils::{encode_bounded, game_encoding};
-use crate::localisation::game::{missing_report, reload, text, was_refused, Arg};
+use crate::localisation::game::{missing_report, reload, text, unload_named_for_tests, was_refused, Arg};
 use crate::localisation::specifiers::BuildArg;
 use crate::resource_manager::lazyresourcemap::get_file;
 use crate::resource_manager::openzt_mods::{get_habitat_id, get_location_id, load_open_zt_mod, load_open_zt_mod_from_memory};
@@ -48,6 +48,7 @@ crate::integration_tests![
     test_message_arguments,
     test_reload_and_missing_translations,
     test_unformattable_and_over_long_text,
+    test_named_game_strings,
 ];
 
 /// Fails unless each ID displays its text.
@@ -351,6 +352,73 @@ fn unformattable_and_over_long() -> Result<(), String> {
 fn test_unformattable_and_over_long_text() -> TestResult {
     let test_name = "test_unformattable_and_over_long_text";
     match unformattable_and_over_long() {
+        Ok(()) => TestResult::pass(test_name),
+        Err(e) => TestResult::fail(test_name, e),
+    }
+}
+
+/// A thought about nothing, so the game's loader is all that reads it.
+const HUNGRY_THOUGHT: u32 = 0x275f;
+const NAMED_MODS: [(&str, &str); 2] =
+    [("named_first", "game-thought-hungry = Erste
+game-nonsense = x
+"), ("named_second", "game-thought-hungry = Zweite
+")];
+
+/// Loads a mod with only a `meta.toml` and `ftl` as its en-US text.
+fn load_named_mod(mod_id: &str, ftl: &str) -> anyhow::Result<()> {
+    let meta = format!("name = \"{mod_id}\"
+description = \"Game strings\"
+authors = [\"OpenZT Test Suite\"]
+mod_id = \"{mod_id}\"
+version = \"1.0.0\"
+ztd_type = \"openzt\"
+");
+    let files = [("meta.toml", meta.as_str()), ("locales/en-US/a.ftl", ftl)];
+    let file_map = files.into_iter().map(|(name, text)| (name.to_string(), text.as_bytes().into())).collect();
+    load_open_zt_mod_from_memory(file_map, mod_id, Path::new(""))?;
+    Ok(())
+}
+
+fn named_game_strings() -> Result<(), String> {
+    let shown = || String::from_utf8_lossy(&load_game_bytes(HUNGRY_THOUGHT)).into_owned();
+    let expect = |when: &str, expected: &str| {
+        let found = shown();
+        if found == expected { Ok(()) } else { Err(format!("{when}: expected '{expected}', got '{found}'")) }
+    };
+    let original = shown();
+    if original.is_empty() {
+        return Err("the game has no string to replace".to_string());
+    }
+
+    for ((mod_id, ftl), expected) in NAMED_MODS.into_iter().zip(["Erste", "Zweite"]) {
+        load_named_mod(mod_id, ftl).map_err(|e| format!("could not load {mod_id}: {e:#}"))?;
+        expect(mod_id, expected)?;
+    }
+    let report = reload();
+    for warning in [
+        "mods `named_first` and `named_second` both define `game-thought-hungry`; `named_second` loads later",
+        "mod `named_first`: `game-nonsense` is not the name of a game string",
+    ] {
+        if !report.contains(warning) {
+            return Err(format!("{warning:?} was not reported: {report:?}"));
+        }
+    }
+    expect("reloaded", "Zweite")?;
+
+    unload_named_for_tests("named_second");
+    expect("without the second mod", "Erste")?;
+    unload_named_for_tests("named_first");
+    expect("without either mod", &original)
+}
+
+fn test_named_game_strings() -> TestResult {
+    let test_name = "test_named_game_strings";
+    let result = named_game_strings();
+    for (mod_id, _) in NAMED_MODS {
+        unload_named_for_tests(mod_id);
+    }
+    match result {
         Ok(()) => TestResult::pass(test_name),
         Err(e) => TestResult::fail(test_name, e),
     }

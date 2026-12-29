@@ -14,7 +14,7 @@ const EXTREMELY_MURKY_WATER_PURITY_RVA: u32 = 0x0023_90b0;
 const VERY_MURKY_WATER_PURITY_RVA: u32 = 0x0023_af0c;
 
 /// Every live tank exhibit's address, in `exhibit_array` order.
-fn live_tank_ptrs() -> Vec<u32> {
+pub(super) fn live_tank_ptrs() -> Vec<u32> {
     let habitat_mgr = globals().zthabitatmgr();
     (0..habitat_mgr.exhibit_array().len())
         .map(|i| habitat_mgr.exhibit_array().get_ptr(i))
@@ -261,7 +261,7 @@ pub(crate) fn run_tankexhibit_habitat_tiles_match_real_live_test(failure_log: &m
 }
 
 const TANK_CURRENT_WATER_TYPE_OFFSET: u32 = 0x18c;
-const TANK_IS_FILLED_OFFSET: u32 = 0x198;
+pub(super) const TANK_IS_FILLED_OFFSET: u32 = 0x198;
 const TANK_COST_FIELDS_OFFSET: u32 = 0x19c;
 const INITIAL_HEIGHT_RVA: u32 = 0x0023_af20;
 const INITIAL_HEIGHT_SHOW_RVA: u32 = 0x0023_af1c;

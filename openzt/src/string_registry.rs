@@ -7,7 +7,7 @@ use std::sync::{LazyLock, OnceLock};
 use tracing::{info, warn};
 
 use crate::{
-    lua_fn,
+    localisation, lua_fn,
     string_ids::{self, KeyedString},
 };
 
@@ -107,12 +107,17 @@ pub(crate) fn load_game_bytes(string_id: u32) -> Vec<u8> {
     buffer.iter().copied().take_while(|&byte| byte != 0).collect()
 }
 
-/// The string OpenZT answers `string_id` with itself. The language DLLs hold placeholders at some user-type IDs,
-/// where the game reads the user type's own name instead.
+/// The string OpenZT answers `string_id` with itself.
 fn own_string(string_id: u32) -> Option<String> {
     get_string_from_registry(string_id)
-        .or_else(|| get_override_string_from_registry(string_id))
-        .or_else(|| get_language_string(string_id).filter(|_| !is_user_type_id(string_id)))
+        .or_else(|| localisation::game::named_text(string_id))
+        .or_else(|| original_string(string_id))
+}
+
+/// The string OpenZT has for `string_id` before any mod's. The language DLLs hold placeholders at some user-type IDs,
+/// where the game reads the user type's own name instead.
+pub(crate) fn original_string(string_id: u32) -> Option<String> {
+    get_override_string_from_registry(string_id).or_else(|| get_language_string(string_id).filter(|_| !is_user_type_id(string_id)))
 }
 
 fn find_strings_containing(substring: &str) -> Vec<(u32, String)> {

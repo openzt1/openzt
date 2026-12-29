@@ -65,7 +65,7 @@ use crate::{
     vanilla_string::{self, c_string_bytes, object_bytes, VanillaString},
     ztbuilding::{
         lifecycle::offset_in_tile,
-        rubble::{group_push, new_group, piece_positions, rubble_types, build_string, RUBBLE_GROUP, RUBBLE_NAME_STRING, RUBBLE_SOURCE_TYPE_ID},
+        rubble::{group_push, new_group, piece_positions, rubble_name, rubble_types, RUBBLE_GROUP, RUBBLE_SOURCE_TYPE_ID},
         tick::with_link_vector,
     },
     ztmegatilemgr::entity_type_matches,
@@ -816,8 +816,7 @@ pub(crate) unsafe fn get_gawk_tile(this: u32) -> u32 {
 /// vector (no memory for it).
 pub(crate) unsafe fn turn_to_rubble(this: u32) {
     unsafe {
-        let name = VanillaString::rvo_target();
-        build_string(crate::leaf_queries::app() as *const u32, name.as_ptr(), RUBBLE_NAME_STRING, word(this + ENTITY_NAME_POINTER));
+        let name = rubble_name(word(this + ENTITY_NAME_POINTER));
         let world = world_manager();
         let position: [i32; 3] = std::array::from_fn(|axis| get_from_memory(this + POSITION + axis as u32 * 4));
         let footprint = footprint_of(this);

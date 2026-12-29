@@ -857,6 +857,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTTANKEXHIBIT_SET_BASE_TERRAIN_TYPE_MATCHES_REAL_LIVE", run: tests::zttankexhibit::run_tankexhibit_set_base_terrain_type_matches_real_live_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_DRAIN_TANK_DESTRUCTIVE_BRANCHES_MATCH_REAL_LIVE", run: tests::zttankexhibit::run_tankexhibit_drain_tank_destructive_branches_match_real_live_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_BLOCKED_FILL_AND_DRAIN_MATCH_REAL_LIVE", run: tests::zttankexhibit::run_tankexhibit_blocked_fill_and_drain_match_real_live_test },
+            RegisteredTest { name: "NAMED_GAME_STRINGS_LIVE", run: tests::named_strings::run_named_game_strings_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_CHECK_ENTITIES_MATCH_REAL_LIVE", run: tests::zttankexhibit::run_tankexhibit_check_entities_match_real_live_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_FILL_AND_SALINITY_NOOP_BRANCHES_MATCH_REAL_LIVE", run: tests::zttankexhibit::run_tankexhibit_fill_and_salinity_noop_branches_match_real_live_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_SPARKLES_AND_RIPPLES_MATCH_REAL_LIVE", run: tests::zttankexhibit::run_tankexhibit_sparkles_and_ripples_match_real_live_test },

@@ -16,8 +16,9 @@ use tracing::error;
 use crate::{
     globals::{get_module_base, globals},
     leaf_queries::app,
+    localisation::{self, game::Arg},
     util::{get_from_memory, ref_from_memory, save_to_memory, virtual_method},
-    vanilla_string::VanillaString,
+    vanilla_string::{c_string_bytes, VanillaString},
     ztbuilding::rubble::build_string,
     ztmegatilemgr::entity_type_matches,
     ztshowscriptstate::ZTShowScriptState,
@@ -290,13 +291,20 @@ pub fn run_show(this: u32) -> i32 {
 
 /// Shows message `string_id`, formatted with the habitat's name, at the tile inside its gate.
 fn post_habitat_message(habitat: u32, string_id: u32, priority: i32) {
-    let mut text = VanillaString::rvo_target();
-    let text_address = std::ptr::addr_of_mut!(text) as *const u32;
+    let name: u32 = get_from_memory(habitat + HABITAT_NAME);
+    let text = localisation::game::message_or(
+        string_id,
+        || vec![Arg::Text("habitat", c_string_bytes(name))],
+        || {
+            let text = VanillaString::rvo_target();
+            unsafe { build_string(app() as *const u32, text.as_ptr(), string_id, name) };
+            text
+        },
+    );
     let ui = get_module_base("zoo.exe") as u32 + BFUIMGR_RVA;
     unsafe {
-        build_string(app() as *const u32, text_address, string_id, get_from_memory(habitat + HABITAT_NAME));
         let tile = GET_GATE_TILE_IN.hooked()(habitat as *const u32);
-        DISPLAY_MESSAGE_1.hooked()(ui as *const u32, text_address as *const i32, priority, tile, std::ptr::null(), true, false);
+        DISPLAY_MESSAGE_1.hooked()(ui as *const u32, text.as_ptr() as *const i32, priority, tile, std::ptr::null(), true, false);
     }
 }
 

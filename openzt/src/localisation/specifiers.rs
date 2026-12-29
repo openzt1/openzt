@@ -30,6 +30,40 @@ pub(crate) fn fill(format: &[u8], values: &[&[u8]]) -> Vec<u8> {
     filled
 }
 
+/// The specifiers of a `sprintf` format as written, `%%` aside. `Err` holds the first `%` sequence that is not one, `%n`
+/// included.
+pub(crate) fn printf_specifiers(format: &str) -> Result<Vec<&str>, &str> {
+    let mut found = Vec::new();
+    let mut rest = format;
+    while let Some(start) = rest.find('%') {
+        let sequence = &rest[start..];
+        let mut after = &sequence[1..];
+        if let Some(literal) = after.strip_prefix('%') {
+            rest = literal;
+            continue;
+        }
+
+        after = after.trim_start_matches(['-', '+', ' ', '#', '0']);
+        // Width, then precision.
+        for prefix in ["", "."] {
+            let Some(number) = after.strip_prefix(prefix) else { continue };
+            after = number.strip_prefix('*').unwrap_or_else(|| number.trim_start_matches(|c: char| c.is_ascii_digit()));
+        }
+        let size = ["I64", "I32", "ll", "hh", "I", "h", "l", "L", "j", "z", "t", "w"].into_iter().find(|size| after.starts_with(size)).unwrap_or("");
+        after = &after[size.len()..];
+
+        let mut characters = after.chars();
+        let conversion = characters.next();
+        let end = sequence.len() - characters.as_str().len();
+        if !conversion.is_some_and(|conversion| "diuoxXeEfFgGaAcCsSp".contains(conversion)) {
+            return Err(&sequence[..end]);
+        }
+        found.push(&sequence[..end]);
+        rest = characters.as_str();
+    }
+    Ok(found)
+}
+
 /// One argument of a `BFApp::buildString` call.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum BuildArg {
@@ -85,6 +119,27 @@ fn build_string_reads(format: &[u8]) -> Result<Vec<u8>, &'static str> {
     Ok(reads)
 }
 
+/// Why `text` can't stand in for `original` where `BFApp::buildString` formats it, if it can't.
+pub(crate) fn build_string_mismatch(original: &str, text: &str) -> Option<String> {
+    match (build_string_reads(original.as_bytes()), build_string_reads(text.as_bytes())) {
+        (_, Err(problem)) => Some(problem.to_string()),
+        (Ok(expected), Ok(found)) if expected != found => {
+            let list = |reads: Vec<u8>| reads.into_iter().map(|letter| format!("%{}", letter as char)).collect::<Vec<_>>().join(" ");
+            Some(format!("it takes `{}`, the game's string `{}`", list(found), list(expected)))
+        }
+        _ => None,
+    }
+}
+
+/// Why `text` can't stand in for `original` where `sprintf` formats it, if it can't.
+pub(crate) fn printf_mismatch(original: &str, text: &str) -> Option<String> {
+    match (printf_specifiers(original), printf_specifiers(text)) {
+        (_, Err(sequence)) => Some(format!("`{sequence}` is not a `%` specifier (write `%%` for a percent sign)")),
+        (Ok(expected), Ok(found)) if expected != found => Some(format!("it takes `{}`, the game's string `{}`", found.join(" "), expected.join(" "))),
+        _ => None,
+    }
+}
+
 /// Why `BFApp::buildString` can't format `format` (the game's bytes, without the NUL) with `args`, if it can't.
 pub(crate) fn build_string_problem(format: &[u8], args: &[BuildArg]) -> Option<String> {
     let reads = match build_string_reads(format) {
@@ -127,6 +182,32 @@ mod tests {
         assert_eq!(filled("100%% %s", &[]), "100%% %s");
         // Bytes that aren't UTF-8 pass through.
         assert_eq!(fill(b"caf\xe9 %s", &[b"\xfc"]), b"caf\xe9 \xfc");
+    }
+
+    #[test]
+    fn test_printf_specifiers() {
+        assert_eq!(printf_specifiers("no specifiers, 100%% sure"), Ok(vec![]));
+        assert_eq!(printf_specifiers("%s has %d cubs"), Ok(vec!["%s", "%d"]));
+        assert_eq!(printf_specifiers("é%-10.3sé|%+05i|%*.*f|%I64d"), Ok(vec!["%-10.3s", "%+05i", "%*.*f", "%I64d"]));
+        for (format, sequence) in [("50%", "%"), ("%y", "%y"), ("%s %n", "%n"), ("%é", "%é")] {
+            assert_eq!(printf_specifiers(format), Err(sequence), "{format}");
+        }
+    }
+
+    #[test]
+    fn test_mismatches() {
+        for (original, text) in [("%s ate", "ate %s, 100%%"), ("none", "keine"), ("%s %s", "%s und %s")] {
+            assert_eq!(printf_mismatch(original, text), None, "{text}");
+        }
+        for (original, text) in [("%s", "keine"), ("none", "%s"), ("%s", "%d"), ("%s", "%1s"), ("%s", "%s %s"), ("%s", "50% %s")] {
+            assert!(printf_mismatch(original, text).is_some(), "{text}");
+        }
+        for (original, text) in [("%1s ate %2s.", "%2s wurde von %1s gefressen"), ("%1s ate %2s.", "%s und %s"), ("Rubble of %s", "%1s in Trümmern")] {
+            assert_eq!(build_string_mismatch(original, text), None, "{text}");
+        }
+        for (original, text) in [("%1s ate %2s.", "%1s"), ("%1s ate %2s.", "%1s %1s"), ("%s", "%d"), ("%s", "%s 50%")] {
+            assert!(build_string_mismatch(original, text).is_some(), "{text}");
+        }
     }
 
     #[test]

@@ -3,7 +3,10 @@
 use std::{
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
-    sync::{LazyLock, Mutex, RwLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        LazyLock, Mutex, RwLock,
+    },
 };
 
 use anyhow::ensure;
@@ -11,6 +14,7 @@ use tracing::{info, warn};
 
 use super::{
     locale::{choose_locale, user_locale},
+    named,
     specifiers::{build_string_problem, fill, BuildArg},
     FluentArgs, Localisation, Reference,
 };
@@ -19,7 +23,7 @@ use crate::{
     lua_fn, mods,
     resource_manager::{mod_config::get_openzt_config, ztd::ZtdArchive},
     string_ids,
-    string_registry::{game_language, load_game_bytes, LOAD_STRING_CAPACITY},
+    string_registry::{game_language, load_game_bytes, original_string, LOAD_STRING_CAPACITY},
     vanilla_string::VanillaString,
 };
 
@@ -44,6 +48,37 @@ static TOLD_LITERAL: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::def
 
 #[cfg(feature = "integration-tests")]
 static LITERAL_WARNINGS: LazyLock<Mutex<Vec<(String, String)>>> = LazyLock::new(Mutex::default);
+
+/// Set once a loaded mod replaces a game string, so that until then the game's loader costs nothing more.
+static REPLACES_GAME_STRINGS: AtomicBool = AtomicBool::new(false);
+
+/// What the game has at `id`, whatever mods replace it with.
+fn original(id: u32) -> String {
+    original_string(id).unwrap_or_default()
+}
+
+/// Lets a mod that has loaded replace game strings, and reports what its author should know about those it names.
+pub(crate) fn mod_loaded(mod_id: &str) {
+    let mut localisation = LOCALISATION.write().unwrap();
+    for warning in localisation.mod_loaded(mod_id, original) {
+        warn!("{warning}");
+    }
+    REPLACES_GAME_STRINGS.fetch_or(localisation.has_named(), Ordering::Release);
+}
+
+/// What the game's loader serves for `id` in place of the game's own string.
+pub(crate) fn named_text(id: u32) -> Option<String> {
+    if !REPLACES_GAME_STRINGS.load(Ordering::Acquire) {
+        return None;
+    }
+    LOCALISATION.read().unwrap().named_text(id)
+}
+
+/// Stops `mod_id` replacing game strings, so that a test leaves them as it found them.
+#[cfg(any(feature = "reimplementation-tests", feature = "integration-tests"))]
+pub(crate) fn unload_named_for_tests(mod_id: &str) {
+    LOCALISATION.write().unwrap().unload_named(mod_id);
+}
 
 /// Loads a mod's `locales/` files among `files`, read from `archive` (empty for a mod held in memory), unless they are
 /// loaded already.
@@ -99,6 +134,11 @@ pub(crate) fn reload() -> String {
             }
             Err(e) => warnings.push(format!("mod `{mod_id}`: not reloaded, the text loaded before is kept: {e:#}")),
         }
+    }
+    {
+        let mut localisation = LOCALISATION.write().unwrap();
+        warnings.extend(localisation.check_all_named(original));
+        REPLACES_GAME_STRINGS.fetch_or(localisation.has_named(), Ordering::Release);
     }
     for warning in &warnings {
         warn!("{warning}");
@@ -179,12 +219,23 @@ fn fluent_args(args: &[Arg]) -> FluentArgs<'static> {
     fluent
 }
 
-/// The Fluent message of string `id` formatted with `args`, if it has one that takes arguments. `None` leaves the loaded
-/// string, whose `%s` the caller fills.
+/// The Fluent message of string `id` formatted with `args`, if it has one that takes arguments: the one its reference
+/// names, or the one a mod names for a game string. `None` leaves the loaded string, whose `%s` the caller fills.
 pub(crate) fn message(id: u32, args: impl FnOnce() -> Vec<Arg>) -> Option<Vec<u8>> {
-    let (mod_id, reference, variant) = string_ids::message_of(id)?;
-    let args = fluent_args(&args());
-    let formatted = LOCALISATION.read().unwrap().resolve_with_arguments(&mod_id, &reference, variant, &args)?;
+    let formatted = match string_ids::message_of(id) {
+        Some((mod_id, reference, variant)) => {
+            let args = fluent_args(&args());
+            LOCALISATION.read().unwrap().resolve_with_arguments(&mod_id, &reference, variant, &args)?
+        }
+        None => {
+            if !REPLACES_GAME_STRINGS.load(Ordering::Acquire) || named::by_id(id).is_none() {
+                return None;
+            }
+            // Before the lock: a species' gender takes it too.
+            let args = fluent_args(&args());
+            LOCALISATION.read().unwrap().named_with_arguments(id, &args)?
+        }
+    };
     Some(encode_bounded(&formatted, game_encoding(), MAX_TEXT_BYTES))
 }
 

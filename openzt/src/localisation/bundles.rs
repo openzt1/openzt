@@ -260,6 +260,24 @@ impl ModBundles {
         found
     }
 
+    /// The names of the messages any locale defines.
+    pub(super) fn message_ids(&self) -> impl Iterator<Item = &str> {
+        self.message_ids.iter().map(String::as_str)
+    }
+
+    /// Stops `locale` from serving the entry to anyone.
+    pub(super) fn reject(&mut self, locale: &LanguageIdentifier, message: &str, attribute: Option<&str>) {
+        self.unfit.entry(locale.clone()).or_default().insert(entry_name(message, attribute));
+    }
+
+    /// Whether some locale this game can show has the entry, for the loader or for callers that pass arguments.
+    pub(super) fn serves(&self, message: &str, attribute: Option<&str>) -> bool {
+        let name = entry_name(message, attribute);
+        self.chain.iter().any(|locale| {
+            !self.unfit.get(locale).is_some_and(|unfit| unfit.contains(&name)) && self.format_entry(locale, message, attribute, None).is_some()
+        })
+    }
+
     /// The locale the game's own loader is served the entry from. With `variant`, the message's value stands in for
     /// the attribute, as in [`Self::format_variant`].
     pub(super) fn served_from(&self, message: &str, attribute: Option<&str>, variant: bool) -> Option<&LanguageIdentifier> {

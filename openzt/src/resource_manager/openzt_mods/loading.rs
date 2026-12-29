@@ -300,6 +300,7 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
     if cfg!(feature = "experimental") {
         let files = file_map.iter().map(|(path, data)| (path.as_str(), data.as_ref()));
         localisation::game::load_mod(&mod_id, meta.default_locale().as_deref(), files, resource);
+        localisation::game::mod_loaded(&mod_id);
     }
 
     let mut def_files: Vec<String> = file_map.keys().filter(|name| name.starts_with("defs/")).cloned().collect();

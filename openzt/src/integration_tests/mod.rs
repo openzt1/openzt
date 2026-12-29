@@ -152,7 +152,9 @@ fn load_test_mod() -> anyhow::Result<()> {
     use crate::resource_manager::openzt_mods::load_open_zt_mod_from_memory;
     use std::path::Path;
 
-    // `localisation::game::text` reads strings through `BFApp::loadString`, which this detours.
+    // `localisation::game::text` reads strings through `BFApp::loadString`, which this detours. The first finds the
+    // language DLLs whose strings the second caches.
+    crate::dll_dependencies::init();
     crate::string_registry::init();
 
     info!("Loading embedded test mod: loading-order-test");

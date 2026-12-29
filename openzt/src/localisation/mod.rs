@@ -4,6 +4,7 @@
 mod bundles;
 pub(crate) mod game;
 pub(crate) mod locale;
+pub(crate) mod named;
 pub(crate) mod specifiers;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -13,7 +14,8 @@ pub(crate) use fluent_bundle::FluentArgs;
 use unic_langid::LanguageIdentifier;
 
 use bundles::{entry_name, ModBundles, Problem};
-use specifiers::takes_one_string_in_build_string;
+use named::{Formatter, NamedString};
+use specifiers::{build_string_mismatch, printf_mismatch, takes_one_string_in_build_string};
 
 /// Whether `name` is a Fluent identifier: `[a-zA-Z][a-zA-Z0-9_-]*`.
 pub(crate) fn is_identifier(name: &str) -> bool {
@@ -94,16 +96,132 @@ impl Check {
     }
 }
 
+/// Holds one mod's message for a game string to the arguments and `%` specifiers that string's readers give and expect.
+fn require_named(bundles: &mut ModBundles, entry: &NamedString, attribute: Option<&str>, original: &str) -> Vec<String> {
+    let mismatch = match entry.formatter {
+        Formatter::Printf => printf_mismatch,
+        Formatter::BuildString => build_string_mismatch,
+    };
+    let found = bundles.require(entry.name, attribute, |text| mismatch(original, text));
+    let name = entry_name(entry.name, attribute);
+    found
+        .into_iter()
+        .filter_map(|(locale, problem)| {
+            let problem = match problem {
+                Problem::NeedsArguments(variables) => {
+                    let unknown: Vec<&str> =
+                        variables.iter().map(String::as_str).filter(|variable| !entry.arguments.contains(&variable.trim_start_matches('$'))).collect();
+                    if unknown.is_empty() {
+                        return None;
+                    }
+                    bundles.reject(&locale, entry.name, attribute);
+                    format!("it takes {}, which this string is not given", unknown.join(" and "))
+                }
+                Problem::Unfit(problem) => problem,
+            };
+            Some(format!("`{name}` for {locale} is not used: {problem}"))
+        })
+        .collect()
+}
+
 /// The messages of every mod, in the locale the game is played in.
 pub(crate) struct Localisation {
     locale: LanguageIdentifier,
     mods: HashMap<String, ModBundles>,
     checks: BTreeSet<Check>,
+    /// The mods that have loaded, in load order: the ones that can replace game strings.
+    load_order: Vec<String>,
 }
 
 impl Localisation {
     pub(crate) fn new(locale: LanguageIdentifier) -> Self {
-        Self { locale, mods: HashMap::new(), checks: BTreeSet::new() }
+        Self { locale, mods: HashMap::new(), checks: BTreeSet::new(), load_order: Vec::new() }
+    }
+
+    /// Puts `mod_id` last in the load order and runs [`Self::check_named`] on it.
+    pub(crate) fn mod_loaded(&mut self, mod_id: &str, original: impl Fn(u32) -> String) -> Vec<String> {
+        self.load_order.retain(|loaded| loaded != mod_id);
+        self.load_order.push(mod_id.to_string());
+        self.check_named(mod_id, original)
+    }
+
+    /// Checks a mod's messages named for game strings against `original`, what the game has at an ID. A message that
+    /// can't be used is no longer served. Returns what the mod's author should be told.
+    pub(crate) fn check_named(&mut self, mod_id: &str, original: impl Fn(u32) -> String) -> Vec<String> {
+        let Some(bundles) = self.mods.get(mod_id) else {
+            return Vec::new();
+        };
+        let names: Vec<String> = bundles.message_ids().filter(|name| name.starts_with(named::PREFIX)).map(str::to_string).collect();
+        let earlier: Vec<&String> = self.load_order.iter().take_while(|loaded| *loaded != mod_id).collect();
+        let mut warnings = Vec::new();
+        let mut found = Vec::new();
+        for name in &names {
+            let Some(entry) = named::by_name(name) else {
+                warnings.push(format!("mod `{mod_id}`: `{name}` is not the name of a game string, and `{}` is reserved for them", named::PREFIX));
+                continue;
+            };
+            for other in &earlier {
+                if self.mods.get(*other).is_some_and(|bundles| bundles.message_ids().any(|id| id == name)) {
+                    warnings.push(format!("mods `{other}` and `{mod_id}` both define `{name}`; `{mod_id}` loads later, so its text is used"));
+                }
+            }
+            found.push(entry);
+        }
+        let Some(bundles) = self.mods.get_mut(mod_id) else {
+            return warnings;
+        };
+        for entry in found {
+            let text = original(entry.id);
+            let mut problems = require_named(bundles, entry, None, &text);
+            if let Some(id) = named::feminine_id(entry) {
+                let feminine = original(id);
+                let feminine = if feminine.is_empty() { &text } else { &feminine };
+                problems.extend(require_named(bundles, entry, Some(named::FEMININE_ATTRIBUTE), feminine));
+            }
+            warnings.extend(problems.into_iter().map(|problem| format!("mod `{mod_id}`: {problem}")));
+        }
+        warnings
+    }
+
+    /// [`Self::check_named`] for every loaded mod, after their files are replaced.
+    pub(crate) fn check_all_named(&mut self, original: impl Fn(u32) -> String) -> Vec<String> {
+        self.load_order.clone().iter().flat_map(|mod_id| self.check_named(mod_id, &original)).collect()
+    }
+
+    /// Whether a loaded mod has a message named for a game string.
+    pub(crate) fn has_named(&self) -> bool {
+        self.load_order.iter().any(|mod_id| self.mods.get(mod_id).is_some_and(|bundles| bundles.message_ids().any(|name| named::by_name(name).is_some())))
+    }
+
+    /// Forgets that `mod_id` loaded, so it no longer replaces game strings.
+    #[cfg(any(test, feature = "reimplementation-tests", feature = "integration-tests"))]
+    pub(crate) fn unload_named(&mut self, mod_id: &str) {
+        self.load_order.retain(|loaded| loaded != mod_id);
+    }
+
+    /// The mod whose text stands for a game string: the last loaded that has it in a locale this game can show.
+    fn named_owner(&self, name: &str, variant: Option<&str>) -> Option<&ModBundles> {
+        self.load_order
+            .iter()
+            .rev()
+            .filter_map(|mod_id| self.mods.get(mod_id))
+            .find(|bundles| bundles.serves(name, None) || variant.is_some_and(|variant| bundles.serves(name, Some(variant))))
+    }
+
+    /// What replaces game string `id` for the game's own loader: a message that takes no arguments.
+    pub(crate) fn named_text(&self, id: u32) -> Option<String> {
+        let (entry, variant) = named::by_id(id)?;
+        let bundles = self.named_owner(entry.name, variant)?;
+        match variant {
+            Some(variant) => bundles.format_variant(entry.name, variant),
+            None => bundles.format(entry.name, None, None),
+        }
+    }
+
+    /// [`Self::resolve_with_arguments`] for the message named for game string `id`.
+    pub(crate) fn named_with_arguments(&self, id: u32, args: &FluentArgs) -> Option<String> {
+        let (entry, variant) = named::by_id(id)?;
+        self.named_owner(entry.name, variant)?.format_with_arguments(entry.name, None, variant, args)
     }
 
     pub(crate) fn locale(&self) -> &LanguageIdentifier {
@@ -574,6 +692,105 @@ mod tests {
 
         localisation.add_mod("a.mod", None, [("locales/en-US/a.ftl", "nowhere = x\npanda = Panda".as_bytes())], WINDOWS_1252);
         assert_eq!(localisation.missing_entries(Some("a.mod")), ["a.mod en-US: nothing missing"]);
+    }
+
+    /// What the game has at the IDs the tests replace.
+    fn original(id: u32) -> String {
+        match id {
+            0x3a9a => "Donation of %s",
+            0x2afa => "%1s was eaten by %2s",
+            0x272e => "%s has no food",
+            40030 => "%s has no food (f)",
+            0x275f => "Hungry",
+            _ => "",
+        }
+        .to_string()
+    }
+
+    fn loaded(localisation: &mut Localisation, mod_id: &str, ftl: &str) -> Vec<String> {
+        assert_eq!(localisation.add_mod(mod_id, None, [("locales/en-US/a.ftl", ftl.as_bytes())], UTF_8), Vec::<String>::new());
+        localisation.mod_loaded(mod_id, original)
+    }
+
+    fn money() -> FluentArgs<'static> {
+        let mut args = FluentArgs::new();
+        args.set("money", "$5");
+        args
+    }
+
+    #[test]
+    fn test_named_strings_are_served_by_argument_need() {
+        let mut localisation = Localisation::new("en-US".parse().unwrap());
+        let warnings = loaded(&mut localisation, "a.mod", "game-donation = Gift of { $money }\ngame-thought-hungry = Peckish\ngame-staff-eaten = %2s ate %1s");
+        assert_eq!(warnings, Vec::<String>::new());
+        assert!(localisation.has_named());
+
+        assert_eq!(localisation.named_text(0x3a9a), None);
+        assert_eq!(localisation.named_with_arguments(0x3a9a, &money()).as_deref(), Some("Gift of $5"));
+        assert_eq!(localisation.named_text(0x275f).as_deref(), Some("Peckish"));
+        // The loader has it, so a caller that passes arguments gets it from there too.
+        assert_eq!(localisation.named_with_arguments(0x275f, &money()), None);
+        assert_eq!(localisation.named_text(0x2afa).as_deref(), Some("%2s ate %1s"));
+        assert_eq!(localisation.named_text(0x2846), None);
+        assert_eq!(localisation.named_text(0x3a9b), None);
+    }
+
+    #[test]
+    fn test_named_strings_that_cannot_be_used() {
+        let mut localisation = Localisation::new("en-US".parse().unwrap());
+        let ftl = "game-donation = Gift\ngame-staff-eaten = { $staff } and { $who }\ngame-thought-hungry = { $name } is hungry\ngame-nonsense = x\nother = y";
+        let warnings = loaded(&mut localisation, "a.mod", ftl);
+        assert_eq!(warnings.len(), 4, "{warnings:?}");
+        for expected in [["game-nonsense", "reserved"], ["game-donation", "`%s`"], ["game-staff-eaten", "$who"], ["game-thought-hungry", "$name"]] {
+            assert!(warnings.iter().any(|w| w.contains("a.mod") && expected.iter().all(|part| w.contains(part))), "{expected:?} {warnings:?}");
+        }
+        assert_eq!(localisation.named_text(0x3a9a), None);
+        let mut args = FluentArgs::new();
+        args.set("staff", "Ann");
+        args.set("who", "Bo");
+        assert_eq!(localisation.named_with_arguments(0x2afa, &args), None);
+    }
+
+    #[test]
+    fn test_named_string_of_the_later_mod_wins() {
+        let mut localisation = Localisation::new("de-DE".parse().unwrap());
+        let file = |locale, text: &'static str| (locale, text.as_bytes());
+        localisation.add_mod("z.first", None, [file("locales/de-DE/a.ftl", "game-thought-hungry = Erste\ngame-donation = { $money } zuerst")], UTF_8);
+        localisation.add_mod("a.second", None, [file("locales/en-US/a.ftl", "game-thought-hungry = Second")], UTF_8);
+        // Has the name only in a language this game doesn't fall back to.
+        localisation.add_mod("m.third", None, [file("locales/fr-FR/a.ftl", "game-thought-hungry = Troisième")], UTF_8);
+        // Declared in the pre-pass, but not loaded yet.
+        assert_eq!(localisation.named_text(0x275f), None);
+        assert_eq!(localisation.mod_loaded("z.first", original), Vec::<String>::new());
+        assert_eq!(localisation.named_text(0x275f).as_deref(), Some("Erste"));
+
+        let warnings = localisation.mod_loaded("a.second", original);
+        assert_eq!(warnings, ["mods `z.first` and `a.second` both define `game-thought-hungry`; `a.second` loads later, so its text is used"]);
+        assert_eq!(localisation.mod_loaded("m.third", original).len(), 2);
+        assert_eq!(localisation.named_text(0x275f).as_deref(), Some("Second"));
+        assert_eq!(localisation.named_with_arguments(0x3a9a, &money()).as_deref(), Some("$5 zuerst"));
+
+        assert_eq!(localisation.check_all_named(original).len(), 3);
+        localisation.unload_named("a.second");
+        assert_eq!(localisation.named_text(0x275f).as_deref(), Some("Erste"));
+    }
+
+    #[test]
+    fn test_named_string_about_females() {
+        let mut localisation = Localisation::new("en-US".parse().unwrap());
+        let warnings = loaded(&mut localisation, "a.mod", "game-animal-no-food = { $name }: no food\n    .long = { $name }: she has no food\ngame-animal-ill = %s ill");
+        // The game has no `game-animal-ill` string here, so nothing fills its `%s`.
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let mut args = FluentArgs::new();
+        args.set("name", "Mei");
+        assert_eq!(localisation.named_with_arguments(0x272e, &args).as_deref(), Some("Mei: no food"));
+        assert_eq!(localisation.named_with_arguments(0x272e + 30000, &args).as_deref(), Some("Mei: she has no food"));
+
+        let warnings = loaded(&mut localisation, "b.mod", "game-animal-no-food = %s starves");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(localisation.named_text(0x272e).as_deref(), Some("%s starves"));
+        assert_eq!(localisation.named_text(0x272e + 30000).as_deref(), Some("%s starves"));
+        assert_eq!(localisation.named_with_arguments(0x272e, &args), None);
     }
 
     #[test]

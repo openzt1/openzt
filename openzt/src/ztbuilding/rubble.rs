@@ -44,6 +44,20 @@ pub(crate) unsafe fn build_string(app: *const u32, out: *const u32, id: u32, arg
 
 /// The string the rubble is named with, formatted with the building's name.
 pub(crate) const RUBBLE_NAME_STRING: u32 = 0x2910;
+
+/// [`RUBBLE_NAME_STRING`] with the name (`char*`) of what was destroyed: a mod's message for it, else the game's own.
+pub(crate) fn rubble_name(destroyed_name: u32) -> VanillaString {
+    localisation::game::message_or(
+        RUBBLE_NAME_STRING,
+        || vec![Arg::Text("name", c_string_bytes(destroyed_name))],
+        || {
+            let name = VanillaString::rvo_target();
+            unsafe { build_string(crate::leaf_queries::app() as *const u32, name.as_ptr(), RUBBLE_NAME_STRING, destroyed_name) };
+            name
+        },
+    )
+}
+
 /// The type id of the buildings that leave bathroom rubble.
 const BATHROOM_TYPE_ID: u32 = 0x1f48;
 
@@ -215,16 +229,7 @@ impl ZTBuilding {
             return;
         }
 
-        let building_name = word(self.0 + ENTITY_NAME);
-        let name = localisation::game::message_or(
-            RUBBLE_NAME_STRING,
-            || vec![Arg::Text("name", c_string_bytes(building_name))],
-            || {
-                let name = VanillaString::rvo_target();
-                unsafe { build_string(crate::leaf_queries::app() as *const u32, name.as_ptr(), RUBBLE_NAME_STRING, building_name) };
-                name
-            },
-        );
+        let name = rubble_name(word(self.0 + ENTITY_NAME));
         let world = globals().ztworldmgr_ptr() as u32;
         if world == 0 {
             return;
