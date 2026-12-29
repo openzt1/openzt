@@ -307,7 +307,8 @@ pub unsafe fn execute_base_call_with(handlers: &dyn Handlers, this: u32, call: u
     let unit_cast = if unsafe { unit_is(unit, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTUNITTYPE) } { unit } else { 0 };
     let result = match lookup_base_call(name) {
         Some(which) => unsafe { dispatch_base_call(handlers, this, which, call, unit, unit_cast) },
-        None => 0,
+        // A mod's behaviour function, or a name nothing knows, which discards the behaviour set.
+        None => crate::scripting::behaviors::run(&name.to_vec(), call, unit).unwrap_or(0),
     };
     unsafe { done.write_volatile(get_from_memory::<u8>(call + CALL_DONE_FLAG_OFFSET)) };
     result

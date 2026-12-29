@@ -12,7 +12,7 @@ use super::events::{self, Listener, Queue};
 use super::format::{Output, MAX_OUTPUT_BYTES};
 use super::limits::{is_memory_full, Budget, MEMORY_LIMIT};
 use super::sandbox::{load_script, sandbox, LogRoom, ScriptFiles};
-use super::{limited_lua, saved, set_memory_limit};
+use super::{behaviors, limited_lua, saved, set_memory_limit};
 use crate::resource_manager::mod_config::get_openzt_config;
 
 const MAIN: &str = "main.luau";
@@ -60,6 +60,7 @@ pub(crate) fn run_queued() {
 pub(crate) fn run_queued_within(time_budget: Duration) {
     let queued = std::mem::take(&mut *QUEUE.lock().unwrap());
     for (mod_id, files) in queued {
+        behaviors::forget_owner(&mod_id);
         let script = match run_main(&mod_id, files, time_budget) {
             Ok(lua) => {
                 info!("mod `{mod_id}`: ran scripts/{MAIN}");
@@ -67,6 +68,7 @@ pub(crate) fn run_queued_within(time_budget: Duration) {
             }
             Err(e) => {
                 error!("mod `{mod_id}`: script disabled: {e}");
+                behaviors::forget_owner(&mod_id);
                 Script::Failed(e)
             }
         };
@@ -87,6 +89,7 @@ pub(crate) fn status(mod_id: &str) -> Option<Result<(), String>> {
 /// Drops a mod a test loaded, with the handlers it registered.
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) fn unload(mod_id: &str) {
+    behaviors::forget_owner(mod_id);
     SCRIPTS.lock().unwrap().retain(|(id, _)| id != mod_id);
 }
 
@@ -113,6 +116,21 @@ fn run_main(mod_id: &str, files: ScriptFiles, time_budget: Duration) -> Result<L
     }
     set_memory_limit(&lua, MEMORY_LIMIT);
     Ok(lua)
+}
+
+/// Disables a running mod's script, keeping its saved table as it is now.
+pub(super) fn disable(mod_id: &str, e: String) {
+    error!("mod `{mod_id}`: script disabled: {e}");
+    // Held only while events are being delivered or the zoo saved, neither of which calls a behaviour function.
+    let Ok(mut scripts) = SCRIPTS.try_lock() else {
+        return;
+    };
+    if let Some((_, script)) = scripts.iter_mut().find(|(id, _)| id == mod_id) {
+        if let Script::Running(lua) = script {
+            saved::capture(lua, mod_id);
+        }
+        *script = Script::Failed(e);
+    }
 }
 
 /// Reads the running mods' saved tables for the zoo being saved, unless a mod is running.
@@ -150,6 +168,7 @@ pub(super) fn deliver(queue: &Queue, console: &Lua, time_budget: Duration, tick_
     let failures: Vec<(String, String)> = listeners.into_iter().filter_map(|listener| Some((listener.name.to_string(), listener.failure?))).collect();
     for (failed, e) in failures {
         error!("mod `{failed}`: script disabled: {e}");
+        behaviors::forget_owner(&failed);
         if let Some((_, script)) = scripts.iter_mut().find(|(mod_id, _)| *mod_id == failed) {
             if let Script::Running(lua) = script {
                 saved::capture(lua, &failed);

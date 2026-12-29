@@ -9,6 +9,7 @@ pub(crate) mod ambients;
 pub(crate) mod hook_registry;
 pub(crate) mod scripting;
 pub(crate) mod scripting_actions;
+pub(crate) mod scripting_behaviors;
 pub(crate) mod scripting_changes;
 pub(crate) mod scripting_events;
 pub(crate) mod scripting_saved;

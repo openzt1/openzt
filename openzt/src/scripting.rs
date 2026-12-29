@@ -1,4 +1,5 @@
 mod actions;
+pub(crate) mod behaviors;
 pub(crate) mod events;
 pub(crate) mod exhibits;
 mod format;
@@ -195,6 +196,7 @@ pub fn add_lua_function(name: &str, description: &str, signature: &str, func_clo
 
 /// Replaces the state with one holding only the registered commands.
 fn reset_state(lua: &mut Lua) {
+    behaviors::forget_owner(saved::CONSOLE);
     let fresh = new_lua();
     for (name, meta) in LUA_FUNCTION_METADATA.lock().unwrap().iter() {
         if let Err(e) = fresh.globals().set(name.as_str(), (meta.create)(&fresh)) {

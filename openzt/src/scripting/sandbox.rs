@@ -93,6 +93,7 @@ pub fn register_api(lua: &Lua, mod_id: &str, console: bool) -> mlua::Result<()> 
     api.raw_set("version", API_VERSION)?;
     super::text::register_api(lua, &api, mod_id, console)?;
     super::saved::register(lua, &api, mod_id, console)?;
+    super::behaviors::register(lua, &api, mod_id, console)?;
     let mod_id = mod_id.to_string();
     api.raw_set("log", lua.create_function(move |lua, message: LuaString| log(lua, &mod_id, |line| line.push(&message.to_string_lossy())))?)?;
     super::events::register(lua, &api)?;

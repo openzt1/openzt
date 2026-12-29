@@ -162,6 +162,7 @@ pub(crate) unsafe fn construct_call(at: u32) {
 /// # Safety
 /// `at` must point to a constructed `BFFunctionCall`.
 pub(crate) unsafe fn destroy_call(at: u32) {
+    crate::scripting::behaviors::forget(at);
     unsafe {
         strvec_free(at + ARGS_OFFSET);
         string_release(at as StringSlot);
@@ -203,6 +204,7 @@ pub(crate) unsafe fn set_call_args(at: u32, arguments: &[&[u8]]) {
 /// # Safety
 /// `dest` must point to a constructed `BFFunctionCall`.
 pub(crate) unsafe fn reset_call(dest: *const u32) {
+    crate::scripting::behaviors::forget(dest as u32);
     let call = unsafe { ref_from_memory::<BfFunctionCall>(dest as u32) };
     let begin = call.name_begin;
     if !begin.is_null() {

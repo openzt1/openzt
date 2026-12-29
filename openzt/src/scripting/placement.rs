@@ -8,6 +8,7 @@ use openzt_detour::generated::{
     ztmapview::{CLEAR_CONFLICTING_ENTITIES, PLACE_ENTITY_ON_MAP, PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY_FROM_MAP, SET_CURRENT_COST, SET_ENTITY_POSITION},
 };
 
+use super::behaviors;
 use super::handles::{ENTITY_ID, ENTITY_ROTATION, ENTITY_TYPE, TILE_POSITION};
 use crate::bfentity::geometry::{get_tile, tile_at, world_map};
 use crate::bfentity::orientation::set_direction;
@@ -78,6 +79,7 @@ fn refuse_held(entity: u32) -> mlua::Result<()> {
 
 /// Deletes the entity as the player's delete button does, with no refund, undo record or confirmation.
 pub(super) fn remove(entity: u32) -> mlua::Result<()> {
+    behaviors::refuse_running(entity)?;
     refuse_permanent(entity)?;
     let view = map_view()? as *const u32;
     let id: u32 = get_from_memory(entity + ENTITY_ID);
@@ -290,6 +292,7 @@ fn relocate(entity: u32, class: &str, pose: Pose) -> bool {
 
 /// Moves the entity to the tile at `(x, y)`, as the player's move tool does. False where it cannot stand there.
 pub(super) fn move_to(entity: u32, class: &str, [x, y]: [i32; 2]) -> mlua::Result<bool> {
+    behaviors::refuse_running(entity)?;
     refuse_held(entity)?;
     refuse_fixed(class)?;
     refuse_permanent(entity)?;
@@ -337,6 +340,7 @@ pub(super) fn set_rotation(entity: u32, class: &str, rotation: i32) -> mlua::Res
 
 /// Sends the unit walking to the tile at `(x, y)`. False when it cannot walk there.
 pub(super) fn walk_to(unit: u32, class: &str, [x, y]: [i32; 2]) -> mlua::Result<bool> {
+    behaviors::refuse_running(unit)?;
     refuse_held(unit)?;
     let tile = tile_at(map()?, x, y);
     if tile == 0 {
