@@ -897,6 +897,9 @@ pub fn command_get_date_str(_args: Vec<&str>) -> mlua::Result<String> {
 /// a command that adds cash to the player's account
 /// usage: `add_cash <amount>`
 pub fn command_add_cash(amount: f32) -> mlua::Result<String> {
+    if !amount.is_finite() {
+        return Err(mlua::Error::runtime(format!("add_cash takes a finite amount, not {amount}")));
+    }
     let ptr = globals().ztgamemgr_ptr();
     unsafe { (*ptr).add_cash(amount) };
     Ok(format!("Added ${}", amount))

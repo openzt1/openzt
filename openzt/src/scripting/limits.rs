@@ -14,15 +14,18 @@ const SLOW_COMMAND: Duration = Duration::from_millis(100);
 /// Slow commands a chunk may make before they are charged like anything else, so that a loop of them still ends.
 pub const UNCHARGED_SLOW_COMMANDS: u32 = 16;
 
+pub fn collect_garbage(lua: &Lua) -> mlua::Result<()> {
+    // Twice, as the first call may only finish a cycle that was under way.
+    lua.gc_collect()?;
+    lua.gc_collect()
+}
+
 /// Whether what the state still holds leaves it no room to work in, after a collection. The caller lifts the limit.
 pub fn is_memory_full(lua: &Lua) -> mlua::Result<bool> {
     if lua.used_memory() <= MEMORY_FULL {
         return Ok(false);
     }
-    // Twice, as the first call may only finish a cycle that was under way.
-    for _ in 0..2 {
-        lua.gc_collect()?;
-    }
+    collect_garbage(lua)?;
     Ok(lua.used_memory() > MEMORY_FULL)
 }
 

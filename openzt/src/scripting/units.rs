@@ -476,8 +476,9 @@ fn add_staff_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
 fn add_building_writers<M: UserDataMethods<Entity>>(methods: &mut M) {
     methods.add_method("set_price", |_, this, price: f64| {
         let building = of_class(this, BUILDINGS, "set_price")?.0;
-        if !price.is_finite() {
-            return Err(mlua::Error::runtime(format!("a price is a number, not {price}")));
+        // Narrowed first: a large enough `f64` becomes infinity.
+        if !(price as f32).is_finite() {
+            return Err(mlua::Error::runtime(format!("a price is a number, not {}", price as f32)));
         }
         // SAFETY: the address is a live building's; the game keeps the price within the type's limits.
         unsafe { SET_COST.original()(building as *const u32, price as f32) };

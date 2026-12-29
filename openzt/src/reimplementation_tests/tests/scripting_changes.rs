@@ -162,6 +162,7 @@ fn check_values(failures: &mut Vec<String>) {
         building:set_price(price)
         assert(building:price() == price, `{building:price()}, not {price}`)
         raises('a price is a number', building.set_price, building, 0 / 0)
+        raises('a price is a number', building.set_price, building, 1e39)
         raises('is for building', building.set_price, animal, 1)",
     );
 }

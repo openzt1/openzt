@@ -71,6 +71,36 @@ impl Output {
     }
 }
 
+/// The number as Luau's `tostring` writes it: the shortest digits that read back, in scientific notation below 1e-6
+/// and from 1e21 up.
+fn number_text(n: f64) -> String {
+    if n.is_nan() {
+        return "nan".to_string();
+    }
+    if n.is_infinite() || n == 0.0 {
+        return n.to_string();
+    }
+    // Halfway between two shortest candidates, `{:e}` rounds up but Luau takes the even digit, as a precision does.
+    let shortest = format!("{n:e}");
+    let mantissa_length = shortest.trim_start_matches('-').find('e').expect("`{:e}` writes an exponent");
+    let precision = mantissa_length.saturating_sub("d.".len());
+    let nearest = format!("{n:.precision$e}");
+    let scientific = if nearest.parse() == Ok(n) { nearest } else { shortest };
+
+    let (mantissa, exponent) = scientific.split_once('e').expect("`{:e}` writes an exponent");
+    let exponent: i32 = exponent.parse().expect("the exponent is a whole number");
+    if !(-6..21).contains(&exponent) {
+        return format!("{mantissa}e{exponent:+03}");
+    }
+    let sign = if n < 0.0 { "-" } else { "" };
+    let digits = mantissa.trim_start_matches('-').replace('.', "");
+    match usize::try_from(exponent + 1) {
+        Ok(point @ 1..) if point < digits.len() => format!("{sign}{}.{}", &digits[..point], &digits[point..]),
+        Ok(point @ 1..) => format!("{sign}{digits}{}", "0".repeat(point - digits.len())),
+        _ => format!("{sign}0.{}{digits}", "0".repeat((-exponent - 1) as usize)),
+    }
+}
+
 /// Writes the values separated by tabs, as `print` does. A table or error that takes the call past its work limits is
 /// replaced as a whole, since what had been written of it depends on hash order.
 pub fn write_values<'a>(out: &mut Output, values: impl IntoIterator<Item = &'a Value>) {
@@ -181,7 +211,7 @@ impl Formatter {
             Value::Nil => out.push("nil"),
             Value::Boolean(b) => out.push(&b.to_string()),
             Value::Integer(i) => out.push(&i.to_string()),
-            Value::Number(n) => out.push(&n.to_string()),
+            Value::Number(n) => out.push(&number_text(*n)),
             Value::String(s) => {
                 // Convert no more than can fit; the extra bytes keep a split character past the limit.
                 let bytes = s.as_bytes();
@@ -190,7 +220,10 @@ impl Formatter {
                 out.push(&String::from_utf8_lossy(&bytes[..shown]));
             }
             Value::Table(t) => self.write_table(out, t),
-            Value::Vector(v) => out.push(&v.to_string()),
+            Value::Vector(v) => {
+                let [x, y, z] = [v.x(), v.y(), v.z()].map(|component| number_text(component.into()));
+                out.push(&format!("vector({x}, {y}, {z})"));
+            }
             Value::Buffer(b) => out.push(&format!("<buffer: {} bytes>", b.len())),
             Value::Function(_) => out.push("<function>"),
             Value::Thread(_) => out.push("<thread>"),
@@ -307,6 +340,34 @@ mod tests {
         assert_eq!(render("return 'bad\\255'"), "bad\u{fffd}");
         assert_eq!(render("return print"), "<function>");
         assert_eq!(render("return coroutine.create(print)"), "<thread>");
+    }
+
+    #[test]
+    fn numbers_are_written_as_luau_writes_them() {
+        let lua = Lua::new();
+        let tostring: mlua::Function = lua.globals().get("tostring").unwrap();
+        let mut bits: Vec<u64> = [0.0, 0.1, 1.5, 100.0, 1e-7, 1e-6, 1e20, 1e21, 1e300, f64::MAX, f64::INFINITY, f64::NAN]
+            .map(f64::to_bits)
+            .to_vec();
+        // Every power of two, subnormals included, and every power of ten.
+        bits.extend((0..52).map(|shift| 1u64 << shift));
+        bits.extend((1..2047).map(|exponent| exponent << 52));
+        bits.extend((-323..=308).map(|exponent| format!("1e{exponent}").parse::<f64>().unwrap().to_bits()));
+        let mut random = 0x2545_f491_4f6c_dd1du64;
+        bits.extend((0..50_000).map(|_| {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            random
+        }));
+        // Each with its neighbours and their negatives.
+        for bits in bits.iter().flat_map(|&b| [b.wrapping_sub(1), b, b.wrapping_add(1)]) {
+            for n in [f64::from_bits(bits), -f64::from_bits(bits)] {
+                assert_eq!(number_text(n), tostring.call::<String>(n).unwrap(), "{:#018x}", n.to_bits());
+            }
+        }
+        assert_eq!(render("return { 1e300, 0/0, -0.0, 100 }"), "{1 = 1e+300, 2 = nan, 3 = -0, 4 = 100}");
+        assert_eq!(render("return vector.create(0.1, 1e30, -0/1)"), "vector(0.10000000149011612, 1.0000000150474662e+30, -0)");
     }
 
     #[test]

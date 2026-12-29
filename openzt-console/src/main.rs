@@ -162,13 +162,19 @@ fn wait_for_ready(host: &str, wait: bool, notices: Notices) -> io::Result<TcpStr
 
 fn run_once(stream: &mut TcpStream, code: &str, notices: Notices) -> io::Result<bool> {
     let response = execute(stream, code, notices.patience, || (notices.report)(None, NO_REPLY_NOTICE))?;
+    let text = newline_terminated(&response.text);
     if response.ok {
-        print!("{}", response.text);
+        print!("{text}");
         io::stdout().flush()?;
     } else {
-        eprintln!("{}", response.text);
+        eprint!("{text}");
     }
     Ok(response.ok)
+}
+
+/// `text` ending in exactly one newline, unless it is empty.
+fn newline_terminated(text: &str) -> String {
+    if text.is_empty() { String::new() } else { format!("{}\n", text.trim_end_matches('\n')) }
 }
 
 fn run_interactive(stream: &mut TcpStream, host: &str, input: impl BufRead, notices: Notices) -> io::Result<()> {
@@ -257,6 +263,13 @@ mod tests {
 
     fn cli(host: &str, args: &[&str]) -> Cli {
         Cli::try_parse_from(["openzt-console", "--host", host].iter().chain(args)).unwrap()
+    }
+
+    #[test]
+    fn non_empty_output_ends_in_one_newline() {
+        for (text, expected) in [("", ""), ("1", "1\n"), ("printed\n", "printed\n"), ("a\n\nb\n\n", "a\n\nb\n"), ("\n", "\n")] {
+            assert_eq!(newline_terminated(text), expected, "{text:?}");
+        }
     }
 
     #[test]

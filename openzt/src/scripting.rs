@@ -21,7 +21,7 @@ pub(crate) use self::format::MAX_OUTPUT_BYTES;
 use self::format::{write_values, Output};
 #[doc(hidden)]
 pub use self::limits::CommandTimer;
-use self::limits::{Budget, MEMORY_FULL, MEMORY_LIMIT};
+use self::limits::{collect_garbage, is_memory_full, Budget, MEMORY_LIMIT};
 use crate::resource_manager::mod_config::DEFAULT_SCRIPT_TIME_BUDGET_MS;
 use crate::resource_manager::openzt_mods::extensions;
 use crate::resource_manager::openzt_mods::legacy_attributes::{self, LegacyEntityType};
@@ -252,20 +252,18 @@ fn help_text(search: Option<&str>) -> String {
 /// Collects what a chunk left behind if it failed or filled the memory. Returns true if the script's data is still held
 /// and fills the limit, in which case the state had to be replaced.
 fn reclaim_memory(lua: &mut Lua, failed: bool) -> bool {
-    if !failed && lua.used_memory() <= MEMORY_FULL {
-        return false;
+    // A failed chunk's garbage is collected even with room to spare.
+    if failed && let Err(e) = collect_garbage(lua) {
+        error!("Lua garbage collection failed: {e}");
     }
-    // Twice, as the first call may only finish a cycle that was under way.
-    for _ in 0..2 {
-        if let Err(e) = lua.gc_collect() {
-            error!("Lua garbage collection failed: {e}");
-        }
+    let full = is_memory_full(lua).unwrap_or_else(|e| {
+        error!("Lua garbage collection failed: {e}");
+        true
+    });
+    if full {
+        reset_state(lua);
     }
-    if lua.used_memory() <= MEMORY_FULL {
-        return false;
-    }
-    reset_state(lua);
-    true
+    full
 }
 
 const STATE_RESET: &str = "The script's data filled the memory limit, so the Lua state was reset and its globals are gone.";
@@ -899,6 +897,16 @@ mod tests {
                 let kind = execute_lua(&format!("return type({name})"));
                 assert_eq!(kind.as_deref(), Ok("function"), "{file} calls {name}");
             }
+        }
+    }
+
+    // A rejected amount never reaches game memory.
+    #[test]
+    fn add_cash_needs_a_finite_amount() {
+        crate::ztgame::mgr::register_lua_commands();
+        for amount in ["0/0", "math.huge", "-math.huge", "1e39"] {
+            let error = execute_lua(&format!("add_cash({amount})")).unwrap_err();
+            assert!(error.contains("add_cash takes a finite amount"), "{amount}: {error}");
         }
     }
 
