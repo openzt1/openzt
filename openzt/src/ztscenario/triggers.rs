@@ -48,7 +48,7 @@ use crate::{
     pool_vec::PoolVec,
     util::{get_from_memory, low_byte_bool, ref_from_memory, virtual_method},
     vanilla_list,
-    localisation::{self, game::Arg},
+    localisation::{self, game::Arg, specifiers::BuildArg},
     vanilla_string::{object_bytes, VanillaString},
     ztresearch::ZTResearchMgr,
     ztanimaltype,
@@ -258,7 +258,7 @@ pub(crate) unsafe fn trigger01(this: u32, completing: bool) {
     if completing {
         return;
     }
-    let text = unsafe { build_text(field(this, simple_offsets::TARGA) as u32, &[field(this, simple_offsets::TARGB)]) };
+    let text = unsafe { build_text(field(this, simple_offsets::TARGA) as u32, &[BuildArg::Int(field(this, simple_offsets::TARGB))]) };
     unsafe { show_message(&text, field(this, simple_offsets::TRULEB)) };
 }
 
@@ -422,7 +422,7 @@ pub(crate) unsafe fn trigger03(this: u32, completing: bool) {
         let text = localisation::game::message_or(
             message_id as u32,
             || vec![Arg::Text("money", money.bytes())],
-            || unsafe { build_text(message_id as u32, &[money.words()[0] as i32]) },
+            || unsafe { build_text(message_id as u32, &[BuildArg::Text(money.words()[0])]) },
         );
         unsafe { show_message(&text, 4) };
     }
@@ -465,7 +465,7 @@ pub(crate) unsafe fn trigger04(this: u32, completing: bool) {
     match kind {
         4 | 5 => unsafe { do_dialog(this, dialog, false) },
         2 | 3 => {
-            let text = unsafe { build_text(dialog as u32, &[target]) };
+            let text = unsafe { build_text(dialog as u32, &[BuildArg::Int(target)]) };
             unsafe { show_message(&text, 0) };
         }
         _ => {}
@@ -620,7 +620,7 @@ pub(crate) unsafe fn trigger06(this: u32, completing: bool) {
     if completing || payload == 0 || message_id <= 0 {
         return;
     }
-    let text = unsafe { build_text(message_id as u32, &[get_from_memory::<i32>(payload)]) };
+    let text = unsafe { build_text(message_id as u32, &[BuildArg::Int(get_from_memory(payload))]) };
     unsafe { show_message(&text, 4) };
 }
 

@@ -157,6 +157,37 @@ pub fn encode_bounded(text: &str, encoding: &'static Encoding, max_bytes: usize)
     bytes
 }
 
+/// `bytes`, text in `encoding`, cut to at most `max_bytes` without splitting a character. Unlike [`encode_bounded`] of
+/// the decoded text, bytes that are not valid in `encoding` are kept.
+pub fn cut_encoded(mut bytes: Vec<u8>, encoding: &'static Encoding, max_bytes: usize) -> Vec<u8> {
+    if bytes.len() <= max_bytes {
+        return bytes;
+    }
+    let mut end = max_bytes;
+    if encoding == encoding_rs::UTF_8 {
+        while end > 0 && bytes[end] & 0xc0 == 0x80 {
+            end -= 1;
+        }
+    } else if !encoding.is_single_byte() {
+        // A trail byte can look like a lead byte, so the characters have to be walked from the start.
+        let lead = |byte: u8| match byte {
+            0x81..=0x9f | 0xe0..=0xfc => true,
+            0xa0..=0xdf | 0xfd | 0xfe => encoding != encoding_rs::SHIFT_JIS,
+            _ => false,
+        };
+        end = 0;
+        loop {
+            let next = end + if lead(bytes[end]) { 2 } else { 1 };
+            if next > max_bytes {
+                break;
+            }
+            end = next;
+        }
+    }
+    bytes.truncate(end);
+    bytes
+}
+
 /// Generate a 256-entry lowercase lookup table for the system's ANSI code page
 ///
 /// This creates a byte-to-byte mapping where each index (0-255) maps to its
@@ -283,6 +314,25 @@ mod tests {
     fn test_encode_bounded_keeps_unmappable_replacements_whole() {
         assert_eq!(encode_bounded("ab中", encoding_rs::WINDOWS_1252, 100), b"ab&#20013;");
         assert_eq!(encode_bounded("ab中", encoding_rs::WINDOWS_1252, 6), b"ab");
+    }
+
+    #[test]
+    fn test_cut_encoded_keeps_characters_whole() {
+        let cut = |bytes: &[u8], encoding, max_bytes| cut_encoded(bytes.to_vec(), encoding, max_bytes);
+        assert_eq!(cut("éé".as_bytes(), encoding_rs::UTF_8, 3), "é".as_bytes());
+        assert_eq!(cut("a中".as_bytes(), encoding_rs::UTF_8, 3), b"a");
+        assert_eq!(cut("éé".as_bytes(), encoding_rs::UTF_8, 4), "éé".as_bytes());
+        assert_eq!(cut(b"Caf\xe9!", encoding_rs::WINDOWS_1252, 4), b"Caf\xe9");
+        // Bytes that aren't valid stay as they are.
+        assert_eq!(cut(b"\xe9abc", encoding_rs::UTF_8, 3), b"\xe9ab");
+        for encoding in [encoding_rs::SHIFT_JIS, encoding_rs::GBK, encoding_rs::EUC_KR, encoding_rs::BIG5] {
+            let text = if encoding == encoding_rs::EUC_KR { "a가가" } else { "a中中" };
+            let (bytes, _, unmappable) = encoding.encode(text);
+            assert!(!unmappable && bytes.len() == 5, "{}", encoding.name());
+            for (max_bytes, kept) in [(0, 0), (1, 1), (2, 1), (3, 3), (4, 3), (5, 5)] {
+                assert_eq!(cut(&bytes, encoding, max_bytes), &bytes[..kept], "{} at {max_bytes}", encoding.name());
+            }
+        }
     }
 
     #[test]

@@ -29,6 +29,7 @@ use openzt_detour::generated::{
 
 use crate::{
     globals::get_module_base,
+    localisation::{self, specifiers::BuildArg},
     owned_strings::{alloc_buffer, free_buffer, string_assign, string_construct, string_release, StringSlot},
     pool_vec::PoolVec,
     util::{function_at, get_from_memory, save_to_memory, virtual_method, LiveMemory},
@@ -183,24 +184,26 @@ unsafe fn load_int(config: u32, section: u32, key_rva: u32, out: u32) -> bool {
     crate::bfconfigfile::get_int(config, section, module_address(key_rva), out)
 }
 
-/// `BFApp::buildString(app, &text, id, args...)` into a vanilla string. The call is `cdecl` and variadic, so the caller
-/// pushes exactly the arguments the format takes and cleans up after the call.
-pub(super) unsafe fn build_text(id: u32, args: &[i32]) -> VanillaString {
-    let text = VanillaString::rvo_target();
-    let app = crate::leaf_queries::app() as *const u32;
-    let address = BUILD_STRING.address;
-    unsafe {
-        match *args {
-            [a] => function_at::<unsafe extern "cdecl" fn(*const u32, *const u32, u32, i32) -> *const u32>(address)(app, text.as_ptr(), id, a),
-            [a, b, c] => function_at::<unsafe extern "cdecl" fn(*const u32, *const u32, u32, i32, i32, i32) -> *const u32>(address)(app, text.as_ptr(), id, a, b, c),
-            _ => unreachable!("scenario text formats take one or three arguments"),
-        };
-    }
-    text
+/// `BFApp::buildString(app, &text, id, args...)` into a vanilla string, through [`localisation::game::built`]. The call
+/// is `cdecl` and variadic, so the caller pushes the arguments and cleans up after the call.
+pub(crate) unsafe fn build_text(id: u32, args: &[BuildArg]) -> VanillaString {
+    localisation::game::built(id, args, || {
+        let text = VanillaString::rvo_target();
+        let app = crate::leaf_queries::app() as *const u32;
+        let address = BUILD_STRING.address;
+        unsafe {
+            match *args {
+                [a] => function_at::<unsafe extern "cdecl" fn(*const u32, *const u32, u32, u32) -> *const u32>(address)(app, text.as_ptr(), id, a.word()),
+                [a, b, c] => function_at::<unsafe extern "cdecl" fn(*const u32, *const u32, u32, u32, u32, u32) -> *const u32>(address)(app, text.as_ptr(), id, a.word(), b.word(), c.word()),
+                _ => unreachable!("scenario text formats take one or three arguments"),
+            };
+        }
+        text
+    })
 }
 
 /// Builds the text from string `id` over `args` and stores it in the string at `slot`.
-unsafe fn assign_formatted_text(slot: u32, id: u32, args: &[i32]) {
+unsafe fn assign_formatted_text(slot: u32, id: u32, args: &[BuildArg]) {
     let text = unsafe { build_text(id, args) };
     unsafe { string_assign(slot as StringSlot, &text.bytes()) };
 }
@@ -240,7 +243,7 @@ pub(crate) unsafe fn construct_simple(this: u32, config: u32, section: u32, skip
 
     let mut text_id = 0i32;
     if unsafe { load_int(config, section, KEY_TEXT_RVA, &raw mut text_id as u32) } {
-        let args = [get_from_memory::<i32>(this + VALUE), get_from_memory::<i32>(this + ARGA), get_from_memory::<i32>(this + ARGB)];
+        let args = [VALUE, ARGA, ARGB].map(|field| BuildArg::Int(get_from_memory(this + field)));
         unsafe { assign_formatted_text(this + TEXT, text_id as u32, &args) };
     } else {
         save_to_memory(this + HIDDEN, 1i32);
@@ -277,7 +280,7 @@ pub(crate) unsafe fn construct_timer(this: u32, config: u32) -> u32 {
     }
     if crate::bfconfigfile::get_int(config, section, module_address(KEY_TEXT_RVA), &raw mut loaded as u32) {
         let months = get_from_memory::<i32>(this + MONTHS);
-        unsafe { assign_formatted_text(this + TEXT, loaded as u32, &[months]) };
+        unsafe { assign_formatted_text(this + TEXT, loaded as u32, &[BuildArg::Int(months)]) };
     }
     if let Some(icon) = unsafe { load_string(config, section, KEY_ICON_RVA) } {
         unsafe { string_assign((this + ICON) as StringSlot, &c_string_bytes(icon)) };

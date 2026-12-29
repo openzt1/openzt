@@ -1,15 +1,19 @@
 use std::io::Write;
 use std::path::Path;
 
-use crate::localisation::game::{missing_report, reload, text, Arg};
+use crate::encoding_utils::{encode_bounded, game_encoding};
+use crate::localisation::game::{missing_report, reload, text, was_refused, Arg};
+use crate::localisation::specifiers::BuildArg;
 use crate::resource_manager::lazyresourcemap::get_file;
-use crate::resource_manager::openzt_mods::{get_habitat_id, get_location_id, load_open_zt_mod};
+use crate::resource_manager::openzt_mods::{get_habitat_id, get_location_id, load_open_zt_mod, load_open_zt_mod_from_memory};
 use crate::resource_manager::ztd::ZtdArchive;
 use crate::scripting::execute_lua;
 use crate::string_ids;
 use crate::string_registry::{get_string_from_registry, load_game_bytes};
 use crate::vanilla_string::VanillaString;
+use crate::ztfood::format_name;
 use crate::zthabitatmgr::ZTHabitatMgr;
+use crate::ztscenario::goals::build_text;
 use crate::ztui_panels::format_double_arg;
 
 use super::TestResult;
@@ -43,6 +47,7 @@ crate::integration_tests![
     test_name_and_help_ids_name_messages,
     test_message_arguments,
     test_reload_and_missing_translations,
+    test_unformattable_and_over_long_text,
 ];
 
 /// Fails unless each ID displays its text.
@@ -250,6 +255,102 @@ fn test_reload_and_missing_translations() -> TestResult {
     let result = reload_and_missing(&path);
     let _ = std::fs::remove_file(&path);
     match result {
+        Ok(()) => TestResult::pass(test_name),
+        Err(e) => TestResult::fail(test_name, e),
+    }
+}
+
+const FORMAT_MOD_ID: &str = "format_test";
+
+/// Loads a mod of texts the game formats: `[strings]` entries, some of them Fluent messages.
+fn load_format_mod() -> anyhow::Result<()> {
+    let meta = format!(
+        r#"name = "Format Test Mod"
+description = "Texts the game formats"
+authors = ["OpenZT Test Suite"]
+mod_id = "{FORMAT_MOD_ID}"
+version = "1.0.0"
+ztd_type = "openzt"
+"#
+    );
+    let defs = format!(
+        r#"[strings]
+bad-message = "@bad-message"
+long-gift = "@long-gift"
+ordered = "%2d then %1d then %d, 100%% sure"
+too-many = "%d of %d"
+trailing = "50%"
+number = "%d coins"
+meat = "Meat %s"
+padded = "Meat %5s"
+two-meats = "Meat %s and %s"
+long-filled = "x%s"
+long-built = "{}%d"
+"#,
+        "a".repeat(509)
+    );
+    let ftl = format!("bad-message = %s hat gewonnen
+long-gift = {{ $money }} {}
+", "é".repeat(600));
+    let files = [("meta.toml", meta), ("defs/strings.toml", defs), ("locales/en-US/a.ftl", ftl)];
+    let file_map = files.into_iter().map(|(name, text)| (name.to_string(), text.into_bytes().into_boxed_slice())).collect();
+    load_open_zt_mod_from_memory(file_map, "format-test", Path::new(""))?;
+    Ok(())
+}
+
+fn unformattable_and_over_long() -> Result<(), String> {
+    load_format_mod().map_err(|e| format!("could not load the mod: {e:#}"))?;
+    let id = |name: &str| string_ids::id_of(&string_ids::string_key(FORMAT_MOD_ID, name, None)).ok_or(format!("{name} has no ID"));
+    let number = |value| BuildArg::Int(value);
+    let coins = c"$5";
+    let full = c"full";
+    let expect = |what: &str, bytes: Vec<u8>, expected: &[u8]| {
+        if bytes == expected {
+            Ok(())
+        } else {
+            Err(format!("{what} should be '{}', got '{}'", String::from_utf8_lossy(expected), String::from_utf8_lossy(&bytes)))
+        }
+    };
+    // What a scenario site makes of a string, and whether it was refused.
+    let scenario = |name: &str, args: &[BuildArg], expected: &str, refused: bool| {
+        let id = id(name)?;
+        // Twice: a refused string stays refused.
+        for _ in 0..2 {
+            expect(name, unsafe { build_text(id, args) }.bytes(), expected.as_bytes())?;
+        }
+        if was_refused(id) != refused {
+            return Err(format!("{name}: refused should be {refused}"));
+        }
+        Ok(())
+    };
+
+    scenario("ordered", &[number(7), number(8), number(9)], "8 then 7 then 9, 100% sure", false)?;
+    scenario("bad-message", &[number(1)], "%s hat gewonnen", true)?;
+    scenario("too-many", &[number(1)], "%d of %d", true)?;
+    scenario("trailing", &[number(1)], "50%", true)?;
+    scenario("number", &[BuildArg::Text(coins.as_ptr() as u32)], "%d coins", true)?;
+
+    for (name, expected, refused) in [("meat", "Meat full", false), ("padded", "Meat full", false), ("two-meats", "Meat %s and %s", true)] {
+        let id = id(name)?;
+        expect(name, unsafe { format_name(id, full.as_ptr().cast()) }.bytes(), expected.as_bytes())?;
+        if was_refused(id) != refused {
+            return Err(format!("{name}: refused should be {refused}"));
+        }
+    }
+
+    let cut = |text: String| encode_bounded(&text, game_encoding(), 511);
+    let long = "é".repeat(600);
+    let long_gift = text(id("long-gift")?, || vec![Arg::Text("money", b"$5".to_vec())]);
+    expect("an over-long message", long_gift, &cut(format!("$5 {long}")))?;
+    let filled = text(id("long-filled")?, || vec![Arg::Text("name", encode_bounded(&long, game_encoding(), usize::MAX))]);
+    expect("an over-long filled string", filled, &cut(format!("x{long}")))?;
+    let built = unsafe { build_text(id("long-built")?, &[number(1234567)]) }.bytes();
+    expect("an over-long built string", built, &cut(format!("{}1234567", "a".repeat(509))))
+}
+
+fn test_unformattable_and_over_long_text() -> TestResult {
+    let test_name = "test_unformattable_and_over_long_text";
+    match unformattable_and_over_long() {
         Ok(()) => TestResult::pass(test_name),
         Err(e) => TestResult::fail(test_name, e),
     }

@@ -89,6 +89,24 @@ If none has it, the game shows the reference as written, for example `@red-panda
 - A food type (`cFood = 1`) has its name formatted with how full it is, so the message needs exactly one `%s`
   (`Meat %s`). A locale whose message doesn't is not used.
 
+### `%` in text the game formats
+
+The game formats food names and the strings of scenario goals, timers and triggers. In these, write `%%` for a percent
+sign, and only the specifiers the game has values for:
+
+| Text | Values |
+|---|---|
+| food name | one string: `%s` |
+| goal text | three numbers: `value`, `arga`, `argb` |
+| timer text | one number: the months |
+| trigger 1, 4 and 6 messages | one number |
+| trigger 3 money message | one string, the amount: `%s` |
+
+A number is shown with `%d`, as money with `%m`, or as the game string it names with `%r`. Each takes the next value;
+`%1d` to `%9d` (or `m`, `r`, `s`) take their values first, lowest digit first. These are not `printf` widths. A text that
+asks for more values than there are, reads a number with `%s` or a string with a number's letter, or ends in `%`, is
+shown as written and logged.
+
 ## Arguments
 
 Most text is read by the game itself, which can't pass arguments: a message there that uses a variable is not used, and

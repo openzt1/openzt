@@ -13,8 +13,7 @@ pub(crate) use fluent_bundle::FluentArgs;
 use unic_langid::LanguageIdentifier;
 
 use bundles::{entry_name, ModBundles};
-pub(crate) use specifiers::Argument;
-use specifiers::{arguments, takes_one_string_in_build_string};
+use specifiers::takes_one_string_in_build_string;
 
 /// Whether `name` is a Fluent identifier: `[a-zA-Z][a-zA-Z0-9_-]*`.
 pub(crate) fn is_identifier(name: &str) -> bool {
@@ -188,29 +187,17 @@ impl Localisation {
         warnings
     }
 
-    /// For a message the game reads itself: it must resolve without arguments and take `expected` from the game's
-    /// `sprintf`. A locale where it doesn't is reported and no longer serves it.
-    pub(crate) fn require(&mut self, mod_id: &str, message: &str, attribute: Option<&str>, expected: &[Argument]) -> Vec<String> {
-        self.require_text(mod_id, message, attribute, |text| match arguments(text) {
-            Ok(found) if found == expected => None,
-            Ok(found) => Some(format!("its `%` specifiers take {found:?}, the game passes {expected:?}")),
-            Err(sequence) => Some(format!("`{sequence}` is not a `%` specifier (write `%%` for a percent sign)")),
-        })
-    }
-
-    /// [`Self::require`] for a food type's name, which the game formats with `BFApp::buildString` and one string.
+    /// For a food type's name, which the game formats with `BFApp::buildString` and one string: a locale whose message
+    /// needs arguments, or doesn't take that string, is reported and no longer serves it.
     pub(crate) fn require_food_name(&mut self, mod_id: &str, message: &str, attribute: Option<&str>) -> Vec<String> {
         self.checks.insert(Check::FoodName { mod_id: mod_id.to_string(), message: message.to_string(), attribute: attribute.map(str::to_string) });
-        self.require_text(mod_id, message, attribute, |text| {
-            (!takes_one_string_in_build_string(text)).then(|| "a food name needs one `%s`, for how full the food is".to_string())
-        })
-    }
-
-    fn require_text(&mut self, mod_id: &str, message: &str, attribute: Option<&str>, problem: impl Fn(&str) -> Option<String>) -> Vec<String> {
         let Some(bundles) = self.mods.get_mut(mod_id) else {
             return Vec::new();
         };
-        bundles.require(message, attribute, problem).into_iter().map(|warning| format!("mod `{mod_id}`: {warning}")).collect()
+        let found = bundles.require(message, attribute, |text| {
+            (!takes_one_string_in_build_string(text)).then(|| "a food name needs one `%s`, for how full the food is".to_string())
+        });
+        found.into_iter().map(|warning| format!("mod `{mod_id}`: {warning}")).collect()
     }
 
     /// A line per mod and locale naming the entries that locale lacks, of those its mod's other locales have and those
@@ -341,9 +328,9 @@ mod tests {
         let files = [
             (
                 "locales/de-DE/a.ftl",
-                "gift = Spende: { $money }\nplain = Spende: %s\nsold = { $species-gender ->\n    [masculine] Der\n   *[other] Das\n} { $species }\n    .long = Lang: { $species }",
+                "gift = Spende: { $money }\nplain = Spende: %s\ntwice = %s und %s\nsold = { $species-gender ->\n    [masculine] Der\n   *[other] Das\n} { $species }\n    .long = Lang: { $species }",
             ),
-            ("locales/en-US/a.ftl", "gift = Gift of { $money }\nplain = Gift: { $money }\nwho = { $name }\nbroken = { $money } { missing }"),
+            ("locales/en-US/a.ftl", "gift = Gift of { $money }\nplain = Gift: { $money }\ntwice = Gift: { $money }\nwho = { $name }\nbroken = { $money } { missing }"),
         ];
         let (mut localisation, _) = localisation("de-DE", None, &files);
         let mut args = FluentArgs::new();
@@ -368,8 +355,8 @@ mod tests {
         assert_eq!(localisation.resolve_with_arguments("a.mod", "@gift", None, &args).as_deref(), Some("Spende: $5"));
 
         // Unfit text is not served to either: the next locale's stands in.
-        assert_eq!(localisation.require("a.mod", "plain", None, &[]).len(), 2);
-        assert_eq!(localisation.resolve_with_arguments("a.mod", "@plain", None, &args).as_deref(), Some("Gift: $5"));
+        assert_eq!(localisation.require_food_name("a.mod", "twice", None).len(), 2);
+        assert_eq!(localisation.resolve_with_arguments("a.mod", "@twice", None, &args).as_deref(), Some("Gift: $5"));
     }
 
     #[test]
@@ -534,33 +521,5 @@ mod tests {
 
         assert_eq!(localisation.require_food_name("a.mod", "meat", None).len(), 1);
         assert_eq!(format(&localisation, "meat").as_deref(), Some("Fleisch %s"));
-    }
-
-    #[test]
-    fn test_require_skips_locales_with_the_wrong_specifiers() {
-        let files = [
-            ("locales/de-DE/a.ftl", "hungry = Hunger hat %d\nneeds = %s { $who }\nplain = 100% sicher\nok = %s hat Hunger"),
-            ("locales/en-US/a.ftl", "hungry = %s is hungry\nneeds = %s needs\nplain = Sure\nok = %s is hungry"),
-        ];
-        let (mut localisation, _) = localisation("de-DE", None, &files);
-        let string = [Argument::String];
-
-        let warnings = localisation.require("a.mod", "hungry", None, &string);
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(warnings[0].contains("de-DE") && warnings[0].contains("hungry"), "{warnings:?}");
-        assert_eq!(format(&localisation, "hungry").as_deref(), Some("%s is hungry"));
-
-        assert_eq!(localisation.require("a.mod", "needs", None, &string).len(), 1);
-        assert_eq!(format(&localisation, "needs").as_deref(), Some("%s needs"));
-
-        assert_eq!(localisation.require("a.mod", "plain", None, &[]).len(), 1);
-        assert_eq!(format(&localisation, "plain").as_deref(), Some("Sure"));
-
-        assert_eq!(localisation.require("a.mod", "ok", None, &string), Vec::<String>::new());
-        assert_eq!(format(&localisation, "ok").as_deref(), Some("%s hat Hunger"));
-
-        // No locale fits: the reference shows rather than text that would break the game's `sprintf`.
-        assert_eq!(localisation.require("a.mod", "ok", None, &[Argument::Int]).len(), 2);
-        assert_eq!(localisation.resolve("a.mod", "@ok", None), "@ok");
     }
 }

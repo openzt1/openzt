@@ -617,6 +617,14 @@ pub(crate) fn lookup(id: u32) -> Option<String> {
     })
 }
 
+/// The key whose text, long help or article name `id` serves, `None` if it is not a string allocated to a key.
+pub(crate) fn key_of(id: u32) -> Option<String> {
+    let allocations = ALLOCATIONS.lock().unwrap();
+    allocations.lookup(id)?;
+    let serves = |base: u32| [0, LONG_ID_OFFSET, ARTICLE_NAME_OFFSET].iter().any(|offset| base + offset == id);
+    allocations.ids.iter().find(|&(_, &base)| serves(base)).map(|(key, _)| key.clone())
+}
+
 /// The mod, reference and variant of an ID that stands for a Fluent message.
 pub(crate) fn message_of(id: u32) -> Option<(String, String, Option<&'static str>)> {
     let (text, owner, variant) = served(id)?;

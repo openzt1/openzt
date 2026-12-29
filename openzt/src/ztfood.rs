@@ -26,7 +26,7 @@ use crate::{
     bfentity::{APP, APP_GUARD, APP_GUARD_INIT, ENTITY_TYPE},
     globals::get_module_base,
     gxmixer,
-    localisation::{self, game::Arg},
+    localisation::{self, game::Arg, specifiers::BuildArg},
     util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_string::VanillaString,
     ztbuilding::{rubble::build_string, tick::with_link_entry},
@@ -110,18 +110,20 @@ pub(crate) unsafe fn create_name(this: u32) {
         let mut buffer = [0u8; NAME_BUFFER_SIZE];
         LOAD_STRING.hooked()(APP as *const u32, (STRING_FULLNESS_BASE + fullness) as *const u32, buffer.as_mut_ptr());
         let fullness_text = || buffer.iter().copied().take_while(|&byte| byte != 0).collect();
-        let name = localisation::game::message_or(
-            id,
-            || vec![Arg::Text("fullness", fullness_text())],
-            || {
-                let name = VanillaString::rvo_target();
-                build_string(crate::leaf_queries::app() as *const u32, name.as_ptr(), id, buffer.as_ptr() as u32);
-                name
-            },
-        );
+        let name = localisation::game::message_or(id, || vec![Arg::Text("fullness", fullness_text())], || format_name(id, buffer.as_ptr()));
         let set_name: unsafe extern "thiscall" fn(u32, *const u32) = virtual_method(this, VTABLE_SET_NAME);
         set_name(this, name.as_ptr());
     }
+}
+
+/// String `id` with the NUL-terminated `fullness` text formatted into it by `BFApp::buildString`.
+pub(crate) unsafe fn format_name(id: u32, fullness: *const u8) -> VanillaString {
+    let fullness = fullness as u32;
+    localisation::game::built(id, &[BuildArg::Text(fullness)], || {
+        let name = VanillaString::rvo_target();
+        unsafe { build_string(crate::leaf_queries::app() as *const u32, name.as_ptr(), id, fullness) };
+        name
+    })
 }
 
 /// `ZTFood::getFullness` (`0x4fd494`): `0`, `1` or `2` from the food units over the type's maximum.

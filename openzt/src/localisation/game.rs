@@ -11,17 +11,23 @@ use tracing::{info, warn};
 
 use super::{
     locale::{choose_locale, user_locale},
-    specifiers::fill,
+    specifiers::{build_string_problem, fill, BuildArg},
     FluentArgs, Localisation, Reference,
 };
 use crate::{
-    encoding_utils::{decode_game_text, encode_bounded, game_encoding},
+    encoding_utils::{cut_encoded, decode_game_text, encode_bounded, game_encoding},
     lua_fn, mods,
     resource_manager::{mod_config::get_openzt_config, ztd::ZtdArchive},
     string_ids,
-    string_registry::{game_language, load_game_bytes},
+    string_registry::{game_language, load_game_bytes, LOAD_STRING_CAPACITY},
     vanilla_string::VanillaString,
 };
+
+/// The longest text `BFApp::loadString` writes, and so the longest the game's readers expect.
+const MAX_TEXT_BYTES: usize = LOAD_STRING_CAPACITY - 1;
+
+/// The mod strings already refused as formats.
+static REFUSED: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(Mutex::default);
 
 static LOCALISATION: LazyLock<RwLock<Localisation>> = LazyLock::new(|| {
     let setting = get_openzt_config().localisation.language;
@@ -179,7 +185,7 @@ pub(crate) fn message(id: u32, args: impl FnOnce() -> Vec<Arg>) -> Option<Vec<u8
     let (mod_id, reference, variant) = string_ids::message_of(id)?;
     let args = fluent_args(&args());
     let formatted = LOCALISATION.read().unwrap().resolve_with_arguments(&mod_id, &reference, variant, &args)?;
-    Some(encode_bounded(&formatted, game_encoding(), usize::MAX))
+    Some(encode_bounded(&formatted, game_encoding(), MAX_TEXT_BYTES))
 }
 
 /// String `id` with `args` in it: its Fluent [`message`], else the loaded string with each `%s` replaced by the next of
@@ -187,7 +193,39 @@ pub(crate) fn message(id: u32, args: impl FnOnce() -> Vec<Arg>) -> Option<Vec<u8
 pub(crate) fn text(id: u32, args: impl FnOnce() -> Vec<Arg>) -> Vec<u8> {
     let args = args();
     let values: Vec<Vec<u8>> = args.iter().map(|arg| arg.value().to_vec()).collect();
-    message(id, || args).unwrap_or_else(|| fill(&load_game_bytes(id), &values.iter().map(Vec::as_slice).collect::<Vec<_>>()))
+    message(id, || args).unwrap_or_else(|| {
+        let filled = fill(&load_game_bytes(id), &values.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        // Only an over-long mod name can take the game's text this far.
+        cut_encoded(filled, game_encoding(), MAX_TEXT_BYTES)
+    })
+}
+
+/// What `format`, a `BFApp::buildString` call for string `id` over `args`, makes. `buildString` reads whatever
+/// arguments the text asks for, so a mod's string is checked first: one it can't format is shown as it is, and a
+/// formatted one is cut to what the game's loader could have written.
+pub(crate) fn built(id: u32, args: &[BuildArg], format: impl FnOnce() -> VanillaString) -> VanillaString {
+    let Some(key) = string_ids::key_of(id) else {
+        return format();
+    };
+    let text = load_game_bytes(id);
+    if let Some(problem) = build_string_problem(&text, args) {
+        if REFUSED.lock().unwrap().insert(id) {
+            warn!("`{key}` (string {id}) can't be formatted, so it is shown as written: {problem}");
+        }
+        return VanillaString::from_bytes(&text);
+    }
+    let formatted = format();
+    let bytes = formatted.bytes();
+    if bytes.len() <= MAX_TEXT_BYTES {
+        formatted
+    } else {
+        VanillaString::from_bytes(&cut_encoded(bytes, game_encoding(), MAX_TEXT_BYTES))
+    }
+}
+
+#[cfg(feature = "integration-tests")]
+pub(crate) fn was_refused(id: u32) -> bool {
+    REFUSED.lock().unwrap().contains(&id)
 }
 
 /// [`message`] as a vanilla string, else what `format` makes with the game's own formatter.
