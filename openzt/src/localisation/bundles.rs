@@ -3,7 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use encoding_rs::Encoding;
-use fluent_bundle::{concurrent::FluentBundle, FluentArgs, FluentError, FluentResource};
+use fluent_bundle::{
+    concurrent::FluentBundle,
+    resolver::{errors::ReferenceKind, ResolverError},
+    FluentArgs, FluentError, FluentResource,
+};
 use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use tracing::warn;
 use unic_langid::LanguageIdentifier;
@@ -23,6 +27,33 @@ pub(super) struct ModBundles {
     message_ids: BTreeSet<String>,
 }
 
+/// Why a locale's entry is kept from the game's own loader.
+pub(super) enum Problem {
+    /// The `$variables` it asks for. A caller that passes them still gets it.
+    NeedsArguments(Vec<String>),
+    /// No caller gets it.
+    Unfit(String),
+}
+
+/// What keeps a pattern that didn't format without arguments from the game.
+fn problem_with(errors: &[FluentError]) -> Problem {
+    let variables: Option<Vec<String>> = errors
+        .iter()
+        .map(|error| match error {
+            FluentError::ResolverError(ResolverError::Reference(ReferenceKind::Variable { id })) => Some(format!("${id}")),
+            _ => None,
+        })
+        .collect();
+    match variables {
+        Some(mut variables) => {
+            variables.sort();
+            variables.dedup();
+            Problem::NeedsArguments(variables)
+        }
+        None => Problem::Unfit(errors.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),
+    }
+}
+
 pub(super) fn entry_name(message: &str, attribute: Option<&str>) -> String {
     match attribute {
         Some(attribute) => format!("{message}.{attribute}"),
@@ -30,14 +61,16 @@ pub(super) fn entry_name(message: &str, attribute: Option<&str>) -> String {
     }
 }
 
-/// The locale directory of a `locales/<tag>/**.ftl` path, `None` for any other file.
-pub(super) fn locale_directory(path: &str) -> Option<&str> {
+/// For a `.ftl` file under `locales/`, the directory naming its locale: `Some(None)` for one directly under
+/// `locales/`, which names none. `None` for any other file.
+pub(super) fn locale_directory(path: &str) -> Option<Option<&str>> {
     let mut parts = path.split(['/', '\\']);
     let root = parts.next()?;
-    let directory = parts.next()?;
-    let file_name = parts.next_back()?;
+    let first = parts.next()?;
+    let rest = parts.next_back();
+    let file_name = rest.unwrap_or(first);
     let is_ftl = file_name.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("ftl"));
-    (root.eq_ignore_ascii_case("locales") && is_ftl).then_some(directory)
+    (root.eq_ignore_ascii_case("locales") && is_ftl).then_some(rest.map(|_| first))
 }
 
 impl ModBundles {
@@ -63,7 +96,11 @@ impl ModBundles {
 
         let mut by_locale: BTreeMap<LanguageIdentifier, Vec<(&str, &[u8])>> = BTreeMap::new();
         for (path, data) in files {
-            let Some(tag) = locale_directory(path) else { continue };
+            let Some(directory) = locale_directory(path) else { continue };
+            let Some(tag) = directory else {
+                warnings.push(format!("{path}: not read, as it is not in a locale's directory; move it to locales/<locale>/"));
+                continue;
+            };
             match parse_locale(tag) {
                 Some(locale) => by_locale.entry(locale).or_default().push((path, data)),
                 None => warnings.push(format!("{path}: `{tag}` is not a locale")),
@@ -194,24 +231,47 @@ impl ModBundles {
         self.format_in(locale, message, Some("gender"), None).map(|(gender, _)| gender)
     }
 
-    /// Stops each locale where `problem` finds the text unfit from serving it, and each where it needs arguments from
-    /// serving it to the game's own loader.
-    pub(super) fn require(&mut self, message: &str, attribute: Option<&str>, problem: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    /// Stops each locale where `problem` finds the text unfit, or the message refers to something missing, from serving
+    /// it, and each where it needs arguments from serving it to the game's own loader. Returns what was newly stopped,
+    /// leaving out a need for arguments in a locale behind one the loader is served from, which nothing reaches.
+    pub(super) fn require(&mut self, message: &str, attribute: Option<&str>, problem: impl Fn(&str) -> Option<String>) -> Vec<(LanguageIdentifier, Problem)> {
         let name = entry_name(message, attribute);
-        let mut warnings = Vec::new();
+        let mut found = Vec::new();
+        let mut served = false;
         for locale in self.chain.clone() {
             let Some((text, errors)) = self.format_in(&locale, message, attribute, None) else { continue };
-            let (entries, problem) = if !errors.is_empty() {
-                (&mut self.needs_arguments, format!("the game reads it without arguments, but {errors:?}"))
+            let problem = if !errors.is_empty() {
+                problem_with(&errors)
             } else if let Some(problem) = problem(&text) {
-                (&mut self.unfit, problem)
+                Problem::Unfit(problem)
             } else {
+                served = true;
                 continue;
             };
-            warnings.push(format!("`{name}` for {locale} is not used where the game reads it: {problem}"));
-            entries.entry(locale).or_default().insert(name.clone());
+            let entries = match problem {
+                Problem::NeedsArguments(_) => &mut self.needs_arguments,
+                Problem::Unfit(_) => &mut self.unfit,
+            };
+            entries.entry(locale.clone()).or_default().insert(name.clone());
+            if !(served && matches!(problem, Problem::NeedsArguments(_))) {
+                found.push((locale, problem));
+            }
         }
-        warnings
+        found
+    }
+
+    /// The locale the game's own loader is served the entry from. With `variant`, the message's value stands in for
+    /// the attribute, as in [`Self::format_variant`].
+    pub(super) fn served_from(&self, message: &str, attribute: Option<&str>, variant: bool) -> Option<&LanguageIdentifier> {
+        self.chain.iter().find(|locale| {
+            self.format_in(locale, message, attribute, None).is_some() || (variant && self.format_in(locale, message, None, None).is_some())
+        })
+    }
+
+    /// Whether some locale keeps the entry for callers that pass arguments.
+    pub(super) fn takes_arguments(&self, message: &str, attribute: Option<&str>) -> bool {
+        let name = entry_name(message, attribute);
+        self.needs_arguments.values().any(|entries| entries.contains(&name))
     }
 }
 

@@ -387,14 +387,9 @@ pub fn get_string_from_memory(address: impl MemAddr) -> String {
     crate::encoding_utils::decode_game_text(&bytes)
 }
 
-pub fn save_string_to_memory(address: impl MemAddr, string: &str) {
-    let encoded_bytes = crate::encoding_utils::encode_to_ansi(string);
-    let mut char_address = address.as_u32();
-    for byte in encoded_bytes {
-        save_to_memory::<u8>(char_address, byte);
-        char_address += 1;
-    }
-    save_to_memory::<u8>(char_address, 0);
+/// Writes `string` for the game, with no bound on the buffer. Returns the bytes written before the NUL.
+pub fn save_string_to_memory(address: impl MemAddr, string: &str) -> u32 {
+    save_string_to_memory_bounded(address, string, usize::MAX)
 }
 
 /// Writes `string` for the game into a buffer of `capacity` bytes, the NUL included: cut to fit without splitting a
@@ -477,9 +472,8 @@ impl ZTString for ZTBufferString {
         if new_string.len() + 1 > self.capacity() {
             Err(anyhow::anyhow!("New string is too long"))
         } else {
-            let new_end_ptr = self.start_ptr + new_string.len() as u32;
-            save_string_to_memory(self.start_ptr, &new_string);
-            write_live!(self, end_ptr, new_end_ptr);
+            let written = save_string_to_memory(self.start_ptr, &new_string);
+            write_live!(self, end_ptr, self.start_ptr + written);
             Ok(())
         }
     }
@@ -516,9 +510,8 @@ impl ZTString for ZTBoundedString {
         if new_string.len() + 1 != self.capacity() {
             Err(anyhow::anyhow!("New string is too long"))
         } else {
-            let new_end_ptr = self.start_ptr + new_string.len() as u32;
-            save_string_to_memory(self.start_ptr, &new_string);
-            write_live!(self, end_ptr, new_end_ptr);
+            let written = save_string_to_memory(self.start_ptr, &new_string);
+            write_live!(self, end_ptr, self.start_ptr + written);
             Ok(())
         }
     }

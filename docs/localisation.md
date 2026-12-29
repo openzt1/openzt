@@ -13,7 +13,8 @@ my-mod.ztd
   locales/de-DE/animals.ftl
 ```
 
-Each directory under `locales/` is one locale, and all its `.ftl` files are read together. Save them as UTF-8.
+Each directory under `locales/` is one locale, and all its `.ftl` files are read together. Save them as UTF-8. A `.ftl`
+file directly under `locales/`, such as `locales/de-DE.ftl`, is not read, and a warning says so.
 
 ```ftl
 red-panda = Red Panda
@@ -83,8 +84,8 @@ If none has it, the game shows the reference as written, for example `@red-panda
 
 ## What the game can show
 
-- Text is encoded in the Windows code page the game runs under, so characters outside it can't be shown (they are
-  reported when the mod loads, for the locales your game can show). Right-to-left scripts are not supported.
+- Text is encoded in the Windows code page the game runs under. A character outside it is shown as `?` (such characters
+  are reported when the mod loads, for the locales your game can show). Right-to-left scripts are not supported.
 - One string holds 511 bytes ([loadstring-limits.md](loadstring-limits.md)); longer text is cut off.
 - A food type (`cFood = 1`) has its name formatted with how full it is, so the message needs exactly one `%s`
   (`Meat %s`). A locale whose message doesn't is not used.
@@ -110,8 +111,8 @@ shown as written and logged.
 ## Arguments
 
 Most text is read by the game itself, which can't pass arguments: a message there that uses a variable is not used, and
-the next locale stands in. Variables, and so plurals and gender selection, work only for these strings, when a mod's
-config gave the game the string's ID:
+the next locale that needs none stands in; if there is none, the reference is shown as written. Variables, and so
+plurals and gender selection, work only for these strings, when a mod's config gave the game the string's ID:
 
 | Text | Config key | Arguments |
 |---|---|---|
@@ -122,8 +123,12 @@ config gave the game the string's ID:
 donated = The visitors' association gives you { $money }.
 ```
 
-The log says such a message is "not used where the game reads it" when the mod loads; the texts above still use it.
-The game can also read a food's name without arguments, so prefer `%s` there.
+When the mod loads, the log says of such a message which variables it takes, and what is shown where the game reads it
+itself.
+
+A food name that uses `$fullness` is only shown as the name of a placed food. Wherever the game reads the name itself,
+it shows another locale's text that needs no arguments, or else the reference, such as `@chow`. Use `%s` instead of
+`$fullness` unless that is what you want.
 
 Funding level names are passed `$money` too, but the game does not yet use it on screen.
 

@@ -122,12 +122,6 @@ pub fn encode_to_ansi(text: &str) -> Vec<u8> {
     encoded.into_owned()
 }
 
-/// Encode a Unicode string with explicit encoding
-pub fn encode_with_encoding(text: &str, encoding: &'static Encoding) -> Vec<u8> {
-    let (encoded, _encoding, _had_errors) = encoding.encode(text);
-    encoded.into_owned()
-}
-
 /// The encoding of strings handed to the game, whose ANSI calls use the process code page: UTF-8 under Windows'
 /// UTF-8 option, where [`get_system_encoding`] (for reading legacy files) is not.
 pub fn game_encoding() -> &'static Encoding {
@@ -138,21 +132,23 @@ pub fn game_encoding() -> &'static Encoding {
     get_system_encoding()
 }
 
-/// `text` up to its first NUL in `encoding`, cut to at most `max_bytes` without splitting a character.
+/// `text` up to its first NUL in `encoding`, cut to at most `max_bytes` without splitting a character. A character
+/// `encoding` lacks is written as `?`, not the HTML reference `encoding_rs` would give.
 pub fn encode_bounded(text: &str, encoding: &'static Encoding, max_bytes: usize) -> Vec<u8> {
     let text = text.split('\0').next().unwrap_or_default();
-    let (whole, _encoding, _had_errors) = encoding.encode(text);
-    if whole.len() <= max_bytes {
+    let (whole, _encoding, unmappable) = encoding.encode(text);
+    if !unmappable && whole.len() <= max_bytes {
         return whole.into_owned();
     }
-    let mut bytes = Vec::with_capacity(max_bytes);
+    let mut bytes = Vec::with_capacity(max_bytes.min(whole.len()));
     let mut utf8 = [0; 4];
     for character in text.chars() {
-        let (encoded, _encoding, _had_errors) = encoding.encode(character.encode_utf8(&mut utf8));
+        let (encoded, _encoding, unmappable) = encoding.encode(character.encode_utf8(&mut utf8));
+        let encoded: &[u8] = if unmappable { b"?" } else { &encoded };
         if bytes.len() + encoded.len() > max_bytes {
             break;
         }
-        bytes.extend_from_slice(&encoded);
+        bytes.extend_from_slice(encoded);
     }
     bytes
 }
@@ -311,9 +307,13 @@ mod tests {
     }
 
     #[test]
-    fn test_encode_bounded_keeps_unmappable_replacements_whole() {
-        assert_eq!(encode_bounded("ab中", encoding_rs::WINDOWS_1252, 100), b"ab&#20013;");
-        assert_eq!(encode_bounded("ab中", encoding_rs::WINDOWS_1252, 6), b"ab");
+    fn test_encode_bounded_writes_a_question_mark_for_what_the_encoding_lacks() {
+        assert_eq!(encode_bounded("Łódź 😀", encoding_rs::WINDOWS_1252, 100), b"?\xf3d? ?");
+        assert_eq!(encode_bounded("ab中", encoding_rs::WINDOWS_1252, usize::MAX), b"ab?");
+        assert_eq!(encode_bounded("ab中", encoding_rs::WINDOWS_1252, 3), b"ab?");
+        assert_eq!(encode_bounded("ab中", encoding_rs::WINDOWS_1252, 2), b"ab");
+        // Text that already holds a reference is left alone.
+        assert_eq!(encode_bounded("&#321;", encoding_rs::WINDOWS_1252, 100), b"&#321;");
     }
 
     #[test]

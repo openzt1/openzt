@@ -367,7 +367,7 @@ pub(crate) mod show_awards_detour {
     use tracing::error;
 
     use super::*;
-    use crate::encoding_utils::encode_to_ansi;
+    use crate::encoding_utils::{encode_bounded, game_encoding};
 
     const AWARDS_LIST_ELEMENT_ID: i32 = 0x101c;
     const AWARD_LIST_ITEM_COLOR: u32 = 0x00ff_00ff;
@@ -384,13 +384,13 @@ pub(crate) mod show_awards_detour {
     /// comparison can confirm the top byte of a real `tooltip_id` is always `0` in practice.
     #[allow(clippy::manual_dangling_ptr)] // literal sentinel value `1`, not a real pointer
     fn add_award_to_list_box(list_box: *const u32, text: &str, icon: &str, tooltip_id: i32) {
-        let mut encoded_text = encode_to_ansi(text);
+        let mut encoded_text = encode_bounded(text, game_encoding(), usize::MAX);
         let text_len = encoded_text.len() as u32;
         encoded_text.push(0);
         let text_start = encoded_text.as_ptr() as u32;
         let text_buffer = ZTBufferString::from_raw_parts(text_start, text_start + text_len, text_start + encoded_text.len() as u32);
 
-        let mut encoded_icon = encode_to_ansi(icon);
+        let mut encoded_icon = encode_bounded(icon, game_encoding(), usize::MAX);
         encoded_icon.push(0);
         let icon_ptr = encoded_icon.as_ptr();
 

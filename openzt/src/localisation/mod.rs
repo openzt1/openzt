@@ -12,7 +12,7 @@ use encoding_rs::Encoding;
 pub(crate) use fluent_bundle::FluentArgs;
 use unic_langid::LanguageIdentifier;
 
-use bundles::{entry_name, ModBundles};
+use bundles::{entry_name, ModBundles, Problem};
 use specifiers::takes_one_string_in_build_string;
 
 /// Whether `name` is a Fluent identifier: `[a-zA-Z][a-zA-Z0-9_-]*`.
@@ -25,7 +25,7 @@ pub(crate) fn init() {
     game::init();
 }
 
-/// Whether `path`, within a mod, is one of its `locales/<tag>/**.ftl` files.
+/// Whether `path`, within a mod, is a `.ftl` file under `locales/`, read or not.
 pub(crate) fn is_locale_file(path: &str) -> bool {
     bundles::locale_directory(path).is_some()
 }
@@ -54,6 +54,26 @@ impl<'a> Reference<'a> {
         let valid = mod_id.is_none_or(|id| !id.is_empty()) && is_identifier(message) && attribute.is_none_or(is_identifier);
         valid.then_some(Self { mod_id, message, attribute })
     }
+}
+
+/// [`ModBundles::require`], with each locale it stops worded by what each reader will get.
+fn require(bundles: &mut ModBundles, message: &str, attribute: Option<&str>, variant: bool, problem: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    let found = bundles.require(message, attribute, problem);
+    let name = entry_name(message, attribute);
+    let instead = match bundles.served_from(message, attribute, variant) {
+        Some(locale) => format!("the {locale} text is used"),
+        None => "the reference is shown as written".to_string(),
+    };
+    found
+        .into_iter()
+        .map(|(locale, problem)| match problem {
+            Problem::NeedsArguments(variables) => format!(
+                "`{name}` for {locale} takes {}, so only text OpenZT passes that to shows it; where the game reads it itself, {instead}",
+                variables.join(" and ")
+            ),
+            Problem::Unfit(problem) => format!("`{name}` for {locale} is not used, and {instead}: {problem}"),
+        })
+        .collect()
 }
 
 /// A check made of a mod's messages, kept to be run again when its files are replaced.
@@ -169,21 +189,29 @@ impl Localisation {
         if let Some(Reference { mod_id, message, attribute }) = Reference::parse(reference) {
             let mod_id = mod_id.unwrap_or(current_mod);
             if let Some(bundles) = self.mods.get_mut(mod_id) {
-                let mut found = bundles.require(message, attribute, |_| None);
-                if attribute.is_none() {
-                    for variant in ["long", "the"] {
-                        found.extend(bundles.require(message, Some(variant), |_| None));
-                    }
-                }
                 // The caller names the mod the reference is written in.
                 let owner = if mod_id == current_mod { String::new() } else { format!("mod `{mod_id}`: ") };
-                warnings.extend(found.into_iter().map(|warning| format!("{owner}{warning}")));
-            }
-            if self.format(mod_id, message, attribute, None).is_some() {
-                return warnings;
+                let found = require(bundles, message, attribute, false, |_| None);
+                let explained = !found.is_empty();
+                warnings.extend(found);
+                if attribute.is_none() {
+                    for variant in ["long", "the"] {
+                        warnings.extend(require(bundles, message, Some(variant), true, |_| None));
+                    }
+                }
+                warnings = warnings.into_iter().map(|warning| format!("{owner}{warning}")).collect();
+                if bundles.served_from(message, attribute, false).is_some() {
+                    return warnings;
+                }
+                if bundles.takes_arguments(message, attribute) {
+                    if !explained {
+                        warnings.push(format!("`{reference}` takes arguments, so only text OpenZT passes them to shows its message; where the game reads it itself, it is shown as written"));
+                    }
+                    return warnings;
+                }
             }
         }
-        warnings.push(format!("`{reference}` does not name a message that needs no arguments, so the game shows it as written"));
+        warnings.push(format!("`{reference}` does not name a message the game can use, so it is shown as written"));
         warnings
     }
 
@@ -194,7 +222,7 @@ impl Localisation {
         let Some(bundles) = self.mods.get_mut(mod_id) else {
             return Vec::new();
         };
-        let found = bundles.require(message, attribute, |text| {
+        let found = require(bundles, message, attribute, false, |text| {
             (!takes_one_string_in_build_string(text)).then(|| "a food name needs one `%s`, for how full the food is".to_string())
         });
         found.into_iter().map(|warning| format!("mod `{mod_id}`: {warning}")).collect()
@@ -350,7 +378,7 @@ mod tests {
         assert_eq!(resolve(&localisation, "@nothing", None), None);
 
         // Rejected for the game's own loader, still served with arguments.
-        assert_eq!(localisation.check_reference("a.mod", "field", "@gift").len(), 3);
+        assert_eq!(localisation.check_reference("a.mod", "field", "@gift").len(), 2);
         assert_eq!(localisation.resolve("a.mod", "@gift", None), "@gift");
         assert_eq!(localisation.resolve_with_arguments("a.mod", "@gift", None, &args).as_deref(), Some("Spende: $5"));
 
@@ -453,11 +481,50 @@ mod tests {
         assert_eq!(check(&mut localisation, "@panda").len(), 1);
         assert_eq!(localisation.resolve_variant("a.mod", "@panda", "long"), "Panda");
 
-        for (reference, count) in [("@needs", 2), ("@nothing", 1), ("@other:hello", 1), ("@panda.help", 1), ("@9", 1)] {
+        for reference in ["@nothing", "@other:hello", "@panda.help", "@9"] {
             let warnings = check(&mut localisation, reference);
-            assert_eq!(warnings.len(), count, "{reference}: {warnings:?}");
-            assert!(warnings.last().unwrap().contains(reference), "{warnings:?}");
+            assert_eq!(warnings.len(), 1, "{reference}: {warnings:?}");
+            assert!(warnings[0].contains(reference) && warnings[0].contains("shown as written"), "{warnings:?}");
         }
+    }
+
+    #[test]
+    fn test_warnings_say_who_gets_the_message_and_what_others_get() {
+        let files = [
+            ("locales/de-DE/a.ftl", "gift = { $money } von { $who }\nchow = { $fullness }\nbroken = { nowhere }\nfine = Gut"),
+            ("locales/en-US/a.ftl", "chow = Chow\nbroken = Broken\nfine = { $who }"),
+        ];
+        let (mut localisation, _) = localisation("de-DE", None, &files);
+        let mut check = |reference| localisation.check_reference("a.mod", "field", reference);
+        let by_openzt = "so only text OpenZT passes that to shows it; where the game reads it itself,";
+
+        assert_eq!(
+            check("@gift"),
+            [format!("mod `a.mod`, `field`: `gift` for de-DE takes $money and $who, {by_openzt} the reference is shown as written")]
+        );
+        // A second text naming it gets no second report of the locale, but is still told what it shows.
+        assert_eq!(
+            check("@gift"),
+            ["mod `a.mod`, `field`: `@gift` takes arguments, so only text OpenZT passes them to shows its message; where the game reads it itself, it is shown as written"]
+        );
+        assert_eq!(check("@chow"), [format!("mod `a.mod`, `field`: `chow` for de-DE takes $fullness, {by_openzt} the en-US text is used")]);
+        assert_eq!(check("@broken"), ["mod `a.mod`, `field`: `broken` for de-DE is not used, and the en-US text is used: Resolver error: Unknown message: nowhere"]);
+        // en-US is behind a locale that serves everyone, so nothing is lost there.
+        assert_eq!(check("@fine"), Vec::<String>::new());
+        assert_eq!(localisation.resolve("a.mod", "@broken", None), "Broken");
+    }
+
+    #[test]
+    fn test_loose_files_are_reported() {
+        let files = [("locales/de-DE.ftl", "panda = Panda"), ("Locales\\animals.FTL", "yak = Yak"), ("locales/notes.txt", "x"), ("locales/en-US/a.ftl", "good = Good")];
+        let (localisation, warnings) = localisation("de-DE", None, &files);
+        assert_eq!(
+            warnings,
+            ["Locales\\animals.FTL", "locales/de-DE.ftl"]
+                .map(|path| format!("mod `a.mod`: {path}: not read, as it is not in a locale's directory; move it to locales/<locale>/"))
+        );
+        assert_eq!(format(&localisation, "panda"), None);
+        assert!(is_locale_file("locales/de-DE.ftl") && !is_locale_file("locales/notes.txt") && !is_locale_file("de-DE.ftl"));
     }
 
     #[test]
@@ -474,7 +541,7 @@ mod tests {
         assert_eq!(format(&localisation, "chow").as_deref(), Some("Futter %s"));
 
         let warnings = replace(&mut localisation, "chow = Futter\nsign = { $who }");
-        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(warnings.iter().any(|w| w.starts_with("mod `a.mod`, `strings.sign`: ")), "{warnings:?}");
         assert_eq!(format(&localisation, "chow"), None);
 
