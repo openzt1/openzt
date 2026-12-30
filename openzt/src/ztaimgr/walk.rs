@@ -255,7 +255,7 @@ unsafe fn play_terrain_set(call: u32, index: u32, unit: u32, play_set: unsafe fn
 pub(super) const AI_VTABLE_CONVERT_CONSTANT_PARAM: u32 = 0x34;
 /// Entity vtable slot `setStopAtEnd(bool)`.
 pub(super) const ENTITY_VTABLE_SET_STOP_AT_END: u32 = 0xdc;
-/// Offset of the call's second flag byte, which `fPlayTimeF` forwards to `fPlayTime`.
-pub(super) const CALL_FLAG_B_OFFSET: u32 = 0x19;
+/// Offset of the call's wait-mode byte, which `fPlayTimeF` forwards to `fPlayTime`.
+pub(super) const CALL_WAIT_MODE_OFFSET: u32 = 0x19;
 /// Milliseconds per second: `fPlayTimeF` converts its duration parameter to milliseconds.
 pub(super) const MILLIS_PER_SECOND: u32 = 1000;

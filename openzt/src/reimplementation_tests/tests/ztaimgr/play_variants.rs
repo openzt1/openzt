@@ -27,8 +27,8 @@ pub(crate) fn run_ztaimgr_f_play_special_f_test(failure_log: &mut Option<std::fs
             SpecialString::None => "none",
             SpecialString::Reverse => "rev",
             SpecialString::PingPong => "pp",
-            SpecialString::ModeA => "ma",
-            SpecialString::ModeB => "mb",
+            SpecialString::Normal => "ma",
+            SpecialString::Wait => "mb",
         };
         unsafe { text(string) == expected }
     }
@@ -56,8 +56,8 @@ pub(crate) fn run_ztaimgr_f_play_special_f_test(failure_log: &mut Option<std::fs
         let call = Call::new("fPlaySpecial", &params);
         unsafe { *((call.ptr() as u32 + 0x19) as *mut u8) = 0xff };
         let result = unsafe { f_play_special_f(0x1000, call.ptr() as u32, 0x2000, &ops) };
-        let flag_b = unsafe { *((call.ptr() as u32 + 0x19) as *const u8) };
-        (Some(result), LOG.lock().unwrap().clone(), flag_b)
+        let wait_mode = unsafe { *((call.ptr() as u32 + 0x19) as *const u8) };
+        (Some(result), LOG.lock().unwrap().clone(), wait_mode)
     };
     let s = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
 
@@ -80,10 +80,10 @@ pub(crate) fn run_ztaimgr_f_play_special_f_test(failure_log: &mut Option<std::fs
         (["a", "none", "0", "3", "ma"], Some(true), s(&["special(a,none,0,3,ma)"]), 0xff),
         (["a", "snd", "2", "3", "ma"], Some(false), s(&[]), 0xff),
     ];
-    for (params, expected_result, expected_log, expected_flag_b) in cases {
-        let (result, entries, flag_b) = run(params);
-        if result != expected_result || entries != expected_log || flag_b != expected_flag_b {
-            failures.push(format!("{params:?}: got {result:?} {entries:?} flagB {flag_b:#x}, expected {expected_result:?} {expected_log:?} flagB {expected_flag_b:#x}"));
+    for (params, expected_result, expected_log, expected_wait_mode) in cases {
+        let (result, entries, wait_mode) = run(params);
+        if result != expected_result || entries != expected_log || wait_mode != expected_wait_mode {
+            failures.push(format!("{params:?}: got {result:?} {entries:?} wait mode {wait_mode:#x}, expected {expected_result:?} {expected_log:?} wait mode {expected_wait_mode:#x}"));
         }
     }
 

@@ -160,23 +160,23 @@ pub(crate) unsafe fn destroy_entity(this: u32) {
 }
 
 /// `BFEntity::setBS(name, callFlag, force, clearMode)`: replaces the entity's current behavior set with
-/// `name`. Unless a finished, unforced set is already running (`dirty` set, `+0x6c` clear, `force` 0), it tears
+/// `name`. Unless a finished, unforced set is already running (`running` set, `+0x6c` clear, `force` 0), it tears
 /// down the child, call list, strings and parsed call, resets the flags, assigns the name (the entity's `+0x6c`
 /// byte becomes `call_flag`), loads the script when the name is non-empty, clears the mixer by `clear_mode`
-/// (`0` total, `1` everything, else untouched) and marks the set pending when forced. Returns whether the
+/// (`0` total, `1` everything, else untouched) and requests a restart when forced. Returns whether the
 /// script loaded. `name` is passed by value and its buffer is freed to the pool on return, as vanilla does.
 pub(crate) unsafe fn set_bs(this: u32, name: RawString, call_flag: u8, force: u8, clear_mode: i32) -> bool {
     let mut loaded = false;
     let set = unsafe { ref_from_memory::<BfBehaviorSet>(this + EMBEDDED_SET) };
-    if set.dirty == 0 || set.flag_58 != 0 || force != 0 {
-        write_live!(set, dirty, 0u8);
+    if set.running == 0 || set.replaceable != 0 || force != 0 {
+        write_live!(set, running, 0u8);
         unsafe {
             set.kill_child();
             set.erase_list();
             set.clear();
             clear_string(std::ptr::addr_of!(set.name));
         }
-        write_live!(set, flag_58, 1u8);
+        write_live!(set, replaceable, 1u8);
         unsafe {
             clear_string(std::ptr::addr_of!(set.current_call));
             reset_call(std::ptr::addr_of!(set.call) as *const u32);
@@ -184,15 +184,15 @@ pub(crate) unsafe fn set_bs(this: u32, name: RawString, call_flag: u8, force: u8
             set.kill_child();
         }
         write_live!(set, loaded, 0u8);
-        write_live!(set, removed, 0u8);
-        write_live!(set, dirty, 0u8);
-        write_live!(set, pending, 0u8);
+        write_live!(set, call_done, 0u8);
+        write_live!(set, running, 0u8);
+        write_live!(set, restart_requested, 0u8);
         unsafe {
             write(this + 0xf8, 0u8);
             write(this + 0xf9, 1u8);
             set.set_name(&name);
         }
-        write_live!(set, flag_58, call_flag);
+        write_live!(set, replaceable, call_flag);
         if name.begin != name.end {
             loaded = unsafe { set.load() };
             match clear_mode {
@@ -202,7 +202,7 @@ pub(crate) unsafe fn set_bs(this: u32, name: RawString, call_flag: u8, force: u8
             }
         }
         if force != 0 {
-            write_live!(set, pending, 1u8);
+            write_live!(set, restart_requested, 1u8);
         }
     }
     unsafe { free_buffer(name.begin as *mut u8, (name.capacity as usize).wrapping_sub(name.begin as usize), 1) };
@@ -531,28 +531,28 @@ pub(crate) unsafe fn set_name(this: u32, name: u32) {
 }
 
 /// `BFEntity::clearBS`: empties the embedded set's name, current call text, call name, call arguments and
-/// call list, drops the child, sets the set's `+0x58` flag (entity `+0x6c`), clears its loaded, removed, dirty
-/// and pending bytes (entity `+0x70`, `+0x6e`, `+0x6d`, `+0x6f`) and returns 1 in `AL`. Unlike `reset_call`,
+/// call list, drops the child, sets the set replaceable (entity `+0x6c`), clears its loaded, call-done, running
+/// and restart bytes (entity `+0x70`, `+0x6e`, `+0x6d`, `+0x6f`) and returns 1 in `AL`. Unlike `reset_call`,
 /// the call name is only emptied when it is not already empty.
 pub(crate) unsafe fn clear_bs(this: u32) -> u32 {
     let set = unsafe { ref_from_memory::<BfBehaviorSet>(this + EMBEDDED_SET) };
     unsafe { clear_string(std::ptr::addr_of!(set.name)) };
-    write_live!(set, flag_58, 1u8);
+    write_live!(set, replaceable, 1u8);
     unsafe { clear_string(std::ptr::addr_of!(set.current_call)) };
     unsafe { clear_string(std::ptr::addr_of!(set.call) as *const RawString) };
     let call = &set.call;
     unsafe { clear_call_args(std::ptr::addr_of!(set.call) as u32) };
-    write_live!(call, result_flag, 0u8);
-    write_live!(call, flag_19, 0u8);
-    write_live!(call, flag_1a, 0u8);
+    write_live!(call, done, 0u8);
+    write_live!(call, wait_mode, 0u8);
+    write_live!(call, unused_1a, 0u8);
     unsafe {
         set.erase_list();
         set.kill_child();
     }
     write_live!(set, loaded, 0u8);
-    write_live!(set, removed, 0u8);
-    write_live!(set, dirty, 0u8);
-    write_live!(set, pending, 0u8);
+    write_live!(set, call_done, 0u8);
+    write_live!(set, running, 0u8);
+    write_live!(set, restart_requested, 0u8);
     1
 }
 

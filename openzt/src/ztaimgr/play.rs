@@ -11,16 +11,16 @@ pub enum SpecialString {
     Reverse,
     PingPong,
     /// The vanilla strings at `[0x0064bdac]` and `[0x0064bda8]`, the two plain play-mode names `fPlaySpecialF`
-    /// compares its fifth parameter against (the second also sets the call's second flag). Their text is not
-    /// identified.
-    ModeA,
-    ModeB,
+    /// compares its fifth parameter against, `"normal"` and `"wait"` (the second also sets the call's wait-mode
+    /// byte, which `fPlayTime` receives and ignores).
+    Normal,
+    Wait,
 }
 
 pub(super) const RVA_PLAY_REVERSE_STRING: u32 = 0x0024_3620;
 pub(super) const RVA_PLAY_PING_PONG_STRING: u32 = 0x0024_3624;
-pub(super) const RVA_PLAY_MODE_A_STRING: u32 = 0x0024_bdac;
-pub(super) const RVA_PLAY_MODE_B_STRING: u32 = 0x0024_bda8;
+pub(super) const RVA_PLAY_NORMAL_STRING: u32 = 0x0024_bdac;
+pub(super) const RVA_PLAY_WAIT_STRING: u32 = 0x0024_bda8;
 pub(super) const UNIT_TYPE: u32 = 0x128;
 pub(super) const AI_DEFAULT_ANIM: u32 = 0xd0;
 pub(super) const ENTITY_VT_DEFAULT_ANIM: u32 = 0x8c;
@@ -124,8 +124,8 @@ pub(super) unsafe fn special_string_is(which: SpecialString, string: u32) -> boo
         SpecialString::None => RVA_NO_SOUND_STRING,
         SpecialString::Reverse => RVA_PLAY_REVERSE_STRING,
         SpecialString::PingPong => RVA_PLAY_PING_PONG_STRING,
-        SpecialString::ModeA => RVA_PLAY_MODE_A_STRING,
-        SpecialString::ModeB => RVA_PLAY_MODE_B_STRING,
+        SpecialString::Normal => RVA_PLAY_NORMAL_STRING,
+        SpecialString::Wait => RVA_PLAY_WAIT_STRING,
     };
     let cell = get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + rva);
     if cell == 0 {

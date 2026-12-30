@@ -395,7 +395,7 @@ pub(super) mod ztaimgr_detours {
     }
 
     #[detour(F_PLAY_TIME)]
-    unsafe extern "thiscall" fn f_play_time_detour(_this: *const u32, name: *const c_void, millis: i32, unit: *const u32, done: *const i8, _flag_b: i8) -> bool {
+    unsafe extern "thiscall" fn f_play_time_detour(_this: *const u32, name: *const c_void, millis: i32, unit: *const u32, done: *const i8, _wait_mode: i8) -> bool {
         unsafe { f_play_time(name as u32, millis as u32, unit as u32, done as *const u8, &PLAY_TIME_VANILLA_OPS) }
     }
 
@@ -411,8 +411,8 @@ pub(super) mod ztaimgr_detours {
 
     #[detour(F_PLAY_SOUND)]
     unsafe extern "thiscall" fn f_play_sound_detour(this: *const u32, sound: *const i8, unit: *const i32, done: *const u8) -> u32 {
-        let mode_a = get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + RVA_PLAY_MODE_A_STRING);
-        u32::from(unsafe { f_play_sound(this as u32, sound as u32, unit as u32, done, mode_a, play_special_f_forward) })
+        let normal_mode = get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + RVA_PLAY_NORMAL_STRING);
+        u32::from(unsafe { f_play_sound(this as u32, sound as u32, unit as u32, done, normal_mode, play_special_f_forward) })
     }
 
     #[detour(F_PLAY_SPECIAL_F)]
@@ -932,8 +932,8 @@ pub(super) mod ztaimgr_detours {
             unsafe { super::F_PLAY_WITH_BASE_F_DETOUR.call(this, call, unit, reverse, ping_pong) }
         }
 
-        pub(crate) fn f_play_time(this: *const u32, name: *const c_void, millis: i32, unit: *const u32, done: *const i8, flag_b: i8) -> bool {
-            unsafe { super::F_PLAY_TIME_DETOUR.call(this, name, millis, unit, done, flag_b) }
+        pub(crate) fn f_play_time(this: *const u32, name: *const c_void, millis: i32, unit: *const u32, done: *const i8, wait_mode: i8) -> bool {
+            unsafe { super::F_PLAY_TIME_DETOUR.call(this, name, millis, unit, done, wait_mode) }
         }
 
         pub(crate) fn f_play_with_sound(anim_name: *const c_void, sound_name: *const c_void, unit: *const u32, done: *const i8) -> bool {

@@ -11,9 +11,10 @@
 //! `+0x00` `vector<string>` stack of active child-set names; `+0x0c` the parsed `BFFunctionCall`
 //! (see `bfscriptmgr.rs`); `+0x28` `vector<string>` call list; `+0x34` string, the call text being executed;
 //! `+0x40` string, the set's name; `+0x4c` child set; `+0x50` entity; `+0x54` pointer derived from the entity;
-//! `+0x58` flag set by `clear`; `+0x59` dirty (set by `setName` and `executeCall`); `+0x5a` "child removed /
-//! reparse needed", also the `done` out-parameter `ZTAIMgr::executeCall` writes; `+0x5b` entity flag
-//! pending; `+0x5c` loaded. Strings are `{begin, end, cap}`.
+//! `+0x58` replaceable (a later `setBS` may replace the running set without forcing); `+0x59` running (set by
+//! `setName` and `executeCall`); `+0x5a` current call done, so the next execute parses the next one (also the
+//! `done` out-parameter `ZTAIMgr::executeCall` writes); `+0x5b` restart requested; `+0x5c` loaded. Strings are
+//! `{begin, end, cap}`.
 //!
 //! ## Behaviour a reader should know
 //! - `executeCall`'s early checks (null entity, empty name, null `+0x54`, not loaded) only store `*out = true`,
@@ -58,8 +59,8 @@ const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
 const AIMGR_VTABLE_EXECUTE_CALL: u32 = 0xc;
 /// `BFEntity` vtable slot called after a freshly parsed call was accepted.
 const ENTITY_VTABLE_AFTER_PARSE: u32 = 0x4c;
-/// Byte in the entity that `execute` sets when it consumes the pending flag.
-const ENTITY_PENDING_FLAG: u32 = 0xd6;
+/// The mixer's "links changed" byte in the entity, which `execute` sets when it consumes a restart request.
+const ENTITY_MIXER_CHANGED_FLAG: u32 = 0xd6;
 /// Vtable slot `BFEntityType::loadBSFunctions(this, vector<const char*>* out, string* name) -> bool` on the
 /// entity's type object (`entity+0x128`). Overridden by `ZTGuestType`, `ZTAnimalType`, `BFUnitType` and
 /// `ZTUnitType`, so it is called through the vtable.
@@ -86,10 +87,10 @@ pub(crate) struct BfBehaviorSet {
     pub(crate) child: *const BfBehaviorSet,
     pub(crate) entity: *const u32,
     pub(crate) field_54: *const u32,
-    pub(crate) flag_58: u8,
-    pub(crate) dirty: u8,
-    pub(crate) removed: u8,
-    pub(crate) pending: u8,
+    pub(crate) replaceable: u8,
+    pub(crate) running: u8,
+    pub(crate) call_done: u8,
+    pub(crate) restart_requested: u8,
     pub(crate) loaded: u8,
     pub _live: LiveMemory,
 }
@@ -117,7 +118,7 @@ impl BfBehaviorSet {
         unsafe { strvec_pop(self as *const BfBehaviorSet as u32) };
     }
 
-    /// `BFBehaviorSet::setName`: false for an empty name, else assigns `+0x40` and marks the set dirty.
+    /// `BFBehaviorSet::setName`: false for an empty name, else assigns `+0x40` and marks the set running.
     pub(crate) unsafe fn set_name(&self, name: *const RawString) -> bool {
         let source = unsafe { &*name };
         if source.begin == source.end {
@@ -127,7 +128,7 @@ impl BfBehaviorSet {
         if name != own {
             unsafe { string_assign(own as StringSlot, source.bytes()) };
         }
-        write_live!(self, dirty, 1u8);
+        write_live!(self, running, 1u8);
         true
     }
 
@@ -140,7 +141,7 @@ impl BfBehaviorSet {
         unsafe { clear_string(std::ptr::addr_of!(self.call) as *const RawString) };
     }
 
-    /// `BFBehaviorSet::killChild`: destroys the child set, pops its name and flags a reparse. A set without a
+    /// `BFBehaviorSet::killChild`: destroys the child set, pops its name and marks the current call done. A set without a
     /// child is left untouched.
     pub(crate) unsafe fn kill_child(&self) {
         let child = self.child;
@@ -153,13 +154,13 @@ impl BfBehaviorSet {
         }
         write_live!(self, child, std::ptr::null());
         unsafe { self.pop_stack() };
-        write_live!(self, removed, 1u8);
+        write_live!(self, call_done, 1u8);
     }
 
     /// `BFBehaviorSet::clear`.
     pub(crate) unsafe fn clear(&self) {
         unsafe { clear_string(std::ptr::addr_of!(self.name)) };
-        write_live!(self, flag_58, 1u8);
+        write_live!(self, replaceable, 1u8);
         unsafe {
             clear_string(std::ptr::addr_of!(self.current_call));
             reset_call(std::ptr::addr_of!(self.call) as *const u32);
@@ -167,9 +168,9 @@ impl BfBehaviorSet {
             self.kill_child();
         }
         write_live!(self, loaded, 0u8);
-        write_live!(self, removed, 0u8);
-        write_live!(self, dirty, 0u8);
-        write_live!(self, pending, 0u8);
+        write_live!(self, call_done, 0u8);
+        write_live!(self, running, 0u8);
+        write_live!(self, restart_requested, 0u8);
     }
 
     /// `BFBehaviorSet::executeHead`: runs the first call-list entry through a private copy, since executing it
@@ -193,17 +194,17 @@ impl BfBehaviorSet {
         let call_text = call_text as *const RawString;
         let call = std::ptr::addr_of!(self.call);
         let mut parsed = false;
-        if self.removed != 0 || self.call.name_begin == self.call.name_end {
+        if self.call_done != 0 || self.call.name_begin == self.call.name_end {
             let own = std::ptr::addr_of!(self.current_call);
             if call_text != own {
                 let source = unsafe { &*call_text };
                 unsafe { string_assign(own as StringSlot, source.bytes()) };
             }
             unsafe { parse_function(call_text as *const u32, call as *const u32) };
-            write_live!(self, removed, 0u8);
+            write_live!(self, call_done, 0u8);
             parsed = true;
         }
-        write_live!(self, dirty, 1u8);
+        write_live!(self, running, 1u8);
 
         let manager = get_from_memory::<u32>(GLOBAL_ZTAIMGR);
         if manager == 0 {
@@ -213,7 +214,7 @@ impl BfBehaviorSet {
         let vtable = get_from_memory::<u32>(manager);
         let slot = get_from_memory::<u32>(vtable + AIMGR_VTABLE_EXECUTE_CALL);
         let dispatch = unsafe { function_at::<unsafe extern "thiscall" fn(u32, u32, u32, u32) -> u8>(slot) };
-        let result = unsafe { dispatch(manager, call as u32, self.entity as u32, std::ptr::addr_of!(self.removed) as u32) };
+        let result = unsafe { dispatch(manager, call as u32, self.entity as u32, std::ptr::addr_of!(self.call_done) as u32) };
         unsafe { out.write_volatile((result == 0) as u8) };
         if result != 0 && parsed {
             let vtable = get_from_memory::<u32>(self.entity as u32);
@@ -225,22 +226,22 @@ impl BfBehaviorSet {
 
 /// The operations `BFBehaviorSet::execute` performs on a set, so its loop can be run over a script.
 trait ExecuteOps {
-    fn dirty(&self) -> bool;
-    fn removed(&self) -> bool;
-    fn pending(&self) -> bool;
+    fn running(&self) -> bool;
+    fn call_done(&self) -> bool;
+    fn restart_requested(&self) -> bool;
     fn list_len(&self) -> u32;
-    /// Flags the entity's pending bit and clears the set's own.
-    fn take_pending(&mut self);
+    /// Sets the entity's mixer byte and clears the restart request.
+    fn take_restart(&mut self);
     fn remove_head(&mut self);
-    /// Clears dirty, kills the child, erases the list and clears the set.
+    /// Clears running, kills the child, erases the list and clears the set.
     fn finish(&mut self);
     fn execute_head(&mut self, result: &mut u8);
     fn has_child(&self) -> bool;
-    fn child_dirty(&self) -> bool;
-    /// `executeChild`: returns the child's result and may set `removed`.
+    fn child_running(&self) -> bool;
+    /// `executeChild`: returns the child's result and may set `call_done`.
     fn execute_child(&mut self) -> bool;
     fn kill_child(&mut self);
-    fn set_removed(&mut self);
+    fn set_call_done(&mut self);
 }
 
 /// `execute`'s loop. Returns the result byte, or `None` when it ran more than `max_iterations` times (vanilla
@@ -248,14 +249,14 @@ trait ExecuteOps {
 fn run_execute(ops: &mut dyn ExecuteOps, max_iterations: usize) -> Option<u8> {
     let mut result = 0u8;
     for _ in 0..max_iterations {
-        if ops.dirty() && ops.removed() {
-            if ops.pending() {
-                ops.take_pending();
+        if ops.running() && ops.call_done() {
+            if ops.restart_requested() {
+                ops.take_restart();
             } else {
                 ops.remove_head();
             }
-        } else if ops.pending() {
-            ops.take_pending();
+        } else if ops.restart_requested() {
+            ops.take_restart();
         }
 
         if ops.list_len() == 0 {
@@ -265,16 +266,16 @@ fn run_execute(ops: &mut dyn ExecuteOps, max_iterations: usize) -> Option<u8> {
                 ops.execute_head(&mut result);
             } else {
                 result = ops.execute_child() as u8;
-                if ops.has_child() && !ops.child_dirty() {
+                if ops.has_child() && !ops.child_running() {
                     ops.kill_child();
                 }
             }
             if result != 0 {
-                ops.set_removed();
+                ops.set_call_done();
                 ops.finish();
             }
         }
-        if !ops.removed() || ops.list_len() == 0 {
+        if !ops.call_done() || ops.list_len() == 0 {
             return Some(result);
         }
     }
@@ -284,21 +285,21 @@ fn run_execute(ops: &mut dyn ExecuteOps, max_iterations: usize) -> Option<u8> {
 struct LiveSet<'a>(&'a BfBehaviorSet);
 
 impl ExecuteOps for LiveSet<'_> {
-    fn dirty(&self) -> bool {
-        self.0.dirty != 0
+    fn running(&self) -> bool {
+        self.0.running != 0
     }
-    fn removed(&self) -> bool {
-        self.0.removed != 0
+    fn call_done(&self) -> bool {
+        self.0.call_done != 0
     }
-    fn pending(&self) -> bool {
-        self.0.pending != 0
+    fn restart_requested(&self) -> bool {
+        self.0.restart_requested != 0
     }
     fn list_len(&self) -> u32 {
         self.0.list_len()
     }
-    fn take_pending(&mut self) {
-        unsafe { ((self.0.entity as u32 + ENTITY_PENDING_FLAG) as *mut u8).write_volatile(1) };
-        write_live!(self.0, pending, 0u8);
+    fn take_restart(&mut self) {
+        unsafe { ((self.0.entity as u32 + ENTITY_MIXER_CHANGED_FLAG) as *mut u8).write_volatile(1) };
+        write_live!(self.0, restart_requested, 0u8);
     }
     fn remove_head(&mut self) {
         unsafe { self.0.remove_head() };
@@ -312,8 +313,8 @@ impl ExecuteOps for LiveSet<'_> {
     fn has_child(&self) -> bool {
         !self.0.child.is_null()
     }
-    fn child_dirty(&self) -> bool {
-        unsafe { (*self.0.child).dirty != 0 }
+    fn child_running(&self) -> bool {
+        unsafe { (*self.0.child).running != 0 }
     }
     fn execute_child(&mut self) -> bool {
         unsafe { self.0.execute_child() }
@@ -321,8 +322,8 @@ impl ExecuteOps for LiveSet<'_> {
     fn kill_child(&mut self) {
         unsafe { self.0.kill_child() };
     }
-    fn set_removed(&mut self) {
-        write_live!(self.0, removed, 1u8);
+    fn set_call_done(&mut self) {
+        write_live!(self.0, call_done, 1u8);
     }
 }
 
@@ -333,7 +334,7 @@ impl BfBehaviorSet {
 
     /// The shared tail `execute` runs when a call finished or the list ran dry: reset the set.
     unsafe fn finish(&self) {
-        write_live!(self, dirty, 0u8);
+        write_live!(self, running, 0u8);
         unsafe {
             self.kill_child();
             self.erase_list();
@@ -341,14 +342,14 @@ impl BfBehaviorSet {
         }
     }
 
-    /// `BFBehaviorSet::executeChild`: runs the child set and flags a reparse once the child has gone idle.
+    /// `BFBehaviorSet::executeChild`: runs the child set and marks the call done once the child has gone idle.
     pub(crate) unsafe fn execute_child(&self) -> bool {
         let mut result = 0u8;
         if !self.child.is_null() {
             unsafe { (*self.child).execute(&mut result) };
         }
-        if !self.child.is_null() && unsafe { (*self.child).dirty } == 0 {
-            write_live!(self, removed, 1u8);
+        if !self.child.is_null() && unsafe { (*self.child).running } == 0 {
+            write_live!(self, call_done, 1u8);
         }
         result != 0
     }
@@ -407,7 +408,7 @@ impl BfBehaviorSet {
         }
 
         if self.list_len() == 0 {
-            write_live!(self, dirty, 0u8);
+            write_live!(self, running, 0u8);
         } else {
             result = true;
             write_live!(self, loaded, 1u8);
@@ -431,7 +432,7 @@ impl BfBehaviorSet {
         let child = unsafe { &*(raw as *const BfBehaviorSet) };
         write_live!(unsafe { &*parent }, child, raw as *const BfBehaviorSet);
         unsafe { child.set_name(name) };
-        write_live!(child, removed, 0u8);
+        write_live!(child, call_done, 0u8);
         unsafe { child.load() };
         unsafe { strvec_push(self as *const BfBehaviorSet as u32, (*name).bytes()) };
         true
@@ -442,7 +443,7 @@ impl BfBehaviorSet {
     /// and fails).
     pub(crate) unsafe fn save(&self, file: *const i8) -> bool {
         let mut ok = unsafe { write_file_string(file, std::ptr::addr_of!(self.name)) };
-        ok &= unsafe { write_file_bytes(std::ptr::addr_of!(self.flag_58), 1, file) };
+        ok &= unsafe { write_file_bytes(std::ptr::addr_of!(self.replaceable), 1, file) };
         unsafe {
             ok &= write_file_string_list(file, std::ptr::addr_of!(self.stack_begin) as *const u32);
             ok &= write_file_string(file, std::ptr::addr_of!(self.current_call));
@@ -455,7 +456,7 @@ impl BfBehaviorSet {
         }
         unsafe {
             ok &= write_file_string_list(file, std::ptr::addr_of!(self.list_begin) as *const u32);
-            for flag in [std::ptr::addr_of!(self.loaded), std::ptr::addr_of!(self.removed), std::ptr::addr_of!(self.dirty), std::ptr::addr_of!(self.pending)] {
+            for flag in [std::ptr::addr_of!(self.loaded), std::ptr::addr_of!(self.call_done), std::ptr::addr_of!(self.running), std::ptr::addr_of!(self.restart_requested)] {
                 ok &= write_file_bytes(flag, 1, file);
             }
         }
@@ -474,7 +475,7 @@ impl BfBehaviorSet {
             return true;
         }
         let mut ok = unsafe { read_file_owned_string(file, std::ptr::addr_of!(self.name)) };
-        ok &= unsafe { read_file_bytes(std::ptr::addr_of!(self.flag_58) as *mut u8, 1, file) };
+        ok &= unsafe { read_file_bytes(std::ptr::addr_of!(self.replaceable) as *mut u8, 1, file) };
         let stack_count = unsafe { read_file_count(file) };
         ok &= stack_count.is_some();
         if !ok {
@@ -508,7 +509,7 @@ impl BfBehaviorSet {
         unsafe {
             self.erase_list();
             ok &= read_file_strvec(file, std::ptr::addr_of!(self.list_begin) as u32, list_count.unwrap_or(0));
-            for flag in [std::ptr::addr_of!(self.loaded), std::ptr::addr_of!(self.removed), std::ptr::addr_of!(self.dirty), std::ptr::addr_of!(self.pending)] {
+            for flag in [std::ptr::addr_of!(self.loaded), std::ptr::addr_of!(self.call_done), std::ptr::addr_of!(self.running), std::ptr::addr_of!(self.restart_requested)] {
                 ok &= read_file_bytes(flag as *mut u8, 1, file);
             }
         }
@@ -542,7 +543,7 @@ pub(crate) unsafe fn construct_set_members(base: u32) {
 }
 
 /// Tears down the set at `base` the way `BFEntity`'s destructor inlines `~BFBehaviorSet`: the child (with its
-/// name-stack entry and the removed flag), then the two strings, the call list, the call object and the name
+/// name-stack entry and the call-done flag), then the two strings, the call list, the call object and the name
 /// stack. Every buffer is freed through `owned_strings`, which hands a vanilla-built buffer back to vanilla's allocator.
 pub(crate) unsafe fn destroy_set_members(base: u32) {
     unsafe {
@@ -812,7 +813,7 @@ pub(crate) mod live_support {
             list: strings(set_ref.list_begin, set_ref.list_end),
             stack: strings(set_ref.stack_begin, set_ref.stack_end),
             has_child: !set_ref.child.is_null(),
-            flags: [set_ref.flag_58, set_ref.dirty, set_ref.removed, set_ref.pending, set_ref.loaded],
+            flags: [set_ref.replaceable, set_ref.running, set_ref.call_done, set_ref.restart_requested, set_ref.loaded],
             entity: set_ref.entity as u32,
             field_54: set_ref.field_54 as u32,
         }
@@ -839,33 +840,33 @@ mod tests {
     /// A scripted set; `execute_head`/`execute_child` pop their next result from the front of a queue.
     #[derive(Default)]
     struct Script {
-        dirty: bool,
-        removed: bool,
-        pending: bool,
+        running: bool,
+        call_done: bool,
+        restart_requested: bool,
         len: u32,
         child: bool,
-        child_dirty: bool,
+        child_running: bool,
         head_results: Vec<u8>,
         child_results: Vec<(bool, bool)>,
         log: Vec<&'static str>,
     }
 
     impl ExecuteOps for Script {
-        fn dirty(&self) -> bool {
-            self.dirty
+        fn running(&self) -> bool {
+            self.running
         }
-        fn removed(&self) -> bool {
-            self.removed
+        fn call_done(&self) -> bool {
+            self.call_done
         }
-        fn pending(&self) -> bool {
-            self.pending
+        fn restart_requested(&self) -> bool {
+            self.restart_requested
         }
         fn list_len(&self) -> u32 {
             self.len
         }
-        fn take_pending(&mut self) {
-            self.log.push("take_pending");
-            self.pending = false;
+        fn take_restart(&mut self) {
+            self.log.push("take_restart");
+            self.restart_requested = false;
         }
         fn remove_head(&mut self) {
             self.log.push("remove_head");
@@ -873,7 +874,7 @@ mod tests {
         }
         fn finish(&mut self) {
             self.log.push("finish");
-            self.dirty = false;
+            self.running = false;
             self.child = false;
             self.len = 0;
         }
@@ -884,22 +885,22 @@ mod tests {
         fn has_child(&self) -> bool {
             self.child
         }
-        fn child_dirty(&self) -> bool {
-            self.child_dirty
+        fn child_running(&self) -> bool {
+            self.child_running
         }
         fn execute_child(&mut self) -> bool {
             self.log.push("execute_child");
-            let (result, still_dirty) = self.child_results.remove(0);
-            self.child_dirty = still_dirty;
+            let (result, still_running) = self.child_results.remove(0);
+            self.child_running = still_running;
             result
         }
         fn kill_child(&mut self) {
             self.log.push("kill_child");
             self.child = false;
         }
-        fn set_removed(&mut self) {
-            self.log.push("set_removed");
-            self.removed = true;
+        fn set_call_done(&mut self) {
+            self.log.push("set_call_done");
+            self.call_done = true;
         }
     }
 
@@ -912,9 +913,9 @@ mod tests {
 
     #[test]
     fn finished_head_resets_the_set_and_reports_done() {
-        let mut script = Script { len: 1, dirty: true, head_results: vec![1], ..Default::default() };
+        let mut script = Script { len: 1, running: true, head_results: vec![1], ..Default::default() };
         assert_eq!(run_execute(&mut script, 8), Some(1));
-        assert_eq!(script.log, ["execute_head", "set_removed", "finish"]);
+        assert_eq!(script.log, ["execute_head", "set_call_done", "finish"]);
     }
 
     #[test]
@@ -925,15 +926,15 @@ mod tests {
     }
 
     #[test]
-    fn pending_is_taken_first_and_a_removed_set_keeps_looping_until_the_list_is_empty() {
-        let mut script = Script { len: 2, dirty: true, removed: true, pending: true, head_results: vec![0, 0], ..Default::default() };
+    fn restart_is_taken_first_and_a_call_done_set_keeps_looping_until_the_list_is_empty() {
+        let mut script = Script { len: 2, running: true, call_done: true, restart_requested: true, head_results: vec![0, 0], ..Default::default() };
         assert_eq!(run_execute(&mut script, 8), Some(0));
-        assert_eq!(script.log, ["take_pending", "execute_head", "remove_head", "execute_head", "remove_head", "finish"]);
+        assert_eq!(script.log, ["take_restart", "execute_head", "remove_head", "execute_head", "remove_head", "finish"]);
     }
 
     #[test]
-    fn removed_head_is_dropped_when_nothing_is_pending() {
-        let mut script = Script { len: 1, dirty: true, removed: true, ..Default::default() };
+    fn done_head_is_dropped_when_no_restart_is_requested() {
+        let mut script = Script { len: 1, running: true, call_done: true, ..Default::default() };
         assert_eq!(run_execute(&mut script, 8), Some(0));
         assert_eq!(script.log, ["remove_head", "finish"]);
     }
@@ -947,15 +948,15 @@ mod tests {
 
     #[test]
     fn busy_child_is_left_alone() {
-        let mut script = Script { len: 1, child: true, child_dirty: true, child_results: vec![(false, true)], ..Default::default() };
+        let mut script = Script { len: 1, child: true, child_running: true, child_results: vec![(false, true)], ..Default::default() };
         assert_eq!(run_execute(&mut script, 8), Some(0));
         assert_eq!(script.log, ["execute_child"]);
     }
 
     #[test]
     fn the_never_terminating_state_hits_the_bound() {
-        // removed set but not dirty, so the head is never dropped, and a busy child never finishes.
-        let mut script = Script { len: 1, removed: true, child: true, child_dirty: true, child_results: vec![(false, true); 50], ..Default::default() };
+        // call done but not running, so the head is never dropped, and a busy child never finishes.
+        let mut script = Script { len: 1, call_done: true, child: true, child_running: true, child_results: vec![(false, true); 50], ..Default::default() };
         assert_eq!(run_execute(&mut script, 50), None);
     }
 
@@ -967,8 +968,8 @@ mod tests {
         assert_eq!(std::mem::offset_of!(BfBehaviorSet, name), 0x40);
         assert_eq!(std::mem::offset_of!(BfBehaviorSet, child), 0x4c);
         assert_eq!(std::mem::offset_of!(BfBehaviorSet, entity), 0x50);
-        assert_eq!(std::mem::offset_of!(BfBehaviorSet, flag_58), 0x58);
-        assert_eq!(std::mem::offset_of!(BfBehaviorSet, removed), 0x5a);
+        assert_eq!(std::mem::offset_of!(BfBehaviorSet, replaceable), 0x58);
+        assert_eq!(std::mem::offset_of!(BfBehaviorSet, call_done), 0x5a);
         assert_eq!(std::mem::offset_of!(BfBehaviorSet, loaded), 0x5c);
     }
 }

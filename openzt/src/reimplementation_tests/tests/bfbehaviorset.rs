@@ -273,7 +273,7 @@ fn check_pole(label: &str, pole: &str, parsed: bool, (out, slot_calls): (u8, u32
 }
 
 /// `BFBEHAVIORSET_EXECUTE_CALL` and `_HEAD` share this driver. Each case runs with a stale parse (reparse
-/// forced by `removed`), no parsed call yet, and an already parsed call that is reused.
+/// forced by `call_done`), no parsed call yet, and an already parsed call that is reused.
 fn run_execute_test(test_name: &str, head: bool, failure_log: &mut Option<std::fs::File>) -> bool {
     if manager_missing() {
         write_success_line(failure_log, &format!("{test_name} (skipped: no GLOBAL_ZTAIMgr)"));
@@ -284,19 +284,19 @@ fn run_execute_test(test_name: &str, head: bool, failure_log: &mut Option<std::f
     let calls = ["fNoSuchCall(1, 2)", "fNoSuchCall()", "fOther(\"a b\")"];
 
     for call in calls {
-        for (removed, primed) in [(1u8, false), (0, false), (0, true), (1, true)] {
+        for (call_done, primed) in [(1u8, false), (0, false), (0, true), (1, true)] {
             let make = || {
                 let set = bfbehaviorset_live_support::build_set(b"set", b"", &[call.as_bytes(), b"fSecond()"], &[], entity);
                 if primed {
                     bfbehaviorset_live_support::prime_call(set, "fNoSuchCall(9)");
                 }
-                bfbehaviorset_live_support::set_flags(set, [1, 0, removed, 0, 1]);
+                bfbehaviorset_live_support::set_flags(set, [1, 0, call_done, 0, 1]);
                 set
             };
             let (real_set, port_set) = (make(), make());
             let text = VanillaString::new(call);
-            let parsed = removed != 0 || !primed;
-            let label = format!("{call:?} removed={removed} primed={primed}");
+            let parsed = call_done != 0 || !primed;
+            let label = format!("{call:?} call_done={call_done} primed={primed}");
 
             let real_result = run_pole(|out| {
                 if head {
@@ -458,7 +458,7 @@ pub(crate) fn run_bfbehaviorset_init_child_test(failure_log: &mut Option<std::fs
 }
 
 /// Builds a set for the `execute` family: a root with `list`, and an optional child that is idle
-/// (`child == 1`, `dirty == 0`) or running one more call (`child == 2`).
+/// (`child == 1`, `running == 0`) or running one more call (`child == 2`).
 fn build_execute_set(entity: u32, list: &[&[u8]], child: u8, root_flags: [u8; 5], primed: bool) -> u32 {
     let chain: &[&[u8]] = if child == 0 { &[] } else { &[b"child"] };
     let set = bfbehaviorset_live_support::build_set(b"set", b"", list, chain, entity);
@@ -477,7 +477,7 @@ fn build_execute_set(entity: u32, list: &[&[u8]], child: u8, root_flags: [u8; 5]
     set
 }
 
-/// `BFBEHAVIORSET_EXECUTE` and `_EXECUTE_CHILD` share this driver across the dirty/removed/pending flag
+/// `BFBEHAVIORSET_EXECUTE` and `_EXECUTE_CHILD` share this driver across the running/call-done/restart flag
 /// combinations, call lists of zero to two entries, and no, an idle or a running child.
 ///
 /// With `patterns == None` the real `ZTAIMgr` runs; its unknown call names always report "call finished". With
@@ -503,8 +503,8 @@ fn run_execute_family_test(test_name: &str, child_only: bool, patterns: Option<&
                 for primed in [false, true] {
                     for loaded in [1u8, 0] {
                         let root_flags = [1, flags & 1, (flags >> 1) & 1, (flags >> 2) & 1, loaded];
-                        // Vanilla's own `execute` never returns for this state: a running child leaves `removed`
-                        // set, and `removeHead` only clears it while `dirty` is set. It cannot arise in play.
+                        // Vanilla's own `execute` never returns for this state: a running child leaves `call_done`
+                        // set, and `removeHead` only clears it while `running` is set. It cannot arise in play.
                         let spins_forever = patterns.is_some() && !child_only && child == 2 && loaded == 1 && flags & 1 == 0 && (flags >> 1) & 1 == 1;
                         if spins_forever && !list.is_empty() {
                             continue;
@@ -575,7 +575,7 @@ pub(crate) fn run_bfbehaviorset_execute_child_test(failure_log: &mut Option<std:
 #[derive(Clone)]
 struct SavedSet {
     name: &'static [u8],
-    flag_58: u8,
+    replaceable: u8,
     stack: Vec<&'static [u8]>,
     current_call: &'static [u8],
     call_name: &'static [u8],
@@ -591,7 +591,7 @@ impl SavedSet {
     fn simple(name: &'static [u8]) -> Self {
         Self {
             name,
-            flag_58: 1,
+            replaceable: 1,
             stack: Vec::new(),
             current_call: b"",
             call_name: b"",
@@ -618,7 +618,7 @@ fn put_strings(out: &mut Vec<u8>, items: &[&[u8]]) {
 
 fn encode_set(set: &SavedSet, out: &mut Vec<u8>) {
     put_string(out, set.name);
-    out.push(set.flag_58);
+    out.push(set.replaceable);
     put_strings(out, &set.stack);
     put_string(out, set.current_call);
     put_string(out, set.call_name);

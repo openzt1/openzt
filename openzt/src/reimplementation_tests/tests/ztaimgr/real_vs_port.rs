@@ -721,16 +721,16 @@ pub(crate) fn run_ztaimgr_wrappers_real_vs_port_test(failure_log: &mut Option<st
         }
     };
     let none_text = global_text(0x0023_950c);
-    let mode_a = global_text(0x0024_bdac);
+    let normal_mode = global_text(0x0024_bdac);
     let mut special_unit = make_unit(false, false);
     let rows: Vec<(&str, Vec<String>, u8)> = vec![
         ("four with flag", ["a", "s", "0", "0"].iter().map(|s| s.to_string()).collect(), 1),
         ("six with flag", ["a", "s", "0", "0", "m", "x"].iter().map(|s| s.to_string()).collect(), 1),
-        ("seconds and repeat", vec!["a".into(), "s".into(), "2".into(), "3".into(), mode_a.clone()], 0),
-        ("repeat", vec!["a".into(), "s".into(), "0".into(), "2".into(), mode_a.clone()], 0),
-        ("seconds, named sound", vec!["a".into(), "s".into(), "3".into(), "0".into(), mode_a.clone()], 0),
-        ("none anim, named sound", vec![none_text.clone(), "s".into(), "0".into(), "0".into(), mode_a.clone()], 0),
-        ("none anim, named sound, flag set", vec![none_text.clone(), "s".into(), "0".into(), "0".into(), mode_a.clone()], 1),
+        ("seconds and repeat", vec!["a".into(), "s".into(), "2".into(), "3".into(), normal_mode.clone()], 0),
+        ("repeat", vec!["a".into(), "s".into(), "0".into(), "2".into(), normal_mode.clone()], 0),
+        ("seconds, named sound", vec!["a".into(), "s".into(), "3".into(), "0".into(), normal_mode.clone()], 0),
+        ("none anim, named sound", vec![none_text.clone(), "s".into(), "0".into(), "0".into(), normal_mode.clone()], 0),
+        ("none anim, named sound, flag set", vec![none_text.clone(), "s".into(), "0".into(), "0".into(), normal_mode.clone()], 1),
     ];
     for (label, params, flag) in &rows {
         for (state_label, stopped, has_type) in [("idle", false, false), ("stopped, no type", true, false), ("stopped, typed", true, true)] {

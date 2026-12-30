@@ -7,7 +7,8 @@
 //! ## Layout
 //! `BFFunctionCall`, `0x1c` bytes: `+0x00` the call name (a `{begin, end, cap}` string, the same type as
 //! `VanillaString`), `+0x0c` the argument `vector<string>` (`{begin, end, cap}`, 12-byte elements), `+0x18`
-//! the result flag, `+0x19`/`+0x1a` two further flag bytes. `parseFunction` zeroes all three flag bytes.
+//! the done flag, `+0x19` set for the `"wait"` play mode, `+0x1a` unused. `parseFunction` zeroes all three.
+//! No vanilla code reads `+0x19` to any effect or `+0x1a` at all; both are saved.
 //!
 //! ## Parsing
 //! Name is the text before the first `(`. The text after it must end in `)`. The `)` is dropped, every space and
@@ -77,9 +78,9 @@ pub(crate) struct BfFunctionCall {
     pub(crate) args_begin: *const u32,
     pub(crate) args_end: *const u32,
     pub(crate) args_capacity: *const u32,
-    pub(crate) result_flag: u8,
-    pub(crate) flag_19: u8,
-    pub(crate) flag_1a: u8,
+    pub(crate) done: u8,
+    pub(crate) wait_mode: u8,
+    pub(crate) unused_1a: u8,
     pub _live: LiveMemory,
 }
 
@@ -212,9 +213,9 @@ pub(crate) unsafe fn reset_call(dest: *const u32) {
     }
     write_live!(call, name_end, begin);
     unsafe { strvec_clear(dest as u32 + ARGS_OFFSET) };
-    write_live!(call, result_flag, 0u8);
-    write_live!(call, flag_19, 0u8);
-    write_live!(call, flag_1a, 0u8);
+    write_live!(call, done, 0u8);
+    write_live!(call, wait_mode, 0u8);
+    write_live!(call, unused_1a, 0u8);
 }
 
 /// Save files older than this version carry no behavior-set data; `load` reports success without reading.
@@ -519,7 +520,7 @@ pub(crate) mod live_support {
         let name = unsafe { &*(call as *const BfFunctionCall as *const RawString) }.bytes().to_vec();
         let count = (call.args_end as usize - call.args_begin as usize) / std::mem::size_of::<RawString>();
         let args = (0..count).map(|i| unsafe { &*(call.args_begin as *const RawString).add(i) }.bytes().to_vec()).collect();
-        CallSnapshot { name, args, flags: [call.result_flag, call.flag_19, call.flag_1a] }
+        CallSnapshot { name, args, flags: [call.done, call.wait_mode, call.unused_1a] }
     }
 
     /// `(name, is_enabled)` per detour.
@@ -545,8 +546,8 @@ mod tests {
     #[test]
     fn layout_offsets_match_vanilla() {
         assert_eq!(std::mem::offset_of!(BfFunctionCall, args_begin), 0x0c);
-        assert_eq!(std::mem::offset_of!(BfFunctionCall, result_flag), 0x18);
-        assert_eq!(std::mem::offset_of!(BfFunctionCall, flag_1a), 0x1a);
+        assert_eq!(std::mem::offset_of!(BfFunctionCall, done), 0x18);
+        assert_eq!(std::mem::offset_of!(BfFunctionCall, unused_1a), 0x1a);
     }
 
     #[test]
@@ -583,7 +584,7 @@ mod tests {
         let name = unsafe { &*(at as *const RawString) }.bytes().to_vec();
         let count = (call.args_end as usize - call.args_begin as usize) / STRING_BYTES;
         let args = (0..count).map(|i| unsafe { &*(call.args_begin as *const RawString).add(i) }.bytes().to_vec()).collect();
-        (name, args, [call.result_flag, call.flag_19, call.flag_1a])
+        (name, args, [call.done, call.wait_mode, call.unused_1a])
     }
 
     /// Every string a call hands to vanilla readers ends in a NUL after its text.
@@ -660,9 +661,9 @@ mod tests {
             set_call_name(at, b"fMoveF");
             set_call_args(at, &[b"1", b"2"]);
             let call = &mut *(at as *mut BfFunctionCall);
-            call.result_flag = 1;
-            call.flag_19 = 2;
-            call.flag_1a = 3;
+            call.done = 1;
+            call.wait_mode = 2;
+            call.unused_1a = 3;
         }
         let (name_begin, args_begin) = unsafe { ((*(at as *const RawString)).begin, (*(at as *const BfFunctionCall)).args_begin) };
         unsafe { reset_call(at as *const u32) };

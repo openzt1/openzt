@@ -27,8 +27,8 @@ pub(crate) fn run_ztaimgr_f_play_special_test(failure_log: &mut Option<std::fs::
             SpecialString::None => 1,
             SpecialString::Reverse => 2,
             SpecialString::PingPong => 3,
-            SpecialString::ModeA => 4,
-            SpecialString::ModeB => 5,
+            SpecialString::Normal => 4,
+            SpecialString::Wait => 5,
         }
     }
     unsafe fn find_anim(_: u32, name: u32) -> u32 {

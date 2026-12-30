@@ -160,8 +160,8 @@ pub(crate) fn run_ztaimgr_base_wrapper_forwarding_test(failure_log: &mut Option<
         CONVERTED.lock().unwrap().push((this, param, unit));
         7
     }
-    unsafe fn record_play_time(this: u32, name: u32, millis: u32, unit: u32, done: u32, flag_b: u32) -> u32 {
-        PLAYED_TIME.lock().unwrap().push([this, name, millis, unit, done, flag_b]);
+    unsafe fn record_play_time(this: u32, name: u32, millis: u32, unit: u32, done: u32, wait_mode: u32) -> u32 {
+        PLAYED_TIME.lock().unwrap().push([this, name, millis, unit, done, wait_mode]);
         0x255
     }
     let mut vtable = Box::new([0u32; 0x20]);

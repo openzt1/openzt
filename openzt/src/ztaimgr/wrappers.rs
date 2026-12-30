@@ -147,8 +147,8 @@ pub unsafe fn f_play_time_f(this: u32, call: u32, unit: u32, play_time: unsafe f
     }
     let begin = unsafe { call_params_begin(call) };
     let seconds = unsafe { call_virtual_args(this, AI_VTABLE_CONVERT_CONSTANT_PARAM, [begin + CALL_PARAM_SIZE, unit]) };
-    let flag_b = u32::from(get_from_memory::<u8>(call + CALL_FLAG_B_OFFSET));
-    unsafe { play_time(this, begin, seconds.wrapping_mul(MILLIS_PER_SECOND), unit, call + CALL_DONE_FLAG_OFFSET, flag_b) }
+    let wait_mode = u32::from(get_from_memory::<u8>(call + CALL_WAIT_MODE_OFFSET));
+    unsafe { play_time(this, begin, seconds.wrapping_mul(MILLIS_PER_SECOND), unit, call + CALL_DONE_FLAG_OFFSET, wait_mode) }
 }
 
 /// The animation name `fPlaySound` hands to `fPlaySpecial`: the text `0` (vanilla builds it in a temporary
@@ -156,11 +156,11 @@ pub unsafe fn f_play_time_f(this: u32, call: u32, unit: u32, play_time: unsafe f
 pub(super) const PLAY_SOUND_ANIM_NAME: &str = "0";
 
 /// `BFAIMgr::fPlaySound(sound, unit, done)`: plays a sound alone by calling `fPlaySpecial(anim "0", sound, 0, 0,
-/// plain-mode string)`. `mode_a` is the value of the `[0x0064bdac]` global (the string pointer vanilla passes);
+/// plain-mode string)`. `normal_mode` is the value of the `[0x0064bdac]` global (the string pointer vanilla passes);
 /// `play_special` is `fPlaySpecial`. Returns its result.
-pub unsafe fn f_play_sound(this: u32, sound: u32, unit: u32, done: *const u8, mode_a: u32, play_special: unsafe fn(&FPlaySpecialArgs) -> bool) -> bool {
+pub unsafe fn f_play_sound(this: u32, sound: u32, unit: u32, done: *const u8, normal_mode: u32, play_special: unsafe fn(&FPlaySpecialArgs) -> bool) -> bool {
     let anim = OwnedString::new(PLAY_SOUND_ANIM_NAME);
-    let args = FPlaySpecialArgs { this, anim_name: anim.as_ptr() as u32, sound_name: sound, seconds: 0, count: 0, special: mode_a, unit, done };
+    let args = FPlaySpecialArgs { this, anim_name: anim.as_ptr() as u32, sound_name: sound, seconds: 0, count: 0, special: normal_mode, unit, done };
     unsafe { play_special(&args) }
 }
 
@@ -194,11 +194,11 @@ pub struct PlaySpecialFOps {
 /// - both numbers set: fails;
 /// - `count` set: `fPlaySpecial` as is;
 /// - `seconds` set, sound "none" and special one of the plain modes or "none": the call becomes
-///   `fPlayTime(anim, seconds)` with its second flag set when special is `ModeB`;
+///   `fPlayTime(anim, seconds)` with its wait-mode byte set when special is `"wait"`;
 /// - neither set, sound "none": the call becomes `fPlay`/`fPlayReverse`/`fPlayPingPong` by special (plain modes
 ///   and "none" play, then every path ends in `fPlayPingPongF`, whose result is returned);
 /// - neither set, sound named, anim named: `fPlayWithSound(anim, sound)`;
-/// - neither set, sound named, anim "none": the second flag is set when special is `ModeB` and `fPlaySpecial`
+/// - neither set, sound named, anim "none": the wait-mode byte is set when special is `"wait"` and `fPlaySpecial`
 ///   runs with no duration or count.
 ///
 /// Anything else is `fPlaySpecial(anim, sound, seconds, count, special)`.
@@ -241,8 +241,8 @@ pub unsafe fn f_play_special_f(this: u32, call: u32, unit: u32, ops: &PlaySpecia
         repeat: repeat != 0,
         sound_none: is(SpecialString::None, &sound),
         anim_none: is(SpecialString::None, &anim),
-        special_mode_a: is(SpecialString::ModeA, &special),
-        special_mode_b: is(SpecialString::ModeB, &special),
+        special_normal: is(SpecialString::Normal, &special),
+        special_wait: is(SpecialString::Wait, &special),
         special_none: is(SpecialString::None, &special),
         special_reverse: is(SpecialString::Reverse, &special),
         special_ping_pong: is(SpecialString::PingPong, &special),
@@ -250,10 +250,10 @@ pub unsafe fn f_play_special_f(this: u32, call: u32, unit: u32, ops: &PlaySpecia
     match decide_play_special_f(facts) {
         PlaySpecialFAction::Fail => false,
         PlaySpecialFAction::PlaySpecial { use_seconds, use_repeat } => play_special(if use_seconds { seconds } else { 0 }, if use_repeat { repeat } else { 0 }),
-        PlaySpecialFAction::PlayTime { second_flag } => {
+        PlaySpecialFAction::PlayTime { wait_mode } => {
             unsafe { (ops.replace_params)(call, &[anim.as_ptr() as u32, duration_text.as_ptr() as u32]) };
             unsafe { (ops.set_name)(call, b"fPlayTime") };
-            save_to_memory(call + CALL_FLAG_B_OFFSET, u8::from(second_flag));
+            save_to_memory(call + CALL_WAIT_MODE_OFFSET, u8::from(wait_mode));
             unsafe { (ops.forward)(SpecialHandler::PlayTime, this, call, unit) }
         }
         PlaySpecialFAction::NoSound(kind) => {
@@ -273,8 +273,8 @@ pub unsafe fn f_play_special_f(this: u32, call: u32, unit: u32, ops: &PlaySpecia
             unsafe { (ops.forward)(SpecialHandler::PlayPingPong, this, call, unit) }
         }
         PlaySpecialFAction::PlayWithSound => rewrite(&[anim.as_ptr() as u32, sound.as_ptr() as u32], b"fPlayWithSound", SpecialHandler::PlayWithSound),
-        PlaySpecialFAction::PlaySpecialNoAnim { second_flag } => {
-            save_to_memory(call + CALL_FLAG_B_OFFSET, u8::from(second_flag));
+        PlaySpecialFAction::PlaySpecialNoAnim { wait_mode } => {
+            save_to_memory(call + CALL_WAIT_MODE_OFFSET, u8::from(wait_mode));
             play_special(0, 0)
         }
     }
@@ -287,8 +287,8 @@ pub(super) struct PlaySpecialFFacts {
     pub(super) repeat: bool,
     pub(super) sound_none: bool,
     pub(super) anim_none: bool,
-    pub(super) special_mode_a: bool,
-    pub(super) special_mode_b: bool,
+    pub(super) special_normal: bool,
+    pub(super) special_wait: bool,
     pub(super) special_none: bool,
     pub(super) special_reverse: bool,
     pub(super) special_ping_pong: bool,
@@ -313,17 +313,17 @@ pub(super) enum PlaySpecialFAction {
     /// `fPlaySpecial(anim, sound, seconds?, repeat?, special)`; an unused number is passed as `0`.
     PlaySpecial { use_seconds: bool, use_repeat: bool },
     /// Rewritten to `fPlayTime(anim, duration)`, with the call's second flag set for the second plain mode.
-    PlayTime { second_flag: bool },
+    PlayTime { wait_mode: bool },
     NoSound(NoSoundPlay),
     /// Rewritten to `fPlayWithSound(anim, sound)`.
     PlayWithSound,
     /// The "none" animation with a named sound: the second flag is set for the second plain mode and
     /// `fPlaySpecial` runs with no duration or count.
-    PlaySpecialNoAnim { second_flag: bool },
+    PlaySpecialNoAnim { wait_mode: bool },
 }
 
 pub(super) fn decide_play_special_f(facts: PlaySpecialFFacts) -> PlaySpecialFAction {
-    let plain_special = facts.special_mode_a || facts.special_mode_b || facts.special_none;
+    let plain_special = facts.special_normal || facts.special_wait || facts.special_none;
     if facts.seconds && facts.repeat {
         return PlaySpecialFAction::Fail;
     }
@@ -332,7 +332,7 @@ pub(super) fn decide_play_special_f(facts: PlaySpecialFFacts) -> PlaySpecialFAct
     }
     if facts.seconds {
         if facts.sound_none && plain_special {
-            return PlaySpecialFAction::PlayTime { second_flag: facts.special_mode_b };
+            return PlaySpecialFAction::PlayTime { wait_mode: facts.special_wait };
         }
         return PlaySpecialFAction::PlaySpecial { use_seconds: true, use_repeat: false };
     }
@@ -350,7 +350,7 @@ pub(super) fn decide_play_special_f(facts: PlaySpecialFFacts) -> PlaySpecialFAct
     if !facts.anim_none {
         return PlaySpecialFAction::PlayWithSound;
     }
-    PlaySpecialFAction::PlaySpecialNoAnim { second_flag: facts.special_mode_b }
+    PlaySpecialFAction::PlaySpecialNoAnim { wait_mode: facts.special_wait }
 }
 
 pub(super) unsafe fn convert_param_vanilla(this: u32, param: u32, unit: u32) -> i32 {
@@ -403,8 +403,8 @@ pub(super) const PLAY_SPECIAL_F_VANILLA: PlaySpecialFOps = PlaySpecialFOps {
     play_special: play_special_f_forward,
 };
 
-pub(super) unsafe fn play_time_vanilla(this: u32, name: u32, millis: u32, unit: u32, done: u32, flag_b: u32) -> u32 {
-    u32::from(unsafe { F_PLAY_TIME.hooked()(this as *const u32, name as *const c_void, millis as i32, unit as *const u32, done as *const i8, flag_b as i8) })
+pub(super) unsafe fn play_time_vanilla(this: u32, name: u32, millis: u32, unit: u32, done: u32, wait_mode: u32) -> u32 {
+    u32::from(unsafe { F_PLAY_TIME.hooked()(this as *const u32, name as *const c_void, millis as i32, unit as *const u32, done as *const i8, wait_mode as i8) })
 }
 
 /// `ZTAIMgr` fields `initAIParams` fills: guest and staff random-walk extents (x then y), then the animal and

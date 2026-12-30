@@ -349,24 +349,24 @@ fn play_special_f_decisions() {
     // A repeat count wins over every string predicate.
     assert_eq!(decide(facts(|f| (f.repeat, f.sound_none, f.special_reverse) = (true, true, true))), A::PlaySpecial { use_seconds: false, use_repeat: true });
     // A duration with the "none" sound and a plain special becomes `fPlayTime`; the second flag follows mode B.
-    assert_eq!(decide(facts(|f| (f.seconds, f.sound_none, f.special_mode_a) = (true, true, true))), A::PlayTime { second_flag: false });
-    assert_eq!(decide(facts(|f| (f.seconds, f.sound_none, f.special_mode_b) = (true, true, true))), A::PlayTime { second_flag: true });
-    assert_eq!(decide(facts(|f| (f.seconds, f.sound_none, f.special_none) = (true, true, true))), A::PlayTime { second_flag: false });
+    assert_eq!(decide(facts(|f| (f.seconds, f.sound_none, f.special_normal) = (true, true, true))), A::PlayTime { wait_mode: false });
+    assert_eq!(decide(facts(|f| (f.seconds, f.sound_none, f.special_wait) = (true, true, true))), A::PlayTime { wait_mode: true });
+    assert_eq!(decide(facts(|f| (f.seconds, f.sound_none, f.special_none) = (true, true, true))), A::PlayTime { wait_mode: false });
     // Not plain, or a named sound: `fPlaySpecial` with the duration.
     assert_eq!(decide(facts(|f| (f.seconds, f.sound_none, f.special_reverse) = (true, true, true))), A::PlaySpecial { use_seconds: true, use_repeat: false });
-    assert_eq!(decide(facts(|f| (f.seconds, f.special_mode_a) = (true, true))), A::PlaySpecial { use_seconds: true, use_repeat: false });
+    assert_eq!(decide(facts(|f| (f.seconds, f.special_normal) = (true, true))), A::PlaySpecial { use_seconds: true, use_repeat: false });
     // Neither number, the "none" sound.
-    assert_eq!(decide(facts(|f| (f.sound_none, f.special_mode_a) = (true, true))), A::NoSound(N::Plain));
+    assert_eq!(decide(facts(|f| (f.sound_none, f.special_normal) = (true, true))), A::NoSound(N::Plain));
     assert_eq!(decide(facts(|f| (f.sound_none, f.special_none) = (true, true))), A::NoSound(N::Plain));
     assert_eq!(decide(facts(|f| (f.sound_none, f.special_reverse) = (true, true))), A::NoSound(N::Reverse));
     assert_eq!(decide(facts(|f| (f.sound_none, f.special_ping_pong) = (true, true))), A::NoSound(N::PingPong));
     assert_eq!(decide(facts(|f| f.sound_none = true)), A::NoSound(N::Other));
     // A plain mode wins over reverse and ping-pong when a string matches several.
-    assert_eq!(decide(facts(|f| (f.sound_none, f.special_mode_a, f.special_reverse) = (true, true, true))), A::NoSound(N::Plain));
+    assert_eq!(decide(facts(|f| (f.sound_none, f.special_normal, f.special_reverse) = (true, true, true))), A::NoSound(N::Plain));
     // A named sound: with a named animation `fPlayWithSound`, with the "none" animation `fPlaySpecial`.
     assert_eq!(decide(facts(|_| {})), A::PlayWithSound);
-    assert_eq!(decide(facts(|f| f.anim_none = true)), A::PlaySpecialNoAnim { second_flag: false });
-    assert_eq!(decide(facts(|f| (f.anim_none, f.special_mode_b) = (true, true))), A::PlaySpecialNoAnim { second_flag: true });
+    assert_eq!(decide(facts(|f| f.anim_none = true)), A::PlaySpecialNoAnim { wait_mode: false });
+    assert_eq!(decide(facts(|f| (f.anim_none, f.special_wait) = (true, true))), A::PlaySpecialNoAnim { wait_mode: true });
 }
 
 #[test]
@@ -377,8 +377,8 @@ fn play_special_f_decision_invariants_over_every_combination() {
             repeat: bits & 2 != 0,
             sound_none: bits & 4 != 0,
             anim_none: bits & 8 != 0,
-            special_mode_a: bits & 16 != 0,
-            special_mode_b: bits & 32 != 0,
+            special_normal: bits & 16 != 0,
+            special_wait: bits & 32 != 0,
             special_none: bits & 64 != 0,
             special_reverse: bits & 128 != 0,
             special_ping_pong: bits & 256 != 0,
@@ -394,9 +394,9 @@ fn play_special_f_decision_invariants_over_every_combination() {
         if !f.seconds && !f.repeat && !f.sound_none {
             assert_eq!(matches!(action, PlaySpecialFAction::PlayWithSound), !f.anim_none, "{f:?}");
         }
-        if let PlaySpecialFAction::PlayTime { second_flag } = action {
-            assert!(f.seconds && !f.repeat && f.sound_none && (f.special_mode_a || f.special_mode_b || f.special_none), "{f:?}");
-            assert_eq!(second_flag, f.special_mode_b);
+        if let PlaySpecialFAction::PlayTime { wait_mode } = action {
+            assert!(f.seconds && !f.repeat && f.sound_none && (f.special_normal || f.special_wait || f.special_none), "{f:?}");
+            assert_eq!(wait_mode, f.special_wait);
         }
     }
 }
