@@ -340,66 +340,70 @@ the two destructors `0x522984` and `0x523445` to `OOAnalyzer::GXImage::~GXImage_
 
 | Address | Old name | Instr | New name | Category | Confidence | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| `0x00527a6f` | `FUN_00527a6f` | 192 | | | | |
-| `0x00527bf9` | `OOAnalyzer::BFSndMgr::meth_0x4c9e40` | 114 | | | | |
-| `0x00527f39` | `FUN_00527f39` | 192 | | | | |
-| `0x00529d8c` | `OOAnalyzer::cls_0x529d8c::meth_0x529d8c` | 46 | | | | |
-| `0x00529f78` | `FUN_00529f78` | 229 | | | | |
-| `0x0052a08c` | `FUN_0052a08c` | 149 | | | | |
-| `0x0052a3b5` | `FUN_0052a3b5` | 160 | | | | |
-| `0x0052a3e3` | `FUN_0052a3e3` | 123 | | | | |
-| `0x0052a420` | `FUN_0052a420` | 115 | | | | |
-| `0x0052a515` | `FUN_0052a515` | 140 | | | | |
-| `0x0052a5bf` | `FUN_0052a5bf` | 136 | | | | |
-| `0x0052a6b7` | `OOAnalyzer::cls_0x529d8c::meth_0x52a6b7` | 278 | | | | |
-| `0x0052a7aa` | `FUN_0052a7aa` | 123 | | | | |
-| `0x0052a96c` | `FUN_0052a96c` | 170 | | | | |
-| `0x0052ab2c` | `OOAnalyzer::cls_0x529d8c::meth_0x52ab2c` | 81 | | | | |
-| `0x0052ad73` | `OOAnalyzer::ZTApp::meth_0x52ad73` | 52 | | | | |
-| `0x0052b680` | `OOAnalyzer::cls_0x52b680::cls_0x52b680` | 56 | | | | |
-| `0x0052b6d0` | `FUN_0052b6d0` | 186 | | | | |
-| `0x00533952` | `FUN_00533952` | 35 | | | | |
-| `0x00533cc0` | `FUN_00533cc0` | 32 | | | | |
-| `0x00533fe6` | `FUN_00533fe6` | 50 | | | | |
-| `0x0053407d` | `OOAnalyzer::cls_0x53407d::cls_0x53407d` | 24 | | | | |
-| `0x00534288` | `FUN_00534288` | 139 | | | | |
-| `0x0053445c` | `FUN_0053445c` | 23 | | | | |
-| `0x005344b5` | `FUN_005344b5` | 34 | | | | |
-| `0x0053453a` | `FUN_0053453a` | 71 | | | | |
-| `0x005345e4` | `FUN_005345e4` | 192 | | | | |
-| `0x0053472d` | `FUN_0053472d` | 7 | | | | |
-| `0x00534744` | `FUN_00534744` | 14 | | | | |
-| `0x00534767` | `FUN_00534767` | 125 | | | | |
-| `0x0053491b` | `FUN_0053491b` | 75 | | | | |
-| `0x00534a7c` | `FUN_00534a7c` | 289 | | | | |
-| `0x00534e06` | `FUN_00534e06` | 105 | | | | |
-| `0x00534ef4` | `FUN_00534ef4` | 88 | | | | |
-| `0x00534fea` | `FUN_00534fea` | 7 | | | | |
-| `0x00534fee` | `FUN_00534fee` | 169 | | | | |
-| `0x00535039` | `FUN_00535039` | 28 | | | | |
-| `0x005350d9` | `FUN_005350d9` | 13 | | | | |
-| `0x00535119` | `FUN_00535119` | 47 | | | | |
-| `0x0053513d` | `FUN_0053513d` | 17 | | | | |
-| `0x00535162` | `FUN_00535162` | 27 | | | | |
-| `0x005351b5` | `FUN_005351b5` | 45 | | | | |
-| `0x00535203` | `FUN_00535203` | 140 | | | | |
-| `0x0053542b` | `FUN_0053542b` | 184 | | | | |
-| `0x005357e2` | `FUN_005357e2` | 12 | | | | |
-| `0x0053588f` | `FUN_0053588f` | 126 | | | | |
-| `0x0053691e` | `FUN_0053691e` | 80 | | | | |
-| `0x00536de0` | `FUN_00536de0` | 62 | | | | |
-| `0x00536e86` | `OOAnalyzer::ZTApp::meth_0x536e86` | 144 | | | | |
-| `0x00536ffb` | `FUN_00536ffb` | 3 | | | | |
-| `0x005370bc` | `FUN_005370bc` | 93 | | | | |
-| `0x005371b3` | `FUN_005371b3` | 122 | | | | |
-| `0x005381fd` | `OOAnalyzer::BFTile::meth_0x5381fd` | 38 | | | | |
-| `0x0058b735` | `FUN_0058b735` | 9 | | | | |
-| `0x0058e9bb` | `FUN_0058e9bb` | 134 | | | | |
-| `0x0058eafa` | `FUN_0058eafa` | 49 | | | | |
-| `0x0058eb28` | `OOAnalyzer::ZTScenarioMgr::meth_0x58eb28` | 40 | | | | |
-| `0x0058eb9a` | `OOAnalyzer::ZTScenarioMgr::meth_0x58eb9a` | 13 | | | | |
-| `0x0058ece4` | `FUN_0058ece4` | 12 | | | | |
-| `0x005fc552` | `FUN_005fc552` | 19 | | | | |
+| `0x00527a6f` | `FUN_00527a6f` | 192 | `OOAnalyzer::BFGameMgr::instantiate` | loading | confirmed | Matches macOS `BFGameMgr::instantiate`: `BFMgr::createManager` once, then copies the name string; creates `GLOBAL_ZTGameMgr`. |
+| `0x00527bf9` | `OOAnalyzer::BFSndMgr::meth_0x4c9e40` | 114 | `OOAnalyzer::DX8SndMgr::setPrimaryBufferFormat` | sound | confirmed | Matches macOS `DX8SndMgr::setPrimaryBufferFormat`: create the primary buffer, `SetFormat`, release; its log strings give the name. |
+| `0x00527f39` | `FUN_00527f39` | 192 | `OOAnalyzer::BFSoundMgr::instantiate` | loading | confirmed | Matches macOS `BFSoundMgr::instantiate`: same shape as `BFGameMgr::instantiate`; creates `GLOBAL_DX8SndMgr`. |
+| `0x00529d8c` | `OOAnalyzer::cls_0x529d8c::meth_0x529d8c` | 46 | `msvc_std::vector<FileFindEntry>::erase_range_0x529d8c` | library or compiler code | confirmed | Range erase of 264-byte elements in `dirSearch`'s static vector, the `resize(0)` half that macOS does on `FileFindEntry`. |
+| `0x00529f78` | `FUN_00529f78` | 229 | `msvc_std::vector<basic_string>::insert_range_0x529f78` | library or compiler code | confirmed | Range insert of strings in `BFResourceMgr::addPath`, appending the second file search to the first. |
+| `0x0052a08c` | `FUN_0052a08c` | 149 | `msvc_std::vector<basic_string>::ctor_range_0x52a08c` | library or compiler code | confirmed | Constructs a string vector from a range in `addPath`, at the place of the macOS range `init`. |
+| `0x0052a3b5` | `FUN_0052a3b5` | 160 | `msvc_std::sort_loop_0x52a3b5` | library or compiler code | confirmed | Introsort loop over strings (16-element cutoff, depth limit, heap fallback) in `addPath`'s sort. |
+| `0x0052a3e3` | `FUN_0052a3e3` | 123 | `msvc_std::final_insertion_sort_0x52a3e3` | library or compiler code | confirmed | Insertion sort pass that follows the sort loop, split at 16 elements. |
+| `0x0052a420` | `FUN_0052a420` | 115 | `msvc_std::swap<basic_string>_0x52a420` | library or compiler code | confirmed | Swaps two strings; `addPath` calls it from both ends to reverse the sorted list, as macOS does. |
+| `0x0052a515` | `FUN_0052a515` | 140 | `msvc_std::unguarded_insert_0x52a515` | library or compiler code | confirmed | Unguarded insert of a string, used by both insertion sorts. |
+| `0x0052a5bf` | `FUN_0052a5bf` | 136 | `msvc_std::linear_insert_0x52a5bf` | library or compiler code | confirmed | Guarded insert: shifts the range up when the value is below the first element, else the unguarded insert. |
+| `0x0052a6b7` | `OOAnalyzer::cls_0x529d8c::meth_0x52a6b7` | 278 | `msvc_std::vector<FileFindEntry>::insert_n_0x52a6b7` | library or compiler code | confirmed | `insert(pos, n, value)` of 264-byte elements, the `resize` growth half in `dirSearch`. |
+| `0x0052a7aa` | `FUN_0052a7aa` | 123 | `msvc_std::unguarded_partition_0x52a7aa` | library or compiler code | confirmed | Partitions strings around a pivot for the sort loop. |
+| `0x0052a96c` | `FUN_0052a96c` | 170 | `msvc_std::median_0x52a96c` | library or compiler code | confirmed | Returns the median of three strings, the sort loop's pivot. |
+| `0x0052ab2c` | `OOAnalyzer::cls_0x529d8c::meth_0x52ab2c` | 81 | `msvc_std::vector<FileFindEntry>::insert_overflow_0x52ab2c` | library or compiler code | confirmed | Reallocating path of the `FileFindEntry` `push_back` in `dirSearch`; called only when the vector is full. |
+| `0x0052ad73` | `OOAnalyzer::ZTApp::meth_0x52ad73` | 52 | `OOAnalyzer::BFApp::loadBitmap` | loading | confirmed | Windows only; `LoadImageA` bitmap by id from the language then resource DLLs, like `BFApp::loadCursor`. |
+| `0x0052b680` | `OOAnalyzer::cls_0x52b680::cls_0x52b680` | 56 | `msvc_std::multimap<uint,BFResourcePtr>::ctor_0x52b680` | library or compiler code | confirmed | Constructor of the 40-byte-node tree at `BFResourceMgr` +0xc; macOS builds a `multimap<uint,BFResourcePtr>` there. |
+| `0x0052b6d0` | `FUN_0052b6d0` | 186 | `splitPath` | loading | confirmed | Matches macOS `splitPath`: splits on `;` into a string vector, skipping empty parts, in the `BFResourceMgr` constructor. |
+| `0x00533952` | `FUN_00533952` | 35 | `msvc_crt::strcat` | library or compiler code | confirmed | CRT `strcat`: finds the end of the first string, then copies the second a word at a time. |
+| `0x00533cc0` | `FUN_00533cc0` | 32 | `BFCPUSPEED::startTiming` | loading | confirmed | Windows only; returns -1 without CPUID, else stores negated tick and time-stamp counts before `GetCPUSpeed` sleeps. |
+| `0x00533fe6` | `FUN_00533fe6` | 50 | `OOAnalyzer::GXGraphicsMgr::instantiate` | loading | confirmed | Matches macOS `GXGraphicsMgr::instantiate`: allocates once, `GXVideoManager` constructor, zeroed fields and a tree. |
+| `0x0053407d` | `OOAnalyzer::cls_0x53407d::cls_0x53407d` | 24 | `OOAnalyzer::GXVideoManager::GXVideoManager` | drawing | confirmed | Matches macOS `GXVideoManager::GXVideoManager`: two `GXCanvas` members, then the same zeroed fields. |
+| `0x00534288` | `FUN_00534288` | 139 | `initIME` | loading | confirmed | Windows only; `BFApp::initInstance` calls it: sets up ImeUi, loads the IME DLL and reads `enableTaiwanIMEFix`. |
+| `0x0053445c` | `FUN_0053445c` | 23 | `ImeUi_UpdateColorAlpha` | library or compiler code | confirmed | DirectX ImeUi: ORs the translucency alpha into the five stored candidate and composition colours. Descriptive name. |
+| `0x005344b5` | `FUN_005344b5` | 34 | `ImeUi_SetAppearance` | library or compiler code | confirmed | DirectX `ImeUi_SetAppearance`: copies the 140-byte appearance block and masks alpha from its colours. |
+| `0x0053453a` | `FUN_0053453a` | 71 | `msvc_crt::toupper` | library or compiler code | confirmed | CRT `toupper`: ASCII path, else `__crtLCMapStringA` with `LCMAP_UPPERCASE`. |
+| `0x005345e4` | `FUN_005345e4` | 192 | `msvc_crt::strtoxl` | library or compiler code | confirmed | CRT `strtoxl`: sign, base prefix, overflow flags, `errno` range error. |
+| `0x0053472d` | `FUN_0053472d` | 7 | `msvc_crt::strtoul` | library or compiler code | confirmed | CRT `strtoul`: `strtoxl` with the unsigned flag. |
+| `0x00534744` | `FUN_00534744` | 14 | `loadStringAsUInt` | loading | confirmed | Windows only; loads a string resource and converts it with `strtoul`. |
+| `0x00534767` | `FUN_00534767` | 125 | `initIMEAppearance` | loading | confirmed | Windows only; reads the IME appearance from string resources 1 to 17 and passes it to `ImeUi_SetAppearance`. |
+| `0x0053491b` | `FUN_0053491b` | 75 | `msvc_crt::strtok` | library or compiler code | confirmed | CRT `strtok`: delimiter bit table and a static scan pointer. |
+| `0x00534a7c` | `FUN_00534a7c` | 289 | `ImeUi_Initialize` | library or compiler code | confirmed | DirectX `ImeUi_Initialize`: resolves the `imm32` entry points, code page and lead bytes. |
+| `0x00534e06` | `FUN_00534e06` | 105 | `msvc_crt::_expandlocale` | library or compiler code | confirmed | CRT `_expandlocale`: `C` shortcut and the input/output caches around `__get_qualified_locale`. |
+| `0x00534ef4` | `FUN_00534ef4` | 88 | `msvc_crt::_setlocale_set_cat` | library or compiler code | confirmed | CRT `_setlocale_set_cat`: expands, copies, runs the category's init and restores on failure. |
+| `0x00534fea` | `FUN_00534fea` | 7 | `msvc_crt::_setlocale_set_cat_tail_0x534fea` | library or compiler code | confirmed | Split-off `return 0` path of `_setlocale_set_cat`. |
+| `0x00534fee` | `FUN_00534fee` | 169 | `msvc_crt::setlocale` | library or compiler code | confirmed | CRT `setlocale`: category range check, `LC_` list parsing and `LC_ALL` loop. |
+| `0x00535039` | `FUN_00535039` | 28 | `msvc_crt::__lc_strtolc` | library or compiler code | confirmed | CRT `__lc_strtolc`: splits a locale string into language, country and code page. |
+| `0x005350d9` | `FUN_005350d9` | 13 | `ImeUi_SetSupportLevel` | library or compiler code | confirmed | DirectX `ImeUi_SetSupportLevel`: accepts 2 or 3, forces 3 for Korean, finalizes the composition string. |
+| `0x00535119` | `FUN_00535119` | 47 | `ImeUi_CheckToggleState` | library or compiler code | confirmed | DirectX ImeUi `CheckToggleState`: keyboard layout, `ImmIsIME` and conversion mode set the IME state. |
+| `0x0053513d` | `FUN_0053513d` | 17 | `msvc_crt::_strcats` | library or compiler code | confirmed | CRT `_strcats`: appends a variable number of strings with `strcat`. |
+| `0x00535162` | `FUN_00535162` | 27 | `msvc_crt::__lc_lctostr` | library or compiler code | confirmed | CRT `__lc_lctostr`: the reverse of `__lc_strtolc`. |
+| `0x005351b5` | `FUN_005351b5` | 45 | `msvc_crt::ProcessCodePage` | library or compiler code | confirmed | CRT `ProcessCodePage`: empty or `ACP`, `OCP`, else the number given. |
+| `0x00535203` | `FUN_00535203` | 140 | `msvc_crt::__get_qualified_locale` | library or compiler code | confirmed | CRT `__get_qualified_locale`: picks `GetLocaleInfoA` by OS, resolves locale ids and code page. |
+| `0x0053542b` | `FUN_0053542b` | 184 | `msvc_crt::__init_ctype` | library or compiler code | confirmed | CRT `__init_ctype`: builds the ctype tables for the current code page. |
+| `0x005357e2` | `FUN_005357e2` | 12 | `initImeUiCallbacks` | loading | confirmed | Windows only; fills ImeUi's callback pointers (draw, `malloc`, `free`) before `initIME`. |
+| `0x0053588f` | `FUN_0053588f` | 126 | `msvc_crt::_mbsicmp` | library or compiler code | confirmed | CRT `_mbsicmp`: lead bytes through `__crtLCMapStringA`, else `__strcmpi` without a code page. |
+| `0x0053691e` | `FUN_0053691e` | 80 | `BFCPUSPEED::calcCPUSpeed` | loading | confirmed | Windows only; turns the elapsed ticks and cycles into MHz, rounded to a standard speed, for `GetCPUSpeed`. |
+| `0x00536de0` | `FUN_00536de0` | 62 | `callEBUEula` | loading | confirmed | Windows only; loads the DLL named by a string resource and calls its `EBUEula` export. Descriptive name. |
+| `0x00536e86` | `OOAnalyzer::ZTApp::meth_0x536e86` | 144 | `OOAnalyzer::ZTApp::doEULA` | loading | confirmed | Windows side of macOS `CZooTycoonApp::DoEULA`: loads three strings and shows the EULA; called three times at start. |
+| `0x00536ffb` | `FUN_00536ffb` | 3 | `checkCD` | loading | confirmed | CD check: CD path from the registry, volume label compared with `MARINE`. In Ghidra this is a patched `return true`; see below. |
+| `0x005370bc` | `FUN_005370bc` | 93 | `getCDPath` | loading | confirmed | Windows only; reads the `CDPath` registry value for `checkCD`. |
+| `0x005371b3` | `FUN_005371b3` | 122 | `checkInstalledExpansions` | loading | confirmed | Matches macOS `checkInstalledExpansions`: registry probes set the installed-expansion flags. |
+| `0x005381fd` | `OOAnalyzer::BFTile::meth_0x5381fd` | 38 | `msvc_std::set<string>::clear_0x5381fd` | library or compiler code | confirmed | Clears a `set<string>` in `BFApp::loadResDLLs`. |
+| `0x0058b735` | `FUN_0058b735` | 9 | `ZTUI::cbuildinginfo::hide` | interface | confirmed | Hides element 0x15. One body for macOS `cbuildinginfo::init` and `hide`, which are identical; `ZTUI::init` and deselect call it. |
+| `0x0058e9bb` | `FUN_0058e9bb` | 134 | `clickScenarioList` | interface | confirmed | Matches macOS `clickScenarioList`: busy cursor, picture and story by outcome, goal list; a `scenario::addCallbacks` entry. |
+| `0x0058eafa` | `FUN_0058eafa` | 49 | `sIsUnlocked` | simulation logic | confirmed | Matches macOS `sIsUnlocked`: false when any key in the string vector has `sGetKey` above 1. |
+| `0x0058eb28` | `OOAnalyzer::ZTScenarioMgr::meth_0x58eb28` | 40 | `OOAnalyzer::BFScenarioMgr::isUnlocked` | simulation logic | confirmed | Matches macOS `BFScenarioMgr::isUnlocked`: bounds check, step the map to the index, `sIsUnlocked`. |
+| `0x0058eb9a` | `OOAnalyzer::ZTScenarioMgr::meth_0x58eb9a` | 13 | `OOAnalyzer::BFScenarioMgr::getPicture` | loading | confirmed | Matches macOS `BFScenarioMgr::getPicture`: config `getString` of the same two keys. |
+| `0x0058ece4` | `FUN_0058ece4` | 12 | `ZTUI::scenario::init` | interface | confirmed | Matches macOS `ZTUI::scenario::init`: hides element 0x20, then `clickScenarioList(0)`. |
+| `0x005fc552` | `FUN_005fc552` | 19 | `msvc_crt::__init_ctype_tail_0x5fc552` | library or compiler code | confirmed | Split-off tail of `__init_ctype` that frees its three temporary buffers and returns 1. |
+
+The Ghidra program does not match the installed `zoo.exe` at `0x536ffb` to `0x5370bb`, the only difference in
+`.text`. Ghidra has `return true` followed by `NOP`s; the file has the CD check, which calls `getCDPath`. Read the
+file, not Ghidra, for this range.
 
 ## Named since the call graph export
 

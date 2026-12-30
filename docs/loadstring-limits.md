@@ -41,7 +41,7 @@ loaded string and a name into a second 512-byte buffer, unbounded. A format stri
 All 147 `CALL`s of `0x404e0a` in `zoo.exe` (there are no jumps to it and no stored pointers) pass a buffer of 512
 bytes, or 516 in `ZTGuest::consumeItem` and one `clickDownload` site. Regenerate with
 `openzt/scripts/ghidra/FindLoadStringBuffers.java`. Where it reads a stack buffer short (`ZTUI::showpanel::init`,
-`UIControl::load`, `ZTKeeper::getGoalText`, `ZTApp::meth_0x536e86`, `ZooStatus::fGrantDonation`, `fillScenarioList`,
+`UIControl::load`, `ZTKeeper::getGoalText`, `ZTApp::doEULA`, `ZooStatus::fGrantDonation`, `fillScenarioList`,
 `clickImport`), the disassembly gives 512.
 
 Buffers that are not stack locals:
@@ -103,10 +103,10 @@ Callers, with the number of call sites in each (the two `switchD` fragments shar
 | `bfinternat::getMonthAbbreviation` | `0x52f74b` | 1 |
 | `ZTApp::getNextScreenshotName` | `0x5330cd` | 1 |
 | `BFApp::initInstance` | `0x5340ba` | 1 |
-| `FUN_00534288` | `0x534288` | 2 |
+| `initIME` | `0x534288` | 2 |
 | `bfinternat::init` | `0x5358b7` | 4 |
-| `FUN_00536de0` | `0x536de0` | 1 |
-| `ZTApp::meth_0x536e86` | `0x536e86` | 3 |
+| `callEBUEula` | `0x536de0` | 1 |
+| `ZTApp::doEULA` | `0x536e86` | 3 |
 | `BFApp::storeTypedata` | `0x53797b` | 2 |
 | `switchD_0041ce69::caseD_31` | `0x589498` | 1 |
 | `BFEntityType::loadUserData` | `0x597337` | 1 |
