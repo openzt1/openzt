@@ -41,6 +41,8 @@ openzt/scripts/*
 !openzt/scripts/dump_detoured_addresses.py
 # The target list for identifying unnamed functions.
 !openzt/scripts/unnamed_functions.py
+# Porting and port-side execution coverage for player-commands-plan Stages 2 to 10.
+!openzt/scripts/command_coverage.py
 # Regenerates the caller table in docs/loadstring-limits.md.
 !openzt/scripts/ghidra/
 openzt/scripts/ghidra/*
