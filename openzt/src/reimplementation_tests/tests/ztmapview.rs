@@ -429,6 +429,7 @@ pub(crate) fn run_ztmapview_remove_entity_test(failure_log: &mut Option<std::fs:
     finish_test(test_name, failures, failure_log)
 }
 
+
 /// `ZTMAPVIEW_STAGE2_CONTAINERS_AND_UNDO_LIVE`: verifies all Stage 2 detours are enabled and compares
 /// `ZTMVTempEntityList::addEntity`, `ZTMapView::getTempEntity`, `UBEntry::UBEntry`, `ZTUndoBuffer::addAction`,
 /// `ZTUndoBuffer::clear`, `ZTMapView::addUndoAction`, `ZTMapView::clearUndoActions`, and
@@ -740,6 +741,7 @@ pub(crate) fn run_ztmapview_stage2_containers_and_undo_test(failure_log: &mut Op
     finish_test(test_name, failures, failure_log)
 }
 
+
 /// `ZTMAPVIEW_STAGE2_SELECTION_AND_REMOVAL_LIVE`: compares `setSelectedEntity`, `prepareToDeleteEntity`,
 /// `pickUpSelectedEntity`, `cancelEntityMove`, `cancelCurrentOperation`, `confirmRemove`, `removeSelectedEntity`,
 /// and `removeEntityFromMap` (including `is_undo = 1`) between `.vanilla()` and `.hooked()` on live zoo entities,
@@ -955,6 +957,7 @@ pub(crate) fn run_ztmapview_stage2_selection_and_removal_test(failure_log: &mut 
     reset_console();
     finish_test(test_name, failures, failure_log)
 }
+
 
 /// `ZTMAPVIEW_STAGE3_PLACEMENT_CHECKS_LIVE`: verifies all 8 callable Stage 3 placement-check detours
 /// (`BFTile::hasSharedEntity`, `BFMap::canAddPath`, `BFMap::getChangedTerrainBounds`, `BFMap::validateSelection`
@@ -1253,6 +1256,7 @@ pub(crate) fn run_ztmapview_stage3_placement_checks_test(failure_log: &mut Optio
     finish_test(test_name, failures, failure_log)
 }
 
+
 /// `ZTMAPVIEW_STAGE4_PLACEMENT_PREVIEW_LIVE`: verifies all 3 callable Stage 4 placement-preview detours
 /// (`ZTMapView::isObjectSurfacePlacement`, `ZTMapView::setTempEntity`, and `ZTMapView::setEntityPosition`, whose
 /// three hot/cold split tails `0x004e1564`, `0x004e68bf`, and `0x004f885e` are non-callable internal continuations
@@ -1516,5 +1520,446 @@ pub fn run_ztmapview_stage4_placement_preview_test(failure_log: &mut Option<std:
         }
     }
 
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTMAPVIEW_STAGE5_FENCES_AND_HABITATS_LIVE`: verifies all 9 Stage 5 detours on `ZTMapView`
+/// (`replaceFence`, `doSnake`, `doYSnake`, `doXSnake`, `setTankWallSnakeOrder`, `setPlaceGateMode`,
+/// `checkFenceDeletesHabitat`, `confirmMergeHabitats`, `addHabitatNameUndoActions`) are enabled and match
+/// `.vanilla()` across `.vanilla()`, the Rust port, and `.hooked()`.
+pub(crate) fn run_ztmapview_stage5_fences_and_habitats_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::{
+        bfmap,
+        globals::{get_module_base, globals},
+        type_setters::{is_cast_class, FENCE_TAG_RVA},
+        util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
+        vanilla_pool,
+        ztmapview::{fences_and_habitats, placement_preview, temp_entities, undo_buffer},
+    };
+    use openzt_detour::generated::{
+        uielement::GET_SCREEN_POS,
+        ztmapview::{
+            ADD_HABITAT_NAME_UNDO_ACTIONS, CHECK_FENCE_DELETES_HABITAT, CONFIRM_MERGE_HABITATS, DO_SNAKE, DO_XSNAKE, DO_YSNAKE,
+            REPLACE_FENCE, SET_CURRENT_COST, SET_PLACE_GATE_MODE,
+        },
+    };
+
+    const TANK_WALL_TAG_RVA: u32 = 0x0023_8720;
+    const SNAKE_LAST_TILE_RVA: u32 = 0x0023_b838;
+    const SNAKE_LAST_WORLD_RVA: u32 = 0x0023_b850;
+
+    let test_name = "ZTMAPVIEW_STAGE5_FENCES_AND_HABITATS_LIVE";
+    let mut failures = Vec::new();
+
+    // 0. Detour enabled check
+    let status = fences_and_habitats::detour_status();
+    if status.len() != 9 {
+        failures.push(format!("expected 9 fences_and_habitats detours, got {}", status.len()));
+    }
+    for (name, enabled) in status {
+        if !enabled {
+            failures.push(format!("fences_and_habitats detour {name} is not enabled"));
+        }
+    }
+
+    let view = unsafe { openzt_detour::generated::ztui_general::GET_MAPVIEW.hooked()() } as u32;
+    let map: u32 = if view != 0 { get_from_memory(view + 0x360) } else { 0 };
+    if view == 0 || map == 0 {
+        failures.push(format!("missing mapview ({view:#x}) or map ({map:#x})"));
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let width: i32 = get_from_memory(map + 0x2c);
+    let height: i32 = get_from_memory(map + 0x30);
+    let tile_at = |x: i32, y: i32| -> u32 { crate::bfentity::geometry::tile_at(map, x, y) };
+
+    // Collect sample live fences and tank walls on the map
+    let mut fences: Vec<u32> = Vec::new();
+    let mut tank_walls: Vec<u32> = Vec::new();
+    let mut fence_types: Vec<u32> = Vec::new();
+    'scan: for x in 0..width {
+        for y in 0..height {
+            let t = tile_at(x, y);
+            if t == 0 {
+                continue;
+            }
+            for dir_slot in 0..4u32 {
+                let f: u32 = get_from_memory(t + 0x14 + dir_slot * 4);
+                if f == 0 {
+                    continue;
+                }
+                let et: u32 = get_from_memory(f + 0x128);
+                if et == 0 || !is_cast_class(et, FENCE_TAG_RVA) {
+                    continue;
+                }
+                if is_cast_class(et, TANK_WALL_TAG_RVA) {
+                    if tank_walls.len() < 4 && !tank_walls.contains(&f) {
+                        tank_walls.push(f);
+                    }
+                } else {
+                    if fences.len() < 16 && !fences.contains(&f) {
+                        fences.push(f);
+                    }
+                    if !fence_types.contains(&et) {
+                        fence_types.push(et);
+                    }
+                }
+                if fences.len() >= 16 && tank_walls.len() >= 4 && fence_types.len() >= 2 {
+                    break 'scan;
+                }
+            }
+        }
+    }
+
+    // 1. ZTMapView::setPlaceGateMode
+    {
+        let orig_gate_mode: u8 = get_from_memory(view + 0x405);
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            save_to_memory::<u8>(view + 0x405, 0);
+            let mut pole_res = Vec::new();
+            for enable in [true, true, false, false] {
+                match pole {
+                    0 => unsafe { SET_PLACE_GATE_MODE.vanilla()(view as *const u32, enable) },
+                    1 => fences_and_habitats::set_place_gate_mode(view, enable),
+                    _ => unsafe { SET_PLACE_GATE_MODE.hooked()(view as *const u32, enable) },
+                }
+                pole_res.push((get_from_memory::<u8>(view + 0x405), temp_entities::get_temp_entity(view)));
+            }
+            snaps.push(pole_res);
+        }
+        save_to_memory::<u8>(view + 0x405, orig_gate_mode);
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("setPlaceGateMode mismatch: {snaps:?}"));
+        }
+    }
+
+    // 2. ZTMapView::checkFenceDeletesHabitat
+    {
+        let mut checked = 0usize;
+        for &f in fences.iter().chain(tank_walls.iter()) {
+            let mut res = Vec::new();
+            for pole in 0..3 {
+                let mut h1 = 0u32;
+                let mut h2 = 0u32;
+                let del = match pole {
+                    0 => low_byte_bool(unsafe {
+                        CHECK_FENCE_DELETES_HABITAT.vanilla()(
+                            view as *const u32,
+                            f as *const u32,
+                            &mut h1 as *mut u32 as u32,
+                            &mut h2 as *mut u32 as u32,
+                        )
+                    }),
+                    1 => fences_and_habitats::check_fence_deletes_habitat(view, f, &mut h1, &mut h2),
+                    _ => low_byte_bool(unsafe {
+                        CHECK_FENCE_DELETES_HABITAT.hooked()(
+                            view as *const u32,
+                            f as *const u32,
+                            &mut h1 as *mut u32 as u32,
+                            &mut h2 as *mut u32 as u32,
+                        )
+                    }),
+                };
+                res.push((del, h1, h2));
+            }
+            if res[0] != res[1] || res[0] != res[2] {
+                failures.push(format!("checkFenceDeletesHabitat(fence={f:#x}) mismatch: {res:?}"));
+                break;
+            }
+            checked += 1;
+        }
+        if checked == 0 {
+            failures.push("checkFenceDeletesHabitat found no live fences to test".into());
+        }
+    }
+
+    // 3. ZTMapView::addHabitatNameUndoActions
+    {
+        let snapshot_undo = |view: u32| -> Vec<(i32, u32, u32, u32, u32, u32, Vec<u8>)> {
+            let mut out = Vec::new();
+            let head: u32 = get_from_memory(view + 0x374 + 0x8);
+            if head == 0 {
+                return out;
+            }
+            let mut node: u32 = get_from_memory(head);
+            while node != head {
+                let entry = node + 8;
+                let kind: i32 = get_from_memory(entry);
+                let rot: u32 = get_from_memory(entry + 0x18);
+                let x: u32 = get_from_memory(entry + 0x20);
+                let y: u32 = get_from_memory(entry + 0x24);
+                let gx: u32 = get_from_memory(entry + 0x28);
+                let gy: u32 = get_from_memory(entry + 0x2c);
+                let sb: u32 = get_from_memory(entry + 0x30);
+                let se: u32 = get_from_memory(entry + 0x34);
+                let mut name = Vec::new();
+                if sb != 0 && se >= sb {
+                    let len = se.wrapping_sub(sb) as usize;
+                    name.extend_from_slice(unsafe { std::slice::from_raw_parts(sb as *const u8, len) });
+                }
+                out.push((kind, rot, x, y, gx, gy, name));
+                node = get_from_memory(node);
+            }
+            out
+        };
+
+        for &f in fences.iter().take(6) {
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                undo_buffer::clear_undo_actions(view, 0);
+                match pole {
+                    0 => unsafe { ADD_HABITAT_NAME_UNDO_ACTIONS.vanilla()(view as *const u32, f as *const u32) },
+                    1 => fences_and_habitats::add_habitat_name_undo_actions(view, f),
+                    _ => unsafe { ADD_HABITAT_NAME_UNDO_ACTIONS.hooked()(view as *const u32, f as *const u32) },
+                }
+                snaps.push(snapshot_undo(view));
+                undo_buffer::clear_undo_actions(view, 0);
+            }
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!("addHabitatNameUndoActions(fence={f:#x}) mismatch: {snaps:?}"));
+                break;
+            }
+        }
+    }
+
+    // 4. ZTMapView::confirmMergeHabitats (dedup fast-path — no modal dialog)
+    {
+        let head: u32 = get_from_memory(view + 0x510);
+        if head != 0 {
+            let dummy_a = 0x1111_0000u32;
+            let dummy_b = 0x2222_0000u32;
+            let node = vanilla_pool::allocate_small(16);
+            let prev: u32 = get_from_memory(head + 4);
+            save_to_memory::<u32>(node, head);
+            save_to_memory::<u32>(node + 4, prev);
+            save_to_memory::<u32>(node + 8, dummy_a);
+            save_to_memory::<u32>(node + 12, dummy_b);
+            save_to_memory::<u32>(prev, node);
+            save_to_memory::<u32>(head + 4, node);
+
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                let r1 = match pole {
+                    0 => unsafe { CONFIRM_MERGE_HABITATS.vanilla()(view as *const u32, dummy_a as *const u32, dummy_b as *const u32) },
+                    1 => fences_and_habitats::confirm_merge_habitats(view, dummy_a, dummy_b),
+                    _ => unsafe { CONFIRM_MERGE_HABITATS.hooked()(view as *const u32, dummy_a as *const u32, dummy_b as *const u32) },
+                };
+                let r2 = match pole {
+                    0 => unsafe { CONFIRM_MERGE_HABITATS.vanilla()(view as *const u32, dummy_b as *const u32, dummy_a as *const u32) },
+                    1 => fences_and_habitats::confirm_merge_habitats(view, dummy_b, dummy_a),
+                    _ => unsafe { CONFIRM_MERGE_HABITATS.hooked()(view as *const u32, dummy_b as *const u32, dummy_a as *const u32) },
+                };
+                snaps.push((r1, r2));
+            }
+
+            // Unlink and return our test node to PoolAlloc
+            let n_next: u32 = get_from_memory(node);
+            let n_prev: u32 = get_from_memory(node + 4);
+            save_to_memory::<u32>(n_prev, n_next);
+            save_to_memory::<u32>(n_next + 4, n_prev);
+            vanilla_pool::free(node, 16);
+
+            if snaps != vec![(false, false), (false, false), (false, false)] {
+                failures.push(format!("confirmMergeHabitats dedup mismatch: {snaps:?}"));
+            }
+        }
+    }
+
+    // Helper to snapshot the temp-entity list (world pos, rot, valid, cost bits)
+    let snapshot_temp_list = |view: u32| -> Vec<([i32; 3], u32, u8, u32)> {
+        let mut out = Vec::new();
+        let head: u32 = get_from_memory(view + 0x36c);
+        if head == 0 {
+            return out;
+        }
+        let mut node: u32 = get_from_memory(head);
+        while node != head {
+            let entry: u32 = get_from_memory(node + 8);
+            let ent: u32 = get_from_memory(entry + 0x10);
+            let wpos: [i32; 3] = if ent != 0 { get_from_memory(ent + 0x114) } else { [0; 3] };
+            let rot: u32 = if ent != 0 { get_from_memory(ent + 0x12c) } else { 0 };
+            let valid: u8 = get_from_memory(entry + 8);
+            let cost_bits: u32 = get_from_memory(entry + 4);
+            out.push((wpos, rot, valid, cost_bits));
+            node = get_from_memory(node);
+        }
+        out
+    };
+
+    // 5. ZTMapView::doXSnake, doYSnake, doSnake (including doSnake_tail_0x48f0fc case 0)
+    if let Some(&fence_type) = fence_types.first() {
+        let saved_dir: u32 = get_from_memory(view + 0x35c);
+        let saved_is_edge: u8 = get_from_memory(view + 0x3af);
+        let saved_snake_type: u32 = get_from_memory(view + 0x3b4);
+        let saved_prev: [i32; 3] = get_from_memory(view + 0x3b8);
+        let saved_start: [i32; 3] = get_from_memory(view + 0x3c4);
+        let saved_axis: u8 = get_from_memory(view + 0x3d0);
+        let saved_saved_dir: u32 = get_from_memory(view + 0x3d4);
+        let saved_dir_x: u32 = get_from_memory(view + 0x3d8);
+        let saved_dir_y: u32 = get_from_memory(view + 0x3dc);
+        let base = get_module_base("zoo.exe") as u32;
+        let saved_last_tile: [i32; 3] = get_from_memory(base + SNAKE_LAST_TILE_RVA);
+        let saved_last_world: [i32; 3] = get_from_memory(base + SNAKE_LAST_WORLD_RVA);
+
+        let mid_x = width / 2;
+        let mid_y = height / 2;
+
+        // 5a. doXSnake & doYSnake
+        for is_y in [false, true] {
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+                save_to_memory::<u8>(view + 0x3af, 1);
+                save_to_memory::<u32>(view + 0x3b4, fence_type);
+                save_to_memory::<[i32; 3]>(view + 0x3c4, [mid_x, mid_y, 0]);
+                save_to_memory::<u32>(view + 0x3d8, 0);
+                save_to_memory::<u32>(view + 0x3dc, 2);
+                save_to_memory::<u32>(view + 0x35c, 0);
+                let mut cur = IVec3::new(mid_x, mid_y, 0);
+                match (is_y, pole) {
+                    (false, 0) => unsafe { DO_XSNAKE.vanilla()(view as *const u32, &cur, 2, 1) },
+                    (false, 1) => fences_and_habitats::do_x_snake(view, &mut cur as *mut IVec3 as u32, 2, 1),
+                    (false, _) => unsafe { DO_XSNAKE.hooked()(view as *const u32, &cur, 2, 1) },
+                    (true, 0) => unsafe { DO_YSNAKE.vanilla()(view as *const u32, &cur, 2, 1) },
+                    (true, 1) => fences_and_habitats::do_y_snake(view, &mut cur as *mut IVec3 as u32, 2, 1),
+                    (true, _) => unsafe { DO_YSNAKE.hooked()(view as *const u32, &cur, 2, 1) },
+                }
+                snaps.push((cur, get_from_memory::<u32>(view + 0x35c), snapshot_temp_list(view)));
+                placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+            }
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!(
+                    "{} mismatch: vanilla={:?} port={:?} hooked={:?}",
+                    if is_y { "doYSnake" } else { "doXSnake" },
+                    snaps[0],
+                    snaps[1],
+                    snaps[2]
+                ));
+            }
+        }
+
+        // 5b. doSnake across all 4 fence edge directions (0 hits doSnake_tail_0x48f0fc!)
+        let mut screen_pos = [0i32; 3];
+        unsafe { GET_SCREEN_POS.original()(view as *const u32, screen_pos.as_mut_ptr()) };
+        let target_world = [(mid_x + 2) * 64 + 40, (mid_y + 2) * 64 + 40, 0];
+        let virt = bfmap::world_to_virtual(map, target_world);
+        let mouse_x = virt[0].wrapping_sub(get_from_memory::<i32>(map + 0x14)).wrapping_add(screen_pos[0]);
+        let mouse_y = virt[1].wrapping_sub(get_from_memory::<i32>(map + 0x18)).wrapping_add(screen_pos[1]);
+
+        for dir in [0u32, 2, 4, 6] {
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+                save_to_memory::<[i32; 3]>(base + SNAKE_LAST_TILE_RVA, [-1, -1, -1]);
+                save_to_memory::<[i32; 3]>(base + SNAKE_LAST_WORLD_RVA, [-9999, -9999, 0]);
+                save_to_memory::<u8>(view + 0x3af, 1);
+                save_to_memory::<u32>(view + 0x3b4, fence_type);
+                save_to_memory::<u32>(view + 0x35c, dir);
+                save_to_memory::<[i32; 3]>(view + 0x3b8, [mid_x, mid_y, 0]);
+                save_to_memory::<[i32; 3]>(view + 0x3c4, [mid_x, mid_y, 0]);
+                save_to_memory::<u8>(view + 0x3d0, 0);
+                match pole {
+                    0 => unsafe { DO_SNAKE.vanilla()(view as *const u32, mouse_x, mouse_y) },
+                    1 => fences_and_habitats::do_snake(view, mouse_x, mouse_y),
+                    _ => unsafe { DO_SNAKE.hooked()(view as *const u32, mouse_x, mouse_y) },
+                }
+                let snap = (
+                    get_from_memory::<u32>(view + 0x35c),
+                    get_from_memory::<u8>(view + 0x3d0),
+                    get_from_memory::<u32>(view + 0x3d4),
+                    get_from_memory::<u32>(view + 0x3d8),
+                    get_from_memory::<u32>(view + 0x3dc),
+                    get_from_memory::<[i32; 3]>(base + SNAKE_LAST_TILE_RVA),
+                    snapshot_temp_list(view),
+                );
+                snaps.push(snap);
+                placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+            }
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!(
+                    "doSnake(dir={dir}) mismatch: vanilla={:?} port={:?} hooked={:?}",
+                    snaps[0], snaps[1], snaps[2]
+                ));
+                break;
+            }
+        }
+
+        // Restore saved ZTMapView & static snake state
+        save_to_memory::<u32>(view + 0x35c, saved_dir);
+        save_to_memory::<u8>(view + 0x3af, saved_is_edge);
+        save_to_memory::<u32>(view + 0x3b4, saved_snake_type);
+        save_to_memory::<[i32; 3]>(view + 0x3b8, saved_prev);
+        save_to_memory::<[i32; 3]>(view + 0x3c4, saved_start);
+        save_to_memory::<u8>(view + 0x3d0, saved_axis);
+        save_to_memory::<u32>(view + 0x3d4, saved_saved_dir);
+        save_to_memory::<u32>(view + 0x3d8, saved_dir_x);
+        save_to_memory::<u32>(view + 0x3dc, saved_dir_y);
+        save_to_memory::<[i32; 3]>(base + SNAKE_LAST_TILE_RVA, saved_last_tile);
+        save_to_memory::<[i32; 3]>(base + SNAKE_LAST_WORLD_RVA, saved_last_world);
+        unsafe { SET_CURRENT_COST.original()(view as *const u32, 0.0) };
+    }
+
+    // 6. ZTMapView::setTankWallSnakeOrder
+    if let Some(&tw) = tank_walls.first() {
+        let tw_type: u32 = get_from_memory(tw + 0x128);
+        let tw_pos: [i32; 3] = get_from_memory(tw + 0x114);
+        let mid_pos = IVec3::new((width / 2) * 64 + 16, (height / 2) * 64 + 16, 0);
+        let existing_pos = IVec3::new(tw_pos[0], tw_pos[1], tw_pos[2]);
+
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+            let create: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(tw_type, 0x24) };
+            let e1 = unsafe { create(tw_type, 0) };
+            let e2 = unsafe { create(tw_type, 0) };
+            placement_preview::set_temp_entity(view, e1, &mid_pos as *const IVec3 as u32, false, true, true);
+            placement_preview::set_temp_entity(view, e2, &existing_pos as *const IVec3 as u32, true, true, true);
+            match pole {
+                0 => unsafe { fences_and_habitats::SET_TANK_WALL_SNAKE_ORDER.vanilla()(view as *const u32) },
+                1 => fences_and_habitats::set_tank_wall_snake_order(view),
+                _ => unsafe { fences_and_habitats::SET_TANK_WALL_SNAKE_ORDER.hooked()(view as *const u32) },
+            }
+            snaps.push(snapshot_temp_list(view));
+            placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("setTankWallSnakeOrder mismatch: {snaps:?}"));
+        }
+    }
+
+    // 7. ZTMapView::replaceFence (same-class morph with is_undo=true so it doesn't pollute undo or pop modal dialogs)
+    if let (Some(&f), Some(&alt_type)) = (fences.first(), fence_types.iter().find(|&&t| t != get_from_memory::<u32>(fences[0] + 0x128))) {
+        let orig_type: u32 = get_from_memory(f + 0x128);
+        let create_alt: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(alt_type, 0x24) };
+        let create_orig: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(orig_type, 0x24) };
+        let alt_tmpl = unsafe { create_alt(alt_type, 0) };
+        let orig_tmpl = unsafe { create_orig(orig_type, 0) };
+        if alt_tmpl != 0 && orig_tmpl != 0 {
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                let r = match pole {
+                    0 => unsafe { REPLACE_FENCE.vanilla()(view as *const u32, f as *const u32, alt_tmpl as *const u32, 0.0, true) as u32 },
+                    1 => fences_and_habitats::replace_fence(view, f, alt_tmpl, 0.0, true),
+                    _ => unsafe { REPLACE_FENCE.hooked()(view as *const u32, f as *const u32, alt_tmpl as *const u32, 0.0, true) as u32 },
+                };
+                snaps.push((r == f, get_from_memory::<u32>(r + 0x128) == alt_type));
+                // Restore back to orig_type
+                fences_and_habitats::replace_fence(view, f, orig_tmpl, 0.0, true);
+            }
+            // Destroy temporary template entities via vtable deleting destructor (slot 0x18, flags=1)
+            let dtor_alt: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(alt_tmpl, 0x18) };
+            let dtor_orig: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(orig_tmpl, 0x18) };
+            unsafe {
+                dtor_alt(alt_tmpl, 1);
+                dtor_orig(orig_tmpl, 1);
+            }
+            if snaps != vec![(true, true), (true, true), (true, true)] {
+                failures.push(format!("replaceFence same-class morph mismatch: {snaps:?}"));
+            }
+        }
+    }
+
+    let _ = globals();
     finish_test(test_name, failures, failure_log)
 }

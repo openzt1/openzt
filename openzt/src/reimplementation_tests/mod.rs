@@ -305,6 +305,7 @@ pub fn init() {
         crate::ztmapview::removal::init();
         crate::ztmapview::placement_checks::init();
         crate::ztmapview::placement_preview::init();
+        crate::ztmapview::fences_and_habitats::init();
 
         // ztawardmgr's own-method detours (ADD_AWARD/GET_AWARD/SAVE/LOAD/START) are deliberately NOT
         // installed here - ZTAWARDMGR_ADD_AWARD_SAVE_LOAD/START/GET_AWARD rely on `.original()` reaching
