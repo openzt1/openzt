@@ -142,71 +142,71 @@ Confidence: confirmed, likely, unknown.
 
 | Address | Old name | Instr | New name | Category | Confidence | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| `0x0040778e` | `FUN_0040778e` | 50 | | | | |
-| `0x004077ec` | `FUN_004077ec` | 28 | | | | |
-| `0x0040785e` | `OOAnalyzer::cls_0x40785e::meth_0x40785e` | 63 | | | | |
-| `0x00407898` | `FUN_00407898` | 5 | | | | |
-| `0x00407fd8` | `FUN_00407fd8` | 25 | | | | |
-| `0x00408700` | `FUN_00408700` | 687 | | | | |
-| `0x00408816` | `FUN_00408816` | 362 | | | | |
-| `0x00408a88` | `FUN_00408a88` | 127 | | | | |
-| `0x00408c87` | `FUN_00408c87` | 375 | | | | |
-| `0x004090c8` | `FUN_004090c8` | 379 | | | | |
-| `0x00409533` | `FUN_00409533` | 165 | | | | |
-| `0x00409630` | `FUN_00409630` | 73 | | | | |
-| `0x00418fdf` | `FUN_00418fdf` | 47 | | | | |
-| `0x0041994f` | `OOAnalyzer::UIMessageQueue::meth_0x41994f` | 273 | | | | |
-| `0x00441e13` | `FUN_00441e13` | 504 | | | | |
-| `0x00461047` | `FUN_00461047` | 180 | | | | |
-| `0x004629af` | `FUN_004629af` | 129 | | | | |
-| `0x00462b01` | `FUN_00462b01` | 133 | | | | |
-| `0x00462c0c` | `FUN_00462c0c` | 129 | | | | |
-| `0x00462dd4` | `FUN_00462dd4` | 41 | | | | |
-| `0x00462eb2` | `FUN_00462eb2` | 35 | | | | |
-| `0x00462efe` | `FUN_00462efe` | 100 | | | | |
-| `0x0046301a` | `FUN_0046301a` | 70 | | | | |
-| `0x00463121` | `FUN_00463121` | 198 | | | | |
-| `0x0046328f` | `FUN_0046328f` | 5 | | | | |
-| `0x0046329d` | `OOAnalyzer::BFTile::meth_0x46329d` | 42 | | | | |
-| `0x004632c5` | `FUN_004632c5` | 96 | | | | |
-| `0x004633ed` | `FUN_004633ed` | 237 | | | | |
-| `0x00463c91` | `FUN_00463c91` | 180 | | | | |
-| `0x004649aa` | `FUN_004649aa` | 192 | | | | |
-| `0x004aa8eb` | `msvc_std::tree::meth_0x4aa8eb` | 163 | | | | |
-| `0x004aad75` | `FUN_004aad75` | 74 | | | | |
-| `0x004abfe3` | `FUN_004abfe3` | 3 | | | | |
-| `0x004abfec` | `OOAnalyzer::cls_0x4abfec::meth_0x4abfec` | 20 | | | | |
-| `0x004ac023` | `FUN_004ac023` | 3 | | | | |
-| `0x004ac02d` | `FUN_004ac02d` | 3 | | | | |
-| `0x004ac036` | `OOAnalyzer::cls_0x4ac036::meth_0x4ac036` | 20 | | | | |
-| `0x004ac06d` | `FUN_004ac06d` | 20 | | | | |
-| `0x004acd02` | `OOAnalyzer::GXCanvas::meth_0x4acd02` | 96 | | | | |
-| `0x004ad060` | `FUN_004ad060` | 24 | | | | |
-| `0x004b1fdb` | `FUN_004b1fdb` | 33 | | | | |
-| `0x004b2b70` | `switchD_004418b7::caseD_6` | 34 | | | | |
-| `0x004bde8e` | `FUN_004bde8e` | 49 | | | | |
-| `0x004bdf14` | `OOAnalyzer::cls_0x4bdf14::cls_0x4bdf14` | 21 | | | | |
-| `0x004bfde8` | `FUN_004bfde8` | 170 | | | | |
-| `0x004c6722` | `FUN_004c6722` | 3 | | | | |
-| `0x004c672b` | `OOAnalyzer::cls_0x4c672b::meth_0x4c672b` | 20 | | | | |
-| `0x004c6762` | `FUN_004c6762` | 15 | | | | |
-| `0x004c6796` | `FUN_004c6796` | 3 | | | | |
-| `0x004c679f` | `OOAnalyzer::cls_0x4c679f::meth_0x4c679f` | 20 | | | | |
-| `0x004c67d6` | `FUN_004c67d6` | 3 | | | | |
-| `0x004c67e6` | `FUN_004c67e6` | 2 | | | | |
-| `0x004cc6d1` | `FUN_004cc6d1` | 10 | | | | |
-| `0x004d2c18` | `FUN_004d2c18` | 48 | | | | |
-| `0x004d2c90` | `OOAnalyzer::cls_0x402466::meth_0x4d2c90` | 200 | | | | |
-| `0x004d2e2c` | `switchD_004d34f4::caseD_62` | 4 | | | | |
-| `0x004d2e3a` | `FUN_004d2e3a` | 281 | | | | |
+| `0x0040778e` | `FUN_0040778e` | 50 | `inflate_blocks_reset` | library or compiler code | confirmed | zlib 1.1.3. Same body as macOS `inflate_blocks_reset`: save the check value, free by mode, reset window pointers. |
+| `0x004077ec` | `FUN_004077ec` | 28 | `inflateReset` | library or compiler code | confirmed | zlib 1.1.3. `inflateReset`: clear totals and message, set the mode, call `inflate_blocks_reset`. |
+| `0x0040785e` | `OOAnalyzer::cls_0x40785e::meth_0x40785e` | 63 | `ZLibBuffer::allocate` | loading | confirmed | Same body as macOS `ZLibBuffer::allocate`: walk or extend the chain past in-use buffers, grow to a power of two, mark in use. |
+| `0x00407898` | `FUN_00407898` | 5 | `ZLibControl::zBufferAlloc` | loading | confirmed | Same body as macOS `ZLibControl::zBufferAlloc` (allocate on the buffer at `+0x44`); the `zipAlloc` thunk calls it. |
+| `0x00407fd8` | `FUN_00407fd8` | 25 | `inflate_blocks` | library or compiler code | confirmed | zlib 1.1.3. Entry of `inflate_blocks` (called by `inflate` in the blocks state); its switch bodies sit at `0x4078b0`. |
+| `0x00408700` | `FUN_00408700` | 687 | `inflate_codes` | library or compiler code | confirmed | zlib 1.1.3. `inflate_codes` state machine with the invalid literal/length and distance code errors. |
+| `0x00408816` | `FUN_00408816` | 362 | `inflate_fast` | library or compiler code | confirmed | zlib 1.1.3. `inflate_fast`, called by `inflate_codes` when enough input and window remain. |
+| `0x00408a88` | `FUN_00408a88` | 127 | `inflate_flush` | library or compiler code | confirmed | zlib 1.1.3. `inflate_flush`: copy the window to the output and update the check value. |
+| `0x00408c87` | `FUN_00408c87` | 375 | `inflate` | library or compiler code | confirmed | zlib 1.1.3. `inflate`: the zlib header, dictionary and check-value state machine. |
+| `0x004090c8` | `FUN_004090c8` | 379 | `huft_build` | library or compiler code | confirmed | zlib 1.1.3. `huft_build`: builds a Huffman decoding table from code lengths. |
+| `0x00409533` | `FUN_00409533` | 165 | `inflate_trees_dynamic` | library or compiler code | confirmed | zlib 1.1.3. `inflate_trees_dynamic`: the literal/length and distance tree errors. |
+| `0x00409630` | `FUN_00409630` | 73 | `inflate_trees_bits` | library or compiler code | confirmed | zlib 1.1.3. `inflate_trees_bits`: the dynamic bit lengths tree errors. |
+| `0x00418fdf` | `FUN_00418fdf` | 47 | `ImeUi_IgnoreHotKey` | library or compiler code | confirmed | Windows only. DirectX SDK `ImeUi_IgnoreHotKey`: `VK_PROCESSKEY` messages matched against a ctrl, shift, key table; both message loops call it. |
+| `0x0041994f` | `OOAnalyzer::UIMessageQueue::meth_0x41994f` | 273 | `OOAnalyzer::UIControl::drawIcon` | drawing | confirmed | Matches macOS `UIControl::drawIcon`: animated mixer at `+0x238`, else the image at `+0x21c`, else clear with a colour; called by `UIControl::draw`. |
+| `0x00441e13` | `FUN_00441e13` | 504 | `ImeUi_ProcessMessage` | library or compiler code | confirmed | Windows only. DirectX SDK `ImeUi_ProcessMessage`: the `WM_IME_*` and input language messages with a trapped flag; called from `ZTApp::handleMessages`. |
+| `0x00461047` | `FUN_00461047` | 180 | `OOAnalyzer::BFWorldMgr::instantiate` | loading | confirmed | Matches macOS `BFWorldMgr::instantiate` (`createManager`, then keep the name), at the same point of `initInstance`. |
+| `0x004629af` | `FUN_004629af` | 129 | `msvc_std::final_insertion_sort_0x4629af` | library or compiler code | confirmed | `std::sort` final insertion sort over 48-byte `BFTerrainTypeInfo` (threshold 16); called by `loadTextures` after the sort loop. |
+| `0x00462b01` | `FUN_00462b01` | 133 | `msvc_std::unguarded_insert_0x462b01` | library or compiler code | confirmed | Unguarded linear insert of one `BFTerrainTypeInfo` (compares the word at `+4`). |
+| `0x00462c0c` | `FUN_00462c0c` | 129 | `msvc_std::linear_insert_0x462c0c` | library or compiler code | confirmed | Linear insert: shift the range right if the value goes first, else unguarded insert. |
+| `0x00462dd4` | `FUN_00462dd4` | 41 | `D3DXMatrixOrtho` | library or compiler code | confirmed | Orthographic projection from width, height and near and far planes, at the macOS `D3DXMatrixOrtho` call in `setupRender`. |
+| `0x00462eb2` | `FUN_00462eb2` | 35 | `D3DXVec3Cross` | library or compiler code | confirmed | Windows only (inside `LookAt`). Cross product of two 3-vectors. |
+| `0x00462efe` | `FUN_00462efe` | 100 | `D3DXMatrixLookAt` | library or compiler code | confirmed | Look-at view matrix from eye, target and up, at the macOS `D3DXMatrixLookAt` call in `setupRender`. |
+| `0x0046301a` | `FUN_0046301a` | 70 | `D3DXVec3Normalize` | library or compiler code | confirmed | Windows only (inside `LookAt`). Normalises a 3-vector, zero for a zero-length input. |
+| `0x00463121` | `FUN_00463121` | 198 | `msvc_std::sort_loop_0x463121` | library or compiler code | confirmed | Introsort loop over `BFTerrainTypeInfo` with a heap sort fallback; called by `loadTextures`. |
+| `0x0046328f` | `FUN_0046328f` | 5 | `msvc_std::sort_loop_tail_0x46328f` | library or compiler code | confirmed | Split-off epilogue of `0x463121`; only entered from it. |
+| `0x0046329d` | `OOAnalyzer::BFTile::meth_0x46329d` | 42 | `msvc_std::map<int_int>::destructor_0x46329d` | library or compiler code | confirmed | Destructor of a `map<int,int>`: clear, then free the 24-byte head node. |
+| `0x004632c5` | `FUN_004632c5` | 96 | `msvc_std::unguarded_partition_0x4632c5` | library or compiler code | confirmed | Unguarded partition around a pivot value, used by the sort loop. |
+| `0x004633ed` | `FUN_004633ed` | 237 | `OOAnalyzer::BFTerrainTypeInfo::__as` | loading | confirmed | Matches macOS `BFTerrainTypeInfo::__as`: four words, the `map<int,int>`, one word and the string. |
+| `0x00463c91` | `FUN_00463c91` | 180 | `OOAnalyzer::ZTMegatileMgr::instantiate` | loading | confirmed | Matches macOS `ZTMegatileMgr::instantiate`, at the same point of `initInstance`. |
+| `0x004649aa` | `FUN_004649aa` | 192 | `OOAnalyzer::ZTThoughtMgr::instantiate` | loading | confirmed | Matches macOS `ZTThoughtMgr::instantiate`, at the same point of `initInstance`. |
+| `0x004aa8eb` | `msvc_std::tree::meth_0x4aa8eb` | 163 | `msvc_std::tree24::_Insert_0x4aa8eb` | library or compiler code | confirmed | Red-black tree node insert and rebalance with 24-byte nodes; called by `msvc_std::tree24::_Insert`. |
+| `0x004aad75` | `FUN_004aad75` | 74 | `msvc_std::vector<uint>::allocate_copy_0x4aad75` | library or compiler code | confirmed | Allocate n words and copy a range into them; same shape as `allocate_copy_0x4322c7`. |
+| `0x004abfe3` | `FUN_004abfe3` | 3 | `BFResourcePtr::reset_0x4abfe3` | loading | confirmed | Assigns null through `0x4abfec`; same shape as `BFResourcePtr::reset_0x4ab9e3`. Used by `GXDynamicLLE::clear`. |
+| `0x004abfec` | `OOAnalyzer::cls_0x4abfec::meth_0x4abfec` | 20 | `BFResourcePtr::assign_0x4abfec` | loading | confirmed | Same body as `BFResourcePtr::assign_0x4ab9ec`: `delref` old, store, add a reference. |
+| `0x004ac023` | `FUN_004ac023` | 3 | `GXDynamicLLE::clear_tail_0x4ac023` | loading | confirmed | Split-off rest of `GXDynamicLLE::clear` (macOS: second resource release, then the buffers). |
+| `0x004ac02d` | `FUN_004ac02d` | 3 | `BFResourcePtr::reset_0x4ac02d` | loading | confirmed | Assigns null through `0x4ac036`; second resource of `GXDynamicLLE::clear`. |
+| `0x004ac036` | `OOAnalyzer::cls_0x4ac036::meth_0x4ac036` | 20 | `BFResourcePtr::assign_0x4ac036` | loading | confirmed | Same body as `BFResourcePtr::assign_0x4ab9ec`. |
+| `0x004ac06d` | `FUN_004ac06d` | 20 | `GXDynamicLLE::clear_tail_0x4ac06d` | loading | confirmed | Split-off end of `GXDynamicLLE::clear`: zero two words, free the two buffers, as on macOS. |
+| `0x004acd02` | `OOAnalyzer::GXCanvas::meth_0x4acd02` | 96 | `OOAnalyzer::GXCanvas::toRGBA` | drawing | confirmed | Same body as macOS `GXCanvas::toRGBA`: each channel through the masks at `+0x5c` to `+0x68`, scaled to 255. |
+| `0x004ad060` | `FUN_004ad060` | 24 | `GXDynamicLLE::build_tail_0x4ad060` | loading | confirmed | Split-off epilogue of `GXDynamicLLE::build` (free the temporary vector, return success). |
+| `0x004b1fdb` | `FUN_004b1fdb` | 33 | `msvc_std::copy<GXCanvas>_0x4b1fdb` | library or compiler code | confirmed | `std::copy` of 152-byte `GXCanvas` elements through `GXCanvas::__as`; used to erase vector ranges. |
+| `0x004b2b70` | `switchD_004418b7::caseD_6` | 34 | `OOAnalyzer::ZTApp::handleMessages_tail_0x4b2b70` | interface | confirmed | Split-off `WM_ACTIVATE` case of `ZTApp::handleMessages`, reached from its jump table. |
+| `0x004bde8e` | `FUN_004bde8e` | 49 | `msvc_std::tree28::_Buynode_value_0x4bde8e` | library or compiler code | confirmed | Takes a 32-byte node and copies a 12-byte value at `+0x10`; the caller then runs `_Insert_fixup`. |
+| `0x004bdf14` | `OOAnalyzer::cls_0x4bdf14::cls_0x4bdf14` | 21 | `ZTAward::ZTAward_0x4bdf14` | loading | confirmed | Default constructor of two words and a string. ICF-shared: `ZTAward` in `ZTAwardMgr::start`, `ZTExpansionData` in `expansionselect::setup`. |
+| `0x004bfde8` | `FUN_004bfde8` | 170 | `OOAnalyzer::BFResourceDir::find_tail_0x4bfde8` | loading | confirmed | Split-off loop and result copy of `BFResourceDir::find` (`0x4bfc2f`), entered only from it. |
+| `0x004c6722` | `FUN_004c6722` | 3 | `BFResourcePtr::reset_0x4c6722` | loading | confirmed | Assigns null through `0x4c672b`; resource at `+4` of `GXImageBMP`. |
+| `0x004c672b` | `OOAnalyzer::cls_0x4c672b::meth_0x4c672b` | 20 | `BFResourcePtr::assign_0x4c672b` | loading | confirmed | Same body as `BFResourcePtr::assign_0x4ab9ec`. |
+| `0x004c6762` | `FUN_004c6762` | 15 | `OOAnalyzer::GXImageBMP::release_tail_0x4c6762` | drawing | confirmed | Split-off rest of `GXImageBMP::release`: free the buffer and zero the fields. |
+| `0x004c6796` | `FUN_004c6796` | 3 | `BFResourcePtr::reset_0x4c6796` | loading | confirmed | Assigns null through `0x4c679f`; used by the `GXImageBMP` destructor. |
+| `0x004c679f` | `OOAnalyzer::cls_0x4c679f::meth_0x4c679f` | 20 | `BFResourcePtr::assign_0x4c679f` | loading | confirmed | Same body as `BFResourcePtr::assign_0x4ab9ec`. |
+| `0x004c67d6` | `FUN_004c67d6` | 3 | `OOAnalyzer::GXImageBMP::~GXImageBMP_tail_0x4c67d6` | drawing | confirmed | Split-off base destructor call of the `GXImageBMP` destructor at `0x4c677e`. |
+| `0x004c67e6` | `FUN_004c67e6` | 2 | `OOAnalyzer::GXImageBMP::~GXImageBMP_tail_0x4c67e6` | drawing | confirmed | Split-off epilogue of the same destructor. |
+| `0x004cc6d1` | `FUN_004cc6d1` | 10 | `msvc_crt::_mbsinc` | library or compiler code | confirmed | CRT `_mbsinc`: advance two bytes after a lead byte (`_mbctype`), else one. |
+| `0x004d2c18` | `FUN_004d2c18` | 48 | `msvc_std::list<basic_string>::insert_0x4d2c18` | library or compiler code | confirmed | `list<string>` insert of a 20-byte node; used by `UIControl::addImageName`. |
+| `0x004d2c90` | `OOAnalyzer::cls_0x402466::meth_0x4d2c90` | 200 | `msvc_std::vector<basic_string>::resize_0x4d2c90` | library or compiler code | confirmed | `vector<string>::resize` with a fill value, 12-byte elements; used by `UIControl::load`. |
+| `0x004d2e2c` | `switchD_004d34f4::caseD_62` | 4 | `OOAnalyzer::UIElement::stringToPos_tail_0x4d2e2c` | loading | confirmed | Split-off `b` case of `UIElement::stringToPos`, reached from its jump table. |
+| `0x004d2e3a` | `FUN_004d2e3a` | 281 | `OOAnalyzer::UIButton::load_tail_0x4d2e3a` | loading | confirmed | Split-off body of `UIButton::load` (image names per state, gray and select colours). |
 
 ## Stage 6: Boot and load, part 2
 
 | Address | Old name | Instr | New name | Category | Confidence | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
 | `0x004d2fdb` | `OOAnalyzer::UIMessageQueue::meth_0x4d2fdb` | 658 | | | | |
-| `0x004d3174` | `FUN_004d3174` | 58 | | | | |
-| `0x004d322a` | `FUN_004d322a` | 70 | | | | |
+| `0x004d3174` | `FUN_004d3174` | 58 | `OOAnalyzer::UIElement::stringToPos` | loading | confirmed | Matches macOS `UIElement::stringToPos`: a number, or one of the letters `b`, `c`, `l`, `r`, `t`. |
+| `0x004d322a` | `FUN_004d322a` | 70 | `OOAnalyzer::UIElement::stringToSize` | loading | confirmed | Matches macOS `UIElement::stringToSize`: a number, or one of the letters `f` to `w`. |
 | `0x004d3d0f` | `FUN_004d3d0f` | 14 | | | | |
 | `0x004d4071` | `OOAnalyzer::cls_0x406200::meth_0x406200` | 33 | | | | |
 | `0x004f0497` | `OOAnalyzer::ZTScenarioMgr::meth_0x4f0497` | 13 | | | | |
