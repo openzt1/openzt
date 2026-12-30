@@ -1963,3 +1963,258 @@ pub(crate) fn run_ztmapview_stage5_fences_and_habitats_test(failure_log: &mut Op
     let _ = globals();
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTMAPVIEW_STAGE6_MAP_CLICKS_LIVE`: live real-vs-port comparison for Stage 6 map-click handlers
+/// (`ZTMapView::handleMouseMove`, `ZTMapView::handleLeftButtonDown`, `ZTMapView::handleLeftButtonUp`,
+/// `ZTMapView::handleRightButtonUp`).
+pub(crate) fn run_ztmapview_stage6_map_clicks_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        uielement::GET_SCREEN_POS,
+        ztmapview::{HANDLE_LEFT_BUTTON_DOWN, HANDLE_LEFT_BUTTON_UP, HANDLE_MOUSE_MOVE, HANDLE_RIGHT_BUTTON_UP, USE_CURSOR},
+    };
+    use crate::{
+        bfmap,
+        globals::globals,
+        type_setters::is_cast_class,
+        util::{get_from_memory, save_to_memory, virtual_method},
+        ztmapview::{map_clicks, placement_preview, selection, temp_entities},
+    };
+
+    let test_name = "ZTMAPVIEW_STAGE6_MAP_CLICKS_LIVE";
+    let mut failures = Vec::new();
+
+    let view = unsafe { openzt_detour::generated::ztui_general::GET_MAPVIEW.hooked()() } as u32;
+    if view == 0 {
+        failures.push("GET_MAPVIEW returned null".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let status = map_clicks::detour_status();
+    if status.len() != 4 {
+        failures.push(format!("expected 4 map_clicks detours, got {}", status.len()));
+    }
+    for (name, enabled) in &status {
+        if !enabled {
+            failures.push(format!("map_clicks detour {name} is not enabled"));
+        }
+    }
+
+    let map: u32 = get_from_memory(view + 0x360);
+    let saved_map_sel: [i32; 4] = get_from_memory(map + 0x1c);
+    let saved_map_hl: u8 = get_from_memory(map + 0x34);
+    let saved_view_flags: u32 = get_from_memory(view + 0x7c);
+    let width: i32 = get_from_memory(map + 0x2c);
+    let height: i32 = get_from_memory(map + 0x30);
+    let mut screen_pos = [0i32; 2];
+    unsafe { GET_SCREEN_POS.original()(view as *const u32, screen_pos.as_mut_ptr()) };
+    let mid_world = [(width / 2) * 64 + 32, (height / 2) * 64 + 32, 0];
+    let mid_virt = bfmap::world_to_virtual(map, mid_world);
+    let click_x = screen_pos[0] + mid_virt[0] - get_from_memory::<i32>(map + 0x14);
+    let click_y = screen_pos[1] + mid_virt[1] - get_from_memory::<i32>(map + 0x18);
+
+    // Find a fence entity, a scenery/animal entity, and a live habitat from the loaded zoo.
+    let world = globals().ztworldmgr_ptr() as u32;
+    let ent_begin: u32 = get_from_memory(world + 0x80);
+    let ent_end: u32 = get_from_memory(world + 0x84);
+    let mut sample_fence_type = 0u32;
+    let mut sample_scenery_type = 0u32;
+    let mut sample_selectable = 0u32;
+    let mut cur = ent_begin;
+    while cur < ent_end {
+        let ent: u32 = get_from_memory(cur);
+        if ent != 0 {
+            let etype: u32 = get_from_memory(ent + 0x128);
+            if etype != 0 {
+                if sample_fence_type == 0
+                    && is_cast_class(etype, 0x0023_8660)
+                    && get_from_memory::<u8>(etype + 0x193) == 0
+                {
+                    sample_fence_type = etype;
+                }
+                if sample_scenery_type == 0
+                    && is_cast_class(etype, 0x0023_8670)
+                    && !is_cast_class(etype, 0x0023_8660)
+                {
+                    sample_scenery_type = etype;
+                }
+                if sample_selectable == 0 && is_cast_class(etype, 0x0023_8690) {
+                    sample_selectable = ent;
+                }
+            }
+        }
+        cur += 4;
+    }
+
+    // 1. handleRightButtonUp: clears active habitat highlight pointers (+0x514/+0x518) and calls cancelCurrentOperation.
+    if sample_scenery_type != 0 {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            let create: unsafe extern "thiscall" fn(u32, u8) -> u32 = unsafe { virtual_method(sample_scenery_type, 0x24) };
+            let ent = unsafe { create(sample_scenery_type, 0) };
+            placement_preview::set_temp_entity(view, ent, mid_world.as_ptr() as u32, false, true, true);
+            save_to_memory::<u32>(view + 0x514, 0);
+            save_to_memory::<u32>(view + 0x518, 0);
+            let ret = match pole {
+                0 => unsafe { HANDLE_RIGHT_BUTTON_UP.vanilla()(view as *const u32, 0, click_x, click_y) },
+                1 => map_clicks::handle_right_button_up(view, 0, click_x, click_y),
+                _ => unsafe { HANDLE_RIGHT_BUTTON_UP.hooked()(view as *const u32, 0, click_x, click_y) },
+            };
+            snaps.push((
+                ret,
+                temp_entities::get_temp_entity(view) == ent,
+                get_from_memory::<u32>(view + 0x514),
+                get_from_memory::<u32>(view + 0x518),
+            ));
+            placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("handleRightButtonUp mismatch: {snaps:?}"));
+        }
+    }
+
+    // 2. handleMouseMove: idle (no temp entity) and with a fence temp entity (updates pos + map selection).
+    {
+        placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+        let mut idle_rets = Vec::new();
+        for pole in 0..3 {
+            let ret = match pole {
+                0 => unsafe { HANDLE_MOUSE_MOVE.vanilla()(view as *const u32, 0, click_x, click_y) },
+                1 => map_clicks::handle_mouse_move(view, 0, click_x, click_y),
+                _ => unsafe { HANDLE_MOUSE_MOVE.hooked()(view as *const u32, 0, click_x, click_y) },
+            };
+            idle_rets.push(ret);
+        }
+        if idle_rets != vec![0, 0, 0] {
+            failures.push(format!("handleMouseMove(idle) mismatch: {idle_rets:?}"));
+        }
+    }
+    if sample_fence_type != 0 {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            let create: unsafe extern "thiscall" fn(u32, u8) -> u32 = unsafe { virtual_method(sample_fence_type, 0x24) };
+            let ent = unsafe { create(sample_fence_type, 0) };
+            placement_preview::set_temp_entity(view, ent, mid_world.as_ptr() as u32, false, true, true);
+            let ret = match pole {
+                0 => unsafe { HANDLE_MOUSE_MOVE.vanilla()(view as *const u32, 0, click_x + 24, click_y + 12) },
+                1 => map_clicks::handle_mouse_move(view, 0, click_x + 24, click_y + 12),
+                _ => unsafe { HANDLE_MOUSE_MOVE.hooked()(view as *const u32, 0, click_x + 24, click_y + 12) },
+            };
+            let head: u32 = get_from_memory(view + 0x36c);
+            let item: u32 = get_from_memory(get_from_memory::<u32>(head + 4) + 8);
+            let pos: [i32; 3] = get_from_memory(get_from_memory::<u32>(item + 0x10) + 0x114);
+            let sel_bounds: [i32; 4] = get_from_memory(map + 0x1c);
+            snaps.push((ret, pos, get_from_memory::<u8>(item + 8), sel_bounds));
+            placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("handleMouseMove(fence) mismatch: {snaps:?}"));
+        }
+    }
+
+    // 3. handleLeftButtonDown: starts fence snake drag and populates snake fields identically.
+    if sample_fence_type != 0 {
+        let saved_flags: (u8, u8, u8, u32, [i32; 3], [i32; 3], u8, u8) = (
+            get_from_memory(view + 0x380),
+            get_from_memory(view + 0x3ae),
+            get_from_memory(view + 0x3af),
+            get_from_memory(view + 0x3b4),
+            get_from_memory(view + 0x3b8),
+            get_from_memory(view + 0x3c4),
+            get_from_memory(view + 0x3d0),
+            get_from_memory(view + 0x454),
+        );
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            let create: unsafe extern "thiscall" fn(u32, u8) -> u32 = unsafe { virtual_method(sample_fence_type, 0x24) };
+            let ent = unsafe { create(sample_fence_type, 0) };
+            placement_preview::set_temp_entity(view, ent, mid_world.as_ptr() as u32, false, true, true);
+            save_to_memory::<u8>(view + 0x380, 0);
+            save_to_memory::<u8>(view + 0x3ae, 0);
+            save_to_memory::<u8>(view + 0x3af, 0);
+            save_to_memory::<u8>(view + 0x458, 0);
+            let ret = match pole {
+                0 => unsafe { HANDLE_LEFT_BUTTON_DOWN.vanilla()(view as *const u32, 1, click_x, click_y) },
+                1 => map_clicks::handle_left_button_down(view, 1, click_x, click_y),
+                _ => unsafe { HANDLE_LEFT_BUTTON_DOWN.hooked()(view as *const u32, 1, click_x, click_y) },
+            };
+            snaps.push((
+                ret,
+                get_from_memory::<u8>(view + 0x380),
+                get_from_memory::<u8>(view + 0x3ae),
+                get_from_memory::<u8>(view + 0x3af),
+                get_from_memory::<u32>(view + 0x3b4),
+                get_from_memory::<[i32; 3]>(view + 0x3b8),
+                get_from_memory::<[i32; 3]>(view + 0x3c4),
+                get_from_memory::<u8>(view + 0x3d0),
+                get_from_memory::<u8>(view + 0x454),
+            ));
+            save_to_memory::<u8>(view + 0x3ae, 0);
+            save_to_memory::<u8>(view + 0x3af, 0);
+            placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+        }
+        save_to_memory::<u8>(view + 0x380, saved_flags.0);
+        save_to_memory::<u8>(view + 0x3ae, saved_flags.1);
+        save_to_memory::<u8>(view + 0x3af, saved_flags.2);
+        save_to_memory::<u32>(view + 0x3b4, saved_flags.3);
+        save_to_memory::<[i32; 3]>(view + 0x3b8, saved_flags.4);
+        save_to_memory::<[i32; 3]>(view + 0x3c4, saved_flags.5);
+        save_to_memory::<u8>(view + 0x3d0, saved_flags.6);
+        save_to_memory::<u8>(view + 0x454, saved_flags.7);
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("handleLeftButtonDown(fence snake) mismatch: {snaps:?}"));
+        }
+    }
+
+    // 4. handleLeftButtonUp: selecting a highlighted entity and skip-next-up (+0x3b0 == 1) behavior.
+    if sample_selectable != 0 {
+        let saved_hl: u32 = get_from_memory(view + 0x434);
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+            selection::set_selected_entity(view, 0, false);
+            save_to_memory::<u32>(view + 0x434, sample_selectable);
+            let ret = match pole {
+                0 => unsafe { HANDLE_LEFT_BUTTON_UP.vanilla()(view as *const u32, 0, click_x, click_y) },
+                1 => map_clicks::handle_left_button_up(view, 0, click_x, click_y),
+                _ => unsafe { HANDLE_LEFT_BUTTON_UP.hooked()(view as *const u32, 0, click_x, click_y) },
+            };
+            snaps.push((ret, get_from_memory::<u32>(view + 0x438)));
+            selection::set_selected_entity(view, 0, false);
+        }
+        save_to_memory::<u32>(view + 0x434, saved_hl);
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("handleLeftButtonUp(select) mismatch: {snaps:?}"));
+        }
+    }
+    if sample_scenery_type != 0 {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            let create: unsafe extern "thiscall" fn(u32, u8) -> u32 = unsafe { virtual_method(sample_scenery_type, 0x24) };
+            let ent = unsafe { create(sample_scenery_type, 0) };
+            placement_preview::set_temp_entity(view, ent, mid_world.as_ptr() as u32, false, true, true);
+            save_to_memory::<u8>(view + 0x3b0, 1);
+            let ret = match pole {
+                0 => unsafe { HANDLE_LEFT_BUTTON_UP.vanilla()(view as *const u32, 0, click_x, click_y) },
+                1 => map_clicks::handle_left_button_up(view, 0, click_x, click_y),
+                _ => unsafe { HANDLE_LEFT_BUTTON_UP.hooked()(view as *const u32, 0, click_x, click_y) },
+            };
+            snaps.push((
+                ret,
+                get_from_memory::<u8>(view + 0x3b0),
+                temp_entities::get_temp_entity(view) == ent,
+            ));
+            placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("handleLeftButtonUp(skip_up) mismatch: {snaps:?}"));
+        }
+    }
+
+    selection::clear_conflicting_entities(view, 0);
+    save_to_memory::<[i32; 4]>(map + 0x1c, saved_map_sel);
+    save_to_memory::<u8>(map + 0x34, saved_map_hl);
+    save_to_memory::<u32>(view + 0x7c, saved_view_flags);
+    unsafe { USE_CURSOR.original()(view as *const u32, 0) };
+
+    finish_test(test_name, failures, failure_log)
+}
