@@ -1,11 +1,9 @@
 //! Changes to where an entity is, made as the map view's own tools make them: deletion through its removal, and moves
 //! and turns through its placement check and its pick up and drop.
 
-use std::ffi::c_void;
-
 use openzt_detour::generated::{
     bfmap::TILE_TO_WORLD,
-    ztmapview::{PLACE_ENTITY_ON_MAP, SET_CURRENT_COST, SET_ENTITY_POSITION},
+    ztmapview::{PLACE_ENTITY_ON_MAP, SET_CURRENT_COST},
 };
 
 use super::behaviors::{self, Removal};
@@ -156,10 +154,10 @@ fn check_pose(view: u32, entity: u32, position: [i32; 3], rotation: u32) -> Opti
     // The move tool's record of what it holds: the cost at +4, whether it may be dropped at +8, the entity at +0x10.
     let mut held = [0u32; 6];
     held[4] = entity;
-    let [x, y, z] = position.map(|axis| axis as u32);
+    let [x, y, z] = position;
     // SAFETY: the record and the entity outlive the calls, which run on the game thread.
     let found = unsafe {
-        SET_ENTITY_POSITION.original()(view, held.as_mut_ptr() as i32, x as usize as *const c_void, y, z, 0);
+        crate::ztmapview::placement_preview::set_entity_position(view as u32, held.as_mut_ptr() as u32, x, y, z, false);
         let allowed = (std::ptr::addr_of!(held[2]).read_volatile() & 0xff) != 0;
         allowed.then(|| Pose::of(entity))
     };

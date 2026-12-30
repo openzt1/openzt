@@ -1252,3 +1252,269 @@ pub(crate) fn run_ztmapview_stage3_placement_checks_test(failure_log: &mut Optio
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTMAPVIEW_STAGE4_PLACEMENT_PREVIEW_LIVE`: verifies all 3 callable Stage 4 placement-preview detours
+/// (`ZTMapView::isObjectSurfacePlacement`, `ZTMapView::setTempEntity`, and `ZTMapView::setEntityPosition`, whose
+/// three hot/cold split tails `0x004e1564`, `0x004e68bf`, and `0x004f885e` are non-callable internal continuations
+/// subsumed by the `0x004ded90` detour) against `.vanilla()` on a live loaded zoo.
+pub fn run_ztmapview_stage4_placement_preview_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::ffi::c_void;
+
+    use glam::i32::IVec3;
+    use openzt_detour::generated::ztmapview::{SET_CURRENT_COST, SET_ENTITY_POSITION, SET_TEMP_ENTITY};
+
+    use crate::{
+        bfentity::orientation,
+        globals::globals,
+        type_setters::is_cast_class,
+        util::{get_from_memory, save_to_memory, virtual_method},
+        ztmapview::{placement_preview, selection, temp_entities},
+    };
+
+    const CAST_FENCE_RVA: u32 = 0x0023_8660;
+    const CAST_SCENERY_RVA: u32 = 0x0023_8670;
+    const CAST_ANIMAL_RVA: u32 = 0x0023_8690;
+    const CAST_PATH_RVA: u32 = 0x0023_86a0;
+    const CAST_GUEST_RVA: u32 = 0x0023_8700;
+    const CAST_STAFF_RVA: u32 = 0x0023_8710;
+
+    let test_name = "ZTMAPVIEW_STAGE4_PLACEMENT_PREVIEW_LIVE";
+    let mut failures = Vec::new();
+
+    for (name, enabled) in placement_preview::detour_status() {
+        if !enabled {
+            failures.push(format!("Stage 4 detour not enabled: {name}"));
+        }
+    }
+
+    let view = unsafe { openzt_detour::generated::ztui_general::GET_MAPVIEW.hooked()() } as u32;
+    let map: u32 = get_from_memory(view + 0x360);
+    if view == 0 || map == 0 {
+        failures.push(format!("missing mapview ({view:#x}) or map ({map:#x})"));
+        return finish_test(test_name, failures, failure_log);
+    }
+    let width: i32 = get_from_memory(map + 0x2c);
+    let height: i32 = get_from_memory(map + 0x30);
+
+    // 1. ZTMapView::isObjectSurfacePlacement
+    {
+        let entities: Vec<u32> = globals().ztworldmgr().entity_array().into_iter().take(60).collect();
+        for e in entities {
+            let r0 = unsafe { placement_preview::IS_OBJECT_SURFACE_PLACEMENT.vanilla()(e as *const u32) };
+            let r1 = placement_preview::is_object_surface_placement(e);
+            let r2 = unsafe { placement_preview::IS_OBJECT_SURFACE_PLACEMENT.hooked()(e as *const u32) };
+            if r0 != r1 || r0 != r2 {
+                failures.push(format!("isObjectSurfacePlacement({e:#x}) mismatch: {r0}/{r1}/{r2}"));
+                break;
+            }
+        }
+    }
+
+    // Helper: pick one representative live entity for each major category so we cover all branches of setEntityPosition
+    // and setTempEntity (scenery, fence, path, animal, staff, guest).
+    let all_entities: Vec<u32> = globals().ztworldmgr().entity_array().collect();
+    let find_kind = |tag: u32, exclude_fence_path: bool| -> Option<u32> {
+        all_entities.iter().copied().find(|&e| {
+            let et: u32 = get_from_memory(e + 0x128);
+            if et == 0 || !is_cast_class(et, tag) {
+                return false;
+            }
+            if exclude_fence_path && (is_cast_class(et, CAST_FENCE_RVA) || is_cast_class(et, CAST_PATH_RVA)) {
+                return false;
+            }
+            true
+        })
+    };
+
+    let mut sample_entities = Vec::new();
+    for cand in [
+        find_kind(CAST_SCENERY_RVA, true),
+        find_kind(CAST_FENCE_RVA, false),
+        find_kind(CAST_PATH_RVA, false),
+        find_kind(CAST_ANIMAL_RVA, false),
+        find_kind(CAST_STAFF_RVA, false),
+        find_kind(CAST_GUEST_RVA, false),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !sample_entities.contains(&cand) {
+            sample_entities.push(cand);
+        }
+    }
+
+    // 2. ZTMapView::setEntityPosition (subsuming tails 0x004e1564, 0x004e68bf, 0x004f885e)
+    {
+        let orig_edge_dir: u32 = get_from_memory(view + 0x35c);
+        let mid_x = (width / 2) * 64;
+        let mid_y = (height / 2) * 64;
+
+        for &e in &sample_entities {
+            let et: u32 = get_from_memory(e + 0x128);
+            let is_path = is_cast_class(et, CAST_PATH_RVA);
+            let is_fence = is_cast_class(et, CAST_FENCE_RVA);
+
+            let orig_wpos: [i32; 3] = get_from_memory(e + 0x114);
+            let orig_vpos: [i32; 3] = get_from_memory(e + 0xb4);
+            let orig_rot: u32 = get_from_memory(e + 0x12c);
+
+            let test_positions: &[[i32; 3]] = &[
+                [mid_x + 10, mid_y + 50, 0],
+                [mid_x + 50, mid_y + 10, 0],
+                [mid_x + 10, mid_y + 10, 0],
+                [mid_x + 50, mid_y + 50, 0],
+                [16, 16, 0],
+                orig_wpos,
+            ];
+
+            for &pos in test_positions {
+                for &update_dir in &[false, true] {
+                    let mut snaps = Vec::new();
+                    for pole in 0..3 {
+                        // Reset entity & mapview before each pole
+                        save_to_memory(view + 0x35c, orig_edge_dir);
+                        save_to_memory(e + 0xb4, orig_vpos);
+                        save_to_memory(e + 0x12c, orig_rot);
+                        unsafe { orientation::set_world_pos(e, orig_wpos.as_ptr() as u32) };
+                        selection::clear_conflicting_entities(view, 0);
+
+                        let mut held = [0u32; 6];
+                        held[1] = 100.0f32.to_bits();
+                        held[4] = e;
+                        let held_ptr = held.as_mut_ptr() as u32;
+                        save_to_memory::<u8>(held_ptr + 0xa, u8::from(is_path));
+                        save_to_memory::<u8>(held_ptr + 0xb, u8::from(is_fence));
+
+                        match pole {
+                            0 => unsafe {
+                                SET_ENTITY_POSITION.vanilla()(
+                                    view as *const u32,
+                                    held_ptr as i32,
+                                    pos[0] as usize as *const c_void,
+                                    pos[1] as u32,
+                                    pos[2] as u32,
+                                    u32::from(update_dir),
+                                );
+                            },
+                            1 => placement_preview::set_entity_position(view, held_ptr, pos[0], pos[1], pos[2], update_dir),
+                            _ => unsafe {
+                                SET_ENTITY_POSITION.hooked()(
+                                    view as *const u32,
+                                    held_ptr as i32,
+                                    pos[0] as usize as *const c_void,
+                                    pos[1] as u32,
+                                    pos[2] as u32,
+                                    u32::from(update_dir),
+                                );
+                            },
+                        }
+
+                        let snap = (
+                            get_from_memory::<u32>(held_ptr + 4),
+                            get_from_memory::<u8>(held_ptr + 8),
+                            get_from_memory::<u8>(held_ptr + 9),
+                            get_from_memory::<u8>(held_ptr + 0xc),
+                            get_from_memory::<u32>(held_ptr + 0x14),
+                            get_from_memory::<[i32; 3]>(e + 0x114),
+                            get_from_memory::<[i32; 3]>(e + 0xb4),
+                            get_from_memory::<u32>(e + 0x12c),
+                            get_from_memory::<u32>(view + 0x35c),
+                        );
+                        snaps.push(snap);
+                    }
+                    if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                        failures.push(format!(
+                            "setEntityPosition(e={e:#x}, pos={pos:?}, update_dir={update_dir}) mismatch: vanilla={:?} port={:?} hooked={:?}",
+                            snaps[0], snaps[1], snaps[2]
+                        ));
+                        break;
+                    }
+                }
+            }
+
+            // Restore entity to its exact pre-test state
+            save_to_memory(e + 0xb4, orig_vpos);
+            save_to_memory(e + 0x12c, orig_rot);
+            unsafe { orientation::set_world_pos(e, orig_wpos.as_ptr() as u32) };
+            selection::clear_conflicting_entities(view, 0);
+        }
+        save_to_memory(view + 0x35c, orig_edge_dir);
+        unsafe { SET_CURRENT_COST.original()(view as *const u32, 0.0) };
+    }
+
+    // 3. ZTMapView::setTempEntity (clear path and fresh preview entity placement across types)
+    {
+        let mid_pos = IVec3::new((width / 2) * 64 + 16, (height / 2) * 64 + 16, 0);
+
+        // 3a. Clear (entity = null) across all 3 poles
+        let mut clear_snaps = Vec::new();
+        for pole in 0..3 {
+            save_to_memory::<u8>(view + 0x3ae, 1);
+            save_to_memory::<u8>(view + 0x3af, 1);
+            save_to_memory::<u8>(view + 0x45a, 1);
+            match pole {
+                0 => unsafe { SET_TEMP_ENTITY.vanilla()(view as *const u32, std::ptr::null(), std::ptr::null(), false, true, true) },
+                1 => placement_preview::set_temp_entity(view, 0, 0, false, true, true),
+                _ => unsafe { SET_TEMP_ENTITY.hooked()(view as *const u32, std::ptr::null(), std::ptr::null(), false, true, true) },
+            }
+            clear_snaps.push((
+                temp_entities::get_temp_entity(view),
+                get_from_memory::<u8>(view + 0x3ae),
+                get_from_memory::<u8>(view + 0x3af),
+                get_from_memory::<u8>(view + 0x45a),
+            ));
+        }
+        if clear_snaps[0] != clear_snaps[1] || clear_snaps[0] != clear_snaps[2] {
+            failures.push(format!("setTempEntity(null) mismatch: {clear_snaps:?}"));
+        }
+
+        // 3b. Non-null fresh preview entities for representative entity types
+        for &src_e in sample_entities.iter().take(4) {
+            let et: u32 = get_from_memory(src_e + 0x128);
+            if et == 0 {
+                continue;
+            }
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                let create: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(et, 0x24) };
+                let fresh = unsafe { create(et, 0) };
+                if fresh == 0 {
+                    continue;
+                }
+                match pole {
+                    0 => unsafe { SET_TEMP_ENTITY.vanilla()(view as *const u32, fresh as *const u32, &mid_pos, false, true, true) },
+                    1 => placement_preview::set_temp_entity(view, fresh, &mid_pos as *const IVec3 as u32, false, true, true),
+                    _ => unsafe { SET_TEMP_ENTITY.hooked()(view as *const u32, fresh as *const u32, &mid_pos, false, true, true) },
+                }
+                let head: u32 = get_from_memory(view + 0x36c);
+                let first_node: u32 = get_from_memory(head);
+                let entry: u32 = if first_node != head { get_from_memory(first_node + 8) } else { 0 };
+                let snap = (
+                    temp_entities::get_temp_entity(view) == fresh,
+                    get_from_memory::<u8>(view + 0x45a),
+                    if entry != 0 { get_from_memory::<u32>(entry + 4) } else { 0 },
+                    if entry != 0 { get_from_memory::<u8>(entry + 8) } else { 0 },
+                    if entry != 0 { get_from_memory::<u8>(entry + 0xa) } else { 0 },
+                    if entry != 0 { get_from_memory::<u8>(entry + 0xb) } else { 0 },
+                    if entry != 0 { get_from_memory::<u8>(entry + 0xc) } else { 0 },
+                    if entry != 0 { get_from_memory::<u32>(entry + 0x14) } else { 0 },
+                    get_from_memory::<[i32; 3]>(fresh + 0x114),
+                    get_from_memory::<[i32; 3]>(fresh + 0xb4),
+                    get_from_memory::<u32>(fresh + 0x12c),
+                );
+                snaps.push(snap);
+                // Cleanly destroy the temporary preview entity
+                placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+            }
+            if snaps.len() == 3 && (snaps[0] != snaps[1] || snaps[0] != snaps[2]) {
+                failures.push(format!(
+                    "setTempEntity(et={et:#x}) mismatch: vanilla={:?} port={:?} hooked={:?}",
+                    snaps[0], snaps[1], snaps[2]
+                ));
+                break;
+            }
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
