@@ -336,6 +336,8 @@ pub(crate) enum ActionKind {
     Undo,
     /// Adds a fence without the placement check, for a layout no player action can build.
     ForceFence { type_spec: String, tx: i32, ty: i32, edge: EdgeDir },
+    /// Puts an entity at the centre of a tile without the check a player's move makes.
+    ForceMove { selector: EntitySelector, tx: i32, ty: i32 },
     /// The "new game" path of the scenario and freeform screens; a `cash` below zero leaves the scenario's own.
     StartScenario { path: String, cash: i32 },
     ForceResearch,
@@ -348,6 +350,9 @@ pub(crate) enum ActionKind {
     /// `[AI] useAttractionAttractiveness` of `zoo.ini`, which the game only reads at boot.
     AttractionAttractiveness { on: bool },
     Reload { mode: ReloadMode },
+    /// Loads a saved zoo that is a game resource, such as one inside a `.ztd` archive. `rename` replaces a type name
+    /// the zoo holds that the game no longer has.
+    LoadResourceZoo { resource: String, rename: Option<(String, String)> },
     Tolerance { command: String, argument: String },
 }
 
@@ -1205,6 +1210,14 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             (ActionKind::Upgrade { selector, index }, sel_consumed + 1, true)
         }
         "undo" => (ActionKind::Undo, 0, true),
+        "force_move" => {
+            let (selector, consumed) = parse_entity_selector(rest)?;
+            if rest.get(consumed) != Some(&"at") {
+                return Err("expected 'at x,y' after the entity of 'force_move'".to_string());
+            }
+            let (tx, ty) = parse_coords(rest.get(consumed + 1).ok_or("missing coordinates for 'force_move'")?)?;
+            (ActionKind::ForceMove { selector, tx, ty }, consumed + 2, true)
+        }
         "force_fence" => {
             let type_spec = (*rest.first().ok_or("missing fence type for 'force_fence'")?).to_string();
             let coords = *rest.get(1).ok_or("missing coordinates for 'force_fence'")?;
@@ -1230,6 +1243,12 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             (ActionKind::AddResource { resource, file }, 2, true)
         }
         "init_cheats" => (ActionKind::InitCheats, 0, true),
+        "load_resource_zoo" => {
+            let resource = (*rest.first().ok_or("missing resource path for 'load_resource_zoo'")?).to_string();
+            let rename = rest.get(1).and_then(|token| token.split_once('=')).map(|(old, new)| (old.to_string(), new.to_string()));
+            let consumed = 1 + usize::from(rename.is_some());
+            (ActionKind::LoadResourceZoo { resource, rename }, consumed, true)
+        }
         "attraction_attractiveness" => {
             let on = match *rest.first().ok_or("missing 'on' or 'off' for 'attraction_attractiveness'")? {
                 "on" => true,
@@ -1337,6 +1356,28 @@ mod tests {
         assert_eq!(script.actions[1].kind, ActionKind::InitCheats);
         assert_eq!(script.actions[2].kind, ActionKind::AttractionAttractiveness { on: true });
         assert!(Script::parse("3 add_resource only_one expect ok").is_err());
+    }
+
+    #[test]
+    fn parses_force_move() {
+        let script = Script::parse("3 force_move entity man 0 at 1,2 expect ok").unwrap();
+        let selector = EntitySelector::NthOfType { type_spec: "man".to_string(), index: 0 };
+        assert_eq!(script.actions[0].kind, ActionKind::ForceMove { selector, tx: 1, ty: 2 });
+        assert!(Script::parse("3 force_move entity man 0 expect ok").is_err());
+    }
+
+    #[test]
+    fn parses_load_resource_zoo() {
+        let script = Script::parse(
+            "3 load_resource_zoo scenario/scn15/scn15.zoo expect ok
+4 load_resource_zoo scenario/scn15/scn15.zoo orchid=acacia expect ok",
+        )
+        .unwrap();
+        let resource = "scenario/scn15/scn15.zoo".to_string();
+        assert_eq!(script.actions[0].kind, ActionKind::LoadResourceZoo { resource: resource.clone(), rename: None });
+        let rename = Some(("orchid".to_string(), "acacia".to_string()));
+        assert_eq!(script.actions[1].kind, ActionKind::LoadResourceZoo { resource, rename });
+        assert!(Script::parse("3 load_resource_zoo expect ok").is_err());
     }
 
     #[test]

@@ -64,6 +64,7 @@ use super::{
 };
 use crate::{
     globals::{get_module_base, globals},
+    resource_manager::lazyresourcemap,
     save_trailer,
     util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_string::{object_bytes, VanillaString},
@@ -544,11 +545,13 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         ActionKind::Upgrade { selector, index } => exec_upgrade(selector, *index),
         ActionKind::Undo => exec_undo(),
         ActionKind::ForceFence { type_spec, tx, ty, edge } => exec_force_fence(type_spec, *tx, *ty, *edge),
+        ActionKind::ForceMove { selector, tx, ty } => exec_force_move(selector, *tx, *ty),
         ActionKind::StartScenario { path, cash } => exec_start_scenario(path, *cash),
         ActionKind::ForceResearch => exec_force_research(),
         ActionKind::TerraformMode { on } => exec_terraform_mode(*on),
         ActionKind::AddResource { resource, file } => exec_add_resource(resource, file),
         ActionKind::InitCheats => exec_init_cheats(),
+        ActionKind::LoadResourceZoo { resource, rename } => exec_load_resource_zoo(resource, rename.as_ref()),
         ActionKind::AttractionAttractiveness { on } => exec_attraction_attractiveness(*on),
         ActionKind::Reload { mode } => exec_reload(*mode),
         ActionKind::Tolerance { command, argument } => super::tolerance::execute(command, argument).map(|detail| ExecOutcome {
@@ -844,6 +847,37 @@ fn exec_add_resource(resource: &str, file: &Path) -> Result<ExecOutcome, String>
     done(resource.to_string())
 }
 
+/// Loads a zoo held in an archive, which `fopen` cannot open, through a copy beside the trace.
+fn exec_load_resource_zoo(resource: &str, rename: Option<&(String, String)>) -> Result<ExecOutcome, String> {
+    let (_, bytes) = lazyresourcemap::get_file(&resource.to_lowercase()).ok_or_else(|| format!("no resource '{resource}'"))?;
+    let mut bytes = bytes.into_vec();
+    if let Some((old, new)) = rename {
+        // A zoo writes a string as its length word, then its bytes.
+        let saved = |name: &str| [&(name.len() as u32).to_le_bytes()[..], name.as_bytes()].concat();
+        let (old, new) = (saved(old), saved(new));
+        let mut at = 0;
+        while at + old.len() <= bytes.len() {
+            if bytes[at..].starts_with(&old) {
+                bytes.splice(at..at + old.len(), new.iter().copied());
+                at += new.len();
+            } else {
+                at += 1;
+            }
+        }
+    }
+    let temp_dir = std::env::var_os("OPENZT_SIM_TRACE").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let path = temp_dir.join("resource_tmp.zoo");
+    fs::write(&path, &bytes).map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    let loaded = load_zoo_file(&path);
+    let _ = fs::remove_file(&path);
+    Ok(ExecOutcome {
+        result: if loaded.is_ok() { "ok" } else { "refused" }.to_string(),
+        tile: "-".to_string(),
+        entity_tile: "-".to_string(),
+        entity: resource.to_string(),
+    })
+}
+
 fn exec_init_cheats() -> Result<ExecOutcome, String> {
     unsafe { INIT_CHEATS.hooked()() };
     done("-".to_string())
@@ -852,6 +886,29 @@ fn exec_init_cheats() -> Result<ExecOutcome, String> {
 fn exec_attraction_attractiveness(on: bool) -> Result<ExecOutcome, String> {
     save_to_memory(get_module_base("zoo.exe") as u32 + ATTRACTION_ATTRACTIVENESS_RVA, u32::from(on));
     done("-".to_string())
+}
+
+fn move_to_tile_centre(entity: u32, tile: u32) {
+    let world_address = globals().ztworldmgr_ptr() as u32;
+    let mut centre = [0i32; 3];
+    let sub_tile = [32i32, 32, 0];
+    unsafe {
+        let position = TILE_TO_WORLD.hooked()((world_address + 8) as *const u32, centre.as_mut_ptr(), (tile + 0x34) as *const i32, sub_tile.as_ptr());
+        SET_WORLD_POS.hooked()(entity as *const u32, position.cast::<glam::IVec3>());
+    }
+}
+
+fn exec_force_move(selector: &EntitySelector, tx: i32, ty: i32) -> Result<ExecOutcome, String> {
+    let world = globals().ztworldmgr();
+    let (map_x, map_y) = (world.map_x_size as i32, world.map_y_size as i32);
+    if tx < 0 || ty < 0 || tx >= map_x || ty >= map_y {
+        return Err(format!("force_move tile ({tx},{ty}) is off the map"));
+    }
+    let Some((id, entity)) = resolve_entity(selector) else {
+        return Err("force_move: no such entity".to_string());
+    };
+    move_to_tile_centre(entity, world.tile_array + ((map_x * ty + tx) as u32) * 0x8c);
+    done(format!("#{id}"))
 }
 
 /// What placing a fence does after its checks: a new fence on the tile edge, added to the world.
@@ -870,11 +927,8 @@ fn exec_force_fence(type_spec: &str, tx: i32, ty: i32, edge: EdgeDir) -> Result<
         return Err(format!("BFEntityType::create returned null for '{type_spec}'"));
     }
     let world_address = globals().ztworldmgr_ptr() as u32;
-    let mut centre = [0i32; 3];
-    let sub_tile = [32i32, 32, 0];
+    move_to_tile_centre(entity, tile);
     unsafe {
-        let position = TILE_TO_WORLD.hooked()((world_address + 8) as *const u32, centre.as_mut_ptr(), (tile + 0x34) as *const i32, sub_tile.as_ptr());
-        SET_WORLD_POS.hooked()(entity as *const u32, position.cast::<glam::IVec3>());
         save_to_memory(entity + 0x12c, edge.direction());
         let add_entity: unsafe extern "thiscall" fn(u32, u32) -> u32 = virtual_method(world_address, 0x18);
         add_entity(world_address, entity);

@@ -1,0 +1,11 @@
+# Saves from older versions of the game: a map whose show info predates the saved totals (version 0x69), then a scenario
+# map from before version 0x33 with its scenario running, whose goals therefore have no saved state. That map only exists
+# inside scenario.ztd and names one plant the game no longer has.
+zoo maps/scn28b.zoo
+ticks 200
+dt 500
+save_every 25
+auto_dialog accept
+
+20 load_resource_zoo scenario/scn15/scn15.zoo orchid=acacia expect ok
+120 reload expect ok

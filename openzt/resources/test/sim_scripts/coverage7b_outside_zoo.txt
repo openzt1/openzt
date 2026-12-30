@@ -1,0 +1,14 @@
+# Guests put outside the zoo, where no player can drop them: the game removes each one on a later goal update.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 300
+dt 500
+save_every 25
+auto_dialog accept
+
+5 force_move entity man 0 at 1,1 expect ok
+6 force_move entity man 1 at 1,40 expect ok
+7 force_move entity man 2 at 40,1 expect ok
+8 force_move entity man 3 at 3,3 expect ok
+9 force_move entity man 4 at 0,0 expect ok
+10 force_move entity man 5 at 40,73 expect ok
+200 reload expect ok

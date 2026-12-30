@@ -1,0 +1,17 @@
+# A gate with a second fence behind it (which only force_fence can put there), then bulldozed: the other fence is queued
+# to become the gate.
+zoo maps/default.zoo
+ticks 120
+dt 500
+save_every 10
+auto_dialog accept
+
+0 cash 500000
+3 drag chainlnk from 29,37 edge n to 30,37 edge n expect ok
+4 drag chainlnk from 30,37 edge e to 30,38 edge e expect ok
+5 drag chainlnk from 30,38 edge s to 29,38 edge s expect ok
+6 drag chainlnk from 29,38 edge w to 29,37 edge w expect ok
+10 move_gate fence 29,37 n expect ok
+20 force_fence chainlnk 29,36 s expect ok
+30 bulldoze fence 29,37 n expect ok
+80 reload expect ok

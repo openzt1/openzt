@@ -11,7 +11,7 @@
 0x00407330	unreachable	-	BFResourcePtr::delref	resource_manager is installed in both sides of every comparison, so no run can check it (a delref or setHandle copy of one resource container)
 0x0040bcbd	unreachable	-	BFResourcePtr::delref	resource_manager is installed in both sides of every comparison, so no run can check it (a delref or setHandle copy of one resource container)
 0x0040c4bf	unreachable	-	BFResourcePtr::delref	resource_manager is installed in both sides of every comparison, so no run can check it (a delref or setHandle copy of one resource container)
-0x0040ddd5	reachable	7b	GXMixerLink::copy_0x40ddd5	generic container copy: entered only when a caller copies a non-empty range on reallocation
+0x0040ddd5	unreachable	-	GXMixerLink::copy_0x40ddd5	copies a link into a list's spare room only: no shipped caller pushes more than three links (the longest timed fMove, the orca's 4 s belly roll, lasts under three of its 1.375 s animation) and UI icon lists hold one
 0x0040f15b	unreachable	-	setNeedsOrderRecalculate	called only by base virtuals that are themselves unreachable
 0x0040fb6a	unreachable	-	OOAnalyzer::BFEntityType::isCastClass	base virtual of a class that is never constructed itself; every subclass overrides the slot
 0x0040fbd6	unreachable	-	OOAnalyzer::BFUnitType::isCastClass	base virtual of a class that is never constructed itself; every subclass overrides the slot
@@ -23,7 +23,7 @@
 0x004167a9	unreachable	-	OOAnalyzer::ZTStaff::isInvalidTile	only ZTGoalGoToFence::findFenceToFix calls it
 0x0041e62e	unreachable	-	BFResourcePtr::delref	resource_manager is installed in both sides of every comparison, so no run can check it (a delref or setHandle copy of one resource container)
 0x0041ecab	ui	-	OOAnalyzer::ZTHabitat::getHabitatName	icons, panels, lists and tooltips: only the interface asks
-0x0042f5c9	reachable	7b	OOAnalyzer::ZTHabitat::getNumKeepers	a keeper's goals updating with its goal-reached flag (+0x1a8) set in a habitat another keeper is tending; the flag was never set in 38,928 traced updates
+0x0042f5c9	unreachable	-	OOAnalyzer::ZTHabitat::getNumKeepers	needs a keeper's goal-reached flag (+0x1a8) set when its goals update; BFOldGoal::update clears goal 1 in the call where checkDone sets it, and no keeper behaviour sets the flag (never seen set in traced updates)
 0x00432e32	unreachable	-	OOAnalyzer::BFMap::getSelectionForDrawing	no reference to it anywhere in zoo.exe (dead copy of an inlined function)
 0x00432fc7	ui	-	OOAnalyzer::BFEntity::replaceColors	drawing: called by the renderer, which the runner never runs
 0x00432ff4	ui	-	OOAnalyzer::BFEntity::draw	drawing: called by the renderer, which the runner never runs
@@ -37,13 +37,11 @@
 0x00434029	ui	-	OOAnalyzer::ZTGuest::draw	drawing: called by the renderer, which the runner never runs
 0x0043408c	ui	-	OOAnalyzer::ZTGuest::getColorRepInfo	drawing: called by the renderer, which the runner never runs
 0x0043529d	unreachable	-	BFGameMgr::updateSim	base virtual of a class that is never constructed itself; every subclass overrides the slot
-0x004360ee	reachable	7b	OOAnalyzer::BFUnit::updateGoals	a branch of a function that already runs, with no single trigger identified
 0x0043ec81	unreachable	-	OOAnalyzer::BFOldGoal::~BFOldGoal	no reference to it anywhere in zoo.exe (dead copy of an inlined function)
 0x0043f3aa	unreachable	-	OOAnalyzer::BFEventListenerInterface::get_events	base virtual of a class that is never constructed itself; every subclass overrides the slot
 0x0043f81c	ui	-	OOAnalyzer::BFEntity::drawShadow	drawing: called by the renderer, which the runner never runs
 0x0043fd53	ui	-	GXMixer::getCurrentFrame	drawing: called by the renderer, which the runner never runs
 0x00440cf6	unreachable	-	OOAnalyzer::ZTAnimal::fNumAnimals	called only by fOtherAnimalAngry/Sick when their count exceeds the exhibit's animal total, and one census produces both
-0x00443ffa	reachable	7b	OOAnalyzer::BFWorldMgr::verifyEntity	a branch of a function that already runs, with no single trigger identified
 0x004440cc	ui	-	OOAnalyzer::BFEntity::getIconZoom	icons, panels, lists and tooltips: only the interface asks
 0x0044410c	ui	-	ZTUI::general::hidePlaques	icons, panels, lists and tooltips: only the interface asks
 0x0044ad3b	ui	-	ZTTankWallDrawRecord::copy	drawing: called by the renderer, which the runner never runs
@@ -57,7 +55,6 @@
 0x004769ac	ui	-	ZTUI::gameopts::saveGame	menu, mouse or keyboard handling, which the runner replaces with direct calls
 0x00483979	ui	-	OOAnalyzer::ZTAnimal::getUndesirableSceneryInHabitat	icons, panels, lists and tooltips: only the interface asks
 0x00483a67	ui	-	OOAnalyzer::ZTHabitat::getUndesirableScenery	icons, panels, lists and tooltips: only the interface asks
-0x0048a1d7	new	7b	OOAnalyzer::ZTShowInfo::calculateAllFromTypes	loading a save of an older version (below 0x1e for thoughts, 0x6a for show info, or transToVer*)
 0x0048c9ef	ui	-	OOAnalyzer::ZTHelicopter::getGoalText	icons, panels, lists and tooltips: only the interface asks
 0x00492bd9	ui	-	OOAnalyzer::ZTTankWall::draw	drawing: called by the renderer, which the runner never runs
 0x00492def	ui	-	OOAnalyzer::BFEntity::calcShadowWorldPosition	drawing: called by the renderer, which the runner never runs
@@ -224,14 +221,14 @@
 0x006023ac	unreachable	-	OOAnalyzer::BFUnit::getTerrainCost	called only by base virtuals that are themselves unreachable
 0x00602481	ui	-	OOAnalyzer::BFUnit::drawAIInfo	AI debug overlay (drawAIInfo and the goal text it prints)
 0x00602929	unreachable	-	OOAnalyzer::BFUnit::morph	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
-0x00602a4a	reachable	7b	OOAnalyzer::BFUnit::checkDoneSub	a branch of a function that already runs, with no single trigger identified
-0x00602a77	reachable	7b	OOAnalyzer::BFUnit::decideSub	a branch of a function that already runs, with no single trigger identified
+0x00602a4a	unreachable	-	OOAnalyzer::BFUnit::checkDoneSub	only BFOldSubGoal::update calls it, for a sub-goal id ZTGoalFactory::createSub has no class for; every resetSub caller passes an id it has a class for
+0x00602a77	unreachable	-	OOAnalyzer::BFUnit::decideSub	only BFOldSubGoal::update calls it, for a sub-goal id ZTGoalFactory::createSub has no class for; every resetSub caller passes an id it has a class for
 0x00602ae2	unreachable	-	OOAnalyzer::BFUnit::pickDest	called only by base virtuals that are themselves unreachable
 0x00602b6a	ui	-	OOAnalyzer::BFUnit::showGoalInfo	AI debug overlay (drawAIInfo and the goal text it prints)
 0x00602c74	unreachable	-	OOAnalyzer::BFUnit::getHeightAboveTerrain	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
-0x00602c8b	reachable	7b	msvc_std::vector<BFEvent>::allocate_and_copy	generic container copy: entered only when a caller copies a non-empty range on reallocation
+0x00602c8b	unreachable	-	msvc_std::vector<BFEvent>::allocate_and_copy	only BFUnit::init calls it, for an existing event buffer; BFEntityType::create is the only caller of init and runs it on a new entity, whose buffer is null
 0x0060342a	unreachable	-	OOAnalyzer::BFCogGoal::hasTileSub	base virtual of a class that is never constructed itself; every subclass overrides the slot
-0x00603433	reachable	7b	BFCogGoal::getTargetPos	a branch of a function that already runs, with no single trigger identified
+0x00603433	unreachable	-	BFCogGoal::getTargetPos	called by reachedTarget for a free-moving unit (only the helicopter, whose goals never ask) and by BFGoal::getGoalTargetPos, which no goal that keeps that slot is asked for
 0x00603451	unreachable	-	OOAnalyzer::BFCogGoal::setTargetGridPosSub	called only by base virtuals that are themselves unreachable
 0x00603e6b	boot	-	BFGoalFactory::~BFGoalFactory	shutdown only: a manager, factory or world destructor
 0x00603fd6	unreachable	-	OOAnalyzer::BFGoal::getSubGoal	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
@@ -251,7 +248,7 @@
 0x00606787	unreachable	-	ZTFence::getDeterioration	only ZTGoalGoToFence::findFenceToFix calls it
 0x006067d1	unreachable	-	ZTScenery::getHabitat	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
 0x0060a912	boot	-	OOAnalyzer::ZTMVTempEntityList::~ZTMVTempEntityList	shutdown only: a manager, factory or world destructor
-0x0060aced	new	7b	OOAnalyzer::ZTThoughtMgr::populateThoughts	loading a save of an older version (below 0x1e for thoughts, 0x6a for show info, or transToVer*)
+0x0060aced	unreachable	-	OOAnalyzer::ZTThoughtMgr::populateThoughts	only for a save from version 0x0b to 0x1d, older than any shipped map or saved game (the oldest is 0x21)
 0x0060c122	unreachable	-	OOAnalyzer::ZTMaint::getFenceList	only ZTGoalGoToFence::findFenceToFix calls it
 0x0060c2ca	unreachable	-	ZTMaint::findClosestEntity	a sweep or trash goal searches only when its worker has no target tile, and a worker keeps the tile its task gave it (as with findFenceToFix)
 0x0060c7f5	unreachable	-	msvc_std::vector_bool::erase	only shrinks a vector<bool>; both callers resize one they have just built empty
@@ -261,8 +258,8 @@
 0x0060c9b8	unreachable	-	OOAnalyzer::ZTAnimal::vf_return0	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
 0x0060c9bd	unreachable	-	ZTUnit::getReturnBuildingString	every caller asks a returning unit for it, and only guests return, which override it
 0x0060caa8	unreachable	-	OOAnalyzer::ZTGuide::vf_return0	slot +0x324 is only called on keepers, which override it
-0x0060d478	new	7b	OOAnalyzer::ZTWorldMgr::transToVer2	loading a save of an older version (below 0x1e for thoughts, 0x6a for show info, or transToVer*)
-0x0060d58f	new	7b	OOAnalyzer::ZTWorldMgr::transToVer20	loading a save of an older version (below 0x1e for thoughts, 0x6a for show info, or transToVer*)
+0x0060d478	unreachable	-	OOAnalyzer::ZTWorldMgr::transToVer2	a ZTWorldMgr virtual nothing calls: BFWorldMgr::load uses only findTypes and addEntity, on Windows and macOS
+0x0060d58f	unreachable	-	OOAnalyzer::ZTWorldMgr::transToVer20	a ZTWorldMgr virtual nothing calls: BFWorldMgr::load uses only findTypes and addEntity, on Windows and macOS
 0x0060e4f5	boot	-	msvc_std::__vector_deleter<>::~__vector_deleter<>?	shutdown only: the loaded types are destroyed when the game exits
 0x0060e901	ui	-	OOAnalyzer::BFPathTypeInfo::getIconName	icons, panels, lists and tooltips: only the interface asks
 0x00610052	unreachable	-	OOAnalyzer::ZTShowInfo::init	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
@@ -297,14 +294,12 @@
 0x00613641	ui	-	OOAnalyzer::ZTAnimal::drawAIInfo	AI debug overlay (drawAIInfo and the goal text it prints)
 0x006137ec	unreachable	-	OOAnalyzer::ZTAnimal::pickDest	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
 0x006137f9	unreachable	-	OOAnalyzer::ZTAnimal::getHabitatFromVA	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
-0x00613e4a	reachable	7b	OOAnalyzer::ZooStatus::fGrantDonation	a long run with little cash and an endowment chance (fGrantDonation), or a filter left to break
 0x0061517e	unreachable	-	OOAnalyzer::ZTUnitType::loadAnimations	base virtual of a class that is never constructed itself; every subclass overrides the slot
 0x00615183	unreachable	-	OOAnalyzer::ZTUnitType::loadBSFunctions	base virtual of a class that is never constructed itself; every subclass overrides the slot
 0x00615195	unreachable	-	OOAnalyzer::ZTUnitType::~ZTUnitType	base virtual of a class that is never constructed itself; every subclass overrides the slot
 0x006151b3	unreachable	-	OOAnalyzer::ZTUnitType::createEntity	base virtual of a class that is never constructed itself; every subclass overrides the slot
 0x006151d5	unreachable	-	ZTUnitType::loadIcons_noargs	base virtual of a class that is never constructed itself; every subclass overrides the slot
-0x006151da	reachable	7b	ZTUnitType::getMediumAnimSymbol	a branch of a function that already runs, with no single trigger identified
-0x00615c0f	reachable	7b	OOAnalyzer::ZTTankFilter::setBroken	a long run with little cash and an endowment chance (fGrantDonation), or a filter left to break
+0x006151da	unreachable	-	ZTUnitType::getMediumAnimSymbol	only for a guest, keeper or other non-animal asking for its trot animation, and no shipped non-animal behaviour calls fTrot
 0x006174fa	ui	-	ZTBuilding::getTotalUsers	icons, panels, lists and tooltips: only the interface asks
 0x00617501	ui	-	ZTBuilding::getLastMonthUsers	icons, panels, lists and tooltips: only the interface asks
 0x00617508	ui	-	ZTBuilding::getThisMonthUsers	icons, panels, lists and tooltips: only the interface asks
@@ -323,7 +318,6 @@
 0x0061b9f6	boot	-	OOAnalyzer::BFScenarioGoal::~BFScenarioGoal	shutdown only: a manager, factory or world destructor
 0x0061ba16	ui	-	OOAnalyzer::ZTScenarioComplexGoal::getText	icons, panels, lists and tooltips: only the interface asks
 0x0061ba57	ui	-	OOAnalyzer::ZTScenarioComplexGoal::getIconName	icons, panels, lists and tooltips: only the interface asks
-0x0061c430	new	7b	OOAnalyzer::ZTScenarioTimer::loadState	loading a save whose scenario state does not cover the timer, which takes a save older than version 0x33 with a running scenario
 0x0061c812	unreachable	-	OOAnalyzer::ZTShowScript::init	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
 0x0061c938	unreachable	-	OOAnalyzer::ZTShowScriptState::init	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
 0x0061ff2f	unreachable	-	OOAnalyzer::BFUnit::vf_return0	base virtual of a class that is never constructed itself; every subclass overrides the slot

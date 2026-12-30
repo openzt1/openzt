@@ -1,0 +1,14 @@
+# Donations: coverage7b_donations.scn starts a zoo with little cash, which is emptied again as the donations arrive.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 400
+dt 500
+save_every 25
+auto_dialog accept
+
+1 add_resource scenario/scn19/scn19.scn coverage7b_donations.scn expect ok
+2 start_scenario scenario/scn19/scn19.scn expect ok
+3 cash 0
+100 cash 0
+150 reload expect ok
+200 cash 0
+300 cash 0

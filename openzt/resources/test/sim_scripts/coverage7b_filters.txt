@@ -1,0 +1,8 @@
+# Tank filters nobody looks after, with ticks long enough that they wear out and break.
+zoo maps/scn27.zoo
+ticks 200
+dt 60000
+save_every 10
+auto_dialog accept
+
+100 reload expect ok

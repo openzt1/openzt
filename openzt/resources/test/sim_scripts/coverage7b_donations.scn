@@ -1,0 +1,29 @@
+; A zoo almost out of cash under scenario 2's economy, the only shipped one with a donation chance (100%). Served as
+; scn19.
+[desc]
+name=16019
+story=SCENARIO_START_STORY_SCN19
+picture=scenario/scn19/map19/map19
+winstory=SCENARIO_WIN_STORY_SCN19
+winpicture=ui/scenario/dwin/dwin
+losestory=SCENARIO_LOSE_STORY_SCN19
+losepicture=ui/scenario/dlose/dlose
+iconf=ui/scenario/iconf/iconf
+iconc=ui/scenario/iconc/iconc
+iconp=ui/scenario/iconp/iconp
+
+[start]
+economy=scenario/scn02/economy.cfg
+research=research.cfg
+marketing=mktg.cfg
+savegame=Saved Games/reimplementation-test-zoo.zoo
+setcash=1000
+
+[goals]
+goal=WIN
+
+[WIN]
+rulea=1
+ruleb=7
+type=0
+value=50000000
