@@ -797,7 +797,7 @@ pub fn rb_set_insert_by(container: u32, key: u32, key_less: &dyn Fn(u32, u32) ->
 }
 
 /// Frees `node`'s whole subtree: right subtree recursively, then the node, then loops down the left
-/// spine - `msvc_std::tree::meth_0x49304a`'s shape. `node_size` is the pool size class the nodes came
+/// spine - `msvc_std::tree20::_Erase_0x49304a`'s shape. `node_size` is the pool size class the nodes came
 /// from (`0x14` for the sets, `0x18` for the show-portal map; both land in the same bucket).
 pub fn rb_erase_subtree(mut node: u32, node_size: u32) {
     while node != 0 {

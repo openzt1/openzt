@@ -51,51 +51,51 @@ Confidence: confirmed, likely, unknown.
 
 | Address | Old name | Instr | New name | Category | Confidence | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| `0x00474bd9` | `FUN_00474bd9` | 22 | | | | |
-| `0x00474d1f` | `FUN_00474d1f` | 166 | | | | |
-| `0x00474e27` | `FUN_00474e27` | 23 | | | | |
-| `0x00474e4a` | `FUN_00474e4a` | 10 | | | | |
-| `0x00474e76` | `FUN_00474e76` | 9 | | | | |
-| `0x00474ea0` | `FUN_00474ea0` | 9 | | | | |
-| `0x0047cd04` | `OOAnalyzer::cls_0x61951e::meth_0x47cd04` | 20 | | | | |
-| `0x0047f895` | `msvc_std::tree::meth_0x47f895` | 65 | | | | |
-| `0x0047f919` | `msvc_std::tree::meth_0x47f919` | 117 | | | | |
-| `0x00489303` | `FUN_00489303` | 159 | | | | |
-| `0x0048d0c3` | `FUN_0048d0c3` | 43 | | | | |
-| `0x0048f0fc` | `switchD_0048e8e5::caseD_0` | 275 | | | | |
-| `0x0049304a` | `msvc_std::tree::meth_0x49304a` | 23 | | | | |
-| `0x0049c2cc` | `msvc_std::deque::meth_0x49c2cc` | 28 | | | | |
-| `0x004a0932` | `FUN_004a0932` | 37 | | | | |
-| `0x004b0eb1` | `FUN_004b0eb1` | 104 | | | | |
-| `0x004b0f63` | `FUN_004b0f63` | 54 | | | | |
-| `0x004b1055` | `FUN_004b1055` | 44 | | | | |
-| `0x004b1251` | `FUN_004b1251` | 341 | | | | |
-| `0x004b159a` | `FUN_004b159a` | 34 | | | | |
-| `0x004b15fe` | `FUN_004b15fe` | 94 | | | | |
-| `0x004b1683` | `FUN_004b1683` | 70 | | | | |
-| `0x004b171d` | `FUN_004b171d` | 34 | | | | |
-| `0x004b1789` | `FUN_004b1789` | 18 | | | | |
-| `0x004b1879` | `FUN_004b1879` | 24 | | | | |
-| `0x004b1dab` | `OOAnalyzer::ZTScenarioTimer::meth_0x4b1dab` | 198 | | | | |
-| `0x004b2afd` | `FUN_004b2afd` | 9 | | | | |
-| `0x004d7a53` | `OOAnalyzer::cls_0x4d7a53::meth_0x4d7a53` | 62 | | | | |
-| `0x004d7ae3` | `OOAnalyzer::cls_0x4d7ae3::meth_0x4d7ae3` | 52 | | | | |
-| `0x004d7b3c` | `virt_meth_0x503e40` | 123 | | | | |
-| `0x004da045` | `FUN_004da045` | 14 | | | | |
-| `0x004da07d` | `FUN_004da07d` | 20 | | | | |
-| `0x004dfae5` | `FUN_004dfae5` | 35 | | | | |
-| `0x004e04ee` | `OOAnalyzer::cls_0x4e04ee::meth_0x4e04ee` | 58 | | | | |
-| `0x004e0958` | `OOAnalyzer::cls_0x4e0958::meth_0x4e0958` | 31 | | | | |
-| `0x004e0b5a` | `FUN_004e0b5a` | 34 | | | | |
-| `0x004e0d9a` | `OOAnalyzer::cls_0x4e0d9a::meth_0x4e0d9a` | 55 | | | | |
-| `0x004e664a` | `FUN_004e664a` | 41 | | | | |
-| `0x004e66bf` | `FUN_004e66bf` | 25 | | | | |
-| `0x004e6711` | `FUN_004e6711` | 14 | | | | |
-| `0x004e68bf` | `FUN_004e68bf` | 6 | | | | |
-| `0x004e6a92` | `FUN_004e6a92` | 23 | | | | |
-| `0x004e6ef3` | `FUN_004e6ef3` | 233 | | | | |
-| `0x004e6fd6` | `FUN_004e6fd6` | 66 | | | | |
-| `0x004e9311` | `OOAnalyzer::cls_0x406db6::meth_0x4e9311` | 30 | | | | |
+| `0x00474bd9` | `FUN_00474bd9` | 22 | `msvc_std::tree24::_Erase_0x474bd9` | library or compiler code | confirmed | Recursive subtree erase freeing to the 17-24 byte freelist; `recalcShowStats` fills the same map with `tree24::insert_hint_0x5ab9f5`. |
+| `0x00474d1f` | `FUN_00474d1f` | 166 | `OOAnalyzer::ZTShowInfo::getMonthsOperating` | simulation logic | confirmed | Matches macOS `ZTShowInfo::getMonthsOperating`: date now minus the date in the map entry for `+0xc`, in days, over 30, at least 1. |
+| `0x00474e27` | `FUN_00474e27` | 23 | `msvc_std::tree20::_Erase_0x474e27` | library or compiler code | confirmed | Recursive subtree erase of the species list built in `addSpeciesFromHabitat`, whose nodes are freed as 20 bytes. |
+| `0x00474e4a` | `FUN_00474e4a` | 10 | `OOAnalyzer::ZTShowInfo::getAverageReceipts` | simulation logic | confirmed | Windows only (inlined into macOS `updateStats`). Total receipts `+0x9c` over `getMonthsOperating`; element `0x2b8a`. |
+| `0x00474e76` | `FUN_00474e76` | 9 | `OOAnalyzer::ZTShowInfo::getAverageAttendance` | simulation logic | confirmed | Windows only (inlined into macOS `updateStats`). Total attendance `+0x84` over `getMonthsOperating`; element `0x2b86`. |
+| `0x00474ea0` | `FUN_00474ea0` | 9 | `OOAnalyzer::ZTShowInfo::getAverageUpkeep` | simulation logic | confirmed | Windows only (inlined into macOS `updateStats`). Total upkeep `+0x90` over `getMonthsOperating`; element `0x2b8e`. |
+| `0x0047cd04` | `OOAnalyzer::cls_0x61951e::meth_0x47cd04` | 20 | `msvc_std::vector_vec16::release_buffer_0x47cd04` | library or compiler code | confirmed | Frees a buffer sized in 16-byte elements (freelist or `operator delete`); called by `vector_vec16::resize_0x58e5b1`. |
+| `0x0047f895` | `msvc_std::tree::meth_0x47f895` | 65 | `msvc_std::tree20::erase_range_0x47f895` | library or compiler code | confirmed | Tree `erase(first, last)`: whole-tree clear fast path, else per-node `tree20::erase`. |
+| `0x0047f919` | `msvc_std::tree::meth_0x47f919` | 117 | `msvc_std::tree20::erase_key_0x47f919` | library or compiler code | confirmed | Tree `erase(key)`: finds both bounds, counts the range, erases it, returns the count. |
+| `0x00489303` | `FUN_00489303` | 159 | `OOAnalyzer::BFMap::validateSelection_tail_0x489303` | simulation logic | confirmed | Split-off vector growth copy inside `BFMap::validateSelection`; entered only from that function's own code. |
+| `0x0048d0c3` | `FUN_0048d0c3` | 43 | `OOAnalyzer::ZTMapView::setSelectedEntity_tail_0x48d0c3` | interface | confirmed | Split-off branch of `ZTMapView::setSelectedEntity` (hide the info plaque, then store the new selection). |
+| `0x0048f0fc` | `switchD_0048e8e5::caseD_0` | 275 | `OOAnalyzer::ZTMapView::doSnake_tail_0x48f0fc` | interface | confirmed | Split-off switch case of `ZTMapView::doSnake` (calls `doXSnake`, `doYSnake`, `setCurrentCost`). |
+| `0x0049304a` | `msvc_std::tree::meth_0x49304a` | 23 | `msvc_std::tree20::_Erase_0x49304a` | library or compiler code | confirmed | Recursive subtree erase; `unhiliteHabitats` frees the same set's nodes as 20 bytes. |
+| `0x0049c2cc` | `msvc_std::deque::meth_0x49c2cc` | 28 | `msvc_std::deque<UIMessage>::pop_back_0x49c2cc` | library or compiler code | confirmed | Deque `pop_back` across a block boundary with 32-byte `UIMessage` elements; called by `UIMessageQueue::addMessage` when full. |
+| `0x004a0932` | `FUN_004a0932` | 37 | `ZTUI::habitatinfo::removeSelection` | interface | confirmed | Matches macOS `habitatinfo::removeSelection`: find the animal in the panel list, erase it, `removeString` on the list box. |
+| `0x004b0eb1` | `FUN_004b0eb1` | 104 | `msvc_crt::__add_12` | library or compiler code | confirmed | CRT `___add_12`: 96-bit add with carry. |
+| `0x004b0f63` | `FUN_004b0f63` | 54 | `msvc_crt::__multtenpow12` | library or compiler code | confirmed | CRT `___multtenpow12`: multiplies by entries of the positive or negative powers-of-ten tables. |
+| `0x004b1055` | `FUN_004b1055` | 44 | `msvc_crt::__ld12mul` | library or compiler code | confirmed | CRT `___ld12mul`: 12-byte long double multiply. |
+| `0x004b1251` | `FUN_004b1251` | 341 | `msvc_crt::I10_OUTPUT` | library or compiler code | confirmed | CRT `$I10_OUTPUT`: long double to decimal digits, with the `1#INF`, `1#QNAN` strings. |
+| `0x004b159a` | `FUN_004b159a` | 34 | `msvc_crt::_fltout` | library or compiler code | confirmed | CRT `_fltout`: `__dtold` then `$I10_OUTPUT` into a static result structure. |
+| `0x004b15fe` | `FUN_004b15fe` | 94 | `msvc_crt::_cftof2` | library or compiler code | confirmed | CRT `_cftof2`: `%f` layout; called by `__cfltcvt`. |
+| `0x004b1683` | `FUN_004b1683` | 70 | `msvc_crt::__dtold` | library or compiler code | confirmed | CRT `__dtold`: double to 80-bit long double. |
+| `0x004b171d` | `FUN_004b171d` | 34 | `msvc_crt::_fptostr` | library or compiler code | confirmed | CRT `_fptostr`: copies digits with decimal rounding. |
+| `0x004b1789` | `FUN_004b1789` | 18 | `msvc_crt::_shift` | library or compiler code | confirmed | CRT `_shift`: `memmove` of a string up by n characters. |
+| `0x004b1879` | `FUN_004b1879` | 24 | `msvc_crt::_fptostr_tail_0x4b1879` | library or compiler code | confirmed | Split-off round-up tail of `_fptostr`. |
+| `0x004b1dab` | `OOAnalyzer::ZTScenarioTimer::meth_0x4b1dab` | 198 | `msvc_std::vector<GXMixerLink>::operator_assign_0x4b1dab` | library or compiler code | confirmed | Vector assignment with 12-byte elements copied and destroyed as `GXMixerLink`. |
+| `0x004b2afd` | `FUN_004b2afd` | 9 | `ZTUI::guestinfo::hide` | interface | confirmed | Hides element 9. Same position in `ZTUI::init` as macOS `guestinfo::init` (same body) and the guest branch of deselect. |
+| `0x004d7a53` | `OOAnalyzer::cls_0x4d7a53::meth_0x4d7a53` | 62 | `msvc_std::list<uint>::merge_0x4d7a53` | library or compiler code | confirmed | `list::merge` with a predicate, by node splicing; used by the two list sorts. |
+| `0x004d7ae3` | `OOAnalyzer::cls_0x4d7ae3::meth_0x4d7ae3` | 52 | `msvc_std::list<uint>::default_ctor_0x4d7ae3` | library or compiler code | confirmed | Empty-list constructor (16-byte bucket), passed as the element constructor of the 64-list sort scratch array. |
+| `0x004d7b3c` | `virt_meth_0x503e40` | 123 | `OOAnalyzer::BFUIMgr::sort` | interface | confirmed | Matches macOS `BFUIMgr::sort`: sort the list at `+0x30`, then call the sort slot on every element with the same predicate. |
+| `0x004da045` | `FUN_004da045` | 14 | `ZTUI::main::setBulldozerEnabled` | interface | confirmed | Matches macOS `main::setBulldozerEnabled`: enable or disable element `0x404`; called from terraform activate and exit. |
+| `0x004da07d` | `FUN_004da07d` | 20 | `OOAnalyzer::ZTMapView::setMapGrid` | drawing | confirmed | Matches macOS `ZTMapView::setMapGrid`: compare with the current grid flag, set it; called at that point of `exit_override`. |
+| `0x004dfae5` | `FUN_004dfae5` | 35 | `OOAnalyzer::ZTMapView::isObjectSurfacePlacement` | simulation logic | confirmed | Matches macOS `ZTMapView::isObjectSurfacePlacement`: scenery type byte, else a unit type virtual, else false. |
+| `0x004e04ee` | `OOAnalyzer::cls_0x4e04ee::meth_0x4e04ee` | 58 | `OOAnalyzer::BFTile::hasSharedEntity` | simulation logic | confirmed | Matches macOS `BFTile::hasSharedEntity` (2x2 by 2x2 pointer comparison); used by `checkFencePlacement`. |
+| `0x004e0958` | `OOAnalyzer::cls_0x4e0958::meth_0x4e0958` | 31 | `msvc_std::vector_t_152::release_buffer_0x4e0958` | library or compiler code | confirmed | Frees a buffer sized in 152-byte elements; used by the `UIControl` and `ZTAdvTerrainMgr` destructors. |
+| `0x004e0b5a` | `FUN_004e0b5a` | 34 | `msvc_std::list24::list24_dtor_0x4e0b5a` | library or compiler code | confirmed | Destroys the `list24` member `UIControl` builds with `list24_ctor`: free each node's buffer, then the head. |
+| `0x004e0d9a` | `OOAnalyzer::cls_0x4e0d9a::meth_0x4e0d9a` | 55 | `OOAnalyzer::UIRadioSet::removeButton` | interface | confirmed | Matches macOS `UIRadioSet::removeButton`: clear the button's set pointer, remove it, clear the selected button. |
+| `0x004e664a` | `FUN_004e664a` | 41 | `ZTUI::hirestaff::hideInfo` | interface | confirmed | Matches macOS hire staff `hideInfo`: empties the text of two elements (`0xe1b`, `0xe1d`). |
+| `0x004e66bf` | `FUN_004e66bf` | 25 | `ZTUI::hirestaff::hideInfoLabels` | interface | confirmed | Matches macOS hire staff `hideInfoLabels`: hides three elements. |
+| `0x004e6711` | `FUN_004e6711` | 14 | `unclickHireStaffList` | interface | confirmed | Matches macOS `unclickHireStaffList`: `hideInfo`, `hideInfoLabels`, `hideRotateButtons`, clear the temp entity. |
+| `0x004e68bf` | `FUN_004e68bf` | 6 | `OOAnalyzer::ZTMapView::setEntityPosition_tail_0x4e68bf` | interface | confirmed | Split-off flag-clearing exit of `ZTMapView::setEntityPosition`. |
+| `0x004e6a92` | `FUN_004e6a92` | 23 | `ZTUI::hirestaff::setCost` | interface | confirmed | Matches macOS hire staff `setCost`: `setMoneyText(0xe1b, cost)`; called by `showInfo`. |
+| `0x004e6ef3` | `FUN_004e6ef3` | 233 | `ZTUI::hirestaff::sortList` | interface | confirmed | Matches macOS `sortList`: `std::sort` of the hire staff type vector with `staffCompare`; called by `repopulateObjList`. |
+| `0x004e6fd6` | `FUN_004e6fd6` | 66 | `staffCompare` | interface | confirmed | Matches macOS `staffCompare`: same keeper, maint and guide type tests. |
+| `0x004e9311` | `OOAnalyzer::cls_0x406db6::meth_0x4e9311` | 30 | `msvc_std::list24::erase_range_0x4e9311` | library or compiler code | confirmed | Erases a range of the `list24` member; the tail of a list assignment in the `UIControl` copy constructor. |
 
 ## Stage 4: Ticks and actions, part 3
 
