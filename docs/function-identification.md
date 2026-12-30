@@ -13,39 +13,39 @@ Confidence: confirmed, likely, unknown.
 
 | Address | Old name | Instr | New name | Category | Confidence | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| `0x00402385` | `FUN_00402385` | 28 | | | | |
-| `0x004074a1` | `FUN_004074a1` | 3 | | | | |
-| `0x00415f2e` | `FUN_00415f2e` | 134 | | | | |
-| `0x00416cea` | `OOAnalyzer::cls_0x445080::meth_0x4bb830` | 32 | | | | |
-| `0x00418cfd` | `FUN_00418cfd` | 21 | | | | |
-| `0x0041a2fb` | `FUN_0041a2fb` | 20 | | | | |
-| `0x0041a34c` | `FUN_0041a34c` | 51 | | | | |
-| `0x0041a367` | `FUN_0041a367` | 36 | | | | |
-| `0x0041a3ba` | `FUN_0041a3ba` | 21 | | | | |
-| `0x0041a3f3` | `FUN_0041a3f3` | 35 | | | | |
-| `0x0041a413` | `FUN_0041a413` | 38 | | | | |
-| `0x0041c5a4` | `OOAnalyzer::cls_0x4cb160::meth_0x4cb160` | 218 | | | | |
-| `0x0041c7ea` | `OOAnalyzer::cls_0x41c7ea::meth_0x41c7ea` | 168 | | | | |
-| `0x0041c89a` | `OOAnalyzer::cls_0x41c89a::meth_0x41c89a` | 98 | | | | |
-| `0x0041e5fb` | `FUN_0041e5fb` | 3 | | | | |
-| `0x0041e604` | `OOAnalyzer::cls_0x41e604::meth_0x41e604` | 20 | | | | |
-| `0x0041e63b` | `FUN_0041e63b` | 2 | | | | |
-| `0x0041e654` | `OOAnalyzer::AI_cls_0x404fd6::meth_0x41e654` | 23 | | | | |
-| `0x0041e68e` | `FUN_0041e68e` | 6 | | | | |
-| `0x00429b8c` | `FUN_00429b8c` | 59 | | | | |
-| `0x004407ff` | `FUN_004407ff` | 72 | | | | |
-| `0x00441834` | `FUN_00441834` | 72 | | | | |
-| `0x0044283e` | `FUN_0044283e` | 24 | | | | |
-| `0x0044310d` | `FUN_0044310d` | 5 | | | | |
-| `0x004436f6` | `OOAnalyzer::cls_0x41acf5::meth_0x4436f6` | 98 | | | | |
-| `0x00443c33` | `OOAnalyzer::ZTMapView::meth_0x443c33` | 22 | | | | |
-| `0x00471055` | `OOAnalyzer::BFTile::meth_0x471055` | 22 | | | | |
-| `0x0047158c` | `FUN_0047158c` | 48 | | | | |
-| `0x00471831` | `FUN_00471831` | 53 | | | | |
-| `0x004718c7` | `FUN_004718c7` | 80 | | | | |
-| `0x00472243` | `FUN_00472243` | 80 | | | | |
-| `0x00472348` | `FUN_00472348` | 53 | | | | |
-| `0x004741de` | `FUN_004741de` | 5 | | | | |
+| `0x00402385` | `FUN_00402385` | 28 | `msvc_std::basic_string<>::scalar_deleting_destructor_0x402385` | library or compiler code | confirmed | Frees a three-pointer buffer, deletes `this` on flag bit 0; callers loop it over 12-byte string elements. |
+| `0x004074a1` | `FUN_004074a1` | 3 | `OOAnalyzer::DX8Sound::isPlaying_tail_0x4074a1` | sound | confirmed | Split-off return-false exit of `DX8Sound::isPlaying` after its GetStatus error log; only entered from it. |
+| `0x00415f2e` | `FUN_00415f2e` | 134 | `msvc_crt::ceil` | library or compiler code | confirmed | CRT shape: control word `0x1b3f` (round up), exception opcode 12; macOS `getHabitatRating` calls `ceil`. |
+| `0x00416cea` | `OOAnalyzer::cls_0x445080::meth_0x4bb830` | 32 | `OOAnalyzer::GXCanvas::isColorKey` | drawing | confirmed | Reads the surface colour key, compares it with `getPixel`; macOS `UIControl::hitTest` calls `GXCanvas::isColorKey` here. |
+| `0x00418cfd` | `FUN_00418cfd` | 21 | `BFText::lengthInCharacters_tail_0x418cfd` | library or compiler code | confirmed | Split-off character-counting loop of `BFText::lengthInCharacters` (DBCS lead-byte table). |
+| `0x0041a2fb` | `FUN_0041a2fb` | 20 | `ZTUI::multianimal::update` | interface | confirmed | Same slot in `ZTUI::update` and same body as macOS: 10 s refresh calling `refillAnimalDisplay`. |
+| `0x0041a34c` | `FUN_0041a34c` | 51 | `ZTUI::cbuildinginfo::update` | interface | confirmed | Matches macOS: force flag, 5 s throttle, verify selected entity is a building, `updateInfo`, clear flag. |
+| `0x0041a367` | `FUN_0041a367` | 36 | `ZTUI::ncbuildinginfo::update` | interface | confirmed | Matches macOS: 5 s throttle with no force flag, verify selected building, `updateInfo`. |
+| `0x0041a3ba` | `FUN_0041a3ba` | 21 | `ZTUI::rescon::update` | interface | confirmed | Same slot in `ZTUI::update` as macOS: force flag, settable interval, `updateInfo`. |
+| `0x0041a3f3` | `FUN_0041a3f3` | 35 | `ZTUI::heliinfo::update` | interface | confirmed | Matches macOS: force flag, 1 s throttle, selected building, `updateInfo`. |
+| `0x0041a413` | `FUN_0041a413` | 38 | `ZTUI::filterinfo::update` | interface | confirmed | Matches macOS: force flag, 1 s throttle, `ZTTankFilter` cast, `updateInfo` else hide. |
+| `0x0041c5a4` | `OOAnalyzer::cls_0x4cb160::meth_0x4cb160` | 218 | `OOAnalyzer::DX8Sound::instantiate_inner` | sound | confirmed | Body matches macOS `DX8Sound::instantiate` (create buffer, lock, copy, unlock); `0x41c77c` only forwards to it. |
+| `0x0041c7ea` | `OOAnalyzer::cls_0x41c7ea::meth_0x41c7ea` | 168 | `msvc_std::tree28::_Insert_0x41c7ea` | library or compiler code | confirmed | Red-black tree node insert and rebalance, 28-byte nodes. |
+| `0x0041c89a` | `OOAnalyzer::cls_0x41c89a::meth_0x41c89a` | 98 | `msvc_std::tree28::insert_unique_0x41c89a` | library or compiler code | confirmed | Unique-key descent that calls the 28-byte node insert; used by `DX8SndMgr::addToPlaying`. |
+| `0x0041e5fb` | `FUN_0041e5fb` | 3 | `BFResourcePtr::reset_0x41e5fb` | loading | confirmed | Assigns null through `0x41e604`; same shape as `BFResourcePtr::reset_0x4ab9e3`. Destroys `SNDSoundResource`'s handle. |
+| `0x0041e604` | `OOAnalyzer::cls_0x41e604::meth_0x41e604` | 20 | `BFResourcePtr::assign_0x41e604` | loading | confirmed | Same body as `BFResourcePtr::assign_0x4ab9ec`: `delref` old, store, add a reference. |
+| `0x0041e63b` | `FUN_0041e63b` | 2 | `OOAnalyzer::SNDSoundResource::~SNDSoundResource_tail_0x41e63b` | sound | confirmed | Split-off epilogue of `SNDSoundResource::~SNDSoundResource`. |
+| `0x0041e654` | `OOAnalyzer::AI_cls_0x404fd6::meth_0x41e654` | 23 | `msvc_std::tree28::erase_0x41e654` | library or compiler code | confirmed | Rebalance-for-erase, frees to the 25-32 byte freelist, decrements size; used by `DX8SndMgr::removeFromPlaying`. |
+| `0x0041e68e` | `FUN_0041e68e` | 6 | `msvc_std::tree28::erase_wrapper_0x41e68e` | library or compiler code | confirmed | Copies its iterator argument and calls the erase at `0x41e654`. |
+| `0x00429b8c` | `FUN_00429b8c` | 59 | `msvc_std::linear_insert_0x429b8c` | library or compiler code | confirmed | STL linear insert with a comparator, called from the insertion and stable sort helpers. |
+| `0x004407ff` | `FUN_004407ff` | 72 | `OOAnalyzer::DX8Sound::play_tail_0x4407ff` | sound | confirmed | Split-off volume, pan and play tail of `DX8Sound::play`. |
+| `0x00441834` | `FUN_00441834` | 72 | `OOAnalyzer::DX8Sound::playLooped_tail_0x441834` | sound | confirmed | Split-off volume, pan and looped-play tail of `DX8Sound::playLooped`. |
+| `0x0044283e` | `FUN_0044283e` | 24 | `OOAnalyzer::UIControl::hitTest_tail_0x44283e` | interface | confirmed | Split-off exit of `UIControl::hitTest` (parent fallback). |
+| `0x0044310d` | `FUN_0044310d` | 5 | `BFText::__as_tail_0x44310d` | library or compiler code | confirmed | Split-off epilogue of `BFText::__as`. |
+| `0x004436f6` | `OOAnalyzer::cls_0x41acf5::meth_0x4436f6` | 98 | `OOAnalyzer::BFUIMgr::playSound` | sound | confirmed | Callers pass `GLOBAL_BFUIMgr`; finds an id in a map and plays the sound, as macOS `BFUIMgr::playSound`. |
+| `0x00443c33` | `OOAnalyzer::ZTMapView::meth_0x443c33` | 22 | `OOAnalyzer::ZTMapView::getTempEntity` | interface | confirmed | Same body as macOS `ZTMapView::getTempEntity`: first temp-list item's entity, null when empty. |
+| `0x00471055` | `OOAnalyzer::BFTile::meth_0x471055` | 22 | `msvc_std::list<uint>::insert_range_wrapper_0x471055` | library or compiler code | confirmed | Same code shape as `msvc_std::list<uint>::insert_range_wrapper_0x40efe3`. |
+| `0x0047158c` | `FUN_0047158c` | 48 | `ZTUI::multistaff::setSelection` | interface | confirmed | Matches macOS `multistaff::setSelection`: index of the entity in the multistaff list, set on the list box. |
+| `0x00471831` | `FUN_00471831` | 53 | `ZTUI::staffinfo::hideMaintControls` | interface | confirmed | Windows only. Hides elements `0xded`, `0x25a`; the staff panel callback calls it for non-maintenance staff. |
+| `0x004718c7` | `FUN_004718c7` | 80 | `ZTUI::staffinfo::showNonMaintControls` | interface | confirmed | Windows only. Shows elements `0xdfa`, `0xdec`, `0x259`; same caller, non-maintenance branch. |
+| `0x00472243` | `FUN_00472243` | 80 | `ZTUI::staffinfo::hideNonMaintControls` | interface | confirmed | Windows only. Hides elements `0xdfa`, `0xdec`, `0x259`; same caller, `ZTMaint` branch. |
+| `0x00472348` | `FUN_00472348` | 53 | `ZTUI::staffinfo::showMaintControls` | interface | confirmed | Windows only. Shows elements `0xded`, `0x25a`; same caller, `ZTMaint` branch. |
+| `0x004741de` | `FUN_004741de` | 5 | `ZTUI::cbuildinginfo::forceUpdate` | interface | confirmed | Matches macOS: sets the force flag and calls `cbuildinginfo::update(0)`. |
 
 ## Stage 3: Ticks and actions, part 2
 
