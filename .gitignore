@@ -39,6 +39,8 @@ openzt/scripts/*
 !openzt/scripts/detour_coverage.py
 !openzt/scripts/detour_coverage_groups.tsv
 !openzt/scripts/dump_detoured_addresses.py
+# The target list for identifying unnamed functions.
+!openzt/scripts/unnamed_functions.py
 # Regenerates the caller table in docs/loadstring-limits.md.
 !openzt/scripts/ghidra/
 openzt/scripts/ghidra/*

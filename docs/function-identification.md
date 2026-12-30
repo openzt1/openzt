@@ -1,0 +1,442 @@
+# Function identification
+
+Unported functions with placeholder names that run with every port on. Built by
+`openzt/scripts/unnamed_functions.py`; names, categories and evidence are filled in by hand.
+Categories: simulation logic, loading, interface, drawing, sound, library or compiler code, stub.
+Confidence: confirmed, likely, unknown.
+
+- Port-side records read: 49. Placeholder names in the call graph that run: 392.
+- Removed: 0 ported, 39 named since the export, 0 no longer a function.
+- Targets: 353 (114 during ticks and actions).
+
+## Stage 2: Ticks and actions, part 1
+
+| Address | Old name | Instr | New name | Category | Confidence | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `0x00402385` | `FUN_00402385` | 28 | | | | |
+| `0x004074a1` | `FUN_004074a1` | 3 | | | | |
+| `0x00415f2e` | `FUN_00415f2e` | 134 | | | | |
+| `0x00416cea` | `OOAnalyzer::cls_0x445080::meth_0x4bb830` | 32 | | | | |
+| `0x00418cfd` | `FUN_00418cfd` | 21 | | | | |
+| `0x0041a2fb` | `FUN_0041a2fb` | 20 | | | | |
+| `0x0041a34c` | `FUN_0041a34c` | 51 | | | | |
+| `0x0041a367` | `FUN_0041a367` | 36 | | | | |
+| `0x0041a3ba` | `FUN_0041a3ba` | 21 | | | | |
+| `0x0041a3f3` | `FUN_0041a3f3` | 35 | | | | |
+| `0x0041a413` | `FUN_0041a413` | 38 | | | | |
+| `0x0041c5a4` | `OOAnalyzer::cls_0x4cb160::meth_0x4cb160` | 218 | | | | |
+| `0x0041c7ea` | `OOAnalyzer::cls_0x41c7ea::meth_0x41c7ea` | 168 | | | | |
+| `0x0041c89a` | `OOAnalyzer::cls_0x41c89a::meth_0x41c89a` | 98 | | | | |
+| `0x0041e5fb` | `FUN_0041e5fb` | 3 | | | | |
+| `0x0041e604` | `OOAnalyzer::cls_0x41e604::meth_0x41e604` | 20 | | | | |
+| `0x0041e63b` | `FUN_0041e63b` | 2 | | | | |
+| `0x0041e654` | `OOAnalyzer::AI_cls_0x404fd6::meth_0x41e654` | 23 | | | | |
+| `0x0041e68e` | `FUN_0041e68e` | 6 | | | | |
+| `0x00429b8c` | `FUN_00429b8c` | 59 | | | | |
+| `0x004407ff` | `FUN_004407ff` | 72 | | | | |
+| `0x00441834` | `FUN_00441834` | 72 | | | | |
+| `0x0044283e` | `FUN_0044283e` | 24 | | | | |
+| `0x0044310d` | `FUN_0044310d` | 5 | | | | |
+| `0x004436f6` | `OOAnalyzer::cls_0x41acf5::meth_0x4436f6` | 98 | | | | |
+| `0x00443c33` | `OOAnalyzer::ZTMapView::meth_0x443c33` | 22 | | | | |
+| `0x00471055` | `OOAnalyzer::BFTile::meth_0x471055` | 22 | | | | |
+| `0x0047158c` | `FUN_0047158c` | 48 | | | | |
+| `0x00471831` | `FUN_00471831` | 53 | | | | |
+| `0x004718c7` | `FUN_004718c7` | 80 | | | | |
+| `0x00472243` | `FUN_00472243` | 80 | | | | |
+| `0x00472348` | `FUN_00472348` | 53 | | | | |
+| `0x004741de` | `FUN_004741de` | 5 | | | | |
+
+## Stage 3: Ticks and actions, part 2
+
+| Address | Old name | Instr | New name | Category | Confidence | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `0x00474bd9` | `FUN_00474bd9` | 22 | | | | |
+| `0x00474d1f` | `FUN_00474d1f` | 166 | | | | |
+| `0x00474e27` | `FUN_00474e27` | 23 | | | | |
+| `0x00474e4a` | `FUN_00474e4a` | 10 | | | | |
+| `0x00474e76` | `FUN_00474e76` | 9 | | | | |
+| `0x00474ea0` | `FUN_00474ea0` | 9 | | | | |
+| `0x0047cd04` | `OOAnalyzer::cls_0x61951e::meth_0x47cd04` | 20 | | | | |
+| `0x0047f895` | `msvc_std::tree::meth_0x47f895` | 65 | | | | |
+| `0x0047f919` | `msvc_std::tree::meth_0x47f919` | 117 | | | | |
+| `0x00489303` | `FUN_00489303` | 159 | | | | |
+| `0x0048d0c3` | `FUN_0048d0c3` | 43 | | | | |
+| `0x0048f0fc` | `switchD_0048e8e5::caseD_0` | 275 | | | | |
+| `0x0049304a` | `msvc_std::tree::meth_0x49304a` | 23 | | | | |
+| `0x0049c2cc` | `msvc_std::deque::meth_0x49c2cc` | 28 | | | | |
+| `0x004a0932` | `FUN_004a0932` | 37 | | | | |
+| `0x004b0eb1` | `FUN_004b0eb1` | 104 | | | | |
+| `0x004b0f63` | `FUN_004b0f63` | 54 | | | | |
+| `0x004b1055` | `FUN_004b1055` | 44 | | | | |
+| `0x004b1251` | `FUN_004b1251` | 341 | | | | |
+| `0x004b159a` | `FUN_004b159a` | 34 | | | | |
+| `0x004b15fe` | `FUN_004b15fe` | 94 | | | | |
+| `0x004b1683` | `FUN_004b1683` | 70 | | | | |
+| `0x004b171d` | `FUN_004b171d` | 34 | | | | |
+| `0x004b1789` | `FUN_004b1789` | 18 | | | | |
+| `0x004b1879` | `FUN_004b1879` | 24 | | | | |
+| `0x004b1dab` | `OOAnalyzer::ZTScenarioTimer::meth_0x4b1dab` | 198 | | | | |
+| `0x004b2afd` | `FUN_004b2afd` | 9 | | | | |
+| `0x004d7a53` | `OOAnalyzer::cls_0x4d7a53::meth_0x4d7a53` | 62 | | | | |
+| `0x004d7ae3` | `OOAnalyzer::cls_0x4d7ae3::meth_0x4d7ae3` | 52 | | | | |
+| `0x004d7b3c` | `virt_meth_0x503e40` | 123 | | | | |
+| `0x004da045` | `FUN_004da045` | 14 | | | | |
+| `0x004da07d` | `FUN_004da07d` | 20 | | | | |
+| `0x004dfae5` | `FUN_004dfae5` | 35 | | | | |
+| `0x004e04ee` | `OOAnalyzer::cls_0x4e04ee::meth_0x4e04ee` | 58 | | | | |
+| `0x004e0958` | `OOAnalyzer::cls_0x4e0958::meth_0x4e0958` | 31 | | | | |
+| `0x004e0b5a` | `FUN_004e0b5a` | 34 | | | | |
+| `0x004e0d9a` | `OOAnalyzer::cls_0x4e0d9a::meth_0x4e0d9a` | 55 | | | | |
+| `0x004e664a` | `FUN_004e664a` | 41 | | | | |
+| `0x004e66bf` | `FUN_004e66bf` | 25 | | | | |
+| `0x004e6711` | `FUN_004e6711` | 14 | | | | |
+| `0x004e68bf` | `FUN_004e68bf` | 6 | | | | |
+| `0x004e6a92` | `FUN_004e6a92` | 23 | | | | |
+| `0x004e6ef3` | `FUN_004e6ef3` | 233 | | | | |
+| `0x004e6fd6` | `FUN_004e6fd6` | 66 | | | | |
+| `0x004e9311` | `OOAnalyzer::cls_0x406db6::meth_0x4e9311` | 30 | | | | |
+
+## Stage 4: Ticks and actions, part 3
+
+| Address | Old name | Instr | New name | Category | Confidence | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `0x004e9332` | `OOAnalyzer::UIImageSet::meth_0x4e9332` | 250 | | | | |
+| `0x004e9408` | `OOAnalyzer::cls_0x4e9408::cls_0x4e9408` | 309 | | | | |
+| `0x004e9a10` | `OOAnalyzer::UIElement::cls_0x63203c` | 147 | | | | |
+| `0x004e9c4f` | `OOAnalyzer::cls_0x4e9408::meth_0x4e9c4f` | 309 | | | | |
+| `0x004e9cde` | `FUN_004e9cde` | 34 | | | | |
+| `0x004e9d37` | `FUN_004e9d37` | 78 | | | | |
+| `0x004e9dbd` | `FUN_004e9dbd` | 62 | | | | |
+| `0x004e9fea` | `FUN_004e9fea` | 27 | | | | |
+| `0x004ea04f` | `FUN_004ea04f` | 146 | | | | |
+| `0x004ede8c` | `FUN_004ede8c` | 142 | | | | |
+| `0x004ee4c9` | `FUN_004ee4c9` | 62 | | | | |
+| `0x004ee5a3` | `FUN_004ee5a3` | 9 | | | | |
+| `0x004ee7fe` | `FUN_004ee7fe` | 64 | | | | |
+| `0x004f8b35` | `FUN_004f8b35` | 92 | | | | |
+| `0x004f8c1a` | `FUN_004f8c1a` | 71 | | | | |
+| `0x004f9729` | `FUN_004f9729` | 23 | | | | |
+| `0x004fb08c` | `FUN_004fb08c` | 14 | | | | |
+| `0x004fb8fe` | `FUN_004fb8fe` | 30 | | | | |
+| `0x004ff7dc` | `switchD_004ff7d5::caseD_0` | 419 | | | | |
+| `0x00508bcc` | `OOAnalyzer::AI_cls_0x404fd6::meth_0x508bcc` | 33 | | | | |
+| `0x0050abcc` | `FUN_0050abcc` | 56 | | | | |
+| `0x0050ac50` | `FUN_0050ac50` | 29 | | | | |
+| `0x0050b74c` | `OOAnalyzer::AI_cls_0x404fd6::meth_0x50b74c` | 23 | | | | |
+| `0x00589498` | `switchD_0041ce69::caseD_31` | 196 | | | | |
+| `0x0058b750` | `FUN_0058b750` | 9 | | | | |
+| `0x00592cd9` | `FUN_00592cd9` | 29 | | | | |
+| `0x0059c8e3` | `FUN_0059c8e3` | 151 | | | | |
+| `0x0059f659` | `OOAnalyzer::BFTile::meth_0x59f659` | 17 | | | | |
+| `0x0059f7db` | `OOAnalyzer::BFTile::meth_0x59f7db` | 37 | | | | |
+| `0x005b0199` | `FUN_005b0199` | 48 | | | | |
+| `0x005e60ce` | `FUN_005e60ce` | 14 | | | | |
+| `0x0061951e` | `OOAnalyzer::cls_0x61951e::cls_0x61951e` | 151 | | | | |
+| `0x00619b79` | `FUN_00619b79` | 13 | | | | |
+| `0x00619e62` | `FUN_00619e62` | 89 | | | | |
+| `0x00622bb3` | `OOAnalyzer::UIMessageQueue::meth_0x622bb3` | 83 | | | | |
+| `0x00622cad` | `OOAnalyzer::UIMessageQueue::meth_0x622cad` | 93 | | | | |
+
+## Stage 5: Boot and load, part 1
+
+| Address | Old name | Instr | New name | Category | Confidence | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `0x0040778e` | `FUN_0040778e` | 50 | | | | |
+| `0x004077ec` | `FUN_004077ec` | 28 | | | | |
+| `0x0040785e` | `OOAnalyzer::cls_0x40785e::meth_0x40785e` | 63 | | | | |
+| `0x00407898` | `FUN_00407898` | 5 | | | | |
+| `0x00407fd8` | `FUN_00407fd8` | 25 | | | | |
+| `0x00408700` | `FUN_00408700` | 687 | | | | |
+| `0x00408816` | `FUN_00408816` | 362 | | | | |
+| `0x00408a88` | `FUN_00408a88` | 127 | | | | |
+| `0x00408c87` | `FUN_00408c87` | 375 | | | | |
+| `0x004090c8` | `FUN_004090c8` | 379 | | | | |
+| `0x00409533` | `FUN_00409533` | 165 | | | | |
+| `0x00409630` | `FUN_00409630` | 73 | | | | |
+| `0x00418fdf` | `FUN_00418fdf` | 47 | | | | |
+| `0x0041994f` | `OOAnalyzer::UIMessageQueue::meth_0x41994f` | 273 | | | | |
+| `0x00441e13` | `FUN_00441e13` | 504 | | | | |
+| `0x00461047` | `FUN_00461047` | 180 | | | | |
+| `0x004629af` | `FUN_004629af` | 129 | | | | |
+| `0x00462b01` | `FUN_00462b01` | 133 | | | | |
+| `0x00462c0c` | `FUN_00462c0c` | 129 | | | | |
+| `0x00462dd4` | `FUN_00462dd4` | 41 | | | | |
+| `0x00462eb2` | `FUN_00462eb2` | 35 | | | | |
+| `0x00462efe` | `FUN_00462efe` | 100 | | | | |
+| `0x0046301a` | `FUN_0046301a` | 70 | | | | |
+| `0x00463121` | `FUN_00463121` | 198 | | | | |
+| `0x0046328f` | `FUN_0046328f` | 5 | | | | |
+| `0x0046329d` | `OOAnalyzer::BFTile::meth_0x46329d` | 42 | | | | |
+| `0x004632c5` | `FUN_004632c5` | 96 | | | | |
+| `0x004633ed` | `FUN_004633ed` | 237 | | | | |
+| `0x00463c91` | `FUN_00463c91` | 180 | | | | |
+| `0x004649aa` | `FUN_004649aa` | 192 | | | | |
+| `0x004aa8eb` | `msvc_std::tree::meth_0x4aa8eb` | 163 | | | | |
+| `0x004aad75` | `FUN_004aad75` | 74 | | | | |
+| `0x004abfe3` | `FUN_004abfe3` | 3 | | | | |
+| `0x004abfec` | `OOAnalyzer::cls_0x4abfec::meth_0x4abfec` | 20 | | | | |
+| `0x004ac023` | `FUN_004ac023` | 3 | | | | |
+| `0x004ac02d` | `FUN_004ac02d` | 3 | | | | |
+| `0x004ac036` | `OOAnalyzer::cls_0x4ac036::meth_0x4ac036` | 20 | | | | |
+| `0x004ac06d` | `FUN_004ac06d` | 20 | | | | |
+| `0x004acd02` | `OOAnalyzer::GXCanvas::meth_0x4acd02` | 96 | | | | |
+| `0x004ad060` | `FUN_004ad060` | 24 | | | | |
+| `0x004b1fdb` | `FUN_004b1fdb` | 33 | | | | |
+| `0x004b2b70` | `switchD_004418b7::caseD_6` | 34 | | | | |
+| `0x004bde8e` | `FUN_004bde8e` | 49 | | | | |
+| `0x004bdf14` | `OOAnalyzer::cls_0x4bdf14::cls_0x4bdf14` | 21 | | | | |
+| `0x004bfde8` | `FUN_004bfde8` | 170 | | | | |
+| `0x004c6722` | `FUN_004c6722` | 3 | | | | |
+| `0x004c672b` | `OOAnalyzer::cls_0x4c672b::meth_0x4c672b` | 20 | | | | |
+| `0x004c6762` | `FUN_004c6762` | 15 | | | | |
+| `0x004c6796` | `FUN_004c6796` | 3 | | | | |
+| `0x004c679f` | `OOAnalyzer::cls_0x4c679f::meth_0x4c679f` | 20 | | | | |
+| `0x004c67d6` | `FUN_004c67d6` | 3 | | | | |
+| `0x004c67e6` | `FUN_004c67e6` | 2 | | | | |
+| `0x004cc6d1` | `FUN_004cc6d1` | 10 | | | | |
+| `0x004d2c18` | `FUN_004d2c18` | 48 | | | | |
+| `0x004d2c90` | `OOAnalyzer::cls_0x402466::meth_0x4d2c90` | 200 | | | | |
+| `0x004d2e2c` | `switchD_004d34f4::caseD_62` | 4 | | | | |
+| `0x004d2e3a` | `FUN_004d2e3a` | 281 | | | | |
+
+## Stage 6: Boot and load, part 2
+
+| Address | Old name | Instr | New name | Category | Confidence | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `0x004d2fdb` | `OOAnalyzer::UIMessageQueue::meth_0x4d2fdb` | 658 | | | | |
+| `0x004d3174` | `FUN_004d3174` | 58 | | | | |
+| `0x004d322a` | `FUN_004d322a` | 70 | | | | |
+| `0x004d3d0f` | `FUN_004d3d0f` | 14 | | | | |
+| `0x004d4071` | `OOAnalyzer::cls_0x406200::meth_0x406200` | 33 | | | | |
+| `0x004f0497` | `OOAnalyzer::ZTScenarioMgr::meth_0x4f0497` | 13 | | | | |
+| `0x004f2826` | `switchD_00523add::caseD_3` | 5 | | | | |
+| `0x004f2832` | `meth_0x4f2832` | 4 | | | | |
+| `0x004f2976` | `FUN_004f2976` | 62 | | | | |
+| `0x004fced4` | `FUN_004fced4` | 89 | | | | |
+| `0x0050f5fc` | `FUN_0050f5fc` | 9 | | | | |
+| `0x0050f720` | `OOAnalyzer::UIMessageQueue::meth_0x50f720` | 88 | | | | |
+| `0x0050f9df` | `OOAnalyzer::UIMessageQueue::cls_0x630ddc` | 56 | | | | |
+| `0x0050fc7e` | `FUN_0050fc7e` | 15 | | | | |
+| `0x0050fe71` | `OOAnalyzer::cls_0x52cf40::virt_meth_0x49a110` | 6 | | | | |
+| `0x0051071c` | `FUN_0051071c` | 56 | | | | |
+| `0x00510a60` | `OOAnalyzer::cls_0x52c3ac::cls_0x52c3ac` | 23 | | | | |
+| `0x00510cee` | `FUN_00510cee` | 68 | | | | |
+| `0x00510f33` | `FUN_00510f33` | 29 | | | | |
+| `0x00511c33` | `FUN_00511c33` | 27 | | | | |
+| `0x00511d10` | `FUN_00511d10` | 63 | | | | |
+| `0x0051202a` | `OOAnalyzer::ZTScenarioTimer::meth_0x51202a` | 207 | | | | |
+| `0x005120dc` | `FUN_005120dc` | 18 | | | | |
+| `0x00512275` | `FUN_00512275` | 9 | | | | |
+| `0x00512838` | `FUN_00512838` | 62 | | | | |
+| `0x00512901` | `FUN_00512901` | 56 | | | | |
+| `0x00512970` | `FUN_00512970` | 1197 | | | | |
+| `0x00512c97` | `FUN_00512c97` | 369 | | | | |
+| `0x00513105` | `FUN_00513105` | 118 | | | | |
+| `0x00513273` | `OOAnalyzer::cls_0x513273::cls_0x513273` | 91 | | | | |
+| `0x00513354` | `OOAnalyzer::cls_0x513354::meth_0x513354` | 176 | | | | |
+| `0x00513512` | `FUN_00513512` | 401 | | | | |
+| `0x00513a12` | `FUN_00513a12` | 9 | | | | |
+| `0x00513a2d` | `OOAnalyzer::cls_0x513a2d::cls_0x513a2d` | 56 | | | | |
+| `0x00513a7d` | `OOAnalyzer::cls_0x513a2d::meth_0x513a7d` | 38 | | | | |
+| `0x00513adb` | `FUN_00513adb` | 20 | | | | |
+| `0x00513b14` | `OOAnalyzer::cls_0x513354::meth_0x513b14` | 134 | | | | |
+| `0x00513b63` | `OOAnalyzer::cls_0x513a2d::meth_0x513b63` | 201 | | | | |
+| `0x00513c7d` | `FUN_00513c7d` | 112 | | | | |
+| `0x00513d56` | `FUN_00513d56` | 247 | | | | |
+| `0x00513e81` | `FUN_00513e81` | 10 | | | | |
+| `0x0051404c` | `FUN_0051404c` | 96 | | | | |
+| `0x005145dc` | `OOAnalyzer::ZTScenarioTimer::meth_0x5145dc` | 98 | | | | |
+| `0x00514998` | `OOAnalyzer::cls_0x514998::meth_0x514998` | 114 | | | | |
+| `0x00514afa` | `FUN_00514afa` | 45 | | | | |
+| `0x00514b27` | `FUN_00514b27` | 201 | | | | |
+| `0x00514d72` | `FUN_00514d72` | 12 | | | | |
+| `0x00514e63` | `OOAnalyzer::cls_0x514e63::meth_0x514e63` | 10 | | | | |
+| `0x00515236` | `FUN_00515236` | 61 | | | | |
+| `0x005154b7` | `FUN_005154b7` | 19 | | | | |
+| `0x00515503` | `FUN_00515503` | 61 | | | | |
+| `0x0051560c` | `FUN_0051560c` | 55 | | | | |
+| `0x005156fa` | `FUN_005156fa` | 79 | | | | |
+| `0x005164a8` | `OOAnalyzer::cls_0x514e63::meth_0x5164a8` | 10 | | | | |
+| `0x005167af` | `OOAnalyzer::cls_0x514e63::meth_0x5167af` | 10 | | | | |
+| `0x00516ad7` | `FUN_00516ad7` | 9 | | | | |
+| `0x00516aef` | `FUN_00516aef` | 9 | | | | |
+| `0x00516ce2` | `FUN_00516ce2` | 37 | | | | |
+| `0x00516d65` | `FUN_00516d65` | 19 | | | | |
+
+## Stage 7: Boot and load, part 3
+
+| Address | Old name | Instr | New name | Category | Confidence | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `0x0051706c` | `FUN_0051706c` | 43 | | | | |
+| `0x00517609` | `FUN_00517609` | 13 | | | | |
+| `0x0051763a` | `FUN_0051763a` | 13 | | | | |
+| `0x0051766b` | `FUN_0051766b` | 13 | | | | |
+| `0x0051769c` | `FUN_0051769c` | 37 | | | | |
+| `0x00517cd3` | `OOAnalyzer::BFUIMgr::meth_0x517cd3` | 37 | | | | |
+| `0x00517d93` | `OOAnalyzer::BFUIMgr::meth_0x517d93` | 109 | | | | |
+| `0x005191b7` | `FUN_005191b7` | 546 | | | | |
+| `0x0051981b` | `FUN_0051981b` | 32 | | | | |
+| `0x0051987a` | `FUN_0051987a` | 32 | | | | |
+| `0x005198d9` | `FUN_005198d9` | 9 | | | | |
+| `0x005198f4` | `FUN_005198f4` | 39 | | | | |
+| `0x00519940` | `FUN_00519940` | 9 | | | | |
+| `0x0051995b` | `FUN_0051995b` | 9 | | | | |
+| `0x00519976` | `FUN_00519976` | 188 | | | | |
+| `0x00519aba` | `FUN_00519aba` | 32 | | | | |
+| `0x00519f4e` | `OOAnalyzer::cls_0x519f4e::cls_0x519f4e` | 45 | | | | |
+| `0x00519fb2` | `OOAnalyzer::BFTile::meth_0x519fb2` | 265 | | | | |
+| `0x0051a040` | `OOAnalyzer::BFTile::meth_0x51a040` | 23 | | | | |
+| `0x0051a13b` | `FUN_0051a13b` | 94 | | | | |
+| `0x0051a1e4` | `OOAnalyzer::BFTile::meth_0x51a1e4` | 53 | | | | |
+| `0x0051a268` | `OOAnalyzer::cls_0x51a268::cls_0x51a268` | 44 | | | | |
+| `0x0051dee9` | `FUN_0051dee9` | 25 | | | | |
+| `0x0051df3f` | `FUN_0051df3f` | 192 | | | | |
+| `0x0051e103` | `FUN_0051e103` | 183 | | | | |
+| `0x0051e972` | `OOAnalyzer::BFUIMgr::meth_0x51e972` | 614 | | | | |
+| `0x0051efcd` | `FUN_0051efcd` | 283 | | | | |
+| `0x0051f411` | `FUN_0051f411` | 192 | | | | |
+| `0x005205d8` | `OOAnalyzer::cls_0x5205d8::cls_0x5205d8` | 124 | | | | |
+| `0x00520a08` | `OOAnalyzer::ZTMessageQueue::cls_0x631e94` | 104 | | | | |
+| `0x00520b94` | `OOAnalyzer::cls_0x520b94::cls_0x520b94` | 94 | | | | |
+| `0x00520e24` | `OOAnalyzer::AI_cls_0x404fd6::cls_0x404fd6` | 47 | | | | |
+| `0x00520e96` | `OOAnalyzer::cls_0x520e96::cls_0x520e96` | 48 | | | | |
+| `0x00520f5c` | `FUN_00520f5c` | 100 | | | | |
+| `0x0052101a` | `OOAnalyzer::BFTile::meth_0x52101a` | 292 | | | | |
+| `0x005210c0` | `OOAnalyzer::BFTile::meth_0x5210c0` | 23 | | | | |
+| `0x005210f8` | `FUN_005210f8` | 148 | | | | |
+| `0x00521297` | `OOAnalyzer::BFTile::meth_0x521297` | 61 | | | | |
+| `0x00522887` | `OOAnalyzer::cls_0x522887::meth_0x522887` | 7 | | | | |
+| `0x005228a3` | `OOAnalyzer::cls_0x522887::meth_0x5228a3` | 7 | | | | |
+| `0x005229bf` | `FUN_005229bf` | 2 | | | | |
+| `0x005229c1` | `FUN_005229c1` | 39 | | | | |
+| `0x005232ad` | `FUN_005232ad` | 26 | | | | |
+| `0x005232fa` | `OOAnalyzer::cls_0x5232fa::meth_0x5232fa` | 7 | | | | |
+| `0x0052330a` | `FUN_0052330a` | 4 | | | | |
+| `0x00523316` | `OOAnalyzer::cls_0x5232fa::meth_0x523316` | 7 | | | | |
+| `0x00523480` | `FUN_00523480` | 2 | | | | |
+| `0x00523482` | `FUN_00523482` | 6 | | | | |
+| `0x005234c0` | `OOAnalyzer::GXImageBMP::cls_0x63585c` | 10 | | | | |
+| `0x00523ae4` | `switchD_00523add::caseD_2` | 55 | | | | |
+| `0x00523e33` | `OOAnalyzer::BFTerrainTypeInfo::cls_0x630d38` | 72 | | | | |
+| `0x00523eff` | `FUN_00523eff` | 198 | | | | |
+| `0x00523f6d` | `FUN_00523f6d` | 166 | | | | |
+| `0x005240b7` | `OOAnalyzer::BFTerrainTypeInfo::cls_0x630d38` | 127 | | | | |
+| `0x005243e8` | `FUN_005243e8` | 183 | | | | |
+| `0x005252ea` | `FUN_005252ea` | 178 | | | | |
+| `0x00525657` | `FUN_00525657` | 183 | | | | |
+| `0x0052585e` | `FUN_0052585e` | 174 | | | | |
+| `0x0052770b` | `FUN_0052770b` | 53 | | | | |
+| `0x00527751` | `OOAnalyzer::BFSndMgr::meth_0x4c9c90` | 81 | | | | |
+| `0x005277f1` | `OOAnalyzer::cls_0x4fca44::cls_0x4fca44` | 203 | | | | |
+| `0x0052786a` | `FUN_0052786a` | 76 | | | | |
+| `0x005278e5` | `FUN_005278e5` | 96 | | | | |
+
+## Stage 8: Boot and load, part 4
+
+| Address | Old name | Instr | New name | Category | Confidence | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `0x00527a6f` | `FUN_00527a6f` | 192 | | | | |
+| `0x00527bf9` | `OOAnalyzer::BFSndMgr::meth_0x4c9e40` | 114 | | | | |
+| `0x00527f39` | `FUN_00527f39` | 192 | | | | |
+| `0x00529d8c` | `OOAnalyzer::cls_0x529d8c::meth_0x529d8c` | 46 | | | | |
+| `0x00529f78` | `FUN_00529f78` | 229 | | | | |
+| `0x0052a08c` | `FUN_0052a08c` | 149 | | | | |
+| `0x0052a3b5` | `FUN_0052a3b5` | 160 | | | | |
+| `0x0052a3e3` | `FUN_0052a3e3` | 123 | | | | |
+| `0x0052a420` | `FUN_0052a420` | 115 | | | | |
+| `0x0052a515` | `FUN_0052a515` | 140 | | | | |
+| `0x0052a5bf` | `FUN_0052a5bf` | 136 | | | | |
+| `0x0052a6b7` | `OOAnalyzer::cls_0x529d8c::meth_0x52a6b7` | 278 | | | | |
+| `0x0052a7aa` | `FUN_0052a7aa` | 123 | | | | |
+| `0x0052a96c` | `FUN_0052a96c` | 170 | | | | |
+| `0x0052ab2c` | `OOAnalyzer::cls_0x529d8c::meth_0x52ab2c` | 81 | | | | |
+| `0x0052ad73` | `OOAnalyzer::ZTApp::meth_0x52ad73` | 52 | | | | |
+| `0x0052b680` | `OOAnalyzer::cls_0x52b680::cls_0x52b680` | 56 | | | | |
+| `0x0052b6d0` | `FUN_0052b6d0` | 186 | | | | |
+| `0x00533952` | `FUN_00533952` | 35 | | | | |
+| `0x00533cc0` | `FUN_00533cc0` | 32 | | | | |
+| `0x00533fe6` | `FUN_00533fe6` | 50 | | | | |
+| `0x0053407d` | `OOAnalyzer::cls_0x53407d::cls_0x53407d` | 24 | | | | |
+| `0x00534288` | `FUN_00534288` | 139 | | | | |
+| `0x0053445c` | `FUN_0053445c` | 23 | | | | |
+| `0x005344b5` | `FUN_005344b5` | 34 | | | | |
+| `0x0053453a` | `FUN_0053453a` | 71 | | | | |
+| `0x005345e4` | `FUN_005345e4` | 192 | | | | |
+| `0x0053472d` | `FUN_0053472d` | 7 | | | | |
+| `0x00534744` | `FUN_00534744` | 14 | | | | |
+| `0x00534767` | `FUN_00534767` | 125 | | | | |
+| `0x0053491b` | `FUN_0053491b` | 75 | | | | |
+| `0x00534a7c` | `FUN_00534a7c` | 289 | | | | |
+| `0x00534e06` | `FUN_00534e06` | 105 | | | | |
+| `0x00534ef4` | `FUN_00534ef4` | 88 | | | | |
+| `0x00534fea` | `FUN_00534fea` | 7 | | | | |
+| `0x00534fee` | `FUN_00534fee` | 169 | | | | |
+| `0x00535039` | `FUN_00535039` | 28 | | | | |
+| `0x005350d9` | `FUN_005350d9` | 13 | | | | |
+| `0x00535119` | `FUN_00535119` | 47 | | | | |
+| `0x0053513d` | `FUN_0053513d` | 17 | | | | |
+| `0x00535162` | `FUN_00535162` | 27 | | | | |
+| `0x005351b5` | `FUN_005351b5` | 45 | | | | |
+| `0x00535203` | `FUN_00535203` | 140 | | | | |
+| `0x0053542b` | `FUN_0053542b` | 184 | | | | |
+| `0x005357e2` | `FUN_005357e2` | 12 | | | | |
+| `0x0053588f` | `FUN_0053588f` | 126 | | | | |
+| `0x0053691e` | `FUN_0053691e` | 80 | | | | |
+| `0x00536de0` | `FUN_00536de0` | 62 | | | | |
+| `0x00536e86` | `OOAnalyzer::ZTApp::meth_0x536e86` | 144 | | | | |
+| `0x00536ffb` | `FUN_00536ffb` | 3 | | | | |
+| `0x005370bc` | `FUN_005370bc` | 93 | | | | |
+| `0x005371b3` | `FUN_005371b3` | 122 | | | | |
+| `0x005381fd` | `OOAnalyzer::BFTile::meth_0x5381fd` | 38 | | | | |
+| `0x0058b735` | `FUN_0058b735` | 9 | | | | |
+| `0x0058e9bb` | `FUN_0058e9bb` | 134 | | | | |
+| `0x0058eafa` | `FUN_0058eafa` | 49 | | | | |
+| `0x0058eb28` | `OOAnalyzer::ZTScenarioMgr::meth_0x58eb28` | 40 | | | | |
+| `0x0058eb9a` | `OOAnalyzer::ZTScenarioMgr::meth_0x58eb9a` | 13 | | | | |
+| `0x0058ece4` | `FUN_0058ece4` | 12 | | | | |
+| `0x005fc552` | `FUN_005fc552` | 19 | | | | |
+
+## Named since the call graph export
+
+| Address | Export name | Current name |
+| --- | --- | --- |
+| `0x004017a2` | `OOAnalyzer::BFTile::meth_0x4017a2` | `msvc_std::list<uint>::clear_0x4017a2` |
+| `0x004024d3` | `OOAnalyzer::BFConfigFile::meth_0x4024d3` | `msvc_std::tree24::destructor_0x4024d3` |
+| `0x00403d90` | `FUN_00403d90` | `msvc_crt::memcpy` |
+| `0x00403de4` | `switchD_00403fd5::caseD_0` | `msvc_crt::memcpy_tail_0x403de4` |
+| `0x00404057` | `FUN_00404057` | `msvc_crt::_lseek` |
+| `0x00405975` | `FUN_00405975` | `msvc_crt::strlen` |
+| `0x0040604f` | `FUN_0040604f` | `msvc_crt::_output` |
+| `0x004060ba` | `switchD_004060b3::caseD_0` | `msvc_crt::output_tail_0x4060ba` |
+| `0x0040612a` | `FUN_0040612a` | `msvc_crt::write_string` |
+| `0x0040618a` | `FUN_0040618a` | `msvc_crt::output_tail_0x40618a` |
+| `0x0040620d` | `FUN_0040620d` | `msvc_crt::write_multi_char` |
+| `0x004066cc` | `FUN_004066cc` | `msvc_crt::output_tail_0x4066cc` |
+| `0x0040677d` | `FUN_0040677d` | `msvc_crt::output_tail_0x40677d` |
+| `0x00406853` | `FUN_00406853` | `msvc_crt::_aullrem` |
+| `0x0040c429` | `OOAnalyzer::cls_0x40c429::cls_0x40c429` | `GXLLEAnim::copy_ctor_0x40c429` |
+| `0x0040c495` | `OOAnalyzer::cls_0x40c495::meth_0x40c495` | `BFResource::setHandle_0x40c495` |
+| `0x0040c4cb` | `FUN_0040c4cb` | `GXLLEAnim::copy_ctor_tail_0x40c4cb` |
+| `0x0040da57` | `OOAnalyzer::BFConfigFile::meth_0x40da57` | `msvc_std::tree24::clear_0x40da57` |
+| `0x0040dc83` | `FUN_0040dc83` | `msvc_crt::_alloca_probe` |
+| `0x0040e8e2` | `FUN_0040e8e2` | `msvc_crt::_mbschr` |
+| `0x0040fd46` | `msvc_std::tree::meth_0x40fd46` | `msvc_std::tree24::_Erase_0x40fd46` |
+| `0x0043f537` | `FUN_0043f537` | `GXMixerLink::copy_0x43f537` |
+| `0x00452a48` | `OOAnalyzer::ZTScenarioTimer::meth_0x452a48` | `msvc_std::pair<string,u32>::ctor_0x452a48` |
+| `0x004775a0` | `FUN_004775a0` | `msvc_crt::_write` |
+| `0x004b14e7` | `FUN_004b14e7` | `msvc_crt::output_tail_0x4b14e7` |
+| `0x004bc00b` | `FUN_004bc00b` | `msvc_crt::__tzset` |
+| `0x004bc019` | `FUN_004bc019` | `msvc_crt::__loctotime_t` |
+| `0x004c6543` | `FUN_004c6543` | `msvc_crt::_getbuf` |
+| `0x004d4b7f` | `OOAnalyzer::cls_0x635570::virt_meth_0x4d4b7f` | `OOAnalyzer::UIListBox::setScrollBar` |
+| `0x004d4d86` | `virt_meth_0x4d4d86` | `OOAnalyzer::UIText::setScrollBar_0x4d4d86` |
+| `0x004f216c` | `OOAnalyzer::AI_cls_0x404fd6::meth_0x4f216c` | `msvc_std::basic_string<>::assign_cstr_0x4f216c` |
+| `0x004f299f` | `FUN_004f299f` | `msvc_crt::memset` |
+| `0x00509176` | `OOAnalyzer::ZTMapView::meth_0x509176` | `OOAnalyzer::ZTMapView::removeHighlightedEntity` |
+| `0x0050bf8d` | `OOAnalyzer::ZTMapView::meth_0x50bf8d` | `OOAnalyzer::ZTMapView::confirmRemove` |
+| `0x00516faa` | `FUN_00516faa` | `ZTUI::filterinfo::addCallbacks` |
+| `0x0052a2d6` | `FUN_0052a2d6` | `OOAnalyzer::PoolAlloc::allocate_0x52a2d6` |
+| `0x00533817` | `FUN_00533817` | `msvc_crt::strcmp` |
+| `0x00533948` | `FUN_00533948` | `msvc_crt::strcpy` |
+| `0x00611487` | `FUN_00611487` | `ZTUI::tankmodify::drainTank` |
