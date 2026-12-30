@@ -14,7 +14,6 @@ use openzt_detour::{
             WRITE_BYTES_TO_FILE,
         },
         ztcheat::{CLEAR, ENTITY_REMOVED, GUEST_ENTERS, INIT, LOAD, RENAME_ENTITY, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
-        ztmapview::PREPARE_TO_DELETE_ENTITY,
     },
     FunctionDef,
 };
@@ -515,7 +514,7 @@ pub(crate) fn delete_for_nothing(entities: &[u32]) {
         if behaviors::defer_removal(entity, Removal::Cheat) {
             continue;
         }
-        unsafe { PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32) };
+        crate::ztmapview::selection::prepare_to_delete_entity(mapview as u32, entity);
         crate::ztmapview::removal::remove_entity(mapview as u32, entity, 1);
     }
     save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 0u8);

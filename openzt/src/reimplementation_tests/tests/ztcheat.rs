@@ -983,9 +983,9 @@ pub(crate) fn place_real_entity(entity_type: u32, tile: u32) -> Option<u32> {
 
 pub(crate) fn remove_real_entity(entity: u32) {
     let world = type_setters::world();
-    let mapview = crate::bfuimgr::map_view() as *const u32;
+    let mapview = crate::bfuimgr::map_view();
+    crate::ztmapview::selection::prepare_to_delete_entity(mapview, entity);
     unsafe {
-        openzt_detour::generated::ztmapview::PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32);
         crate::util::virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32)>(world, 0x1c)(world, entity, 1);
     }
 }

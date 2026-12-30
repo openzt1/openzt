@@ -262,27 +262,115 @@ pub fn init() {
     tank_placement::init();
     undo_buffer::init();
     temp_entities::init();
+    selection::init();
     removal::init();
 }
 
-/// The player's removal, `ZTMapView::removeEntity` (`0x0050a432`): the bulldozer, the delete key, the panels' sell and
-/// fire buttons, a tank merge and the cheats which clear things all go through it.
+/// The player's removal: `ZTMapView::removeEntity` (`0x0050a432`), `ZTMapView::removeEntityFromMap` (`0x0050a0b0`),
+/// and `ZTMapView::confirmRemove` (`0x0050bf8d`). The bulldozer, the delete key, the panels' sell and fire buttons,
+/// a tank merge and the cheats which clear things all go through these.
 pub(crate) mod removal {
-    use openzt_detour::generated::ztmapview::{REMOVE_ENTITY, REMOVE_ENTITY_FROM_MAP};
+    use openzt_detour::{
+        generated::{
+            bfuimgr::CONFIRM_DIALOG_1,
+            ztmapview::{
+                ADD_HABITAT_NAME_UNDO_ACTIONS, CHECK_FENCE_DELETES_HABITAT, CONFIRM_MERGE_HABITATS, REMOVE_ENTITY, REMOVE_ENTITY_FROM_MAP,
+                SET_HIGHLIGHTED_ENTITY,
+            },
+        },
+        FunctionDef,
+    };
     use openzt_detour_macro::detour_mod;
 
     use crate::{
-        globals::get_module_base,
+        bfentity::geometry,
+        bfmap,
+        bfuimgr::get_element,
+        globals::{get_module_base, globals},
         type_setters::{is_cast_class, UNIT_TAG_RVA},
-        util::{get_from_memory, virtual_method},
+        util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
+        vanilla_pool, vanilla_string,
+        zthabitatmgr::ZTHabitat,
+        ztmapview::{selection, temp_entities, undo_buffer},
     };
 
+    /// `ZTMapView::confirmRemove` (`0x0050bf8d`, missing from `generated.rs`).
+    pub(crate) const CONFIRM_REMOVE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32, i32) -> bool> =
+        FunctionDef::new(0x0050bf8d);
+
+    /// `BFApp::buildString` (`0x0041ca7f`), variadic `cdecl` invoked with one extra `u32` format argument.
+    const BUILD_STRING_1: FunctionDef<unsafe extern "cdecl" fn(u32, *mut [u32; 3], u32, u32) -> *mut [u32; 3]> =
+        FunctionDef::new(0x0041ca7f);
+
+    /// `ZTUI::habitatinfo::removeSelection` (`0x004a0932`, missing from `generated.rs`).
+    const HABITATINFO_REMOVE_SELECTION: FunctionDef<unsafe extern "cdecl" fn(u32)> = FunctionDef::new(0x004a0932);
+
+    /// `ZTMapView::checkMouseOverEntity` (`0x00433b30` / call at `0x005ce08d`: `0x5ce092 + (-0x19a562)` = `0x00433b30`).
+    /// Wait: let's verify via `CHECK_MOUSE_OVER_ENTITY` in `generated.rs`!
     const ENTITY_TYPE: u32 = 0x128;
+    const ENTITY_ROTATION: u32 = 0x12c;
+    const ENTITY_NAME_ID: u32 = 0x108;
+    const HELI_STAFF_ID_PTR: u32 = 0x158;
+    const FENCE_TAG_RVA: u32 = 0x0023_8660;
     const SCENERY_TAG_RVA: u32 = 0x0023_8670;
+    const BUILDING_TAG_RVA: u32 = 0x0023_8680;
+    const ANIMAL_TAG_RVA: u32 = 0x0023_8690;
+    const PATH_TAG_RVA: u32 = 0x0023_86a0;
+    const STAFF_TAG_RVA: u32 = 0x0023_8710;
+    const TANK_WALL_TAG_RVA: u32 = 0x0023_8720;
+    const KEEPER_TAG_RVA: u32 = 0x0023_8760;
+    const GUIDE_TAG_RVA: u32 = 0x0023_8770;
+    const MAINT_TAG_RVA: u32 = 0x0023_8780;
+    const RUBBLE_TAG_RVA: u32 = 0x0023_9100;
     /// Set where removals neither pay nor ask for confirmation.
     pub(crate) const NO_REFUNDS_RVA: u32 = 0x0023_b954;
+    const CONFIRM_DIALOG_TEXT_BASE_RVA: u32 = 0x0023_b944;
+    const CONFIRM_DIALOG_TEXT_OFF_RVA: u32 = 0x0023_b950;
+    const CONFIRM_DIALOG_LAYOUT_RVA: u32 = 0x0023_b968;
+    const EMPTY_TEXT_RVA: u32 = 0x0023_8084;
     const SCENERY_SLOT_SELL_VALUE: u32 = 0x120;
     const UNIT_SLOT_SELL_VALUE: u32 = 0x2a4;
+    const ENTITY_VT_SET_HIGHLIGHT: u32 = 0xd0;
+    const ANIMAL_VT_GET_HABITAT: u32 = 0x24c;
+    const STAFF_VT_GET_WAGE: u32 = 0x314;
+    const TYPE_VT_GET_TYPE_ID: u32 = 0x20;
+    const HABITAT_VT_IS_TANK: u32 = 0x20;
+    const WORLD_VT_REMOVE_ENTITY: u32 = 0x1c;
+    const UI_ELEMENT_VT_SET_TEXT: u32 = 0xc4;
+    const HELI_PAD_TYPE_ID: i32 = 0x1f5f;
+    const MAPVIEW_MAP: u32 = 0x360;
+    const MAPVIEW_IS_UNDOING: u32 = 0x378;
+    const MAPVIEW_BULLDOZER_MODE: u32 = 0x3f4;
+    const MAPVIEW_TERRAFORM_MODE: u32 = 0x3f8;
+    const MAPVIEW_IS_BULLDOZER_UI: u32 = 0x405;
+    const MAPVIEW_IS_MOVING_ENTITY: u32 = 0x40c;
+    const MAPVIEW_HOVER_ENTITY: u32 = 0x428;
+    const MAPVIEW_CONFIRMS: u32 = 0x456;
+
+    fn entity_is(entity: u32, tag_rva: u32) -> bool {
+        if entity == 0 {
+            return false;
+        }
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        entity_type != 0 && is_cast_class(entity_type, tag_rva)
+    }
+
+    fn type_id(entity: u32) -> i32 {
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        let get_id: unsafe extern "thiscall" fn(u32) -> i32 = unsafe { virtual_method(entity_type, TYPE_VT_GET_TYPE_ID) };
+        unsafe { get_id(entity_type) }
+    }
+
+    fn set_entity_highlight(entity: u32, enabled: u32, color_ptr: u32) {
+        let set_hl: unsafe extern "thiscall" fn(u32, u32, u32) = unsafe { virtual_method(entity, ENTITY_VT_SET_HIGHLIGHT) };
+        unsafe { set_hl(entity, enabled, color_ptr) };
+    }
+
+    fn empty_pool_string() -> (u32, u32, u32) {
+        let empty = get_module_base("zoo.exe") as u32 + EMPTY_TEXT_RVA;
+        let len = vanilla_string::c_string_bytes(empty).len() as u32;
+        undo_buffer::copy_pool_string(empty, empty + len)
+    }
 
     fn sell_value(entity: u32) -> f32 {
         let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
@@ -300,6 +388,287 @@ pub(crate) mod removal {
         unsafe { value(entity) }
     }
 
+    /// `ZTMapView::confirmRemove` (`0x0050bf8d`): formats the confirmation prompt with the entity's name/id and
+    /// formatted money amount, sets it on the question dialog text element, and runs `BFUIMgr::confirmDialog`.
+    pub(crate) fn confirm_remove(map_view: u32, entity: u32, string_id: u32, amount: i32) -> bool {
+        if get_from_memory::<u8>(map_view + MAPVIEW_CONFIRMS) == 0 {
+            return true;
+        }
+        let app = crate::leaf_queries::app();
+        let entity_name_arg: u32 = get_from_memory(entity + ENTITY_NAME_ID);
+        let mut prompt = [0u32; 3];
+        unsafe { BUILD_STRING_1.original()(app, &mut prompt as *mut [u32; 3], string_id, entity_name_arg) };
+        let mut money = [0u32; 3];
+        crate::bfinternat::get_money_text(&mut money as *mut [u32; 3] as u32, amount, true);
+        if money[0] != money[1] {
+            let mut bytes = Vec::new();
+            let mut p = prompt[0];
+            while p < prompt[1] {
+                bytes.push(get_from_memory::<u8>(p));
+                p += 1;
+            }
+            let mut m = money[0];
+            while m < money[1] {
+                bytes.push(get_from_memory::<u8>(m));
+                m += 1;
+            }
+            vanilla_string::assign_range(
+                &mut prompt as *mut [u32; 3] as u32,
+                bytes.as_ptr() as u32,
+                bytes.as_ptr() as u32 + bytes.len() as u32,
+            );
+        }
+        if money[0] != 0 {
+            vanilla_pool::free(money[0], money[2].wrapping_sub(money[0]));
+        }
+        let base = get_module_base("zoo.exe") as u32;
+        let text_id = u32::from(get_from_memory::<u16>(base + CONFIRM_DIALOG_TEXT_BASE_RVA))
+            + u32::from(get_from_memory::<u16>(base + CONFIRM_DIALOG_TEXT_OFF_RVA));
+        let element = get_element(text_id as i32);
+        if element != 0 {
+            let (copy_begin, copy_end, copy_cap) = undo_buffer::copy_pool_string(prompt[0], prompt[1]);
+            let set_text: unsafe extern "thiscall" fn(u32, u32, u32, u32, u32) =
+                unsafe { virtual_method(element, UI_ELEMENT_VT_SET_TEXT) };
+            unsafe { set_text(element, copy_begin, copy_end, copy_cap, 0) };
+        }
+        let ui = crate::bfuimgr::ui_mgr();
+        let layout = (base + CONFIRM_DIALOG_LAYOUT_RVA) as *const i8;
+        let answer = unsafe { CONFIRM_DIALOG_1.hooked()(ui as *const u32, 0, std::ptr::null(), 4, layout, 1, 0, 0, 0) };
+        if prompt[0] != 0 {
+            vanilla_pool::free(prompt[0], prompt[2].wrapping_sub(prompt[0]));
+        }
+        answer == 6
+    }
+
+    /// `ZTMapView::removeEntityFromMap` (`0x0050a0b0`): optional confirmation, money refund/undo-spend accounting,
+    /// undo-action recording (including tank-wall/habitat-name undo entries), habitat & world removal, fence/gate
+    /// repair, and saved-path cleanup.
+    pub(crate) fn remove_entity_from_map(map_view: u32, entity: u32, refund: f32, delete_now: i8, ask_confirm: u32, is_undo: i8) {
+        let animal = if entity_is(entity, ANIMAL_TAG_RVA) { entity } else { 0 };
+        let mut staff = if entity_is(entity, STAFF_TAG_RVA) { entity } else { 0 };
+        let fence_check = if entity_is(entity, FENCE_TAG_RVA) { entity } else { 0 };
+        let mut merge_habitats = false;
+
+        if (ask_confirm & 0xff) != 0 {
+            let mut scenery = if entity_is(entity, SCENERY_TAG_RVA) { entity } else { 0 };
+            let mut merge_fence = if entity_is(entity, FENCE_TAG_RVA) { entity } else { 0 };
+            let mut hab1 = 0u32;
+            let mut hab2 = 0u32;
+            if merge_fence != 0 {
+                let fence_type: u32 = get_from_memory(merge_fence + ENTITY_TYPE);
+                let is_fence_type = fence_type != 0 && is_cast_class(fence_type, FENCE_TAG_RVA);
+                let can_form_habitat = is_fence_type && get_from_memory::<u8>(fence_type + 0x192) != 0;
+                if can_form_habitat
+                    && low_byte_bool(unsafe {
+                        CHECK_FENCE_DELETES_HABITAT.original()(
+                            map_view as *const u32,
+                            merge_fence as *const u32,
+                            &mut hab1 as *mut u32 as u32,
+                            &mut hab2 as *mut u32 as u32,
+                        )
+                    })
+                {
+                    merge_habitats = true;
+                } else {
+                    merge_fence = 0;
+                }
+            }
+            if entity != 0 && type_id(entity) == HELI_PAD_TYPE_ID && entity_is(entity, BUILDING_TAG_RVA) {
+                let heli_id: i32 = get_from_memory(get_from_memory::<u32>(entity + HELI_STAFF_ID_PTR));
+                let heli = globals().ztworldmgr().get_entity(heli_id, true) as u32;
+                if heli != 0 && entity_is(heli, STAFF_TAG_RVA) {
+                    staff = heli;
+                    scenery = 0;
+                } else {
+                    staff = 0;
+                }
+            }
+            let confirmed = if merge_fence != 0 {
+                let ok = unsafe {
+                    CONFIRM_MERGE_HABITATS.original()(map_view as *const u32, hab1 as *const u32, hab2 as *const u32)
+                };
+                if ok {
+                    merge_habitats = true;
+                }
+                ok
+            } else if animal != 0 || (scenery != 0 && get_from_memory::<u8>(get_from_memory::<u32>(scenery + ENTITY_TYPE) + 0x134) != 0) {
+                confirm_remove(map_view, entity, 0x9a, refund as i32)
+            } else if staff != 0 {
+                let get_wage: unsafe extern "thiscall" fn(u32) -> f32 = unsafe { virtual_method(staff, STAFF_VT_GET_WAGE) };
+                let wage = unsafe { get_wage(staff) };
+                confirm_remove(map_view, entity, 0x9b, wage as i32)
+            } else {
+                true
+            };
+            if !confirmed {
+                set_entity_highlight(entity, 0, 0);
+                unsafe { SET_HIGHLIGHTED_ENTITY.original()(map_view as *const u32, std::ptr::null()) };
+                return;
+            }
+        }
+
+        if get_from_memory::<u8>(map_view + MAPVIEW_IS_MOVING_ENTITY) != 0 && temp_entities::get_temp_entity(map_view) == entity {
+            selection::cancel_entity_move(map_view, 1);
+            selection::set_selected_entity(map_view, 0, true);
+        }
+
+        if animal != 0 {
+            unsafe { HABITATINFO_REMOVE_SELECTION.original()(animal) };
+        }
+
+        if fence_check != 0 {
+            let rot: i32 = get_from_memory(fence_check + ENTITY_ROTATION);
+            if rot == -1 {
+                return;
+            }
+            let tile = unsafe { geometry::get_tile(fence_check) };
+            if get_from_memory::<u32>(tile + 0x14 + ((rot / 2) as u32) * 4) == 0 {
+                return;
+            }
+        }
+
+        if refund != 0.0 {
+            let game = globals().ztgamemgr();
+            let status = unsafe { ref_from_memory::<crate::zoostatus::ZooStatus>(globals().ztgamemgr_ptr() as u32 + 0x10) };
+            if is_undo == 0 {
+                if animal != 0 {
+                    status.refund_animal_cost(refund);
+                    game.add_cash(refund);
+                } else if staff == 0 {
+                    status.refund_construction(refund);
+                    game.add_cash(refund);
+                }
+            } else if animal != 0 {
+                status.buy_animal(-refund);
+                game.subtract_cash(-refund);
+            } else if staff == 0 {
+                if entity != 0 && type_id(entity) == HELI_PAD_TYPE_ID {
+                    status.spend_keeper_wages_1(-refund);
+                    game.subtract_cash(-refund);
+                } else {
+                    status.spend_construction(-refund);
+                    game.subtract_cash(-refund);
+                }
+            } else if entity != 0 {
+                if entity_is(entity, KEEPER_TAG_RVA) {
+                    status.spend_keeper_wages_1(-refund);
+                    game.subtract_cash(-refund);
+                } else if entity_is(entity, GUIDE_TAG_RVA) {
+                    status.spend_guide_wages(-refund);
+                    game.subtract_cash(-refund);
+                } else if entity_is(entity, MAINT_TAG_RVA) {
+                    status.spend_maint_wages(-refund);
+                    game.subtract_cash(-refund);
+                }
+            }
+        }
+
+        let tile = unsafe { geometry::get_tile(entity) };
+        let path_entity = if entity_is(entity, PATH_TAG_RVA) { entity } else { 0 };
+        let fence_entity = if entity_is(entity, FENCE_TAG_RVA) { entity } else { 0 };
+
+        if is_undo == 0 && delete_now == 0 && !entity_is(entity, RUBBLE_TAG_RVA) {
+            if entity_is(entity, TANK_WALL_TAG_RVA) && get_from_memory::<u8>(entity + 0x464) != 0 {
+                let wall_tile = unsafe { geometry::get_tile(entity) };
+                let hab_mgr = globals().zthabitatmgr();
+                let mut tank = if wall_tile == 0 {
+                    0
+                } else {
+                    let x: i32 = get_from_memory(wall_tile + 0x34);
+                    let y: i32 = get_from_memory(wall_tile + 0x38);
+                    hab_mgr.get_habitat_ptr(x, y)
+                };
+                if tank != 0 {
+                    let is_tank: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(tank, HABITAT_VT_IS_TANK) };
+                    if !low_byte_bool(unsafe { is_tank(tank) }) {
+                        tank = 0;
+                    }
+                }
+                let tx: u32 = get_from_memory(wall_tile + 0x34);
+                let ty: u32 = get_from_memory(wall_tile + 0x38);
+                let filled = u32::from(get_from_memory::<u8>(tank + 0x198) != 0);
+                let wall_type: u32 = get_from_memory(tank + 0x1a8);
+                let salinity: u32 = get_from_memory(tank + 0x18c);
+                let wall_height: u32 = get_from_memory(entity + 0x454);
+                let owned_head: u32 = get_from_memory(tank + 0x40);
+                let first_tile: u32 = get_from_memory(get_from_memory::<u32>(owned_head) + 8);
+                let base_level: u32 = if first_tile == 0 { 0 } else { get_from_memory(first_tile + 0x3c) };
+                for (kind, val) in [(7i32, wall_type), (6, salinity), (8, filled), (4, wall_height), (5, base_level)] {
+                    let (b, e, c) = empty_pool_string();
+                    undo_buffer::add_undo_action(map_view, kind, 0, 0, 0, u32::MAX, 0, tx, ty, val, 0, b, e, c);
+                }
+            }
+            if fence_entity != 0 {
+                let map: u32 = get_from_memory(map_view + MAPVIEW_MAP);
+                let rot: u32 = get_from_memory(fence_entity + ENTITY_ROTATION);
+                let neighbor = bfmap::get_neighbor(map, tile, rot);
+                let hab_mgr = globals().zthabitatmgr();
+                let neighbor_hab = if neighbor == 0 {
+                    0
+                } else {
+                    hab_mgr.get_habitat_ptr(get_from_memory::<i32>(neighbor + 0x34), get_from_memory::<i32>(neighbor + 0x38))
+                };
+                let tile_hab = if tile == 0 {
+                    0
+                } else {
+                    hab_mgr.get_habitat_ptr(get_from_memory::<i32>(tile + 0x34), get_from_memory::<i32>(tile + 0x38))
+                };
+                merge_habitats |= neighbor_hab != tile_hab;
+            }
+            if merge_habitats {
+                unsafe { ADD_HABITAT_NAME_UNDO_ACTIONS.original()(map_view as *const u32, fence_entity as *const u32) };
+            }
+            let (b, e, c) = empty_pool_string();
+            undo_buffer::add_undo_action(map_view, 2, entity as i32, 0, 0, u32::MAX, 0, 0, 0, 0, 0, b, e, c);
+        }
+
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        let animal_type = if entity_type != 0 && is_cast_class(entity_type, ANIMAL_TAG_RVA) { entity_type } else { 0 };
+        let bulldozer_mode: u32 = get_from_memory(map_view + MAPVIEW_BULLDOZER_MODE);
+        if get_from_memory::<u8>(bulldozer_mode + 8) == 0 {
+            globals().zthabitatmgr().entity_about_to_be_removed(entity);
+        }
+        set_entity_highlight(entity, 0, 0);
+        if animal != 0 && animal_type != 0 {
+            let get_hab: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(animal, ANIMAL_VT_GET_HABITAT) };
+            let hab = unsafe { get_hab(animal) };
+            if hab != 0 {
+                let subtype_begin: u32 = get_from_memory(animal_type + 0xa4);
+                if subtype_begin != 0 && get_from_memory::<u8>(subtype_begin) == b'y' {
+                    let species_key: i32 = get_from_memory(animal_type + 0x1ec);
+                    unsafe { ref_from_memory::<ZTHabitat>(hab) }.trigger_death_arrived(species_key);
+                }
+            }
+        }
+        let world = globals().ztworldmgr_ptr() as u32;
+        let world_remove: unsafe extern "thiscall" fn(u32, u32, u32) = unsafe { virtual_method(world, WORLD_VT_REMOVE_ENTITY) };
+        unsafe { world_remove(world, entity, u32::from(delete_now != 0)) };
+
+        if is_undo == 0 && delete_now == 0 && entity_is(entity, FENCE_TAG_RVA) {
+            unsafe { crate::ztfence::make_fence(entity) };
+        }
+        globals().zthabitatmgr().replace_gate();
+        let bulldozer_mode: u32 = get_from_memory(map_view + MAPVIEW_BULLDOZER_MODE);
+        if get_from_memory::<u8>(bulldozer_mode + 8) == 0 {
+            globals().zthabitatmgr().entity_removed(tile, entity_type);
+        }
+        if fence_entity != 0
+            && get_from_memory::<u8>(map_view + MAPVIEW_IS_UNDOING) != 0
+            && get_from_memory::<u8>(map_view + MAPVIEW_IS_BULLDOZER_UI) != 0
+        {
+            save_to_memory::<u32>(map_view + MAPVIEW_HOVER_ENTITY, 0);
+            unsafe { openzt_detour::generated::ztmapview::CHECK_MOUSE_OVER_ENTITY.original()(map_view as *const u32) };
+        }
+        if path_entity != 0 {
+            let terraform_mode: u32 = get_from_memory(map_view + MAPVIEW_TERRAFORM_MODE);
+            let is_active: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(terraform_mode, 8) };
+            if low_byte_bool(unsafe { is_active(terraform_mode) }) {
+                let map: u32 = get_from_memory(map_view + MAPVIEW_MAP);
+                bfmap::clear_saved_path(map, tile);
+            }
+        }
+    }
+
     /// Removes `entity` for what it sells for. `delete` destroys it at once; without it the removal can be undone.
     pub(crate) fn remove_entity(map_view: u32, entity: u32, delete: i8) {
         if entity == 0 {
@@ -308,11 +677,9 @@ pub(crate) mod removal {
         let value = sell_value(entity);
         let free = get_from_memory::<u8>(get_module_base("zoo.exe") as u32 + NO_REFUNDS_RVA) != 0;
         let value = if free { 0.0 } else { value };
-        // A flag in a pointer-sized argument: whether to ask the player first.
-        let ask = u32::from(!free) as *const i32;
+        let ask = u32::from(!free);
         crate::scripting::sources::player_removing(entity, || {
-            // SAFETY: the view and the entity are live.
-            unsafe { REMOVE_ENTITY_FROM_MAP.original()(map_view as *const u32, entity as *const i32, value, delete, ask, 0) };
+            remove_entity_from_map(map_view, entity, value, delete, ask, 0);
         });
     }
 
@@ -324,11 +691,28 @@ pub(crate) mod removal {
         unsafe extern "thiscall" fn remove_entity_detour(this: *const u32, entity: *const i32, delete: i8) {
             remove_entity(this as u32, entity as u32, delete);
         }
+
+        #[detour(REMOVE_ENTITY_FROM_MAP)]
+        unsafe extern "thiscall" fn remove_entity_from_map_detour(
+            this: *const u32,
+            entity: *const i32,
+            refund: f32,
+            delete_now: i8,
+            ask_confirm: *const i32,
+            is_undo: i8,
+        ) {
+            remove_entity_from_map(this as u32, entity as u32, refund, delete_now, ask_confirm as u32, is_undo);
+        }
+
+        #[detour(CONFIRM_REMOVE)]
+        unsafe extern "thiscall" fn confirm_remove_detour(this: *const u32, entity: *const u32, string_id: u32, amount: i32) -> bool {
+            confirm_remove(this as u32, entity as u32, string_id, amount)
+        }
     }
 
     pub fn init() {
         if let Err(e) = unsafe { detours::init_detours() } {
-            tracing::error!("Failed to initialise the removal detour: {e:?}");
+            tracing::error!("Failed to initialise the removal detours: {e:?}");
         }
     }
 
@@ -338,10 +722,762 @@ pub(crate) mod removal {
     }
 }
 
-/// The map view's undo buffer: `ZTMapView::checkUndoBuffer` (`0x004fa68c`) and `ZTUndoBuffer::removeAction`
-/// (`0x004fa670`).
+/// Map-view selection, conflicting-entity tracking, pickup, and cancellation:
+/// `ZTMapView::clearConflictingEntities` (`0x0040248a`), `ZTMapView::prepareToDeleteEntity` (`0x0041e145`),
+/// `ZTMapView::removeSelectedEntity` (`0x0048d065`), `ZTMapView::setSelectedEntity` (`0x004b2322`, subsuming
+/// compiler tail-split `0x0048d0c3`), `ZTMapView::cancelEntityMove` (`0x00443df7`),
+/// `ZTMapView::cancelCurrentOperation` (`0x004f9621`), and `ZTMapView::pickUpSelectedEntity` (`0x0046ab75`).
+pub(crate) mod selection {
+    use std::ffi::c_void;
+
+    use openzt_detour::{
+        generated::{
+            standalone::CLICK_LOAD_1,
+            uiscrollingregion::CLEAR_SELECTION,
+            ztmapview::{
+                CANCEL_CURRENT_OPERATION, CANCEL_ENTITY_MOVE, CLEAR_CONFLICTING_ENTITIES, GET_HABITAT, HIGHLIGHT_MAP,
+                PICK_UP_SELECTED_ENTITY, PREPARE_TO_DELETE_ENTITY, REMOVE_SELECTED_ENTITY, SET_HIGHLIGHTED_ENTITY,
+                SET_SELECTED_ENTITY_0, SET_TEMP_ENTITY, USE_CURSOR,
+            },
+            ztui_animalinfo::{FORCE_UPDATE as ANIMALINFO_FORCE_UPDATE, SHOW as ANIMALINFO_SHOW},
+            ztui_cbuildinginfo::SHOW as CBUILDINGINFO_SHOW,
+            ztui_general::HIDE_ALL_LAYOUTS,
+            ztui_guestinfo::SHOW as GUESTINFO_SHOW,
+            ztui_habitatinfo::{SELECT_TANK_BUTTON, SET_HABITAT},
+            ztui_heliinfo::SHOW as HELIINFO_SHOW,
+            ztui_ncbuildinginfo::SHOW as NCBUILDINGINFO_SHOW,
+            ztui_showpanel::{SELECT_SHOW_TAB, SET_EXHIBIT, SHOW_0 as SHOWPANEL_HIDE, SHOW_1 as SHOWPANEL_SHOW},
+            ztui_staffinfo::{FORCE_UIUPDATE as STAFFINFO_FORCE_UPDATE, SHOW as STAFFINFO_SHOW},
+        },
+        FunctionDef,
+    };
+    use openzt_detour_macro::detour_mod;
+
+    use crate::{
+        bfentity::{self, orientation},
+        bfentitytype,
+        bfmap,
+        bfuimgr::{self, get_element},
+        globals::{get_module_base, globals},
+        gxmixer, msvc_deque, std_containers, std_vectors,
+        type_setters::is_cast_class,
+        ui_leaves,
+        util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
+        vanilla_pool, ztanimal,
+        zthabitatmgr::ZTHabitat,
+        ztmapview::{removal, temp_entities},
+        ztui_panels,
+        ztunit::ZTUnit,
+    };
+
+    /// Vanilla helpers missing from `generated.rs` (mostly UI show/hide/selection and RB-tree erase).
+    const TREE20_ERASE_KEY: FunctionDef<unsafe extern "thiscall" fn(u32, *const u32) -> u32> = FunctionDef::new(0x0047f919);
+    const SET_DRAW_SELECTION_GRAPHIC: FunctionDef<unsafe extern "thiscall" fn(u32, u8)> = FunctionDef::new(0x004ede8c);
+    const ANIMALINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x004ee5a3);
+    const MULTIANIMAL_SET_SELECTION: FunctionDef<unsafe extern "cdecl" fn(u32)> = FunctionDef::new(0x004ee4c9);
+    const GUESTINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x004b2afd);
+    const MULTIGUEST_SET_SELECTION: FunctionDef<unsafe extern "cdecl" fn(u32)> = FunctionDef::new(0x005b0199);
+    const HELIINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x0050f5fc);
+    const STAFFINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x0058b750);
+    const MULTISTAFF_SET_SELECTION: FunctionDef<unsafe extern "cdecl" fn(u32)> = FunctionDef::new(0x0047158c);
+    const NCBUILDINGINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x005198d9);
+    const CBUILDINGINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x0058b735);
+    const FILTERINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x00516aef);
+    const FILTERINFO_SHOW: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x0061613c);
+    const ARE_PLAQUES_SHOWN: FunctionDef<unsafe extern "stdcall" fn() -> u32> = FunctionDef::new(0x004f9729);
+    const COUNT_PANELS_SHOWN: FunctionDef<unsafe extern "stdcall" fn() -> i32> = FunctionDef::new(0x0059c8e3);
+
+    const MAPVIEW_MAP: u32 = 0x360;
+    const MAPVIEW_SCROLL_REGION: u32 = 0x364;
+    const MAPVIEW_TEMP_ENTITY_HEAD: u32 = 0x36c;
+    const MAPVIEW_UNDO_FLAG: u32 = 0x380;
+    const MAPVIEW_PLACE_GATE_FLAG: u32 = 0x3ae;
+    const MAPVIEW_PLACE_GATE_FLAG2: u32 = 0x3af;
+    const MAPVIEW_PLACE_GATE_FLAG3: u32 = 0x3b0;
+    const MAPVIEW_PLACE_GATE_TYPE: u32 = 0x3b4;
+    const MAPVIEW_BULLDOZER_MODE: u32 = 0x3f4;
+    const MAPVIEW_TERRAFORM_MODE: u32 = 0x3f8;
+    const MAPVIEW_ASSIGN_MODE: u32 = 0x3fc;
+    const MAPVIEW_IS_BULLDOZER_UI: u32 = 0x405;
+    const MAPVIEW_IS_MOVING_ENTITY: u32 = 0x40c;
+    const MAPVIEW_SAVED_POS: u32 = 0x410;
+    const MAPVIEW_SAVED_ROT: u32 = 0x41c;
+    const MAPVIEW_SAVED_MAP_FIELD: u32 = 0x420;
+    const MAPVIEW_HIGHLIGHTED: u32 = 0x434;
+    const MAPVIEW_SELECTED: u32 = 0x438;
+    const MAPVIEW_IS_FOLLOWED: u32 = 0x43c;
+    const MAPVIEW_CONFLICTING_TREE: u32 = 0x440;
+    const MAPVIEW_CONFLICTING_COUNT: u32 = 0x444;
+    const MAPVIEW_MOVING_FLAG_45A: u32 = 0x45a;
+    const MAPVIEW_NORMAL_HL_COLOR: u32 = 0x4f8;
+    const MAPVIEW_BULLDOZER_HL_COLOR: u32 = 0x508;
+
+    const ENTITY_MIXER: u32 = 0x74;
+    const ENTITY_QUEUE: u32 = 0x8c;
+    const ENTITY_VIRTUAL_POS: u32 = 0xb4;
+    const ENTITY_WORLD_POS: u32 = 0x114;
+    const ENTITY_TYPE: u32 = 0x128;
+    const ENTITY_ROTATION: u32 = 0x12c;
+    const ENTITY_PICKED_UP: u32 = 0x143;
+    const ANIMAL_BOXED: u32 = 0x394;
+    const ANIMAL_EGG: u32 = 0x395;
+    const ANIMAL_NEEDS_BOX: u32 = 0x3a3;
+    const WORLD_ENTITY_BEGIN: u32 = 0x80;
+    const WORLD_ENTITY_END: u32 = 0x84;
+
+    const CAST_FENCE_RVA: u32 = 0x0023_8660;
+    const CAST_SCENERY_RVA: u32 = 0x0023_8670;
+    const CAST_BUILDING_RVA: u32 = 0x0023_8680;
+    const CAST_ANIMAL_RVA: u32 = 0x0023_8690;
+    const CAST_UNIT_RVA: u32 = 0x0023_86b0;
+    const CAST_GUEST_RVA: u32 = 0x0023_8700;
+    const CAST_STAFF_RVA: u32 = 0x0023_8710;
+    const CAST_TANK_FILTER_RVA: u32 = 0x0023_87a0;
+    const GATE_CREATE_FLAG_RVA: u32 = 0x0023_51a4;
+    const PICKUP_SOUND_RVA: u32 = 0x0023_c878;
+    const TANK_UI_FLAG_RVA: u32 = 0x0023_ead4;
+    const ANIM_CACHE_PTR_RVA: u32 = 0x0023_8044;
+
+    const TREE20_NODE_BYTES: u32 = 0x14;
+    const HELI_PAD_TYPE_ID: i32 = 0x1f5f;
+    const HELI_STAFF_TYPE_ID: i32 = 0x254e;
+    const SHOW_STAND_TYPE_ID_1: i32 = 0x1941;
+    const SHOW_STAND_TYPE_ID_2: i32 = 0x1a92;
+
+    fn entity_is(entity: u32, tag_rva: u32) -> bool {
+        if entity == 0 {
+            return false;
+        }
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        entity_type != 0 && is_cast_class(entity_type, tag_rva)
+    }
+
+    fn type_id(entity_type: u32) -> i32 {
+        let get_id: unsafe extern "thiscall" fn(u32) -> i32 = unsafe { virtual_method(entity_type, 0x20) };
+        unsafe { get_id(entity_type) }
+    }
+
+    fn set_entity_highlight(entity: u32, enabled: u32, color_ptr: u32) {
+        let set_hl: unsafe extern "thiscall" fn(u32, u32, u32) = unsafe { virtual_method(entity, 0xd0) };
+        unsafe { set_hl(entity, enabled, color_ptr) };
+    }
+
+    fn world_contains_entity(entity: u32) -> bool {
+        if entity == 0 {
+            return false;
+        }
+        let world = globals().ztworldmgr_ptr() as u32;
+        let mut cur: u32 = get_from_memory(world + WORLD_ENTITY_BEGIN);
+        let end: u32 = get_from_memory(world + WORLD_ENTITY_END);
+        while cur != end {
+            let entry: u32 = get_from_memory(cur);
+            if entry != 0 && entry == entity {
+                return true;
+            }
+            cur += 4;
+        }
+        false
+    }
+
+    fn free_tree20_subtree(node: u32) {
+        let mut cur = node;
+        while cur != 0 {
+            let right: u32 = get_from_memory(cur + 0xc);
+            if right != 0 {
+                free_tree20_subtree(right);
+            }
+            let left: u32 = get_from_memory(cur + 8);
+            vanilla_pool::free(cur, TREE20_NODE_BYTES);
+            cur = left;
+        }
+    }
+
+    /// `ZTMapView::clearConflictingEntities` (`0x0040248a`): unhighlights and removes `entity` from the conflicting
+    /// entities set (`+0x440`), or unhighlights and clears the entire set when `entity == 0`.
+    pub(crate) fn clear_conflicting_entities(map_view: u32, entity: u32) {
+        let tree = map_view + MAPVIEW_CONFLICTING_TREE;
+        let head: u32 = get_from_memory(tree);
+        if entity == 0 {
+            let mut node: u32 = get_from_memory(head + 8);
+            while node != get_from_memory::<u32>(tree) {
+                let item: u32 = get_from_memory(node + 0x10);
+                set_entity_highlight(item, 0, 0);
+                let right: u32 = get_from_memory(node + 0xc);
+                if right != 0 {
+                    node = right;
+                    let mut left: u32 = get_from_memory(node + 8);
+                    while left != 0 {
+                        node = left;
+                        left = get_from_memory(node + 8);
+                    }
+                } else {
+                    let mut parent: u32 = get_from_memory(node + 4);
+                    while node == get_from_memory::<u32>(parent + 0xc) {
+                        node = parent;
+                        parent = get_from_memory(node + 4);
+                    }
+                    if get_from_memory::<u32>(node + 0xc) != parent {
+                        node = parent;
+                    }
+                }
+            }
+            if get_from_memory::<u32>(map_view + MAPVIEW_CONFLICTING_COUNT) != 0 {
+                let head: u32 = get_from_memory(tree);
+                let root: u32 = get_from_memory(head + 4);
+                free_tree20_subtree(root);
+                save_to_memory::<u32>(head + 8, head);
+                save_to_memory::<u32>(head + 4, 0);
+                save_to_memory::<u32>(head + 0xc, head);
+                save_to_memory::<u32>(map_view + MAPVIEW_CONFLICTING_COUNT, 0);
+            }
+        } else {
+            let mut found = 0u32;
+            let key = entity;
+            std_containers::tree_find(tree, &mut found as *mut u32 as u32, &key as *const u32 as u32);
+            if found != head {
+                set_entity_highlight(entity, 0, 0);
+                unsafe { TREE20_ERASE_KEY.original()(tree, &key as *const u32) };
+            }
+        }
+    }
+
+    /// `ZTMapView::prepareToDeleteEntity` (`0x0041e145`): cancels an active move if deleting the picked-up animal,
+    /// clears highlight/selection if they point at `entity`, and removes `entity` from conflicting entities.
+    pub(crate) fn prepare_to_delete_entity(map_view: u32, entity: u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if crate::reimplementation_tests::map_view_recorder::intercept_prepare_to_delete(entity) {
+            return;
+        }
+        if entity_is(entity, CAST_ANIMAL_RVA) && entity == temp_entities::get_temp_entity(map_view) {
+            cancel_entity_move(map_view, 1);
+        }
+        let highlighted: u32 = get_from_memory(map_view + MAPVIEW_HIGHLIGHTED);
+        if highlighted != 0 && entity == highlighted {
+            unsafe { SET_HIGHLIGHTED_ENTITY.original()(map_view as *const u32, std::ptr::null()) };
+        }
+        let selected: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+        if selected != 0 && entity == selected {
+            set_selected_entity(map_view, 0, true);
+        }
+        clear_conflicting_entities(map_view, entity);
+    }
+
+    /// `ZTMapView::removeSelectedEntity` (`0x0048d065`): clears highlight/selection on the selected entity, sets the
+    /// undo flag when appropriate, and calls `removeEntity`.
+    pub(crate) fn remove_selected_entity(map_view: u32, delete_now: i8) {
+        let selected: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+        if selected == 0 {
+            return;
+        }
+        if selected == get_from_memory::<u32>(map_view + MAPVIEW_HIGHLIGHTED) {
+            save_to_memory::<u32>(map_view + MAPVIEW_HIGHLIGHTED, 0);
+        }
+        set_selected_entity(map_view, 0, true);
+        if delete_now == 0 {
+            let bulldozer: u32 = get_from_memory(map_view + MAPVIEW_BULLDOZER_MODE);
+            if get_from_memory::<u8>(bulldozer + 8) == 0 {
+                save_to_memory::<u8>(map_view + MAPVIEW_UNDO_FLAG, 1);
+            }
+        }
+        removal::remove_entity(map_view, selected, delete_now);
+    }
+
+    /// `ZTMapView::setSelectedEntity` (`0x004b2322`, subsuming compiler tail-split `0x0048d0c3`): updates selection
+    /// graphics, hides the previous entity's info panel, stores the new selection, and shows its info panel when
+    /// `show_panel` is true.
+    pub(crate) fn set_selected_entity(map_view: u32, entity: u32, show_panel: bool) {
+        let prev: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+        if entity != prev {
+            if prev != 0 {
+                unsafe { SET_DRAW_SELECTION_GRAPHIC.original()(prev, 0) };
+                let cur_sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+                if cur_sel == get_from_memory::<u32>(map_view + MAPVIEW_HIGHLIGHTED) {
+                    let bulldozer: u32 = get_from_memory(map_view + MAPVIEW_BULLDOZER_MODE);
+                    let is_active: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(bulldozer, 8) };
+                    let color_ptr = if low_byte_bool(unsafe { is_active(bulldozer) }) {
+                        map_view + MAPVIEW_BULLDOZER_HL_COLOR
+                    } else {
+                        map_view + MAPVIEW_NORMAL_HL_COLOR
+                    };
+                    set_entity_highlight(cur_sel, 1, color_ptr);
+                } else {
+                    set_entity_highlight(cur_sel, 0, 0);
+                }
+                let cur_sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+                if world_contains_entity(cur_sel) {
+                    let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+                    if entity_is(sel, CAST_ANIMAL_RVA) {
+                        unsafe { ANIMALINFO_HIDE.original()() };
+                        unsafe { MULTIANIMAL_SET_SELECTION.original()(0) };
+                        if !entity_is(entity, CAST_ANIMAL_RVA) {
+                            ztui_panels::hide_keeper_info();
+                            let temp = temp_entities::get_temp_entity(map_view);
+                            if temp == 0 || !entity_is(temp, CAST_ANIMAL_RVA) {
+                                ztui_panels::hide_info_plaque();
+                            }
+                        }
+                    } else if entity_is(get_from_memory(map_view + MAPVIEW_SELECTED), CAST_GUEST_RVA) {
+                        unsafe { GUESTINFO_HIDE.original()() };
+                        unsafe { MULTIGUEST_SET_SELECTION.original()(0) };
+                    } else if entity_is(get_from_memory(map_view + MAPVIEW_SELECTED), CAST_STAFF_RVA) {
+                        let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+                        if type_id(get_from_memory(sel + ENTITY_TYPE)) == HELI_STAFF_TYPE_ID {
+                            unsafe { HELIINFO_HIDE.original()() };
+                        } else {
+                            unsafe { STAFFINFO_HIDE.original()() };
+                            unsafe { MULTISTAFF_SET_SELECTION.original()(0) };
+                            bfuimgr::deselect_element(0xdfa);
+                        }
+                    } else {
+                        let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+                        let scenery = if entity_is(sel, CAST_SCENERY_RVA) { sel } else { 0 };
+                        let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+                        if entity_is(sel, CAST_BUILDING_RVA) {
+                            let is_on_map: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(scenery, 0xa4) };
+                            if low_byte_bool(unsafe { is_on_map(scenery) }) {
+                                let btype: u32 = get_from_memory(sel + ENTITY_TYPE);
+                                if type_id(btype) == HELI_PAD_TYPE_ID {
+                                    unsafe { HELIINFO_HIDE.original()() };
+                                } else if get_from_memory::<u8>(btype + 0x23d) == 0 {
+                                    unsafe { NCBUILDINGINFO_HIDE.original()() };
+                                } else {
+                                    unsafe { CBUILDINGINFO_HIDE.original()() };
+                                }
+                                let tid = type_id(btype);
+                                if tid == SHOW_STAND_TYPE_ID_1 || tid == SHOW_STAND_TYPE_ID_2 {
+                                    unsafe { SHOWPANEL_HIDE.original()() };
+                                }
+                            }
+                        } else if scenery != 0 {
+                            let is_on_map: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(scenery, 0xa4) };
+                            if low_byte_bool(unsafe { is_on_map(scenery) })
+                                && entity_is(get_from_memory(map_view + MAPVIEW_SELECTED), CAST_TANK_FILTER_RVA)
+                            {
+                                unsafe { FILTERINFO_HIDE.original()() };
+                            }
+                        }
+                    }
+                }
+                save_to_memory::<u8>(map_view + MAPVIEW_IS_FOLLOWED, 0);
+            }
+            save_to_memory::<u32>(map_view + MAPVIEW_SELECTED, entity);
+        }
+
+        let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+        if sel == 0 {
+            return;
+        }
+        unsafe { SET_DRAW_SELECTION_GRAPHIC.original()(sel, 1) };
+        let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+        let on_map = if world_contains_entity(sel) {
+            let is_on_map: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(sel, 0xa4) };
+            low_byte_bool(unsafe { is_on_map(sel) })
+        } else {
+            false
+        };
+        if !on_map {
+            save_to_memory::<u32>(map_view + MAPVIEW_SELECTED, 0);
+            return;
+        }
+
+        if show_panel {
+            let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+            if entity_is(sel, CAST_ANIMAL_RVA) {
+                unsafe { ANIMALINFO_SHOW.original()() };
+                unsafe { MULTIANIMAL_SET_SELECTION.original()(get_from_memory(map_view + MAPVIEW_SELECTED)) };
+            } else if entity_is(get_from_memory(map_view + MAPVIEW_SELECTED), CAST_GUEST_RVA) {
+                unsafe { GUESTINFO_SHOW.original()() };
+                unsafe { MULTIGUEST_SET_SELECTION.original()(get_from_memory(map_view + MAPVIEW_SELECTED)) };
+            } else if entity_is(get_from_memory(map_view + MAPVIEW_SELECTED), CAST_STAFF_RVA) {
+                unsafe { STAFFINFO_SHOW.original()() };
+                unsafe { MULTISTAFF_SET_SELECTION.original()(get_from_memory(map_view + MAPVIEW_SELECTED)) };
+            } else if entity_is(get_from_memory(map_view + MAPVIEW_SELECTED), CAST_BUILDING_RVA) {
+                let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+                let btype: u32 = get_from_memory(sel + ENTITY_TYPE);
+                if type_id(btype) == HELI_PAD_TYPE_ID {
+                    unsafe { HELIINFO_SHOW.original()() };
+                } else if get_from_memory::<u8>(btype + 0x23d) == 0 {
+                    unsafe { NCBUILDINGINFO_SHOW.original()() };
+                } else {
+                    unsafe { CBUILDINGINFO_SHOW.original()() };
+                }
+                let tid = type_id(btype);
+                if tid == SHOW_STAND_TYPE_ID_1 || tid == SHOW_STAND_TYPE_ID_2 {
+                    let hab = globals().zthabitatmgr().habitat_seen_from_building(sel);
+                    if hab != 0 && unsafe { ref_from_memory::<ZTHabitat>(hab) }.is_show_tank() {
+                        unsafe { SET_EXHIBIT.original()(hab as i32) };
+                        unsafe { SELECT_SHOW_TAB.original()(0x2b77) };
+                        unsafe { SHOWPANEL_SHOW.original()() };
+                    }
+                }
+            } else if entity_is(get_from_memory(map_view + MAPVIEW_SELECTED), CAST_FENCE_RVA) {
+                let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+                let ftype: u32 = get_from_memory(sel + ENTITY_TYPE);
+                let sub_begin: u32 = get_from_memory(ftype + 0xa4);
+                let sub_end: u32 = get_from_memory(ftype + 0xa8);
+                let first_byte = if sub_end > sub_begin { get_from_memory::<u8>(sub_begin) } else { 0 };
+                if first_byte == b'g' {
+                    let base = get_module_base("zoo.exe") as u32;
+                    let was_tank_ui = get_from_memory::<u8>(base + TANK_UI_FLAG_RVA);
+                    let radio = get_element(0x401);
+                    if radio != 0 {
+                        let btn = get_element(0x41a);
+                        if btn != 0 && ((get_from_memory::<u32>(btn + 0x7c) >> 3) & 1) == 0 {
+                            ui_leaves::select_radio_button(radio, btn);
+                            let select_btn: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(btn, 0x50) };
+                            let post_select: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(btn, 0xa4) };
+                            unsafe {
+                                select_btn(btn);
+                                post_select(btn);
+                            }
+                        }
+                    }
+                    let hab = unsafe { GET_HABITAT.original()(map_view as *const u32, sel as i32) };
+                    unsafe { SET_HABITAT.original()(hab as *const i32) };
+                    if was_tank_ui == 0 {
+                        unsafe { SELECT_TANK_BUTTON.original()() };
+                    }
+                }
+            } else if entity_is(get_from_memory(map_view + MAPVIEW_SELECTED), CAST_TANK_FILTER_RVA) {
+                unsafe { FILTERINFO_SHOW.original()() };
+            }
+        }
+
+        let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+        if sel != 0 {
+            let on_select: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(sel, 0x9c) };
+            unsafe { on_select(sel, 0) };
+        }
+    }
+
+    /// `ZTMapView::cancelEntityMove` (`0x00443df7`): restores a picked-up entity to its saved world position and
+    /// rotation, re-adds it to the map, optionally reselects it, clears the temp entity, and refreshes the info panel.
+    pub(crate) fn cancel_entity_move(map_view: u32, reselect: u32) {
+        if get_from_memory::<u8>(map_view + MAPVIEW_IS_MOVING_ENTITY) == 0 {
+            return;
+        }
+        save_to_memory::<u8>(map_view + MAPVIEW_IS_MOVING_ENTITY, 0);
+        let head: u32 = get_from_memory(map_view + MAPVIEW_TEMP_ENTITY_HEAD);
+        let first: u32 = get_from_memory(head);
+        if first == head {
+            return;
+        }
+        let temp: u32 = get_from_memory(first + 8);
+        let entity: u32 = get_from_memory(temp + 0x10);
+        let saved_pos = [
+            get_from_memory::<i32>(map_view + MAPVIEW_SAVED_POS),
+            get_from_memory::<i32>(map_view + MAPVIEW_SAVED_POS + 4),
+            get_from_memory::<i32>(map_view + MAPVIEW_SAVED_POS + 8),
+        ];
+        let map: u32 = get_from_memory(map_view + MAPVIEW_MAP);
+        let vpos = bfmap::world_to_virtual(map, saved_pos);
+        save_to_memory::<[i32; 3]>(entity + ENTITY_VIRTUAL_POS, vpos);
+        unsafe { orientation::set_world_pos(entity, map_view + MAPVIEW_SAVED_POS) };
+        let saved_rot: u32 = get_from_memory(map_view + MAPVIEW_SAVED_ROT);
+        save_to_memory::<u32>(entity + ENTITY_ROTATION, saved_rot);
+
+        let mixer = entity + ENTITY_MIXER;
+        let idx: u32 = get_from_memory(mixer + 0x58);
+        let begin: u32 = get_from_memory(mixer);
+        let end: u32 = get_from_memory(mixer + 4);
+        let count = ((end as i32).wrapping_sub(begin as i32) / 0xc) as u32;
+        let anim_set: u32 = if idx < count { get_from_memory(begin + idx * 0xc) } else { 0 };
+        let mut local_flag: u8 = 0;
+        let dir_to_set: unsafe extern "thiscall" fn(u32, u32, *mut u8, u32, u32) -> u32 = unsafe { virtual_method(entity, 0x80) };
+        let new_set = unsafe { dir_to_set(entity, saved_rot, &mut local_flag as *mut u8, anim_set, 0) };
+        gxmixer::set_set(mixer, new_set, local_flag);
+
+        let add_to_map: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(entity, 0x74) };
+        unsafe { add_to_map(entity) };
+        save_to_memory::<u8>(entity + ENTITY_PICKED_UP, 0);
+        if (reselect & 0xff) != 0 {
+            set_selected_entity(map_view, entity, true);
+        }
+        let post_place: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(entity, 0xc8) };
+        unsafe { post_place(entity) };
+        save_to_memory::<u32>(temp + 0x10, 0);
+        unsafe { SET_TEMP_ENTITY.original()(map_view as *const u32, std::ptr::null(), std::ptr::null(), false, true, true) };
+        unsafe { USE_CURSOR.original()(map_view as *const u32, 0) };
+
+        let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+        if entity_is(sel, CAST_STAFF_RVA) {
+            unsafe { STAFFINFO_FORCE_UPDATE.original()(std::ptr::null::<c_void>()) };
+            return;
+        }
+        let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+        if entity_is(sel, CAST_ANIMAL_RVA) {
+            unsafe { ANIMALINFO_FORCE_UPDATE.original()(std::ptr::null::<c_void>()) };
+        }
+    }
+
+    /// `ZTMapView::cancelCurrentOperation` (`0x004f9621`): exits the highest-priority active UI overlay, edit mode,
+    /// gate placement, plaque, entity move, selection, or panel; opens the load menu if nothing is active and
+    /// `allow_load_menu` is non-zero.
+    pub(crate) fn cancel_current_operation(map_view: u32, allow_load_menu: u32) {
+        let temp_entity = temp_entities::get_temp_entity(map_view);
+
+        let overlay = get_element(0x26);
+        if overlay != 0 && (get_from_memory::<u32>(overlay + 0x7c) & 1) == 0 {
+            let hide: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(overlay, 0x48) };
+            unsafe { hide(overlay) };
+            return;
+        }
+
+        let bulldozer: u32 = get_from_memory(map_view + MAPVIEW_BULLDOZER_MODE);
+        let is_active: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(bulldozer, 8) };
+        if low_byte_bool(unsafe { is_active(bulldozer) }) {
+            let exit_mode: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(bulldozer, 0x1c) };
+            unsafe { exit_mode(bulldozer, allow_load_menu) };
+            return;
+        }
+
+        if get_from_memory::<u8>(map_view + MAPVIEW_IS_BULLDOZER_UI) != 0 {
+            bfuimgr::deselect_element(0xca8);
+            return;
+        }
+
+        let assign: u32 = get_from_memory(map_view + MAPVIEW_ASSIGN_MODE);
+        let is_active: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(assign, 8) };
+        if low_byte_bool(unsafe { is_active(assign) }) {
+            let exit_mode: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(assign, 0x1c) };
+            unsafe { exit_mode(assign, allow_load_menu) };
+            return;
+        }
+
+        let terraform: u32 = get_from_memory(map_view + MAPVIEW_TERRAFORM_MODE);
+        let is_active: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(terraform, 8) };
+        if low_byte_bool(unsafe { is_active(terraform) }) {
+            let exit_mode: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(terraform, 0x1c) };
+            unsafe { exit_mode(terraform, allow_load_menu) };
+            return;
+        }
+
+        if get_from_memory::<u8>(map_view + MAPVIEW_PLACE_GATE_FLAG) != 0 {
+            save_to_memory::<u8>(map_view + MAPVIEW_PLACE_GATE_FLAG, 0);
+            save_to_memory::<u8>(map_view + MAPVIEW_PLACE_GATE_FLAG2, 0);
+            save_to_memory::<u8>(map_view + MAPVIEW_PLACE_GATE_FLAG3, 1);
+            unsafe { USE_CURSOR.original()(map_view as *const u32, 0) };
+            let gate_type: u32 = get_from_memory(map_view + MAPVIEW_PLACE_GATE_TYPE);
+            let flag = u32::from(get_from_memory::<u8>(get_module_base("zoo.exe") as u32 + GATE_CREATE_FLAG_RVA));
+            let create: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(gate_type, 0x24) };
+            let new_entity = unsafe { create(gate_type, flag) };
+            unsafe {
+                SET_TEMP_ENTITY.original()(map_view as *const u32, new_entity as *const u32, std::ptr::null(), false, true, true)
+            };
+            let head: u32 = get_from_memory(map_view + MAPVIEW_TEMP_ENTITY_HEAD);
+            let first_temp: u32 = get_from_memory(get_from_memory::<u32>(head) + 8);
+            if first_temp != 0 && get_from_memory::<u8>(first_temp + 0xb) != 0 {
+                unsafe { HIGHLIGHT_MAP.original()(map_view as *const u32, 1) };
+            }
+            return;
+        }
+
+        if low_byte_bool(unsafe { ARE_PLAQUES_SHOWN.original()() }) {
+            ztui_panels::hide_plaques(0);
+            return;
+        }
+
+        if temp_entity != 0 {
+            cancel_entity_move(map_view, 1);
+            let scroll: u32 = get_from_memory(map_view + MAPVIEW_SCROLL_REGION);
+            if scroll != 0 {
+                unsafe { CLEAR_SELECTION.original()(scroll as *const u32) };
+            }
+            return;
+        }
+
+        if get_from_memory::<u32>(map_view + MAPVIEW_SELECTED) != 0 {
+            set_selected_entity(map_view, 0, true);
+            return;
+        }
+
+        let elem = get_element(0x3ee);
+        if elem != 0 && ((get_from_memory::<u32>(elem + 0x7c) >> 3) & 1) != 0 {
+            bfuimgr::deselect_element(0x3ee);
+            return;
+        }
+
+        if unsafe { COUNT_PANELS_SHOWN.original()() } >= 1 {
+            unsafe { HIDE_ALL_LAYOUTS.original()(0) };
+            return;
+        }
+
+        if (allow_load_menu & 0xff) != 0 {
+            unsafe { CLICK_LOAD_1.original()() };
+        }
+    }
+
+    /// `ZTMapView::pickUpSelectedEntity` (`0x0046ab75`): picks up the currently selected movable entity, plays its
+    /// pickup sound, detaches unit/animal/guest state, removes it from the map, saves its prior transform for
+    /// cancellation, and resets its mixer to the idle animation.
+    pub(crate) fn pick_up_selected_entity(map_view: u32) {
+        let entity: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
+        if entity == 0 {
+            return;
+        }
+        let etype: u32 = get_from_memory(entity + ENTITY_TYPE);
+        if get_from_memory::<u8>(etype + 0x55) == 0 {
+            return;
+        }
+        let base = get_module_base("zoo.exe") as u32;
+        if etype != 0 {
+            let is_egg_animal = is_cast_class(etype, CAST_ANIMAL_RVA) && get_from_memory::<u8>(entity + ANIMAL_EGG) != 0;
+            if !is_egg_animal {
+                let sound = unsafe { bfentitytype::find_sound(get_from_memory(entity + ENTITY_TYPE), base + PICKUP_SOUND_RVA) };
+                if sound != 0 {
+                    let play: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(sound, 0x2c) };
+                    unsafe { play(sound) };
+                }
+            }
+        }
+        ztui_panels::hide_object_panels(0);
+        set_selected_entity(map_view, 0, true);
+
+        if entity_is(entity, CAST_UNIT_RVA) {
+            ZTUnit(entity).remove_from_building_if_present();
+            msvc_deque::clear_mixer_queue(entity + ENTITY_QUEUE);
+            let slot_198: unsafe extern "thiscall" fn(u32, u32, u32, u32) = unsafe { virtual_method(entity, 0x198) };
+            let slot_19c: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(entity, 0x19c) };
+            let slot_2c4: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(entity, 0x2c4) };
+            unsafe {
+                slot_198(entity, 1, 1, 1);
+                slot_19c(entity);
+                slot_2c4(entity);
+            }
+        }
+
+        let saved_x: u32 = get_from_memory(entity + ENTITY_WORLD_POS);
+        let saved_y: u32 = get_from_memory(entity + ENTITY_WORLD_POS + 4);
+        let saved_z: u32 = get_from_memory(entity + ENTITY_WORLD_POS + 8);
+        let saved_rot: u32 = get_from_memory(entity + ENTITY_ROTATION);
+
+        let animal = if entity_is(entity, CAST_ANIMAL_RVA) {
+            if get_from_memory::<u8>(entity + ANIMAL_NEEDS_BOX) != 0 {
+                ztanimal::ZTAnimal(entity).box_animal();
+            }
+            entity
+        } else {
+            0
+        };
+
+        if entity_is(entity, CAST_GUEST_RVA) {
+            let slot_294: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(entity, 0x294) };
+            unsafe { slot_294(entity, 0) };
+        }
+
+        save_to_memory::<u8>(entity + ENTITY_PICKED_UP, 1);
+        let remove_from_map: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(entity, 0x78) };
+        unsafe { remove_from_map(entity, 0) };
+        unsafe {
+            SET_TEMP_ENTITY.original()(map_view as *const u32, entity as *const u32, std::ptr::null(), false, false, false)
+        };
+        save_to_memory::<u8>(map_view + MAPVIEW_IS_MOVING_ENTITY, 1);
+        save_to_memory::<u8>(map_view + MAPVIEW_MOVING_FLAG_45A, 0);
+        save_to_memory::<u32>(map_view + MAPVIEW_SAVED_POS, saved_x);
+        save_to_memory::<u32>(map_view + MAPVIEW_SAVED_POS + 4, saved_y);
+        save_to_memory::<u32>(map_view + MAPVIEW_SAVED_POS + 8, saved_z);
+        save_to_memory::<u32>(map_view + MAPVIEW_SAVED_ROT, saved_rot);
+        let map: u32 = get_from_memory(map_view + MAPVIEW_MAP);
+        save_to_memory::<u32>(map_view + MAPVIEW_SAVED_MAP_FIELD, get_from_memory::<u32>(map + 0x10));
+
+        if animal != 0 && (get_from_memory::<u8>(animal + ANIMAL_BOXED) != 0 || get_from_memory::<u8>(animal + ANIMAL_EGG) != 0) {
+            return;
+        }
+        let get_idle: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(entity, 0x8c) };
+        let idle = unsafe { get_idle(entity, 1) };
+        if idle == 0 {
+            let etype: u32 = get_from_memory(entity + ENTITY_TYPE);
+            let get_class: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(etype, 0x14) };
+            unsafe { get_class(etype) };
+            return;
+        }
+        save_to_memory::<u32>(idle + 0x20, get_from_memory::<u32>(idle + 0x20).wrapping_add(1));
+        let anim_cache: u32 = get_from_memory(base + ANIM_CACHE_PTR_RVA);
+        save_to_memory::<u32>(idle + 0x1c, get_from_memory::<u32>(anim_cache + 0x20));
+        let link = [idle, 0u32, 0u32];
+        let mut links_vec = [0u32; 3];
+        std_vectors::mixer_links_push_back(&mut links_vec as *mut [u32; 3] as u32, link.as_ptr() as u32);
+        let mixer = entity + ENTITY_MIXER;
+        gxmixer::set_base(mixer, &links_vec as *const [u32; 3] as u32, true);
+        unsafe { gxmixer::total_clear(mixer) };
+        let mut cur = links_vec[0];
+        while cur != links_vec[1] {
+            let ptr: u32 = get_from_memory(cur);
+            if ptr != 0 {
+                save_to_memory::<u32>(ptr + 0x20, get_from_memory::<u32>(ptr + 0x20).wrapping_sub(1));
+            }
+            cur += 0xc;
+        }
+        std_vectors::mixer_links_destroy(&mut links_vec as *mut [u32; 3] as u32);
+        save_to_memory::<u32>(idle + 0x20, get_from_memory::<u32>(idle + 0x20).wrapping_sub(1));
+        let _ = bfentity::geometry::get_tile;
+    }
+
+    #[detour_mod]
+    mod detours {
+        use super::*;
+
+        #[detour(CLEAR_CONFLICTING_ENTITIES)]
+        unsafe extern "thiscall" fn clear_conflicting_entities_detour(this: *const u32, entity: *const i32) {
+            clear_conflicting_entities(this as u32, entity as u32);
+        }
+
+        #[detour(PREPARE_TO_DELETE_ENTITY)]
+        unsafe extern "thiscall" fn prepare_to_delete_entity_detour(this: *const u32, entity: *const u32) {
+            prepare_to_delete_entity(this as u32, entity as u32);
+        }
+
+        #[detour(REMOVE_SELECTED_ENTITY)]
+        unsafe extern "thiscall" fn remove_selected_entity_detour(this: *const u32, delete_now: i8) {
+            remove_selected_entity(this as u32, delete_now);
+        }
+
+        #[detour(SET_SELECTED_ENTITY_0)]
+        unsafe extern "thiscall" fn set_selected_entity_detour(this: *const u32, entity: *const u32, show_panel: bool) {
+            set_selected_entity(this as u32, entity as u32, show_panel);
+        }
+
+        #[detour(CANCEL_ENTITY_MOVE)]
+        unsafe extern "thiscall" fn cancel_entity_move_detour(this: *const u32, reselect: u32) {
+            cancel_entity_move(this as u32, reselect);
+        }
+
+        #[detour(CANCEL_CURRENT_OPERATION)]
+        unsafe extern "thiscall" fn cancel_current_operation_detour(this: *const u32, allow_load_menu: u32) {
+            cancel_current_operation(this as u32, allow_load_menu);
+        }
+
+        #[detour(PICK_UP_SELECTED_ENTITY)]
+        unsafe extern "thiscall" fn pick_up_selected_entity_detour(this: *const u32) {
+            pick_up_selected_entity(this as u32);
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            tracing::error!("Failed to initialise selection detours: {e:?}");
+        }
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
+}
+
+/// The map view's undo buffer: `ZTMapView::checkUndoBuffer` (`0x004fa68c`), `ZTUndoBuffer::removeAction`
+/// (`0x004fa670`), `ZTUndoBuffer::clear` (`0x004f15c8`), `ZTMapView::clearUndoActions` (`0x004f16f0`),
+/// `UBEntry::UBEntry` (`0x004f8b35`), `ZTUndoBuffer::addAction` (`0x004f8a1f`), and `ZTMapView::addUndoAction`
+/// (`0x005b32de`).
 pub(crate) mod undo_buffer {
-    use openzt_detour::generated::{ztmapview::CHECK_UNDO_BUFFER, ztundobuffer::REMOVE_ACTION};
+    use openzt_detour::{
+        generated::{
+            uielement::SET_TOOLTIP_ID,
+            ztmapview::{ADD_UNDO_ACTION, CHECK_UNDO_BUFFER, CLEAR_UNDO_ACTIONS},
+            ztundobuffer::{ADD_ACTION, CLEAR, REMOVE_ACTION},
+        },
+        FunctionDef,
+    };
     use openzt_detour_macro::detour_mod;
 
     use crate::{
@@ -351,9 +1487,17 @@ pub(crate) mod undo_buffer {
         vanilla_pool, vanilla_string,
     };
 
+    /// `UBEntry::UBEntry` (`0x004f8b35`, missing from `generated.rs`).
+    #[allow(clippy::type_complexity)]
+    pub(crate) const UB_ENTRY_CTOR: FunctionDef<
+        unsafe extern "thiscall" fn(*const u32, u32, u32, u32, *const u32, u32, u32, u32, u32, u32, u32, *const u32, u32, u32) -> *const u32,
+    > = FunctionDef::new(0x004f8b35);
+
     /// The undo buffer in the map view, and the list of actions in the buffer.
     const MAPVIEW_UNDO_BUFFER: u32 = 0x374;
+    const BUFFER_LOCKED: u32 = 0x4;
     const BUFFER_ACTIONS: u32 = 0x8;
+    const BUFFER_PENDING_CLEAR: u32 = 0xc;
     /// An action's list node: its links, kind, entity and vector, and the node's size.
     const ACTION_PREVIOUS: u32 = 0x4;
     const ACTION_KIND: u32 = 0x8;
@@ -363,12 +1507,16 @@ pub(crate) mod undo_buffer {
     const ACTION_NODE_BYTES: u32 = 0x48;
     /// The kind of action `checkUndoBuffer` drops for a removed entity.
     const PLACEMENT_ACTION: u32 = 1;
+    const REMOVAL_ACTION: u32 = 2;
+    const ENTITY_VT_DELETING_DTOR: u32 = 0x18;
     const UNDO_BUTTON_ELEMENT: i32 = 0x433;
     /// The undo button's description string and the word cleared with it.
     const BUTTON_TEXT: u32 = 0xc;
     const BUTTON_WORD: u32 = 0x54;
     const EMPTY_TEXT_RVA: u32 = 0x0023_8084;
+    const ELEMENT_VT_ENABLE: u32 = 0x68;
     const ELEMENT_VT_DISABLE: u32 = 0x6c;
+    const APP_UNDO_DISABLED: u32 = 0x441;
 
     /// Unlinks the action at `node` and frees its vector and itself.
     fn erase_action(node: u32) {
@@ -379,6 +1527,241 @@ pub(crate) mod undo_buffer {
         let vector: u32 = get_from_memory(node + ACTION_VECTOR);
         vanilla_pool::free(vector, get_from_memory::<u32>(node + ACTION_VECTOR_CAPACITY).wrapping_sub(vector));
         vanilla_pool::free(node, ACTION_NODE_BYTES);
+    }
+
+    /// Allocates a pool-backed copy of the byte range `[begin..end]` with a trailing NUL byte.
+    pub(crate) fn copy_pool_string(begin: u32, end: u32) -> (u32, u32, u32) {
+        let len = end.wrapping_sub(begin);
+        let alloc_bytes = len.wrapping_add(1);
+        let dst = crate::std_vectors::allocate(alloc_bytes);
+        if (len as i32) > 0 {
+            for i in 0..len {
+                let byte: u8 = get_from_memory(begin + i);
+                save_to_memory(dst + i, byte);
+            }
+        }
+        let dst_end = if (len as i32) > 0 { dst.wrapping_add(len) } else { dst };
+        save_to_memory::<u8>(dst_end, 0);
+        (dst, dst_end, dst.wrapping_add(alloc_bytes))
+    }
+
+    /// `UBEntry::UBEntry` (`0x004f8b35`): constructs an undo buffer entry in place at `this` and frees the
+    /// passed-by-value `std::string` (`str_begin..str_cap`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn construct_ub_entry(
+        this: u32,
+        action: u32,
+        entity: u32,
+        p3: u32,
+        pos_ptr: u32,
+        p5: u32,
+        p6: u32,
+        p7: u32,
+        p8: u32,
+        p9: u32,
+        p10: u32,
+        str_begin: u32,
+        str_end: u32,
+        str_cap: u32,
+    ) -> u32 {
+        save_to_memory::<u32>(this, action);
+        save_to_memory::<u32>(this + 0x04, entity);
+        save_to_memory::<u32>(this + 0x08, p3);
+        save_to_memory::<u32>(this + 0x0c, 0);
+        save_to_memory::<u32>(this + 0x10, 0);
+        save_to_memory::<u32>(this + 0x14, 0);
+        save_to_memory::<u32>(this + 0x18, p5);
+        save_to_memory::<u32>(this + 0x1c, p6);
+        save_to_memory::<u32>(this + 0x20, p7);
+        save_to_memory::<u32>(this + 0x24, p8);
+        save_to_memory::<u32>(this + 0x28, p9);
+        save_to_memory::<u32>(this + 0x2c, p10);
+        let (dst, dst_end, dst_cap) = copy_pool_string(str_begin, str_end);
+        save_to_memory::<u32>(this + 0x30, dst);
+        save_to_memory::<u32>(this + 0x34, dst_end);
+        save_to_memory::<u32>(this + 0x38, dst_cap);
+        if pos_ptr != 0 {
+            save_to_memory::<u32>(this + 0x0c, get_from_memory::<u32>(pos_ptr));
+            save_to_memory::<u32>(this + 0x10, get_from_memory::<u32>(pos_ptr + 4));
+            save_to_memory::<u32>(this + 0x14, get_from_memory::<u32>(pos_ptr + 8));
+        }
+        if str_begin != 0 {
+            vanilla_pool::free(str_begin, str_cap.wrapping_sub(str_begin));
+        }
+        this
+    }
+
+    /// `ZTUndoBuffer::clear` (`0x004f15c8`): optionally deletes held removal entities (action kind 2), clears the
+    /// pending-clear flag, and returns every list node and its label buffer to the vanilla pool.
+    pub(crate) fn clear(buffer: u32, delete_entities: i8) {
+        if delete_entities != 0 {
+            let head: u32 = get_from_memory(buffer + BUFFER_ACTIONS);
+            let mut node: u32 = get_from_memory(head);
+            while node != get_from_memory::<u32>(buffer + BUFFER_ACTIONS) {
+                if get_from_memory::<u32>(node + ACTION_KIND) == REMOVAL_ACTION {
+                    let entity: u32 = get_from_memory(node + ACTION_ENTITY);
+                    if entity != 0 {
+                        let delete_entity: unsafe extern "thiscall" fn(u32, u32) -> u32 =
+                            unsafe { virtual_method(entity, ENTITY_VT_DELETING_DTOR) };
+                        unsafe { delete_entity(entity, 1) };
+                    }
+                }
+                node = get_from_memory(node);
+            }
+        }
+        save_to_memory::<u8>(buffer + BUFFER_PENDING_CLEAR, 0);
+        let head: u32 = get_from_memory(buffer + BUFFER_ACTIONS);
+        let mut node: u32 = get_from_memory(head);
+        while node != get_from_memory::<u32>(buffer + BUFFER_ACTIONS) {
+            let next: u32 = get_from_memory(node);
+            let vector: u32 = get_from_memory(node + ACTION_VECTOR);
+            let cap: u32 = get_from_memory(node + ACTION_VECTOR_CAPACITY);
+            if vector != 0 {
+                vanilla_pool::free(vector, cap.wrapping_sub(vector));
+            }
+            if node != 0 {
+                vanilla_pool::free(node, ACTION_NODE_BYTES);
+            }
+            node = next;
+        }
+        let head: u32 = get_from_memory(buffer + BUFFER_ACTIONS);
+        save_to_memory::<u32>(head, head);
+        save_to_memory::<u32>(head + ACTION_PREVIOUS, head);
+    }
+
+    /// `ZTUndoBuffer::addAction` (`0x004f8a1f`): appends an action to the undo buffer when unlocked, clearing any
+    /// previous pending-clear batch first, and frees the passed-by-value label string.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_action(
+        buffer: u32,
+        action: i32,
+        entity: u32,
+        p3: u32,
+        pos_ptr: u32,
+        p5: u32,
+        p6: u32,
+        p7: u32,
+        p8: u32,
+        p9: u32,
+        p10: u32,
+        str_begin: u32,
+        str_end: u32,
+        str_cap: u32,
+    ) {
+        if get_from_memory::<u8>(buffer + BUFFER_LOCKED) == 0 {
+            if get_from_memory::<u8>(buffer + BUFFER_PENDING_CLEAR) != 0 {
+                clear(buffer, 1);
+            }
+            if action != 0 {
+                let node = crate::std_vectors::allocate(ACTION_NODE_BYTES);
+                let (copy_begin, copy_end, copy_cap) = copy_pool_string(str_begin, str_end);
+                construct_ub_entry(
+                    node + 8,
+                    action as u32,
+                    entity,
+                    p3,
+                    pos_ptr,
+                    p5,
+                    p6,
+                    p7,
+                    p8,
+                    p9,
+                    p10,
+                    copy_begin,
+                    copy_end,
+                    copy_cap,
+                );
+                let head: u32 = get_from_memory(buffer + BUFFER_ACTIONS);
+                let prev: u32 = get_from_memory(head + ACTION_PREVIOUS);
+                save_to_memory::<u32>(node, head);
+                save_to_memory::<u32>(node + ACTION_PREVIOUS, prev);
+                save_to_memory::<u32>(prev, node);
+                save_to_memory::<u32>(head + ACTION_PREVIOUS, node);
+            }
+        }
+        if str_begin != 0 {
+            vanilla_pool::free(str_begin, str_cap.wrapping_sub(str_begin));
+        }
+    }
+
+    fn reset_undo_button() {
+        let button = get_element(UNDO_BUTTON_ELEMENT);
+        if button == 0 {
+            return;
+        }
+        save_to_memory(button + BUTTON_WORD, 0u32);
+        let empty = get_module_base("zoo.exe") as u32 + EMPTY_TEXT_RVA;
+        let length = vanilla_string::c_string_bytes(empty).len() as u32;
+        vanilla_string::assign_range(button + BUTTON_TEXT, empty, empty + length);
+        let disable: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(button, ELEMENT_VT_DISABLE) };
+        unsafe { disable(button) };
+    }
+
+    /// `ZTMapView::clearUndoActions` (`0x004f16f0`): clears the undo buffer and empties and disables the undo button.
+    pub(crate) fn clear_undo_actions(map_view: u32, delete_entities: i8) {
+        clear(map_view + MAPVIEW_UNDO_BUFFER, delete_entities);
+        reset_undo_button();
+    }
+
+    /// `ZTMapView::addUndoAction` (`0x005b32de`): enables the undo button and pushes an undo entry unless undo is
+    /// disabled or a duplicate removal action for the same entity already exists. Always frees the passed-by-value
+    /// label string.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_undo_action(
+        map_view: u32,
+        action: i32,
+        entity: i32,
+        p3: u32,
+        pos_ptr: u32,
+        p5: u32,
+        p6: u32,
+        p7: u32,
+        p8: u32,
+        p9: u32,
+        p10: u32,
+        str_begin: u32,
+        str_end: u32,
+        str_cap: u32,
+    ) {
+        #[cfg(feature = "reimplementation-tests")]
+        if crate::reimplementation_tests::map_view_recorder::intercept_add_undo_action(
+            action, entity, p3, pos_ptr, p5, p6, p7, p8, p9, p10, str_begin, str_end, str_cap,
+        ) {
+            return;
+        }
+        let app = crate::leaf_queries::app();
+        if get_from_memory::<u8>(app + APP_UNDO_DISABLED) == 0 {
+            if action != 0 {
+                let button = get_element(UNDO_BUTTON_ELEMENT);
+                if button != 0 {
+                    unsafe { SET_TOOLTIP_ID.original()(button as *const u32, UNDO_BUTTON_ELEMENT as u32 as *const u32) };
+                    let enable: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(button, ELEMENT_VT_ENABLE) };
+                    unsafe { enable(button) };
+                }
+            }
+            if action != REMOVAL_ACTION as i32 || !crate::leaf_queries::has_undo_action(map_view, REMOVAL_ACTION as i32, entity) {
+                let (copy_begin, copy_end, copy_cap) = copy_pool_string(str_begin, str_end);
+                add_action(
+                    map_view + MAPVIEW_UNDO_BUFFER,
+                    action,
+                    entity as u32,
+                    p3,
+                    pos_ptr,
+                    p5,
+                    p6,
+                    p7,
+                    p8,
+                    p9,
+                    p10,
+                    copy_begin,
+                    copy_end,
+                    copy_cap,
+                );
+            }
+        }
+        if str_begin != 0 {
+            vanilla_pool::free(str_begin, str_cap.wrapping_sub(str_begin));
+        }
     }
 
     /// `ZTUndoBuffer::removeAction`: erases every action of `kind` on `entity`, answering whether there was one.
@@ -412,16 +1795,7 @@ pub(crate) mod undo_buffer {
         if get_from_memory::<u32>(sentinel) != sentinel {
             return;
         }
-        let button = get_element(UNDO_BUTTON_ELEMENT);
-        if button == 0 {
-            return;
-        }
-        save_to_memory(button + BUTTON_WORD, 0u32);
-        let empty = get_module_base("zoo.exe") as u32 + EMPTY_TEXT_RVA;
-        let length = vanilla_string::c_string_bytes(empty).len() as u32;
-        vanilla_string::assign_range(button + BUTTON_TEXT, empty, empty + length);
-        let disable: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(button, ELEMENT_VT_DISABLE) };
-        unsafe { disable(button) };
+        reset_undo_button();
     }
 
     #[detour_mod]
@@ -436,6 +1810,124 @@ pub(crate) mod undo_buffer {
         #[detour(REMOVE_ACTION)]
         unsafe extern "thiscall" fn remove_action_detour(this: *const u32, kind: *const i32, entity: *const i32) -> u32 {
             u32::from(remove_action(this as u32, kind as u32, entity as u32))
+        }
+
+        #[detour(CLEAR)]
+        unsafe extern "thiscall" fn clear_detour(this: *const u32, delete_entities: i8) {
+            clear(this as u32, delete_entities);
+        }
+
+        #[detour(CLEAR_UNDO_ACTIONS)]
+        unsafe extern "thiscall" fn clear_undo_actions_detour(this: *const u32, delete_entities: i8) {
+            clear_undo_actions(this as u32, delete_entities);
+        }
+
+        #[detour(UB_ENTRY_CTOR)]
+        #[allow(clippy::too_many_arguments)]
+        unsafe extern "thiscall" fn ub_entry_ctor_detour(
+            this: *const u32,
+            action: u32,
+            entity: u32,
+            p3: u32,
+            pos_ptr: *const u32,
+            p5: u32,
+            p6: u32,
+            p7: u32,
+            p8: u32,
+            p9: u32,
+            p10: u32,
+            str_begin: *const u32,
+            str_end: u32,
+            str_cap: u32,
+        ) -> *const u32 {
+            construct_ub_entry(
+                this as u32,
+                action,
+                entity,
+                p3,
+                pos_ptr as u32,
+                p5,
+                p6,
+                p7,
+                p8,
+                p9,
+                p10,
+                str_begin as u32,
+                str_end,
+                str_cap,
+            ) as *const u32
+        }
+
+        #[detour(ADD_ACTION)]
+        #[allow(clippy::too_many_arguments)]
+        unsafe extern "thiscall" fn add_action_detour(
+            this: *const u32,
+            action: i32,
+            entity: u32,
+            p3: u32,
+            pos_ptr: *const u32,
+            p5: u32,
+            p6: u32,
+            p7: u32,
+            p8: u32,
+            p9: u32,
+            p10: *const i32,
+            str_begin: *const u32,
+            str_end: i32,
+            str_cap: i32,
+        ) {
+            add_action(
+                this as u32,
+                action,
+                entity,
+                p3,
+                pos_ptr as u32,
+                p5,
+                p6,
+                p7,
+                p8,
+                p9,
+                p10 as u32,
+                str_begin as u32,
+                str_end as u32,
+                str_cap as u32,
+            );
+        }
+
+        #[detour(ADD_UNDO_ACTION)]
+        #[allow(clippy::too_many_arguments)]
+        unsafe extern "thiscall" fn add_undo_action_detour(
+            this: *const u32,
+            action: i32,
+            entity: i32,
+            p3: u32,
+            pos_ptr: *const u32,
+            p5: u32,
+            p6: u32,
+            p7: u32,
+            p8: u32,
+            p9: u32,
+            p10: *const i32,
+            str_begin: *const u32,
+            str_end: i32,
+            str_cap: i32,
+        ) {
+            add_undo_action(
+                this as u32,
+                action,
+                entity,
+                p3,
+                pos_ptr as u32,
+                p5,
+                p6,
+                p7,
+                p8,
+                p9,
+                p10 as u32,
+                str_begin as u32,
+                str_end as u32,
+                str_cap as u32,
+            );
         }
     }
 
@@ -646,14 +2138,20 @@ impl ZTMapView {
 }
 
 /// Temporary placement-preview entities owned by `ZTMapView`: `ZTMVTempEntity::~ZTMVTempEntity` (`0x004df59d`),
-/// `ZTMVTempEntityList::clear` (`0x00443e12`), and `ZTMVTempEntityList::~ZTMVTempEntityList` (`0x0060a912`).
+/// `ZTMVTempEntityList::clear` (`0x00443e12`), `ZTMVTempEntityList::~ZTMVTempEntityList` (`0x0060a912`),
+/// `ZTMVTempEntityList::addEntity` (`0x004df44e`), and `ZTMapView::getTempEntity` (`0x00443c33`).
 pub(crate) mod temp_entities {
     use std::ffi::c_void;
 
-    use openzt_detour::generated::{
-        standalone::OPERATOR_DELETE,
-        ztmvtempentity::DESTRUCTOR as TEMP_ENTITY_DESTRUCTOR,
-        ztmvtempentitylist::{CLEAR as TEMP_ENTITY_LIST_CLEAR, DESTRUCTOR as TEMP_ENTITY_LIST_DESTRUCTOR},
+    use openzt_detour::{
+        generated::{
+            standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+            ztmvtempentity::DESTRUCTOR as TEMP_ENTITY_DESTRUCTOR,
+            ztmvtempentitylist::{
+                ADD_ENTITY as TEMP_ENTITY_LIST_ADD_ENTITY, CLEAR as TEMP_ENTITY_LIST_CLEAR, DESTRUCTOR as TEMP_ENTITY_LIST_DESTRUCTOR,
+            },
+        },
+        FunctionDef,
     };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
@@ -664,10 +2162,46 @@ pub(crate) mod temp_entities {
         vanilla_pool,
     };
 
+    /// `ZTMapView::getTempEntity` (`0x00443c33`, missing from `generated.rs`).
+    pub(crate) const GET_TEMP_ENTITY: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef::new(0x00443c33);
+
     const TEMP_ENTITY_VTABLE_RVA: u32 = 0x0023_51a0;
     const TEMP_ENTITY_LIST_VTABLE_RVA: u32 = 0x0023_58a8;
+    const TEMP_ENTITY_BYTES: u32 = 0x18;
+    const MAPVIEW_TEMP_ENTITY_HEAD: u32 = 0x36c;
     const ENTITY_VT_DELETING_DTOR: u32 = 0x18;
     const LIST_NODE_BYTES: u32 = 12;
+
+    /// `ZTMVTempEntityList::addEntity` (`0x004df44e`): allocates a `0x18`-byte `ZTMVTempEntity`, initialises its
+    /// vtable, `entity` (`+0x10`), and `tile` (`+0x4`), zeroes `+0x8..+0xe`, and appends it to the list at `+0x4`.
+    pub(crate) unsafe fn add_temp_entity(this: u32, entity: u32, param_2: u32) -> u32 {
+        let item = unsafe { OPERATOR_NEW.original()(TEMP_ENTITY_BYTES) } as u32;
+        if item == 0 {
+            return 0;
+        }
+        save_to_memory::<[u8; 6]>(item + 0x8, [0; 6]);
+        let base = get_module_base("zoo.exe") as u32;
+        save_to_memory::<u32>(item, base + TEMP_ENTITY_VTABLE_RVA);
+        save_to_memory::<u32>(item + 0x10, entity);
+        save_to_memory::<u32>(item + 0x4, param_2);
+        let head: u32 = get_from_memory(this + 4);
+        let mut out = 0u32;
+        let value = item;
+        crate::std_containers::word_insert(&mut out as *mut u32 as u32, head, &value as *const u32 as u32);
+        item
+    }
+
+    /// `ZTMapView::getTempEntity` (`0x00443c33`): returns the entity pointer of the first temporary entity in the map
+    /// view's preview list, or `0` if the list is empty.
+    pub(crate) fn get_temp_entity(map_view: u32) -> u32 {
+        let head: u32 = get_from_memory(map_view + MAPVIEW_TEMP_ENTITY_HEAD);
+        let first: u32 = get_from_memory(head);
+        if first == head {
+            return 0;
+        }
+        let temp: u32 = get_from_memory(first + 8);
+        get_from_memory::<u32>(temp + 0x10)
+    }
 
     /// `ZTMVTempEntity::~ZTMVTempEntity` (`0x004df59d`): deletes the owned entity (`+0x10`) via vtable `+0x18(1)`,
     /// zeroes `+0x10`, `+0x4`, and `+0x8..=+0xd`, and frees `this` via `operator_delete` when `flags & 1 != 0`.
@@ -750,6 +2284,16 @@ pub(crate) mod temp_entities {
         #[detour(TEMP_ENTITY_LIST_DESTRUCTOR)]
         unsafe extern "thiscall" fn temp_entity_list_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
             unsafe { destroy_temp_entity_list(this as u32, flags) as *const u32 }
+        }
+
+        #[detour(TEMP_ENTITY_LIST_ADD_ENTITY)]
+        unsafe extern "thiscall" fn temp_entity_list_add_entity_detour(this: *const u32, entity: u32, param_2: *const i32) -> *const u32 {
+            unsafe { add_temp_entity(this as u32, entity, param_2 as u32) as *const u32 }
+        }
+
+        #[detour(GET_TEMP_ENTITY)]
+        unsafe extern "thiscall" fn get_temp_entity_detour(this: *const u32) -> u32 {
+            get_temp_entity(this as u32)
         }
     }
 

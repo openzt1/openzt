@@ -301,6 +301,7 @@ pub fn init() {
         crate::ztmapview::tank_placement::init();
         crate::ztmapview::undo_buffer::init();
         crate::ztmapview::temp_entities::init();
+        crate::ztmapview::selection::init();
         crate::ztmapview::removal::init();
 
         // ztawardmgr's own-method detours (ADD_AWARD/GET_AWARD/SAVE/LOAD/START) are deliberately NOT

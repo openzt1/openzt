@@ -1722,6 +1722,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENARIOUITRIGGERS_HANDLE_ELE_DISABLE_REAL_VS_PORT", run: tests::ztscenariouitriggers::run_ztscenariouitriggers_handle_ele_disable_test },
             RegisteredTest { name: "ZTMAPVIEW_CHECK_TANK_PLACEMENT_REAL_VS_PORT", run: tests::ztmapview::run_ztmapview_check_tank_placement_test },
             RegisteredTest { name: "ZTMAPVIEW_TEMP_ENTITIES_LIVE", run: tests::ztmapview::run_ztmapview_temp_entities_live_test },
+            RegisteredTest { name: "ZTMAPVIEW_STAGE2_CONTAINERS_AND_UNDO_LIVE", run: tests::ztmapview::run_ztmapview_stage2_containers_and_undo_test },
         // ZTShowScriptMgr/ZTShow live coverage: all three need a real, loaded zoo - Group 1
         // (ADD_SCRIPT/CHECK_PENDING_SCRIPTS) needs a live GLOBAL_ZTGameMgr for GET_DATE, Groups 2/3
         // need real GLOBAL_ZTHabitatMgr/GLOBAL_ZTWorldMgr data.
@@ -2270,6 +2271,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "SCRIPTING_BEHAVIOR_SAVE_LIVE", run: tests::scripting_behaviors::run_scripting_behavior_save_live_test },
             RegisteredTest { name: "SCRIPTING_BEHAVIOR_REMOVAL_LIVE", run: tests::scripting_behaviors::run_scripting_behavior_removal_live_test },
             RegisteredTest { name: "ZTMAPVIEW_REMOVE_ENTITY_REAL_VS_PORT", run: tests::ztmapview::run_ztmapview_remove_entity_test },
+        RegisteredTest { name: "ZTMAPVIEW_STAGE2_SELECTION_AND_REMOVAL_LIVE", run: tests::ztmapview::run_ztmapview_stage2_selection_and_removal_test },
             RegisteredTest { name: "SCRIPTING_STARTUP_LIVE", run: tests::scripting::run_scripting_startup_live_test },
             RegisteredTest { name: "ZTHABITATMGR_RUST_ALLOCATION_LIFECYCLE", run: tests::zthabitatmgr::run_zthabitatmgr_rust_allocation_lifecycle_test },
             RegisteredTest { name: "ZTHABITATMGR_REMOVE_ALL_HABITATS_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_remove_all_habitats_live_test },

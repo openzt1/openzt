@@ -11,7 +11,6 @@ use openzt_detour::generated::{
         zthabitat::{
             GENERATE_FACES,
         },
-        ztmapview::{ADD_UNDO_ACTION, SET_SELECTED_ENTITY_0 as ZTMAPVIEW_SET_SELECTED_ENTITY_0},
         zttankwall::SET_IS_COMBINED_CONNECTOR,
         ztui_buyh::REFRESH as ZTUI_BUYH_REFRESH,
         ztui_tankmodify::FETCH_VALUES_FROM_TANK as ZTUI_TANKMODIFY_FETCH_VALUES_FROM_TANK,
@@ -1151,25 +1150,23 @@ impl ZTHabitatMgr {
         save_to_memory::<u8>(undo_name_buf + undo_name_len, 0);
 
         let tile = get_from_memory::<BFTile>(tile_ptr);
-        let mapview_ptr = crate::bfuimgr::map_view() as *const u32;
-        unsafe {
-            ADD_UNDO_ACTION.original()(
-                mapview_ptr,
-                0xb,
-                0,
-                0,
-                std::ptr::null::<u32>(),
-                undo_rotation as u32,
-                0,
-                tile.pos.x as u32,
-                tile.pos.y as u32,
-                undo_x as u32,
-                undo_y as *const i32,
-                undo_name_buf as *const u32,
-                (undo_name_buf + undo_name_len) as i32,
-                (undo_name_buf + undo_name_len + 1) as i32,
-            )
-        };
+        let mapview_ptr = crate::bfuimgr::map_view();
+        crate::ztmapview::undo_buffer::add_undo_action(
+            mapview_ptr,
+            0xb,
+            0,
+            0,
+            0,
+            undo_rotation as u32,
+            0,
+            tile.pos.x as u32,
+            tile.pos.y as u32,
+            undo_x as u32,
+            undo_y as u32,
+            undo_name_buf,
+            undo_name_buf + undo_name_len,
+            undo_name_buf + undo_name_len + 1,
+        );
 
         let mut new_habitat_ptr = unsafe { OPERATOR_NEW.original()(0x178) } as u32;
         if new_habitat_ptr != 0 {
@@ -1495,25 +1492,23 @@ impl ZTHabitatMgr {
         name_buf[1] = name_buf_begin + name_len;
         name_buf[2] = name_buf_begin + name_len + 1;
 
-        let mapview_ptr = crate::bfuimgr::map_view() as *const u32;
-        unsafe {
-            ADD_UNDO_ACTION.original()(
-                mapview_ptr,
-                0xb,
-                0,
-                0,
-                std::ptr::null::<u32>(),
-                undo_rotation as u32,
-                0,
-                tile_2.pos.x as u32,
-                tile_2.pos.y as u32,
-                undo_x as u32,
-                undo_y as *const i32,
-                name_buf[0] as *const u32,
-                name_buf[1] as i32,
-                name_buf[2] as i32,
-            )
-        };
+        let mapview_ptr = crate::bfuimgr::map_view();
+        crate::ztmapview::undo_buffer::add_undo_action(
+            mapview_ptr,
+            0xb,
+            0,
+            0,
+            0,
+            undo_rotation as u32,
+            0,
+            tile_2.pos.x as u32,
+            tile_2.pos.y as u32,
+            undo_x as u32,
+            undo_y as u32,
+            name_buf[0],
+            name_buf[1],
+            name_buf[2],
+        );
 
         let owner_2 = self.get_habitat_ptr(tile_2.pos.x, tile_2.pos.y);
         let owner_3 = if tile_3_ptr == 0 {
@@ -2275,25 +2270,23 @@ impl ZTHabitatMgr {
                         unsafe { MEMMOVE.original()(buffer_ptr as *const u32, label_ptr as *const u32, len) };
                         save_to_memory::<u8>(buffer_ptr + len, 0);
 
-                        let mapview_ptr = crate::bfuimgr::map_view() as *const u32;
-                        unsafe {
-                            ADD_UNDO_ACTION.original()(
-                                mapview_ptr,
-                                0xa,
-                                0,
-                                0,
-                                std::ptr::null::<u32>(),
-                                rotation,
-                                0,
-                                tile_a.pos.x as u32,
-                                tile_a.pos.y as u32,
-                                0,
-                                std::ptr::null::<i32>(),
-                                buffer_ptr as *const u32,
-                                (buffer_ptr + len) as i32,
-                                (buffer_ptr + buf_len) as i32,
-                            )
-                        };
+                        let mapview_ptr = crate::bfuimgr::map_view();
+                        crate::ztmapview::undo_buffer::add_undo_action(
+                            mapview_ptr,
+                            0xa,
+                            0,
+                            0,
+                            0,
+                            rotation,
+                            0,
+                            tile_a.pos.x as u32,
+                            tile_a.pos.y as u32,
+                            0,
+                            0,
+                            buffer_ptr,
+                            buffer_ptr + len,
+                            buffer_ptr + buf_len,
+                        );
                     } else {
                         fence_a = ZTHabitatMgr::create_double_fence(fence_b);
                     }
@@ -2445,24 +2438,22 @@ impl ZTHabitatMgr {
         let buffer_ptr = unsafe { POOLALLOC_ALLOCATE.original()(buf_len) } as u32;
         unsafe { MEMMOVE.original()(buffer_ptr as *const u32, label_ptr as *const u32, len) };
         save_to_memory::<u8>(buffer_ptr + len, 0);
-        unsafe {
-            ADD_UNDO_ACTION.original()(
-                mapview_ptr,
-                1,
-                new_fence_ptr as i32,
-                0,
-                std::ptr::null::<u32>(),
-                0xffff_ffff,
-                0,
-                0,
-                0,
-                0,
-                std::ptr::null::<i32>(),
-                buffer_ptr as *const u32,
-                (buffer_ptr + len) as i32,
-                (buffer_ptr + buf_len) as i32,
-            )
-        };
+        crate::ztmapview::undo_buffer::add_undo_action(
+            mapview_ptr as u32,
+            1,
+            new_fence_ptr as i32,
+            0,
+            0,
+            0xffff_ffff,
+            0,
+            0,
+            0,
+            0,
+            0,
+            buffer_ptr,
+            buffer_ptr + len,
+            buffer_ptr + buf_len,
+        );
 
         new_fence_ptr
     }
@@ -3883,7 +3874,7 @@ impl ZTHabitatMgr {
                 write_live!(habitat, entrance_rotation, u32::MAX);
                 let mapview_ptr = crate::bfuimgr::map_view();
                 if fence == get_from_memory::<u32>(mapview_ptr + MAPVIEW_SELECTED_ENTITY_OFFSET) {
-                    unsafe { ZTMAPVIEW_SET_SELECTED_ENTITY_0.original()(mapview_ptr as *const u32, std::ptr::null(), true) };
+                    crate::ztmapview::selection::set_selected_entity(mapview_ptr, 0, true);
                 }
             }
         }

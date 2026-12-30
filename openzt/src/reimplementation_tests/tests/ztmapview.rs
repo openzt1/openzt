@@ -7,12 +7,12 @@ use std::io::Write;
 use std::time::Duration;
 use tracing::error;
 
-use super::scripting_changes::{check, prepare_subjects};
+use super::scripting_changes::{check, prepare_subjects, set_running};
 use crate::globals::get_module_base;
 use crate::reimplementation_tests::battery::detour_zoo_main::run_load_live_zoo;
 use crate::reimplementation_tests::harness::finish_test;
 use crate::reimplementation_tests::scenario_dialog_recorder;
-use crate::scripting::{execute_within, reset_console};
+use crate::scripting::{events, execute_within, reset_console};
 use crate::zoostatus::ZooStatus;
 use crate::ztmapview::removal::{detour_status, NO_REFUNDS_RVA};
 
@@ -335,6 +335,7 @@ pub(crate) fn run_ztmapview_remove_entity_test(failure_log: &mut Option<std::fs:
     let view = crate::bfuimgr::map_view();
     let free_address = get_module_base("zoo.exe") as u32 + NO_REFUNDS_RVA;
     let (asks, free_was): (u8, u8) = (get_from_memory(view + MAPVIEW_CONFIRMS), get_from_memory(free_address));
+    let was_running = set_running(1);
     reset_console();
     prepare_subjects(&mut failures);
     check(
@@ -419,9 +420,538 @@ pub(crate) fn run_ztmapview_remove_entity_test(failure_log: &mut Option<std::fs:
     }
 
     save_to_memory(view + MAPVIEW_CONFIRMS, asks);
-    reset_console();
     if !run_load_live_zoo(&mut None) {
         failures.push("the test zoo did not reload".to_string());
     }
+    set_running(was_running);
+    events::clear();
+    reset_console();
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTMAPVIEW_STAGE2_CONTAINERS_AND_UNDO_LIVE`: verifies all Stage 2 detours are enabled and compares
+/// `ZTMVTempEntityList::addEntity`, `ZTMapView::getTempEntity`, `UBEntry::UBEntry`, `ZTUndoBuffer::addAction`,
+/// `ZTUndoBuffer::clear`, `ZTMapView::addUndoAction`, `ZTMapView::clearUndoActions`, and
+/// `ZTMapView::clearConflictingEntities` between `.vanilla()`, the Rust port, and `.hooked()`.
+pub(crate) fn run_ztmapview_stage2_containers_and_undo_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        standalone::OPERATOR_NEW,
+        ztmapview::{ADD_UNDO_ACTION, CLEAR_CONFLICTING_ENTITIES, CLEAR_UNDO_ACTIONS},
+        ztmvtempentitylist::ADD_ENTITY as TEMP_ENTITY_LIST_ADD_ENTITY,
+        ztundobuffer::{ADD_ACTION, CLEAR as UNDO_CLEAR},
+    };
+    use std::sync::Mutex;
+
+    use crate::ztmapview::{selection, temp_entities, undo_buffer};
+
+    static CALL_LOG: Mutex<Vec<(u32, u32, u32)>> = Mutex::new(Vec::new());
+    unsafe extern "thiscall" fn fake_dtor(this: u32, flags: u32) -> u32 {
+        CALL_LOG.lock().unwrap().push((this, flags, 0x18));
+        this
+    }
+    unsafe extern "thiscall" fn fake_unhighlight(this: u32, a: u32, b: u32) {
+        CALL_LOG.lock().unwrap().push((this, a, b));
+    }
+
+    let test_name = "ZTMAPVIEW_STAGE2_CONTAINERS_AND_UNDO_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    for (name, enabled) in temp_entities::detour_status()
+        .into_iter()
+        .chain(undo_buffer::live_support::detour_status())
+        .chain(selection::detour_status())
+        .chain(detour_status())
+    {
+        if !enabled {
+            failures.push(format!("detour not enabled: {name}"));
+        }
+    }
+
+    let alloc_str = |s: &[u8]| -> (u32, u32, u32) {
+        let buf = crate::std_vectors::allocate((s.len() + 1) as u32);
+        for (i, &b) in s.iter().enumerate() {
+            save_to_memory::<u8>(buf + i as u32, b);
+        }
+        save_to_memory::<u8>(buf + s.len() as u32, 0);
+        (buf, buf + s.len() as u32, buf + s.len() as u32 + 1)
+    };
+    let read_str = |entry_str_off: u32| -> Vec<u8> {
+        let b: u32 = get_from_memory(entry_str_off);
+        let e: u32 = get_from_memory(entry_str_off + 4);
+        (b..e).map(get_from_memory::<u8>).collect()
+    };
+
+    // 1. ZTMVTempEntityList::addEntity + ZTMapView::getTempEntity
+    {
+        let mut fake_mv = [0u32; 0x100];
+        let mut results = Vec::new();
+        for pole in 0..3 {
+            let head = crate::std_vectors::allocate(12);
+            save_to_memory::<u32>(head, head);
+            save_to_memory::<u32>(head + 4, head);
+            save_to_memory::<u32>(head + 8, 0);
+            let list = unsafe { OPERATOR_NEW.original()(8) } as u32;
+            save_to_memory::<u32>(list, 0);
+            save_to_memory::<u32>(list + 4, head);
+            fake_mv[0x36c / 4] = head;
+            let mv_ptr = fake_mv.as_ptr() as u32;
+
+            let empty_get = match pole {
+                0 => unsafe { temp_entities::GET_TEMP_ENTITY.vanilla()(mv_ptr as *const u32) },
+                1 => temp_entities::get_temp_entity(mv_ptr),
+                _ => unsafe { temp_entities::GET_TEMP_ENTITY.hooked()(mv_ptr as *const u32) },
+            };
+            let item = match pole {
+                0 => unsafe { TEMP_ENTITY_LIST_ADD_ENTITY.vanilla()(list as *const u32, 0x1234_5678, 0x8765_4321u32 as *const i32) as u32 },
+                1 => unsafe { temp_entities::add_temp_entity(list, 0x1234_5678, 0x8765_4321) },
+                _ => unsafe { TEMP_ENTITY_LIST_ADD_ENTITY.hooked()(list as *const u32, 0x1234_5678, 0x8765_4321u32 as *const i32) as u32 },
+            };
+            let non_empty_get = match pole {
+                0 => unsafe { temp_entities::GET_TEMP_ENTITY.vanilla()(mv_ptr as *const u32) },
+                1 => temp_entities::get_temp_entity(mv_ptr),
+                _ => unsafe { temp_entities::GET_TEMP_ENTITY.hooked()(mv_ptr as *const u32) },
+            };
+            let words: [u32; 5] = get_from_memory(item);
+            results.push((empty_get, non_empty_get, words));
+            // Zero owned entity before destroying list so fake pointer isn't deleted
+            save_to_memory::<u32>(item + 0x10, 0);
+            unsafe { temp_entities::destroy_temp_entity_list(list, 1) };
+        }
+        if results[0] != results[1] || results[0] != results[2] {
+            failures.push(format!("addEntity/getTempEntity mismatch: {results:x?}"));
+        }
+    }
+
+    // 2. UBEntry::UBEntry (null and non-null pos_ptr, empty and non-empty label)
+    for (has_pos, label) in [(false, b"".as_slice()), (true, b"undo-test".as_slice())] {
+        let pos = [10u32, 20, 30];
+        let pos_ptr = if has_pos { pos.as_ptr() } else { std::ptr::null() };
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            let mut buf = [0xaa55_aa55u32; 0x3c / 4];
+            let (b, e, c) = alloc_str(label);
+            let ret = match pole {
+                0 => unsafe {
+                    undo_buffer::UB_ENTRY_CTOR.vanilla()(
+                        buf.as_mut_ptr(),
+                        7,
+                        0x1111,
+                        0x2222,
+                        pos_ptr,
+                        5,
+                        6,
+                        7,
+                        8,
+                        9,
+                        10,
+                        b as *const u32,
+                        e,
+                        c,
+                    ) as u32
+                },
+                1 => undo_buffer::construct_ub_entry(buf.as_mut_ptr() as u32, 7, 0x1111, 0x2222, pos_ptr as u32, 5, 6, 7, 8, 9, 10, b, e, c),
+                _ => unsafe {
+                    undo_buffer::UB_ENTRY_CTOR.hooked()(
+                        buf.as_mut_ptr(),
+                        7,
+                        0x1111,
+                        0x2222,
+                        pos_ptr,
+                        5,
+                        6,
+                        7,
+                        8,
+                        9,
+                        10,
+                        b as *const u32,
+                        e,
+                        c,
+                    ) as u32
+                },
+            };
+            let copied = read_str(buf.as_ptr() as u32 + 0x30);
+            let out_b = buf[0x30 / 4];
+            let out_c = buf[0x38 / 4];
+            if out_b != 0 {
+                crate::vanilla_pool::free(out_b, out_c.wrapping_sub(out_b));
+            }
+            snaps.push((ret == buf.as_ptr() as u32, buf[..0x30 / 4].to_vec(), copied));
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("UBEntry::UBEntry(has_pos={has_pos}) mismatch: {snaps:?}"));
+        }
+    }
+
+    // 3. ZTUndoBuffer::addAction + ZTUndoBuffer::clear
+    {
+        let mut fake_vt = [0u32; 8];
+        fake_vt[0x18 / 4] = fake_dtor as *const () as usize as u32;
+        let fake_ent = [fake_vt.as_ptr() as u32];
+        let fake_ent_ptr = fake_ent.as_ptr() as u32;
+
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            let head = crate::std_vectors::allocate(0x48);
+            save_to_memory::<u32>(head, head);
+            save_to_memory::<u32>(head + 4, head);
+            let mut ub = [0u32; 4]; // +0x4 locked, +0x8 head, +0xc pending_clear
+            ub[2] = head;
+            let ub_ptr = ub.as_mut_ptr() as u32;
+
+            // Add action kind 1 and kind 2 (with fake entity), then clear(1)
+            let (b1, e1, c1) = alloc_str(b"first");
+            let (b2, e2, c2) = alloc_str(b"second");
+            CALL_LOG.lock().unwrap().clear();
+            match pole {
+                0 => crate::detour_toggles::with_disabled(
+                    |m, _| m.contains("undo_buffer"),
+                    || unsafe {
+                        ADD_ACTION.vanilla()(ub_ptr as *const u32, 1, 0x100, 0, std::ptr::null(), 0, 0, 0, 0, 0, std::ptr::null(), b1 as *const u32, e1 as i32, c1 as i32);
+                        ADD_ACTION.vanilla()(ub_ptr as *const u32, 2, fake_ent_ptr, 0, std::ptr::null(), 0, 0, 0, 0, 0, std::ptr::null(), b2 as *const u32, e2 as i32, c2 as i32);
+                    },
+                ),
+                1 => {
+                    undo_buffer::add_action(ub_ptr, 1, 0x100, 0, 0, 0, 0, 0, 0, 0, 0, b1, e1, c1);
+                    undo_buffer::add_action(ub_ptr, 2, fake_ent_ptr, 0, 0, 0, 0, 0, 0, 0, 0, b2, e2, c2);
+                }
+                _ => unsafe {
+                    ADD_ACTION.hooked()(ub_ptr as *const u32, 1, 0x100, 0, std::ptr::null(), 0, 0, 0, 0, 0, std::ptr::null(), b1 as *const u32, e1 as i32, c1 as i32);
+                    ADD_ACTION.hooked()(ub_ptr as *const u32, 2, fake_ent_ptr, 0, std::ptr::null(), 0, 0, 0, 0, 0, std::ptr::null(), b2 as *const u32, e2 as i32, c2 as i32);
+                },
+            }
+            let mut entries = Vec::new();
+            let mut node: u32 = get_from_memory(head);
+            while node != head {
+                entries.push((get_from_memory::<u32>(node + 8), get_from_memory::<u32>(node + 0xc), read_str(node + 0x38)));
+                node = get_from_memory(node);
+            }
+            match pole {
+                0 => crate::detour_toggles::with_disabled(
+                    |m, _| m.contains("undo_buffer"),
+                    || unsafe { UNDO_CLEAR.vanilla()(ub_ptr as *const u32, 1) },
+                ),
+                1 => undo_buffer::clear(ub_ptr, 1),
+                _ => unsafe { UNDO_CLEAR.hooked()(ub_ptr as *const u32, 1) },
+            }
+            let cleared = get_from_memory::<u32>(head) == head && get_from_memory::<u32>(head + 4) == head;
+            let log = CALL_LOG.lock().unwrap().clone();
+            snaps.push((entries, cleared, log));
+            crate::vanilla_pool::free(head, 0x48);
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("ZTUndoBuffer addAction/clear mismatch: {snaps:?}"));
+        }
+    }
+
+    // 4. ZTMapView::addUndoAction + ZTMapView::clearUndoActions on live map view
+    {
+        let view = crate::bfuimgr::map_view();
+        undo_buffer::clear_undo_actions(view, 0);
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            let (b1, e1, c1) = alloc_str(b"mv-undo");
+            let (b2, e2, c2) = alloc_str(b"mv-dup");
+            match pole {
+                0 => crate::detour_toggles::with_disabled(
+                    |m, _| m.contains("undo_buffer"),
+                    || unsafe {
+                        ADD_UNDO_ACTION.vanilla()(view as *const u32, 2, 0x2222, 0, std::ptr::null(), u32::MAX, 0, 0, 0, 0, std::ptr::null(), b1 as *const u32, e1 as i32, c1 as i32);
+                        ADD_UNDO_ACTION.vanilla()(view as *const u32, 2, 0x2222, 0, std::ptr::null(), u32::MAX, 0, 0, 0, 0, std::ptr::null(), b2 as *const u32, e2 as i32, c2 as i32);
+                    },
+                ),
+                1 => {
+                    undo_buffer::add_undo_action(view, 2, 0x2222, 0, 0, u32::MAX, 0, 0, 0, 0, 0, b1, e1, c1);
+                    undo_buffer::add_undo_action(view, 2, 0x2222, 0, 0, u32::MAX, 0, 0, 0, 0, 0, b2, e2, c2);
+                }
+                _ => unsafe {
+                    ADD_UNDO_ACTION.hooked()(view as *const u32, 2, 0x2222, 0, std::ptr::null(), u32::MAX, 0, 0, 0, 0, std::ptr::null(), b1 as *const u32, e1 as i32, c1 as i32);
+                    ADD_UNDO_ACTION.hooked()(view as *const u32, 2, 0x2222, 0, std::ptr::null(), u32::MAX, 0, 0, 0, 0, std::ptr::null(), b2 as *const u32, e2 as i32, c2 as i32);
+                },
+            }
+            let count_after_add = undo_actions(view);
+            match pole {
+                0 => crate::detour_toggles::with_disabled(
+                    |m, _| m.contains("undo_buffer"),
+                    || unsafe { CLEAR_UNDO_ACTIONS.vanilla()(view as *const u32, 0) },
+                ),
+                1 => undo_buffer::clear_undo_actions(view, 0),
+                _ => unsafe { CLEAR_UNDO_ACTIONS.hooked()(view as *const u32, 0) },
+            }
+            let count_after_clear = undo_actions(view);
+            snaps.push((count_after_add, count_after_clear));
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] || snaps[0] != (1, 0) {
+            failures.push(format!("ZTMapView addUndoAction/clearUndoActions mismatch: {snaps:?}"));
+        }
+    }
+
+    // 5. ZTMapView::clearConflictingEntities (single-key erase + clear-all)
+    {
+        let mut fake_vt = [0u32; 0xe0 / 4];
+        fake_vt[0xd0 / 4] = fake_unhighlight as *const () as usize as u32;
+        let fake_a = [fake_vt.as_ptr() as u32];
+        let fake_b = [fake_vt.as_ptr() as u32];
+        let ea = fake_a.as_ptr() as u32;
+        let eb = fake_b.as_ptr() as u32;
+        let (lo, hi) = if ea < eb { (ea, eb) } else { (eb, ea) };
+
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            let mut fake_mv = [0u32; 0x460 / 4];
+            let head = crate::std_vectors::allocate(0x14);
+            let n_lo = crate::std_vectors::allocate(0x14);
+            let n_hi = crate::std_vectors::allocate(0x14);
+            // Build valid 2-node RB-tree: root = n_lo (black), right child = n_hi (red)
+            save_to_memory::<[u32; 5]>(head, [0, n_lo, n_lo, n_hi, 0]);
+            save_to_memory::<[u32; 5]>(n_lo, [1, head, 0, n_hi, lo]);
+            save_to_memory::<[u32; 5]>(n_hi, [0, n_lo, 0, 0, hi]);
+            fake_mv[0x440 / 4] = head;
+            fake_mv[0x444 / 4] = 2;
+            let mv_ptr = fake_mv.as_mut_ptr() as u32;
+
+            CALL_LOG.lock().unwrap().clear();
+            match pole {
+                0 => unsafe {
+                    CLEAR_CONFLICTING_ENTITIES.vanilla()(mv_ptr as *const u32, lo as *const i32);
+                    CLEAR_CONFLICTING_ENTITIES.vanilla()(mv_ptr as *const u32, std::ptr::null());
+                },
+                1 => {
+                    selection::clear_conflicting_entities(mv_ptr, lo);
+                    selection::clear_conflicting_entities(mv_ptr, 0);
+                }
+                _ => unsafe {
+                    CLEAR_CONFLICTING_ENTITIES.hooked()(mv_ptr as *const u32, lo as *const i32);
+                    CLEAR_CONFLICTING_ENTITIES.hooked()(mv_ptr as *const u32, std::ptr::null());
+                },
+            }
+            let count_after = fake_mv[0x444 / 4];
+            let root_after: u32 = get_from_memory(head + 4);
+            let left_after: u32 = get_from_memory(head + 8);
+            let right_after: u32 = get_from_memory(head + 0xc);
+            let log = CALL_LOG.lock().unwrap().clone();
+            snaps.push((count_after, root_after == 0, left_after == head, right_after == head, log));
+            crate::vanilla_pool::free(head, 0x14);
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("clearConflictingEntities mismatch: {snaps:x?}"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTMAPVIEW_STAGE2_SELECTION_AND_REMOVAL_LIVE`: compares `setSelectedEntity`, `prepareToDeleteEntity`,
+/// `pickUpSelectedEntity`, `cancelEntityMove`, `cancelCurrentOperation`, `confirmRemove`, `removeSelectedEntity`,
+/// and `removeEntityFromMap` (including `is_undo = 1`) between `.vanilla()` and `.hooked()` on live zoo entities,
+/// reloading the zoo afterwards.
+pub(crate) fn run_ztmapview_stage2_selection_and_removal_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::ztmapview::{
+        CANCEL_CURRENT_OPERATION, CANCEL_ENTITY_MOVE, PICK_UP_SELECTED_ENTITY, PREPARE_TO_DELETE_ENTITY,
+        REMOVE_ENTITY_FROM_MAP, REMOVE_SELECTED_ENTITY, SET_SELECTED_ENTITY_0,
+    };
+
+    use crate::ztmapview::{removal, temp_entities};
+
+    let test_name = "ZTMAPVIEW_STAGE2_SELECTION_AND_REMOVAL_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let view = crate::bfuimgr::map_view();
+    let asks: u8 = get_from_memory(view + MAPVIEW_CONFIRMS);
+    let was_running = set_running(1);
+
+    // 1. setSelectedEntity across live entity classes (show_panel = false and true)
+    {
+        let world = globals().ztworldmgr();
+        let mut sample = Vec::new();
+        for e in world.entity_array() {
+            if sample.len() >= 12 {
+                break;
+            }
+            sample.push(e);
+        }
+        for &e in &sample {
+            for show in [false, true] {
+                let mut snaps = Vec::new();
+                for pole in 0..2 {
+                    unsafe { SET_SELECTED_ENTITY_0.hooked()(view as *const u32, std::ptr::null(), false) };
+                    if pole == 0 {
+                        crate::detour_toggles::with_disabled(
+                            |m, _| m.contains("selection"),
+                            || unsafe { SET_SELECTED_ENTITY_0.vanilla()(view as *const u32, e as *const u32, show) },
+                        );
+                    } else {
+                        unsafe { SET_SELECTED_ENTITY_0.hooked()(view as *const u32, e as *const u32, show) };
+                    }
+                    let sel: u32 = get_from_memory(view + 0x438);
+                    let followed: u8 = get_from_memory(view + 0x43c);
+                    snaps.push((sel, followed));
+                }
+                if snaps[0] != snaps[1] {
+                    failures.push(format!("setSelectedEntity(e={e:#x}, show={show}) mismatch: {snaps:x?}"));
+                }
+            }
+        }
+        unsafe { SET_SELECTED_ENTITY_0.hooked()(view as *const u32, std::ptr::null(), true) };
+    }
+
+    // 2. pickUpSelectedEntity + cancelEntityMove + cancelCurrentOperation + prepareToDeleteEntity
+    reset_console();
+    prepare_subjects(&mut failures);
+    if failures.is_empty() {
+        let animal_id: i32 = execute_within("return animal:id()", Duration::from_secs(30))
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        let animal = globals().ztworldmgr().get_entity(animal_id, false) as u32;
+        if animal == 0 {
+            failures.push("missing live animal subject".to_string());
+        } else {
+            let mut snaps = Vec::new();
+            for pole in 0..2 {
+                unsafe { SET_SELECTED_ENTITY_0.hooked()(view as *const u32, animal as *const u32, false) };
+                if pole == 0 {
+                    crate::detour_toggles::with_disabled(
+                        |m, _| m.contains("selection") || m.contains("temp_entities"),
+                        || unsafe { PICK_UP_SELECTED_ENTITY.vanilla()(view as *const u32) },
+                    );
+                } else {
+                    unsafe { PICK_UP_SELECTED_ENTITY.hooked()(view as *const u32) };
+                }
+                let moving_after_pickup: u8 = get_from_memory(view + 0x40c);
+                let temp_after_pickup = temp_entities::get_temp_entity(view);
+                let picked_flag: u8 = get_from_memory(animal + 0x143);
+
+                if pole == 0 {
+                    crate::detour_toggles::with_disabled(
+                        |m, _| m.contains("selection") || m.contains("temp_entities"),
+                        || unsafe { CANCEL_ENTITY_MOVE.vanilla()(view as *const u32, 1) },
+                    );
+                } else {
+                    unsafe { CANCEL_ENTITY_MOVE.hooked()(view as *const u32, 1) };
+                }
+                let moving_after_cancel: u8 = get_from_memory(view + 0x40c);
+                let temp_after_cancel = temp_entities::get_temp_entity(view);
+                let sel_after_cancel: u32 = get_from_memory(view + 0x438);
+
+                // cancelCurrentOperation clears the selected entity
+                if pole == 0 {
+                    crate::detour_toggles::with_disabled(
+                        |m, _| m.contains("selection") || m.contains("temp_entities"),
+                        || unsafe { CANCEL_CURRENT_OPERATION.vanilla()(view as *const u32, 0) },
+                    );
+                } else {
+                    unsafe { CANCEL_CURRENT_OPERATION.hooked()(view as *const u32, 0) };
+                }
+                let sel_after_cancel_op: u32 = get_from_memory(view + 0x438);
+
+                // prepareToDeleteEntity clears selection
+                unsafe { SET_SELECTED_ENTITY_0.hooked()(view as *const u32, animal as *const u32, false) };
+                if pole == 0 {
+                    crate::detour_toggles::with_disabled(
+                        |m, _| m.contains("selection") || m.contains("temp_entities"),
+                        || unsafe { PREPARE_TO_DELETE_ENTITY.vanilla()(view as *const u32, animal as *const u32) },
+                    );
+                } else {
+                    unsafe { PREPARE_TO_DELETE_ENTITY.hooked()(view as *const u32, animal as *const u32) };
+                }
+                let sel_after_prepare: u32 = get_from_memory(view + 0x438);
+
+                snaps.push((
+                    moving_after_pickup,
+                    temp_after_pickup,
+                    picked_flag,
+                    moving_after_cancel,
+                    temp_after_cancel,
+                    sel_after_cancel,
+                    sel_after_cancel_op,
+                    sel_after_prepare,
+                ));
+            }
+            if snaps[0] != snaps[1] {
+                failures.push(format!("pickup/cancel/prepare mismatch: {snaps:x?}"));
+            }
+
+            // 3. confirmRemove (both MAPVIEW_CONFIRMS = 0 and 1 under dialog recorder)
+            for confirm_flag in [0u8, 1u8] {
+                save_to_memory(view + MAPVIEW_CONFIRMS, confirm_flag);
+                let mut csnaps = Vec::new();
+                for pole in 0..3 {
+                    scenario_dialog_recorder::begin_capture();
+                    let ok = match pole {
+                        0 => unsafe { removal::CONFIRM_REMOVE.vanilla()(view as *const u32, animal as *const u32, 0x9a, 250) },
+                        1 => removal::confirm_remove(view, animal, 0x9a, 250),
+                        _ => unsafe { removal::CONFIRM_REMOVE.hooked()(view as *const u32, animal as *const u32, 0x9a, 250) },
+                    };
+                    let dialogs = scenario_dialog_recorder::end_capture();
+                    csnaps.push((ok, dialogs));
+                }
+                if csnaps[0] != csnaps[1] || csnaps[0] != csnaps[2] {
+                    failures.push(format!("confirmRemove(flag={confirm_flag}) mismatch: {csnaps:?}"));
+                }
+            }
+        }
+    }
+
+    // 4. removeSelectedEntity + removeEntityFromMap(is_undo=1) on spawned animal pairs
+    check(
+        &mut failures,
+        "spawning pairs for Stage 2 removal",
+        "s2_pairs = {}
+        local tiles = home:tiles()
+        for i = 1, 4 do
+            for _, t in tiles do
+                local e = zoo.spawn(animal:type(), t)
+                if e then s2_pairs[i] = e break end
+            end
+            assert(s2_pairs[i], 'failed to spawn animal')
+        end",
+    );
+    if failures.is_empty() {
+        let get_pair = |idx: usize| -> u32 {
+            let code = format!("return s2_pairs[{idx}]:id()");
+            let id: i32 = execute_within(&code, Duration::from_secs(30)).ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+            globals().ztworldmgr().get_entity(id, false) as u32
+        };
+        let (a0, a1, a2, a3) = (get_pair(1), get_pair(2), get_pair(3), get_pair(4));
+        if [a0, a1, a2, a3].contains(&0) {
+            failures.push("missing spawned animal for removeSelectedEntity/removeEntityFromMap".to_string());
+        } else {
+            save_to_memory(view + MAPVIEW_CONFIRMS, 0u8);
+            let r_real = observe(view, a0, || {
+                unsafe { SET_SELECTED_ENTITY_0.hooked()(view as *const u32, a0 as *const u32, false) };
+                crate::detour_toggles::with_disabled(
+                    |m, _| m.contains("selection") || m.contains("removal") || m.contains("undo_buffer"),
+                    || unsafe { REMOVE_SELECTED_ENTITY.vanilla()(view as *const u32, 1) },
+                );
+            });
+            let r_port = observe(view, a1, || {
+                unsafe { SET_SELECTED_ENTITY_0.hooked()(view as *const u32, a1 as *const u32, false) };
+                unsafe { REMOVE_SELECTED_ENTITY.hooked()(view as *const u32, 1) };
+            });
+            if r_real != r_port {
+                failures.push(format!("removeSelectedEntity mismatch: real={r_real:?} port={r_port:?}"));
+            }
+
+            let u_real = observe(view, a2, || {
+                crate::detour_toggles::with_disabled(
+                    |m, _| m.contains("selection") || m.contains("removal") || m.contains("undo_buffer"),
+                    || unsafe { REMOVE_ENTITY_FROM_MAP.vanilla()(view as *const u32, a2 as *const i32, -100.0, 1, std::ptr::null(), 1) },
+                );
+            });
+            let u_port = observe(view, a3, || unsafe {
+                REMOVE_ENTITY_FROM_MAP.hooked()(view as *const u32, a3 as *const i32, -100.0, 1, std::ptr::null(), 1);
+            });
+            if u_real != u_port {
+                failures.push(format!("removeEntityFromMap(is_undo=1) mismatch: real={u_real:?} port={u_port:?}"));
+            }
+        }
+    }
+
+    save_to_memory(view + MAPVIEW_CONFIRMS, asks);
+    if !run_load_live_zoo(&mut None) {
+        failures.push("the test zoo did not reload".to_string());
+    }
+    set_running(was_running);
+    events::clear();
+    reset_console();
     finish_test(test_name, failures, failure_log)
 }

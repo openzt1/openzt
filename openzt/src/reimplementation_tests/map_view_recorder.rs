@@ -5,11 +5,6 @@
 
 use std::cell::{Cell, RefCell};
 
-use openzt_detour::generated::{
-    ztmapview::{ADD_UNDO_ACTION, PREPARE_TO_DELETE_ENTITY},
-};
-use openzt_detour_macro::detour_mod;
-
 use crate::util::get_from_memory;
 
 /// One recorded call.
@@ -54,52 +49,42 @@ pub fn map_view_override() -> Option<u32> {
     })
 }
 
-#[detour_mod]
-mod detours {
-    use super::*;
-
-    #[detour(PREPARE_TO_DELETE_ENTITY)]
-    unsafe extern "thiscall" fn prepare_to_delete_entity(this: *const u32, entity: *const u32) {
-        if capturing() {
-            record(MapViewCall::PrepareToDelete { entity: entity as u32 });
-            return;
-        }
-        unsafe { PREPARE_TO_DELETE_ENTITY_DETOUR.call(this, entity) }
+/// Intercepts `ZTMapView::prepareToDeleteEntity` while capturing.
+pub fn intercept_prepare_to_delete(entity: u32) -> bool {
+    if !capturing() {
+        return false;
     }
-
-    #[detour(ADD_UNDO_ACTION)]
-    #[allow(clippy::too_many_arguments)]
-    unsafe extern "thiscall" fn add_undo_action(
-        this: *const u32,
-        action: i32,
-        entity: i32,
-        a: u32,
-        b: *const u32,
-        c: u32,
-        d: u32,
-        e: u32,
-        f: u32,
-        g: u32,
-        h: *const i32,
-        begin: *const u32,
-        end: i32,
-        capacity: i32,
-    ) {
-        if capturing() {
-            let label = (begin as u32..end as u32).map(get_from_memory::<u8>).collect();
-            record(MapViewCall::Undo {
-                args: vec![action as u32, entity as u32, a, b as u32, c, d, e, f, g, h as u32],
-                label,
-                spare: (capacity as u32).wrapping_sub(end as u32),
-            });
-            return;
-        }
-        unsafe { ADD_UNDO_ACTION_DETOUR.call(this, action, entity, a, b, c, d, e, f, g, h, begin, end, capacity) }
-    }
+    record(MapViewCall::PrepareToDelete { entity });
+    true
 }
 
-pub fn init() {
-    if let Err(e) = unsafe { detours::init_detours() } {
-        tracing::error!("Failed to initialise map_view_recorder detours: {e:?}");
+/// Intercepts `ZTMapView::addUndoAction` while capturing.
+#[allow(clippy::too_many_arguments)]
+pub fn intercept_add_undo_action(
+    action: i32,
+    entity: i32,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    f: u32,
+    g: u32,
+    h: u32,
+    begin: u32,
+    end: u32,
+    capacity: u32,
+) -> bool {
+    if !capturing() {
+        return false;
     }
+    let label = (begin..end).map(get_from_memory::<u8>).collect();
+    record(MapViewCall::Undo {
+        args: vec![action as u32, entity as u32, a, b, c, d, e, f, g, h],
+        label,
+        spare: capacity.wrapping_sub(end),
+    });
+    true
 }
+
+pub fn init() {}

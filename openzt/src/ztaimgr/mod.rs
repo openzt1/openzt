@@ -74,7 +74,6 @@ use openzt_detour::generated::{
     ztaimgr::{EXECUTE_CALL, F_DUST_BALL_F, F_FACE_TOWARD_FOOD, F_FACE_TOWARD_FOOD_F, F_FACE_TOWARD_TARGET, F_FACE_TOWARD_TARGET_F, F_DUST_BALL, F_PLAY_SET_TANK_F, F_TARGET_BUILDING, F_TARGET_BUILDING_F},
     ztanimal::FACE_TOWARD_FOOD,
     zthabitat::TRIGGER_DEATH_ARRIVED,
-    ztmapview::PREPARE_TO_DELETE_ENTITY,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;

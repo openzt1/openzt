@@ -5,7 +5,7 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfmap::TILE_TO_WORLD,
-    ztmapview::{CLEAR_CONFLICTING_ENTITIES, PLACE_ENTITY_ON_MAP, PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY_FROM_MAP, SET_CURRENT_COST, SET_ENTITY_POSITION},
+    ztmapview::{PLACE_ENTITY_ON_MAP, SET_CURRENT_COST, SET_ENTITY_POSITION},
 };
 
 use super::behaviors::{self, Removal};
@@ -90,14 +90,11 @@ pub(super) fn remove(entity: u32) -> mlua::Result<()> {
 
 /// Deletes the entity as the player's delete button does, with no refund, undo record or confirmation.
 pub(super) fn delete(entity: u32) -> mlua::Result<()> {
-    let view = map_view()? as *const u32;
+    let view = map_view()?;
     let id: u32 = get_from_memory(entity + ENTITY_ID);
     crate::ztcheat::entity_removed(entity);
-    // SAFETY: the entity is a live one of the world, and this runs on the game thread between ticks.
-    unsafe {
-        PREPARE_TO_DELETE_ENTITY.original()(view, entity as *const u32);
-        REMOVE_ENTITY_FROM_MAP.original()(view, entity as *const i32, 0.0, 1, std::ptr::null(), 0);
-    }
+    crate::ztmapview::selection::prepare_to_delete_entity(view, entity);
+    crate::ztmapview::removal::remove_entity_from_map(view, entity, 0.0, 1, 0, 0);
     if globals().ztworldmgr().get_entity(id as i32, false) as u32 == entity {
         return Err(mlua::Error::runtime(format!("the game did not remove entity {id}")));
     }
@@ -168,8 +165,8 @@ fn check_pose(view: u32, entity: u32, position: [i32; 3], rotation: u32) -> Opti
     };
     was.apply(entity);
     // The check highlights what is in the way and shows a cost.
+    crate::ztmapview::selection::clear_conflicting_entities(view as u32, 0);
     unsafe {
-        CLEAR_CONFLICTING_ENTITIES.original()(view, std::ptr::null());
         SET_CURRENT_COST.original()(view, 0.0);
     }
     found

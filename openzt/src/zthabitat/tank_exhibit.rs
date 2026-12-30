@@ -11,7 +11,6 @@ use openzt_detour::generated::{
     bfentity::SET_WORLD_POS,
     bfworldmgr::{ADD_TRANSIENT, FIND_TYPES, GET_ENTITY, GET_ENTITY_REVERSE},
     zttankwall::{SET_BOTH_EDGES_FENCE, SET_LEFT_EDGE_FENCE, SET_MIDDLE_FENCE, SET_RIGHT_EDGE_FENCE, SET_WALL_HEIGHT},
-    ztmapview::{ADD_UNDO_ACTION, PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY_FROM_MAP},
     standalone::MEMMOVE,
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
     ztworldmgr::{BOX_UP_AND_FIND_APLACE_FOR_ANIMAL, FIND_APLACE_FOR_STAFF_MEMBER},
@@ -1635,10 +1634,10 @@ impl ZTTankExhibit {
     fn remove_entity_from_map(map_view: u32, entity: u32, sell_value_offset: u32) {
         let vtable: u32 = get_from_memory(entity);
         let sell_value: extern "thiscall" fn(u32) -> f32 = unsafe { function_at(get_from_memory::<u32>(vtable + sell_value_offset)) };
-        unsafe { PREPARE_TO_DELETE_ENTITY.original()(map_view as *const u32, entity as *const u32) };
+        crate::ztmapview::selection::prepare_to_delete_entity(map_view, entity);
         let value = sell_value(entity);
-        crate::scripting::sources::player_removing(entity, || unsafe {
-            REMOVE_ENTITY_FROM_MAP.original()(map_view as *const u32, entity as *const i32, value, 0, std::ptr::null(), 0);
+        crate::scripting::sources::player_removing(entity, || {
+            crate::ztmapview::removal::remove_entity_from_map(map_view, entity, value, 0, 0, 0);
         });
     }
 
@@ -2051,24 +2050,22 @@ impl ZTTankExhibit {
         save_to_memory(label_buf + label_len, 0u8);
         // The undo action takes ownership of the label buffer.
         let mapview = crate::bfuimgr::map_view();
-        unsafe {
-            ADD_UNDO_ACTION.original()(
-                mapview as *const u32,
-                3,
-                0,
-                0,
-                std::ptr::null::<u32>(),
-                u32::MAX,
-                0,
-                0,
-                0,
-                0,
-                std::ptr::null::<i32>(),
-                label_buf as *const u32,
-                (label_buf + label_len) as i32,
-                (label_buf + label_len + 1) as i32,
-            )
-        };
+        crate::ztmapview::undo_buffer::add_undo_action(
+            mapview,
+            3,
+            0,
+            0,
+            0,
+            u32::MAX,
+            0,
+            0,
+            0,
+            0,
+            0,
+            label_buf,
+            label_buf + label_len,
+            label_buf + label_len + 1,
+        );
 
         write_live!(tank, fill_suppressed, 0u8);
         write_live!(tank, tank_height, Self::read_setting::<u32>(if is_show { INITIAL_HEIGHT_SHOW_RVA } else { INITIAL_HEIGHT_RVA }));

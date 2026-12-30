@@ -151,9 +151,9 @@ pub unsafe fn remove_entity(entity: u32) -> bool {
     if world == 0 {
         return false;
     }
-    let mapview = crate::bfuimgr::map_view() as *const u32;
-    if !mapview.is_null() {
-        unsafe { PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32) };
+    let mapview = crate::bfuimgr::map_view();
+    if mapview != 0 {
+        crate::ztmapview::selection::prepare_to_delete_entity(mapview, entity);
     }
     low_byte_bool(unsafe { call_virtual_args(world, WORLD_MGR_VTABLE_REMOVE_ENTITY, [entity, 1]) })
 }
