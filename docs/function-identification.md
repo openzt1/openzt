@@ -204,65 +204,65 @@ Confidence: confirmed, likely, unknown.
 
 | Address | Old name | Instr | New name | Category | Confidence | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| `0x004d2fdb` | `OOAnalyzer::UIMessageQueue::meth_0x4d2fdb` | 658 | | | | |
+| `0x004d2fdb` | `OOAnalyzer::UIMessageQueue::meth_0x4d2fdb` | 658 | `OOAnalyzer::UIElement::load` | loading | confirmed | Matches macOS `UIElement::load`: same keys in the same order, `stringToPos`/`stringToSize`, help id list, timer and string data. |
 | `0x004d3174` | `FUN_004d3174` | 58 | `OOAnalyzer::UIElement::stringToPos` | loading | confirmed | Matches macOS `UIElement::stringToPos`: a number, or one of the letters `b`, `c`, `l`, `r`, `t`. |
 | `0x004d322a` | `FUN_004d322a` | 70 | `OOAnalyzer::UIElement::stringToSize` | loading | confirmed | Matches macOS `UIElement::stringToSize`: a number, or one of the letters `f` to `w`. |
-| `0x004d3d0f` | `FUN_004d3d0f` | 14 | | | | |
-| `0x004d4071` | `OOAnalyzer::cls_0x406200::meth_0x406200` | 33 | | | | |
-| `0x004f0497` | `OOAnalyzer::ZTScenarioMgr::meth_0x4f0497` | 13 | | | | |
-| `0x004f2826` | `switchD_00523add::caseD_3` | 5 | | | | |
-| `0x004f2832` | `meth_0x4f2832` | 4 | | | | |
-| `0x004f2976` | `FUN_004f2976` | 62 | | | | |
-| `0x004fced4` | `FUN_004fced4` | 89 | | | | |
-| `0x0050f5fc` | `FUN_0050f5fc` | 9 | | | | |
-| `0x0050f720` | `OOAnalyzer::UIMessageQueue::meth_0x50f720` | 88 | | | | |
-| `0x0050f9df` | `OOAnalyzer::UIMessageQueue::cls_0x630ddc` | 56 | | | | |
-| `0x0050fc7e` | `FUN_0050fc7e` | 15 | | | | |
-| `0x0050fe71` | `OOAnalyzer::cls_0x52cf40::virt_meth_0x49a110` | 6 | | | | |
-| `0x0051071c` | `FUN_0051071c` | 56 | | | | |
-| `0x00510a60` | `OOAnalyzer::cls_0x52c3ac::cls_0x52c3ac` | 23 | | | | |
-| `0x00510cee` | `FUN_00510cee` | 68 | | | | |
-| `0x00510f33` | `FUN_00510f33` | 29 | | | | |
-| `0x00511c33` | `FUN_00511c33` | 27 | | | | |
-| `0x00511d10` | `FUN_00511d10` | 63 | | | | |
-| `0x0051202a` | `OOAnalyzer::ZTScenarioTimer::meth_0x51202a` | 207 | | | | |
-| `0x005120dc` | `FUN_005120dc` | 18 | | | | |
-| `0x00512275` | `FUN_00512275` | 9 | | | | |
-| `0x00512838` | `FUN_00512838` | 62 | | | | |
-| `0x00512901` | `FUN_00512901` | 56 | | | | |
-| `0x00512970` | `FUN_00512970` | 1197 | | | | |
-| `0x00512c97` | `FUN_00512c97` | 369 | | | | |
-| `0x00513105` | `FUN_00513105` | 118 | | | | |
-| `0x00513273` | `OOAnalyzer::cls_0x513273::cls_0x513273` | 91 | | | | |
-| `0x00513354` | `OOAnalyzer::cls_0x513354::meth_0x513354` | 176 | | | | |
-| `0x00513512` | `FUN_00513512` | 401 | | | | |
-| `0x00513a12` | `FUN_00513a12` | 9 | | | | |
-| `0x00513a2d` | `OOAnalyzer::cls_0x513a2d::cls_0x513a2d` | 56 | | | | |
-| `0x00513a7d` | `OOAnalyzer::cls_0x513a2d::meth_0x513a7d` | 38 | | | | |
-| `0x00513adb` | `FUN_00513adb` | 20 | | | | |
-| `0x00513b14` | `OOAnalyzer::cls_0x513354::meth_0x513b14` | 134 | | | | |
-| `0x00513b63` | `OOAnalyzer::cls_0x513a2d::meth_0x513b63` | 201 | | | | |
-| `0x00513c7d` | `FUN_00513c7d` | 112 | | | | |
-| `0x00513d56` | `FUN_00513d56` | 247 | | | | |
-| `0x00513e81` | `FUN_00513e81` | 10 | | | | |
-| `0x0051404c` | `FUN_0051404c` | 96 | | | | |
-| `0x005145dc` | `OOAnalyzer::ZTScenarioTimer::meth_0x5145dc` | 98 | | | | |
-| `0x00514998` | `OOAnalyzer::cls_0x514998::meth_0x514998` | 114 | | | | |
-| `0x00514afa` | `FUN_00514afa` | 45 | | | | |
-| `0x00514b27` | `FUN_00514b27` | 201 | | | | |
-| `0x00514d72` | `FUN_00514d72` | 12 | | | | |
-| `0x00514e63` | `OOAnalyzer::cls_0x514e63::meth_0x514e63` | 10 | | | | |
-| `0x00515236` | `FUN_00515236` | 61 | | | | |
-| `0x005154b7` | `FUN_005154b7` | 19 | | | | |
-| `0x00515503` | `FUN_00515503` | 61 | | | | |
-| `0x0051560c` | `FUN_0051560c` | 55 | | | | |
-| `0x005156fa` | `FUN_005156fa` | 79 | | | | |
-| `0x005164a8` | `OOAnalyzer::cls_0x514e63::meth_0x5164a8` | 10 | | | | |
-| `0x005167af` | `OOAnalyzer::cls_0x514e63::meth_0x5167af` | 10 | | | | |
-| `0x00516ad7` | `FUN_00516ad7` | 9 | | | | |
-| `0x00516aef` | `FUN_00516aef` | 9 | | | | |
-| `0x00516ce2` | `FUN_00516ce2` | 37 | | | | |
-| `0x00516d65` | `FUN_00516d65` | 19 | | | | |
+| `0x004d3d0f` | `FUN_004d3d0f` | 14 | `OOAnalyzer::BFConfigFile::getIntIfPresent` | loading | confirmed | Windows only (inlined on macOS). `BFConfigFile::getInt` that writes the output only when the key is found; used by `UIGraph::load`. |
+| `0x004d4071` | `OOAnalyzer::cls_0x406200::meth_0x406200` | 33 | `OOAnalyzer::BFApp::loadCursor` | loading | confirmed | Windows only. `LoadImageA` of a cursor from each `BFApp` resource DLL in turn; used by the three `initCursors` functions. |
+| `0x004f0497` | `OOAnalyzer::ZTScenarioMgr::meth_0x4f0497` | 13 | `OOAnalyzer::BFScenarioMgr::getStory` | loading | confirmed | Reads `story` from `[desc]` in the scenario config; its text goes to element `0x102f`, where macOS `displayScenarioInfo` uses `BFScenarioMgr::getStory`. |
+| `0x004f2826` | `switchD_00523add::caseD_3` | 5 | `OOAnalyzer::GXImageBMP::draw_tail_0x4f2826` | drawing | confirmed | Split-off switch case of `GXImageBMP::draw`, reached from its jump table (copy one pixel byte). |
+| `0x004f2832` | `meth_0x4f2832` | 4 | `OOAnalyzer::GXImageBMP::draw_tail_0x4f2832` | drawing | confirmed | Split-off switch case of `GXImageBMP::draw`, reached from its jump table; falls into `0x4f2826`. |
+| `0x004f2976` | `FUN_004f2976` | 62 | `ImeUi_FinalizeString` | library or compiler code | confirmed | Windows only. DirectX SDK `ImeUi_FinalizeString`: posts the composition string as `WM_CHAR`, then cancels it with `ImmNotifyIME`; run on save, load and unfocus. |
+| `0x004fced4` | `FUN_004fced4` | 89 | `msvc_std::uninitialized_copy<basic_string>_0x4fced4` | library or compiler code | confirmed | Uninitialized copy of 12-byte string elements; used by `vector<string>::resize` and push back. |
+| `0x0050f5fc` | `FUN_0050f5fc` | 9 | `ZTUI::heliinfo::hide` | interface | confirmed | Hides element `0x578` (helicopter panel). `ZTUI::init` calls it where macOS calls the identical `heliinfo::init`; also the helicopter deselect branch. |
+| `0x0050f720` | `OOAnalyzer::UIMessageQueue::meth_0x50f720` | 88 | `OOAnalyzer::UILayout::load` | loading | confirmed | Matches macOS `UILayout::load(BFConfigFile&)`: `loadInfo`, `getBlocks`, `loadElement` for every block but `LayoutInfo`, `dirty`. |
+| `0x0050f9df` | `OOAnalyzer::UIMessageQueue::cls_0x630ddc` | 56 | `OOAnalyzer::UILayout::UILayout` | interface | confirmed | `UILayout` constructor: `UIElement` base, list head, `UILayout` vtable; `BFUIMgr::load` calls it where macOS does. |
+| `0x0050fc7e` | `FUN_0050fc7e` | 15 | `OOAnalyzer::BFConfigFile::getStringIfPresent` | loading | confirmed | Windows only (inlined on macOS). `BFConfigFile::getString` that writes the output only when the key is found; used by `UIElement::load`. |
+| `0x0050fe71` | `OOAnalyzer::cls_0x52cf40::virt_meth_0x49a110` | 6 | `OOAnalyzer::UILayout::loadInfo` | loading | confirmed | Matches macOS `UILayout::loadInfo`: forwards to `UIElement::load`. |
+| `0x0051071c` | `FUN_0051071c` | 56 | `msvc_crt::_mbsstr` | library or compiler code | confirmed | CRT `_mbsstr`: `strstr` without a multibyte code page, else a lead-byte aware search with `_mbsinc`. |
+| `0x00510a60` | `OOAnalyzer::cls_0x52c3ac::cls_0x52c3ac` | 23 | `OOAnalyzer::UIText::UIText` | interface | confirmed | `UIText` constructor: `UIControl` base, `IScroller` fields, canvas and `UIText` vtables; used by the message queue constructor. |
+| `0x00510cee` | `FUN_00510cee` | 68 | `OOAnalyzer::UIEditableText::UIEditableText` | interface | confirmed | Matches macOS `UIEditableText::UIEditableText`: `UIControl` base, string member, same fields and flag `0x8000`. |
+| `0x00510f33` | `FUN_00510f33` | 29 | `OOAnalyzer::UIStatusImage::create` | interface | confirmed | Matches macOS `UIStatusImage::create` (allocate and construct); only referenced as data, from the type registrations. |
+| `0x00511c33` | `FUN_00511c33` | 27 | `msvc_std::search_0x511c33` | library or compiler code | confirmed | `std::search` of one character range in another; used by the `Bold` search in `BFFontDescription::create`. |
+| `0x00511d10` | `FUN_00511d10` | 63 | `msvc_crt::_mbsnbcpy` | library or compiler code | confirmed | CRT `_mbsnbcpy`: `strncpy` without a multibyte code page, else a lead-byte aware byte-count copy with zero padding. |
+| `0x0051202a` | `OOAnalyzer::ZTScenarioTimer::meth_0x51202a` | 207 | `msvc_std::basic_string<>::replace_0x51202a` | library or compiler code | confirmed | `string::replace` of a range with a range (shift the tail, grow if needed); used to remove `Bold` from a font name. |
+| `0x005120dc` | `FUN_005120dc` | 18 | `msvc_std::search_tail_0x5120dc` | library or compiler code | confirmed | Split-off inner comparison loop of `search_0x511c33`. |
+| `0x00512275` | `FUN_00512275` | 9 | `OOAnalyzer::UIImageSet::create` | interface | confirmed | Matches macOS `UIImageSet::create` (allocate and construct); only referenced as data, from the type registrations. |
+| `0x00512838` | `FUN_00512838` | 62 | `ZTUI::startup::init` | interface | confirmed | Matches macOS `ZTUI::startup::init`: `checkLastFile`, product version text, `useAnimation` by expansion. |
+| `0x00512901` | `FUN_00512901` | 56 | `ZTUI::zooitems::init` | interface | confirmed | Matches macOS `ZTUI::zooitems::init`: clear the update group list, `setDownloadState(0)`, `useAnimation`. |
+| `0x00512970` | `FUN_00512970` | 1197 | `setDownloadState` | interface | confirmed | The two-argument `setDownloadState`: same element ids and string ids `0x2d5b`-`0x2d60` as macOS; `setDownloadState(int)` calls it with 1. |
+| `0x00512c97` | `FUN_00512c97` | 369 | `findMaps` | loading | confirmed | Matches macOS `findMaps`: scan the freeform `.cfg` files, collect `mapInfo_t` entries, fill the map list; last call of `mapselect::init`. |
+| `0x00513105` | `FUN_00513105` | 118 | `ZTUI::mapselect::init` | interface | confirmed | Matches macOS `ZTUI::mapselect::init`: read `MSMinCash` and `MSMaxCash`, then `findMaps`. |
+| `0x00513273` | `OOAnalyzer::cls_0x513273::cls_0x513273` | 91 | `OOAnalyzer::mapInfo_t::mapInfo_t` | loading | confirmed | Copy constructor of the 40-byte map entry (three strings and a word) that `findMaps` collects; macOS names it `mapInfo_t`. |
+| `0x00513354` | `OOAnalyzer::cls_0x513354::meth_0x513354` | 176 | `msvc_std::vector<mapInfo_t>::insert_n_0x513354` | library or compiler code | confirmed | `vector<mapInfo_t>` insert with reallocation, 40-byte elements; called by `findMaps` when full. |
+| `0x00513512` | `FUN_00513512` | 401 | `ZTUI::help::init` | interface | confirmed | Matches macOS `ZTUI::help::init`: build a set of `BFHelpTopic` from the `help` configs and fill the topic list. |
+| `0x00513a12` | `FUN_00513a12` | 9 | `ZTUI::colorreplace::init` | interface | confirmed | Matches macOS `ZTUI::colorreplace::init` (hide one element), at the same point of `ZTUI::init`. |
+| `0x00513a2d` | `OOAnalyzer::cls_0x513a2d::cls_0x513a2d` | 56 | `msvc_std::set<BFHelpTopic>::set<BFHelpTopic>` | library or compiler code | confirmed | Empty-tree constructor of the `BFHelpTopic` set (52-byte nodes) built by `help::init`. |
+| `0x00513a7d` | `OOAnalyzer::cls_0x513a2d::meth_0x513a7d` | 38 | `msvc_std::set<BFHelpTopic>::_Erase_0x513a7d` | library or compiler code | confirmed | Recursive subtree erase of the `BFHelpTopic` set (three strings per node). |
+| `0x00513adb` | `FUN_00513adb` | 20 | `OOAnalyzer::PoolAlloc::deallocate_n_52` | library or compiler code | confirmed | Frees `count` 52-byte elements to the freelist or `operator delete`; same shape as the other `deallocate_n` functions. |
+| `0x00513b14` | `OOAnalyzer::cls_0x513354::meth_0x513b14` | 134 | `msvc_std::vector<mapInfo_t>::erase_range_0x513b14` | library or compiler code | confirmed | `vector<mapInfo_t>::erase(first, last)`; `findMaps` clears the vector with it. |
+| `0x00513b63` | `OOAnalyzer::cls_0x513a2d::meth_0x513b63` | 201 | `msvc_std::set<BFHelpTopic>::insert_unique_0x513b63` | library or compiler code | confirmed | Unique insert into the `BFHelpTopic` set, comparing with `topicCompare`, as the macOS `insert_one`. |
+| `0x00513c7d` | `FUN_00513c7d` | 112 | `msvc_std::set<BFHelpTopic>::_Buynode_value_0x513c7d` | library or compiler code | confirmed | Allocates a set node and copies the three `BFHelpTopic` strings. |
+| `0x00513d56` | `FUN_00513d56` | 247 | `topicCompare` | interface | confirmed | Matches the `topicCompare` call of the macOS `BFHelpTopic` insert: orders `About`, `Support`, `Quick start` first, then by title. |
+| `0x00513e81` | `FUN_00513e81` | 10 | `OOAnalyzer::BFHelpTopic::compare_lt` | interface | confirmed | Windows only (inlined on macOS). `BFHelpTopic` less-than: passes both titles and both ids to `topicCompare`. |
+| `0x0051404c` | `FUN_0051404c` | 96 | `msvc_std::_Construct<BFHelpTopic>_0x51404c` | library or compiler code | confirmed | Null-checked copy construction of one `BFHelpTopic` into a node. |
+| `0x005145dc` | `OOAnalyzer::ZTScenarioTimer::meth_0x5145dc` | 98 | `msvc_std::basic_string<>::find_0x5145dc` | library or compiler code | confirmed | `string::find(const char*, pos, n)`: returns the offset or -1; used by `initInstance` and the cash and admission edit boxes. |
+| `0x00514998` | `OOAnalyzer::cls_0x514998::meth_0x514998` | 114 | `msvc_std::tree20::insert_unique_0x514998` | library or compiler code | confirmed | Unique insert into a tree with 20-byte nodes and a 16-bit key; called by `ZTApp::initInstance`. |
+| `0x00514afa` | `FUN_00514afa` | 45 | `msvc_std::tree20::_Buynode_value_0x514afa` | library or compiler code | confirmed | Allocates a 20-byte tree node and copies the 16-bit value; called by `insert_unique_0x514998`. |
+| `0x00514b27` | `FUN_00514b27` | 201 | `parseConfig` | loading | confirmed | Matches macOS `parseConfig` (credits): read the `ui/credits` configs, collect the page layouts, set the loaded flag. |
+| `0x00514d72` | `FUN_00514d72` | 12 | `ZTUI::credits::init` | interface | confirmed | Matches macOS `ZTUI::credits::init`: clear the flags, hide element `0x28`, `parseConfig`. |
+| `0x00514e63` | `OOAnalyzer::cls_0x514e63::meth_0x514e63` | 10 | `UICallbackMgr::addSelectAction` | interface | confirmed | Windows only. `UICallbackMgr::addAction` on the map at `+0x14`, the one `UIControl::selectTrigger` runs. |
+| `0x00515236` | `FUN_00515236` | 61 | `ZTUI::hirestaff::addCallbacks` | interface | confirmed | Matches macOS `ZTUI::hirestaff::addCallbacks`: same element ids in the same order. |
+| `0x005154b7` | `FUN_005154b7` | 19 | `ZTUI::staffplaque::addCallbacks` | interface | confirmed | Matches macOS `ZTUI::staffplaque::addCallbacks`: same element ids. |
+| `0x00515503` | `FUN_00515503` | 61 | `ZTUI::multianimal::addCallbacks` | interface | confirmed | Matches macOS `ZTUI::multianimal::addCallbacks`: same element ids. |
+| `0x0051560c` | `FUN_0051560c` | 55 | `ZTUI::multiguest::addCallbacks` | interface | confirmed | Matches macOS `ZTUI::multiguest::addCallbacks`: same element ids. |
+| `0x005156fa` | `FUN_005156fa` | 79 | `ZTUI::multistaff::addCallbacks` | interface | confirmed | Matches macOS `ZTUI::multistaff::addCallbacks`: same element ids. |
+| `0x005164a8` | `OOAnalyzer::cls_0x514e63::meth_0x5164a8` | 10 | `UICallbackMgr::addHideAction` | interface | confirmed | Windows only. `UICallbackMgr::addAction` on the map at `+0x68`, the one `UIElement::hide` runs. |
+| `0x005167af` | `OOAnalyzer::cls_0x514e63::meth_0x5167af` | 10 | `UICallbackMgr::addShowAction` | interface | confirmed | Windows only. `UICallbackMgr::addAction` on the map at `+0x8`, the one `UIElement::show` runs. |
+| `0x00516ad7` | `FUN_00516ad7` | 9 | `ZTUI::tankmodify::hide` | interface | confirmed | Hides element `0x22b4`; called by `tankmodify::init` where macOS calls `tankmodify::hide`. Second function of that name. |
+| `0x00516aef` | `FUN_00516aef` | 9 | `ZTUI::filterinfo::hide` | interface | confirmed | Matches macOS `ZTUI::filterinfo::hide` (element `0x2e`); called by `filterinfo::update`, deselect and `ZTUI::init`. |
+| `0x00516ce2` | `FUN_00516ce2` | 37 | `ZTUI::colorreplace::addCallbacks` | interface | confirmed | Matches macOS `ZTUI::colorreplace::addCallbacks`: 24 ids from `0x961`, 2 from `0x99d`, then `0x12e` show and hide. |
+| `0x00516d65` | `FUN_00516d65` | 19 | `ZTUI::help::addCallbacks` | interface | confirmed | Matches macOS `ZTUI::help::addCallbacks`: `0x26` show and hide, then `0x6d63` (`clickTopicList`). |
 
 ## Stage 7: Boot and load, part 3
 
