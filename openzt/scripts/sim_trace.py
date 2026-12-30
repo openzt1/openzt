@@ -153,6 +153,8 @@ def run(side, label, args, dump=None, mask=None, record=False):
         env["OPENZT_SIM_SCRIPT"] = str(Path(args.script).resolve())
     if args.draws:
         env["OPENZT_SIM_DRAWS"] = "1"
+        if "OPENZT_SIM_DRAWS_FROM" in os.environ:
+            env["OPENZT_SIM_DRAWS_FROM"] = os.environ["OPENZT_SIM_DRAWS_FROM"]
     if dump is not None:
         env["OPENZT_SIM_DUMP"] = str(dump)
     if mask is not None:
@@ -845,8 +847,9 @@ def compare_draws(args):
     """RNG writes only: repeats until a pair draws differently, then shows where. Between two sides the draw sites
     never match, so the first tick with a different number of draws is listed in full."""
     for attempt in range(1, args.attempts + 1):
-        # Every tick is dumped, so the saved state can be compared up to the tick whose draws part.
-        dumps = ",".join(map(str, range(args.ticks + 1)))
+        # Every tick from draws_from onward is dumped, so the saved state can be compared up to the tick whose draws part.
+        draws_from = int(os.environ.get("OPENZT_SIM_DRAWS_FROM", "0"))
+        dumps = ",".join(map(str, range(draws_from, args.ticks + 1)))
         masks = [ROOT / "target" / "sim" / f"mask_{side}.txt" for side in (args.a, args.b)]
         masks = [mask if mask.exists() else None for mask in masks]
         a, rows_a = run(args.a, "a_draws", args, dump=dumps, mask=masks[0])

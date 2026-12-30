@@ -9281,6 +9281,7 @@ pub(crate) fn run_habitat_block_service_matches_real_live_test(failure_log: &mut
 
     let habitat_mgr = globals().zthabitatmgr();
     let mut failures: Vec<String> = Vec::new();
+    let mut dirty_neighbors_cleared_by_real = 0usize;
     for i in 0..habitat_mgr.exhibit_array().len() {
         let ptr = habitat_mgr.exhibit_array().get_ptr(i);
         if ptr == 0 {
@@ -9301,6 +9302,58 @@ pub(crate) fn run_habitat_block_service_matches_real_live_test(failure_log: &mut
                 }
             }
         }
+
+        // Verify that walking amphibious neighbors calls `getAnimals()` (recalculating a dirty neighbor),
+        // not reading `all_animals_begin..end` raw. Find a keeper matching `habitat.is_tank()` and
+        // temporarily hide `habitat`'s own animals so `blockService` reaches the neighbor loop.
+        let neighbors: Vec<u32> = habitat.amphibious_neighbors().collect();
+        if !neighbors.is_empty() && habitat.characteristics_dirty == 0 {
+            let matching_keeper = globals().ztworldmgr().entity_array().find(|&k| {
+                if !unsafe { entity_type_matches(k, RVA_KEEPER_TYPE_CHECK_ARG) } {
+                    return false;
+                }
+                let pred = unsafe { crate::util::virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(k, 0x16c)(k) } & 0xff != 0;
+                pred == habitat.is_tank()
+            });
+            if let Some(k) = matching_keeper {
+                let orig_end: u32 = get_from_memory(ptr + 0x70);
+                let orig_begin: u32 = get_from_memory(ptr + 0x6c);
+                save_to_memory(ptr + 0x70, orig_begin);
+
+                let orig_dirty: Vec<u8> = neighbors.iter().map(|&n| unsafe { ref_from_memory::<ZTHabitat>(n) }.characteristics_dirty).collect();
+                for &n in &neighbors {
+                    save_to_memory::<u8>(n + 0x2d, 1);
+                }
+                let real = with_real_neighbour_state(|| unsafe {
+                    zthabitat::BLOCK_SERVICE.vanilla()(ptr as *const u32, k as *const u32, true, true)
+                });
+                let real_dirty_after: Vec<u8> = neighbors.iter().map(|&n| get_from_memory::<u8>(n + 0x2d)).collect();
+                if real_dirty_after.iter().any(|&d| d == 0) {
+                    dirty_neighbors_cleared_by_real += 1;
+                }
+
+                for &n in &neighbors {
+                    save_to_memory::<u8>(n + 0x2d, 1);
+                }
+                let reimpl = habitat.block_service(k, true, true);
+                let reimpl_dirty_after: Vec<u8> = neighbors.iter().map(|&n| get_from_memory::<u8>(n + 0x2d)).collect();
+
+                for (&n, &d) in neighbors.iter().zip(&orig_dirty) {
+                    save_to_memory::<u8>(n + 0x2d, d);
+                }
+                save_to_memory(ptr + 0x70, orig_end);
+
+                if real != reimpl || real_dirty_after != reimpl_dirty_after {
+                    failures.push(format!(
+                        "habitat {} ({:#010x}) dirty amphibious neighbor check: real=({}, {:?}), reimpl=({}, {:?})",
+                        i, ptr, real, real_dirty_after, reimpl, reimpl_dirty_after
+                    ));
+                }
+            }
+        }
+    }
+    if dirty_neighbors_cleared_by_real == 0 {
+        failures.push("no dirty amphibious neighbor was recalculated by vanilla blockService; test did not exercise the neighbor loop".to_string());
     }
 
     if failures.is_empty() {

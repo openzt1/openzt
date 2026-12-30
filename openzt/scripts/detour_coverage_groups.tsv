@@ -81,7 +81,6 @@
 0x004ac060	unreachable	-	BFResourcePtr::delref	resource_manager is installed in both sides of every comparison, so no run can check it (a delref or setHandle copy of one resource container)
 0x004ad053	unreachable	-	BFResourcePtr::delref	resource_manager is installed in both sides of every comparison, so no run can check it (a delref or setHandle copy of one resource container)
 0x004ad3bd	unreachable	-	BFResourcePtr::delref	resource_manager is installed in both sides of every comparison, so no run can check it (a delref or setHandle copy of one resource container)
-0x004b0bca	ui	-	OOAnalyzer::ZTBuilding::mightStopAmbientSound	sound or music
 0x004b27e8	unreachable	-	OOAnalyzer::BFScenarioMgr::resumeScenario	BFScenarioMgr base virtual: only ZTScenarioMgr constructs one, and it overrides this without calling it
 0x004b31c3	unreachable	-	BFResourcePtr::delref	resource_manager is installed in both sides of every comparison, so no run can check it (a delref or setHandle copy of one resource container)
 0x004c5acf	unreachable	-	msvc_std::vector_bool::begin	only shrinks a vector<bool>; both callers resize one they have just built empty
@@ -283,6 +282,7 @@
 0x0060cc7b	unreachable	-	F_RETURN_TO_BUILDING	a behaviour call no shipped .ai file names (fReturnToBuilding); only the behaviour-call dispatcher leads here
 0x0060d478	unreachable	-	OOAnalyzer::ZTWorldMgr::transToVer2	a ZTWorldMgr virtual nothing calls: BFWorldMgr::load uses only findTypes and addEntity, on Windows and macOS
 0x0060d58f	unreachable	-	OOAnalyzer::ZTWorldMgr::transToVer20	a ZTWorldMgr virtual nothing calls: BFWorldMgr::load uses only findTypes and addEntity, on Windows and macOS
+0x0060dd71	reachable	9	OOAnalyzer::ZTWorldMgr::findAPlaceForStaffMember	staff member displaced when its tile becomes invalid; stopped hitting in suite after arena/timing shift
 0x0060e4f5	boot	-	msvc_std::__vector_deleter<>::~__vector_deleter<>?	shutdown only: the loaded types are destroyed when the game exits
 0x0060e901	ui	-	OOAnalyzer::BFPathTypeInfo::getIconName	icons, panels, lists and tooltips: only the interface asks
 0x00610052	unreachable	-	OOAnalyzer::ZTShowInfo::init	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
@@ -337,9 +337,11 @@
 0x00618b27	ui	-	CHANGE_ANIMAL_NAME	the name box of an interface panel; the runner's rename action sets the name directly
 0x00618d7c	unreachable	-	setGenusCharacteristic	only a research program of effect kind 3 calls it, and no shipped research config has one
 0x00619050	ui	-	OOAnalyzer::ZTGuest::drawAIInfo	AI debug overlay (drawAIInfo and the goal text it prints)
+0x00619245	reachable	9	OOAnalyzer::ZTGuest::doHappyPriceChange	guest reacting to a price reduction; stopped hitting in suite after double_guest_admissions.ztd removal shifted guest timing
 0x00619472	unreachable	-	OOAnalyzer::ZTAssignHabitatMode::nullsub	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
 0x00619f4a	unreachable	-	OOAnalyzer::ZTPath::verifyShape	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
 0x0061a117	unreachable	-	OOAnalyzer::ZTHelicopter::setDestTile	the only call that can reach a helicopter is BFAIMgr::getPath's failure path, and a helicopter is never given a path
+0x0061abef	reachable	9	OOAnalyzer::ZTGoalBuildingReturn::invalidateTarget	returning guest whose next path step is blocked by cliffs; stopped hitting in coverage7_zoomania_return after arena/timing shift
 0x0061ad92	unreachable	-	OOAnalyzer::ZTGoalOtherFood::ZTGoalOtherFood	ZTAnimal::decide asks for goal 0x73 only with animal+0x3a0 set, and no code in zoo.exe sets it
 0x0061adde	unreachable	-	OOAnalyzer::ZTGoalOtherFood::getType	ZTAnimal::decide asks for goal 0x73 only with animal+0x3a0 set, and no code in zoo.exe sets it
 0x0061ade4	unreachable	-	OOAnalyzer::ZTGoalOtherFood::~ZTGoalOtherFood	ZTAnimal::decide asks for goal 0x73 only with animal+0x3a0 set, and no code in zoo.exe sets it
@@ -352,6 +354,7 @@
 0x0061ba57	ui	-	OOAnalyzer::ZTScenarioComplexGoal::getIconName	icons, panels, lists and tooltips: only the interface asks
 0x0061c43a	unreachable	-	ITEM_INIT	vtable slot that no call site was found to dispatch on a show script item
 0x0061c812	unreachable	-	OOAnalyzer::ZTShowScript::init	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
+0x0061c8f0	reachable	9	OOAnalyzer::ZTShowScript::removeItem	show script item removal (e.g. removeInvalidItems); stopped hitting in suite after arena/timing shift
 0x0061c938	unreachable	-	OOAnalyzer::ZTShowScriptState::init	vtable slot that no call site dispatches on these classes (no dispatch of that offset, or only on other classes)
 0x0061ff2f	unreachable	-	OOAnalyzer::BFUnit::vf_return0	base virtual of a class that is never constructed itself; every subclass overrides the slot
 0x0062424c	boot	-	OOAnalyzer::BFOverlayType::~BFOverlayType	shutdown only: the loaded types are destroyed when the game exits

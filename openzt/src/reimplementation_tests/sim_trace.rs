@@ -454,9 +454,12 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
     // The load draws too (countdowns the save does not hold), so it starts from the pinned state as well.
     save_to_memory(GAME_RNG, seed);
     let draws = std::env::var_os("OPENZT_SIM_DRAWS").is_some();
-    if draws {
+    let draws_from = number("OPENZT_SIM_DRAWS_FROM", 0);
+    let mut draws_armed = false;
+    if draws && draws_from == 0 {
         // The load's draws are logged as tick 0.
         draw_trace::arm(GAME_RNG);
+        draws_armed = true;
         draw_trace::set_tick(Some(0));
     }
     let manager = run_recorder::during(run_recorder::LOAD, || {
@@ -491,11 +494,15 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
     }
     let loop_result: Result<(), String> = (|| {
         for tick in 0..=ticks {
+            if draws && !draws_armed && tick >= draws_from {
+                draw_trace::arm(GAME_RNG);
+                draws_armed = true;
+            }
             if let Some(ref s) = script {
                 let record_tick = if tick == 0 { run_recorder::LOAD } else { tick };
                 for action in s.actions_at(tick) {
                     // An action's draws are logged under its tick, ahead of the step's.
-                    if draws {
+                    if draws_armed {
                         draw_trace::set_tick(Some(tick));
                     }
                     run_recorder::during(record_tick, || sim_script::execute_action(action, &mut action_log))?;
@@ -508,7 +515,7 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
                     sim_script::arm_tick_dialogs(&tick_dialogs);
                 }
                 VIRTUAL_MS.fetch_add(delta, Ordering::Relaxed);
-                if draws {
+                if draws_armed {
                     draw_trace::set_tick(Some(tick));
                 }
                 run_recorder::during(tick, || step(delta));

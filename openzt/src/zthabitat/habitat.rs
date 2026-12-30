@@ -5908,7 +5908,12 @@ impl ZTHabitat {
 
             for neighbor_ptr in self.amphibious_neighbors() {
                 let neighbor = unsafe { ref_from_memory::<Self>(neighbor_ptr) };
-                for addr in (neighbor.all_animals_begin..neighbor.all_animals_end).step_by(4) {
+                // Vanilla walks `neighbor->getAnimals()`, which recalculates a dirty neighbor
+                // before reading its animal vector.
+                let animals_vec = neighbor.get_animals();
+                let begin: u32 = get_from_memory(animals_vec);
+                let end: u32 = get_from_memory(animals_vec + 4);
+                for addr in (begin..end).step_by(4) {
                     let animal_ptr: u32 = get_from_memory(addr);
                     if animal_ptr == 0 || !unsafe { entity_type_matches(animal_ptr, RVA_ANIMAL_TYPE_CHECK) } {
                         continue;
