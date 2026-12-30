@@ -73,7 +73,7 @@ def collect():
             continue
         parse(path)
         text = cache[path][1]
-        refs = audit.ScopedRefs(text, gen)
+        refs = audit.ScopedRefs(text, gen, path)
         fallback = None
         for m in audit.DETOUR_Q_RE.finditer(text):
             q, name = m.group(1), m.group(2)

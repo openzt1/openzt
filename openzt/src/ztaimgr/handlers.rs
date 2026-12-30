@@ -169,7 +169,7 @@ pub unsafe fn f_die(unit: u32, done: *const bool) -> bool {
         if unsafe { unit_is(unit, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTUNITTYPE) } {
             crate::scripting::sources::animal_dying(unit);
             ZTUnit(unit).set_is_removed(1);
-            let tile = unsafe { BFENTITY_GET_TILE.original()(unit as *const u32) };
+            let tile = unsafe { BFENTITY_GET_TILE.hooked()(unit as *const u32) };
             ZTUnit(unit).f_zoo_message_tile(DEATH_MESSAGE_ID, DEATH_MESSAGE_KIND as i32, tile as u32, 0, 1);
             removed = true;
         }
@@ -195,7 +195,7 @@ pub unsafe fn f_hatch(unit: u32, done: *const bool) -> bool {
 /// `fFaceTowardFood`: an animal faces its food; anything else just finishes. Always reports success.
 pub unsafe fn f_face_toward_food(unit: u32, done: *const bool) -> bool {
     if unsafe { is_animal(unit) } {
-        unsafe { FACE_TOWARD_FOOD.original()(unit as *const u32) };
+        unsafe { FACE_TOWARD_FOOD.hooked()(unit as *const u32) };
     }
     unsafe { set_done(done) };
     true

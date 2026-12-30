@@ -138,8 +138,28 @@ def expand_use(tree, prefix=()):
 USE_RE = re.compile(r"\buse\s+([^;]+);", re.S)
 
 
-# A locally declared `const NAME: FunctionDef<..> = FunctionDef::new(0x..);`.
-LOCAL_DEF_RE = re.compile(r"\bconst\s+(\w+)\s*:\s*FunctionDef<[^=]*=\s*FunctionDef::new\(\s*(0x[0-9a-fA-F_]+)\s*\)")
+# A locally declared `const NAME: FunctionDef<..> = FunctionDef::new(..);`, the argument being an address, a local
+# `u32` constant or another definition's `.address`.
+LOCAL_DEF_RE = re.compile(
+    r"\bconst\s+(\w+)\s*:\s*(?:\w+::)*FunctionDef<[^=]*=\s*(?:\w+::)*FunctionDef::new\(\s*([\w.:]+)\s*\)"
+)
+U32_CONST_RE = re.compile(r"\bconst\s+(\w+)\s*:\s*u32\s*=\s*(0x[0-9a-fA-F_]+)\s*;")
+_SHARED_DEFS = None
+
+
+def shared_defs(gen):
+    """NAME -> address of every local definition other files can import, where the crate has only one of that name."""
+    global _SHARED_DEFS
+    if _SHARED_DEFS is None:
+        _SHARED_DEFS = {}
+        found = {}
+        for path in sorted(SRC.rglob("*.rs")):
+            if not any(d in path.relative_to(SRC).parts for d in EXCLUDED_DIRS):
+                text = strip_test_only_items(strip_comments(path.read_text(encoding="utf-8")))
+                for name, addr in FileRefs(text, gen).local.items():
+                    found.setdefault(name, set()).add(addr)
+        _SHARED_DEFS.update({name: addrs.pop() for name, addrs in found.items() if len(addrs) == 1})
+    return _SHARED_DEFS
 
 
 class FileRefs:
@@ -148,9 +168,14 @@ class FileRefs:
         self.names = {}  # local name -> (module, CONST)
         self.mod_alias = {}  # local name -> generated module
         self.globs = []  # generated modules glob-imported
-        self.local = {m.group(1): int(m.group(2), 16) for m in LOCAL_DEF_RE.finditer(text)}
+        self.local = {}
+        self.crate_names = set()  # names imported from this crate
         for m in USE_RE.finditer(text):
             body = m.group(1)
+            if body.startswith("crate::"):
+                for path, alias, is_glob in expand_use(re.sub(r"\s+", " ", body)):
+                    if not is_glob:
+                        self.crate_names.add(alias or path[-1])
             if "generated" not in body:
                 continue
             for path, alias, is_glob in expand_use(re.sub(r"\s+", " ", body)):
@@ -166,6 +191,18 @@ class FileRefs:
                     self.names[alias or rest[1]] = (rest[0], rest[1])
         # `use openzt_detour::generated;` then `generated::mod::NAME`
         self.mod_alias.update({mod: mod for mod in gen})
+        constants = {m.group(1): int(m.group(2), 16) for m in U32_CONST_RE.finditer(text)}
+        for m in LOCAL_DEF_RE.finditer(text):
+            name, arg = m.group(1), m.group(2)
+            if arg.startswith("0x"):
+                addr = int(arg, 16)
+            elif arg.endswith(".address"):
+                *qualifiers, target = arg[: -len(".address")].split("::")
+                addr = self.resolve(qualifiers[-1] if qualifiers else None, target)
+            else:
+                addr = constants.get(arg)
+            if addr is not None:
+                self.local[name] = addr
 
     def resolve(self, qualifier, name):
         """Returns an address, or None if this reference can't be resolved."""
@@ -182,6 +219,8 @@ class FileRefs:
         hits = {self.gen[g][name] for g in self.globs if name in self.gen[g]}
         if len(hits) == 1:
             return hits.pop()
+        if name in self.crate_names:
+            return shared_defs(self.gen).get(name)
         return None
 
 
@@ -206,13 +245,29 @@ def module_blocks(text):
     return [(m.start(), close.get(m.end() - 1, len(text))) for m in INLINE_MOD_RE.finditer(blanked)]
 
 
+SUPER_GLOB_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+super::\*\s*;", re.M)
+_PARENTS = {}
+
+
+def parent_refs(path, gen):
+    """`ScopedRefs` of the file declaring the module `path` holds, or None."""
+    directory = path.parent.parent if path.name == "mod.rs" else path.parent
+    for candidate in (directory / "mod.rs", directory.with_suffix(".rs"), directory / "lib.rs"):
+        if candidate != path and candidate.exists():
+            if candidate not in _PARENTS:
+                text = strip_test_only_items(strip_comments(candidate.read_text(encoding="utf-8")))
+                _PARENTS[candidate] = ScopedRefs(text, gen, candidate)
+            return _PARENTS[candidate]
+    return None
+
+
 class ScopedRefs:
     """`FileRefs` per inline module: two modules of one file may import the same name from different modules.
 
-    A name is looked up in the module holding the reference, then in its parents, and last in the file's other
-    modules when they agree on one address."""
+    A name is looked up in the module holding the reference, then in its parents (including the parent file's, for a
+    file at `path` that does `use super::*`), and last in the file's other modules when they agree on one address."""
 
-    def __init__(self, text, gen):
+    def __init__(self, text, gen, path=None):
         blocks = [(0, len(text))] + module_blocks(text)
         self.scopes = []
         for start, end in blocks:
@@ -222,7 +277,10 @@ class ScopedRefs:
                     own.append(text[cursor:child_start])
                     cursor = child_end
             own.append(text[cursor:end])
-            self.scopes.append((start, end, FileRefs("".join(own), gen)))
+            own = "".join(own)
+            self.scopes.append((start, end, FileRefs(own, gen)))
+            if start == 0 and end == len(text):
+                self.parent = parent_refs(path, gen) if path and SUPER_GLOB_RE.search(own) else None
 
     def resolve(self, qualifier, name, pos):
         """Returns the address of the reference at offset `pos`, or None."""
@@ -231,8 +289,17 @@ class ScopedRefs:
                 addr = refs.resolve(qualifier, name)
                 if addr is not None:
                     return addr
+        if self.parent and (addr := self.parent.resolve_at_top(qualifier, name)) is not None:
+            return addr
         hits = {addr for _, _, refs in self.scopes if (addr := refs.resolve(qualifier, name)) is not None}
         return hits.pop() if len(hits) == 1 else None
+
+    def resolve_at_top(self, qualifier, name):
+        """What a child module's `use super::*` brings in: this file's module-level names and its own parent's."""
+        addr = self.scopes[0][2].resolve(qualifier, name)
+        if addr is None and self.parent:
+            addr = self.parent.resolve_at_top(qualifier, name)
+        return addr
 
 
 DETOUR_RE = re.compile(r"#\[detour\(\s*(?:(\w+)::)*(\w+)\s*\)\]")
@@ -258,7 +325,7 @@ def main():
     detoured = {}  # address -> list of "file:NAME"
     per_file = {}
     for rel, text in files:
-        refs = ScopedRefs(text, gen)
+        refs = ScopedRefs(text, gen, ROOT / rel)
         det_names = set()
         for m in DETOUR_Q_RE.finditer(text):
             q, name = m.group(1), m.group(2)

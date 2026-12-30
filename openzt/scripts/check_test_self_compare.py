@@ -120,7 +120,7 @@ class Source:
                 self.test_spans.append((m.start(), end))
         # Debug-only items never run in release; the routing tests call `.original()` on hooks on purpose.
         self.debug_spans = [(m.start(), end) for m in DEBUG_CFG_RE.finditer(self.text) if (end := block_end(self.text, m.end(), self.close))]
-        self.refs = base.ScopedRefs(self.text, gen)
+        self.refs = base.ScopedRefs(self.text, gen, base.ROOT / rel)
         self.local = {}
         self.addr_consts = {n: int(v.replace("_", ""), 16) for n, v in ADDR_CONST_RE.findall(self.text)}
         self.fns = self._blocks(FN_RE)

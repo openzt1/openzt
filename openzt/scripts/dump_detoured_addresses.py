@@ -23,7 +23,7 @@ def main():
         if any(f"/{d}/" in rel for d in audit.EXCLUDED_DIRS):
             continue
         text = audit.strip_test_only_items(audit.strip_comments(path.read_text(encoding="utf-8")))
-        refs = audit.ScopedRefs(text, gen)
+        refs = audit.ScopedRefs(text, gen, path)
         for m in audit.DETOUR_Q_RE.finditer(text):
             addr = refs.resolve(m.group(1), m.group(2), m.start())
             if addr is not None:

@@ -208,7 +208,7 @@ pub(super) const TILE_WATER_FLAGS_OFFSET: u32 = 0x83;
 
 /// Terrain flag byte of the unit's tile, through the vanilla `BFEntity::getTile`.
 pub(super) unsafe fn unit_tile_flags_vanilla(unit: u32) -> u8 {
-    let tile = unsafe { BFENTITY_GET_TILE.original()(unit as *const u32) } as u32;
+    let tile = unsafe { BFENTITY_GET_TILE.hooked()(unit as *const u32) } as u32;
     get_from_memory::<u8>(tile + TILE_WATER_FLAGS_OFFSET)
 }
 
