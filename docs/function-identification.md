@@ -9,6 +9,24 @@ Confidence: confirmed, likely, unknown.
 - Removed: 0 ported, 39 named since the export, 0 no longer a function.
 - Targets: 353 (114 during ticks and actions).
 
+## Totals
+
+The 353 targets, after Stage 9. None is left with a placeholder name: the script, run on the live names, reports 0
+targets.
+
+| Category | Confirmed | Likely | Unknown | Of which during ticks and actions |
+| --- | --- | --- | --- | --- |
+| Simulation logic | 11 | 0 | 0 | 9 |
+| Loading | 67 | 0 | 0 | 2 |
+| Interface | 94 | 0 | 0 | 46 |
+| Drawing | 20 | 0 | 0 | 3 |
+| Sound | 10 | 0 | 0 | 6 |
+| Library or compiler code | 151 | 0 | 0 | 48 |
+| Stub | 0 | 0 | 0 | 0 |
+| Total | 353 | 0 | 0 | 114 |
+
+The ten functions under "Stage 9" are not targets and are not counted here.
+
 ## Stage 2: Ticks and actions, part 1
 
 | Address | Old name | Instr | New name | Category | Confidence | Evidence |
@@ -404,6 +422,57 @@ the two destructors `0x522984` and `0x523445` to `OOAnalyzer::GXImage::~GXImage_
 The Ghidra program does not match the installed `zoo.exe` at `0x536ffb` to `0x5370bb`, the only difference in
 `.text`. Ghidra has `return true` followed by `NOP`s; the file has the CD check, which calls `getCDPath`. Read the
 file, not Ghidra, for this range.
+
+## Stage 9: Close out
+
+No target was left unknown. These were seen while identifying the targets and are not targets themselves.
+
+| Address | Old name | New name | Category | Confidence | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| `0x0048a922` | `OOAnalyzer::ZTScenarioMgr::meth_0x48a922` | `OOAnalyzer::BFScenarioMgr::getPictureWin` | loading | confirmed | Matches macOS: `getString` of `winpicture`; `clickScenarioList` calls it for a won scenario. |
+| `0x0048a978` | `OOAnalyzer::ZTScenarioMgr::meth_0x48a978` | `OOAnalyzer::BFScenarioMgr::getStoryWin` | loading | confirmed | Matches macOS: `getString` of `winstory`, same caller and branch. |
+| `0x0060005e` | `OOAnalyzer::ZTScenarioMgr::meth_0x60005e` | `OOAnalyzer::BFScenarioMgr::getPictureLose` | loading | confirmed | Matches macOS: `getString` of `losepicture`, lost branch. |
+| `0x00600037` | `OOAnalyzer::ZTScenarioMgr::meth_0x600037` | `OOAnalyzer::BFScenarioMgr::getStoryLose` | loading | confirmed | Matches macOS: `getString` of `losestory`, lost branch. |
+| `0x006000ac` | `OOAnalyzer::ZTScenarioMgr::meth_0x6000ac` | `OOAnalyzer::BFScenarioMgr::getPictureLocked` | loading | confirmed | Matches macOS: `getString` of `lockedpicture`, locked branch. |
+| `0x00600085` | `OOAnalyzer::ZTScenarioMgr::meth_0x600085` | `OOAnalyzer::BFScenarioMgr::getStoryLocked` | loading | confirmed | Matches macOS: `getString` of `lockedstory`, locked branch. |
+| `0x004cae17` | `OOAnalyzer::ZTScenarioMgr::meth_0x4cae17` | `OOAnalyzer::BFScenarioMgr::getName` | loading | confirmed | Matches macOS `getName(unsigned int)`: step the map to the index, return the name string id; called by `fillScenarioList`. Second function of that name. |
+| `0x004cae6a` | `OOAnalyzer::ZTScenarioMgr::meth_0x4cae6a` | `OOAnalyzer::BFScenarioMgr::hasCompleted` | simulation logic | confirmed | Matches macOS `hasCompleted`: bounds check, step the map, `sIsCompleted`; called by `fillScenarioList`. |
+| `0x004cae52` | `FUN_004cae52` | `sIsCompleted` | simulation logic | confirmed | Matches macOS `sIsCompleted`: `sGetKey` below 2; its only caller is `hasCompleted`. |
+| `0x00537198` | `OOAnalyzer::cls_0x537198::meth_0x537198` | `OOAnalyzer::BFApp::setInstalledExpansion` | loading | confirmed | Same body as macOS: set or clear bits of the word at `+0x444`, which `getInstalledExpansion` reads; called by `checkInstalledExpansions`. |
+
+## Porting list
+
+The 78 simulation logic and loading targets. Stages are those of `orchestrator/plans/player-commands-plan.md`, except
+"Standalone 9", which is Stage 9 of `orchestrator/plans/standalone-and-accuracy-plan.md`. Split-off `_tail_` blocks in
+other categories are ported with their parent.
+
+To port (42):
+
+| Stage | Functions | Why there |
+| --- | --- | --- |
+| 2 | `UBEntry::UBEntry` `0x4f8b35` | Used by `ZTUndoBuffer::addAction`. |
+| 3 | `BFMap::validateSelection_tail_0x489303` `0x489303`, `BFTile::hasSharedEntity` `0x4e04ee` | Parts of `validateSelection` and `checkFencePlacement`. |
+| 4 | `ZTMapView::isObjectSurfacePlacement` `0x4dfae5` | Called by `setEntityPosition` (and `handleMouseMove`, Stage 6). |
+| 7 | `ZTEcon::canAfford` `0x4fb08c` | Called by `cancelTerraform`; Stage 9 (`fillTank`) reuses it. |
+| 10 | `ZTShowInfo::getMonthsOperating` `0x474d1f`, `getAverageReceipts` `0x474e4a`, `getAverageAttendance` `0x474e76`, `getAverageUpkeep` `0x474ea0` | Reached only from `ZTShowInfo::updateStats`, which the show panel runs. |
+| 12 | `BFResourcePtr::reset` and `assign` at `0x41e5fb`, `0x41e604`, `0x4abfe3`, `0x4abfec`, `0x4ac02d`, `0x4ac036`, `0x4c6722`, `0x4c672b`, `0x4c6796`, `0x4c679f`; `ZLibBuffer::allocate` `0x40785e`; `ZLibControl::zBufferAlloc` `0x407898`; `BFResourceDir::find_tail_0x4bfde8` `0x4bfde8` | Resource lookup and reading. |
+| 13 | `splitPath` `0x52b6d0` | Called by the `BFResourceMgr` constructor. |
+| 14 | `sIsUnlocked` `0x58eafa`, `BFScenarioMgr::isUnlocked` `0x58eb28` | Only the scenario list calls them; no other stage covers it. `getName` `0x4cae17`, `hasCompleted` `0x4cae6a` and `sIsCompleted` `0x4cae52` go with them. |
+| Standalone 9 | `instantiate` of `BFWorldMgr` `0x461047`, `ZTMegatileMgr` `0x463c91`, `ZTThoughtMgr` `0x4649aa`, `BFScriptMgr` `0x51df3f`, `ZTResearchMgr` `0x51e103`, `ZTShowMgr` `0x51f411`, `BFScenarioMgr` `0x5243e8`, `BFTerrainMgr` `0x5252ea`, `ZTMarketingMgr` `0x525657`, `BFAIMgr` `0x52585e`, `BFGameMgr` `0x527a6f` | Creating the managers a loaded zoo needs. |
+| Standalone 9 | `BFTerrainTypeInfo::__as` `0x4633ed`, its constructors `0x523e33` and `0x5240b7`, `ZTAdvTerrainMgr::loadTextures_tail_0x5229c1` `0x5229c1` | Terrain type data. |
+| Standalone 9 | `ZTAward::ZTAward_0x4bdf14` `0x4bdf14`, `checkInstalledExpansions` `0x5371b3` (with `BFApp::setInstalledExpansion` `0x537198`) | Award and expansion data that decide what loads. |
+
+Not to port (36): none of these holds simulation state. The platform layer (standalone Stage 10) replaces or drops
+them.
+
+| Group | Functions |
+| --- | --- |
+| UI layouts and their config reads (10) | `UIElement::load` `0x4d2fdb`, `stringToPos` `0x4d3174` and `0x4d2e2c`, `stringToSize` `0x4d322a`; `UIButton::load_tail` `0x4d2e3a`; `UILayout::load` `0x50f720`, `loadInfo` `0x50fe71`; `BFConfigFile::getIntIfPresent` `0x4d3d0f`, `getStringIfPresent` `0x50fc7e`; `BFUIMgr::instantiate` `0x51dee9` |
+| Menu and scenario screen content (5) | `findMaps` `0x512c97`, `mapInfo_t::mapInfo_t` `0x513273`, `parseConfig` `0x514b27`, `BFScenarioMgr::getStory` `0x4f0497`, `getPicture` `0x58eb9a` |
+| Images, cursors and drawing setup (10) | `GXDynamicLLE` tails `0x4ac023`, `0x4ac06d`, `0x4ad060`; `ZTMiniMap::load_tail` `0x5210f8`; `loadImage` `0x5232ad`, `0x52330a`, `0x523482`; `BFApp::loadBitmap` `0x52ad73`, `loadCursor` `0x4d4071`; `GXGraphicsMgr::instantiate` `0x533fe6` |
+| Sound setup (1) | `BFSoundMgr::instantiate` `0x527f39` |
+| Input method (4) | `initIME` `0x534288`, `loadStringAsUInt` `0x534744`, `initIMEAppearance` `0x534767`, `initImeUiCallbacks` `0x5357e2` |
+| CPU speed, EULA and CD check (6) | `startTiming` `0x533cc0`, `calcCPUSpeed` `0x53691e`, `callEBUEula` `0x536de0`, `ZTApp::doEULA` `0x536e86`, `checkCD` `0x536ffb`, `getCDPath` `0x5370bc` |
 
 ## Named since the call graph export
 
