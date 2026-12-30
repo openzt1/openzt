@@ -268,69 +268,73 @@ Confidence: confirmed, likely, unknown.
 
 | Address | Old name | Instr | New name | Category | Confidence | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| `0x0051706c` | `FUN_0051706c` | 43 | | | | |
-| `0x00517609` | `FUN_00517609` | 13 | | | | |
-| `0x0051763a` | `FUN_0051763a` | 13 | | | | |
-| `0x0051766b` | `FUN_0051766b` | 13 | | | | |
-| `0x0051769c` | `FUN_0051769c` | 37 | | | | |
-| `0x00517cd3` | `OOAnalyzer::BFUIMgr::meth_0x517cd3` | 37 | | | | |
-| `0x00517d93` | `OOAnalyzer::BFUIMgr::meth_0x517d93` | 109 | | | | |
-| `0x005191b7` | `FUN_005191b7` | 546 | | | | |
-| `0x0051981b` | `FUN_0051981b` | 32 | | | | |
-| `0x0051987a` | `FUN_0051987a` | 32 | | | | |
-| `0x005198d9` | `FUN_005198d9` | 9 | | | | |
-| `0x005198f4` | `FUN_005198f4` | 39 | | | | |
-| `0x00519940` | `FUN_00519940` | 9 | | | | |
-| `0x0051995b` | `FUN_0051995b` | 9 | | | | |
-| `0x00519976` | `FUN_00519976` | 188 | | | | |
-| `0x00519aba` | `FUN_00519aba` | 32 | | | | |
-| `0x00519f4e` | `OOAnalyzer::cls_0x519f4e::cls_0x519f4e` | 45 | | | | |
-| `0x00519fb2` | `OOAnalyzer::BFTile::meth_0x519fb2` | 265 | | | | |
-| `0x0051a040` | `OOAnalyzer::BFTile::meth_0x51a040` | 23 | | | | |
-| `0x0051a13b` | `FUN_0051a13b` | 94 | | | | |
-| `0x0051a1e4` | `OOAnalyzer::BFTile::meth_0x51a1e4` | 53 | | | | |
-| `0x0051a268` | `OOAnalyzer::cls_0x51a268::cls_0x51a268` | 44 | | | | |
-| `0x0051dee9` | `FUN_0051dee9` | 25 | | | | |
-| `0x0051df3f` | `FUN_0051df3f` | 192 | | | | |
-| `0x0051e103` | `FUN_0051e103` | 183 | | | | |
-| `0x0051e972` | `OOAnalyzer::BFUIMgr::meth_0x51e972` | 614 | | | | |
-| `0x0051efcd` | `FUN_0051efcd` | 283 | | | | |
-| `0x0051f411` | `FUN_0051f411` | 192 | | | | |
-| `0x005205d8` | `OOAnalyzer::cls_0x5205d8::cls_0x5205d8` | 124 | | | | |
-| `0x00520a08` | `OOAnalyzer::ZTMessageQueue::cls_0x631e94` | 104 | | | | |
-| `0x00520b94` | `OOAnalyzer::cls_0x520b94::cls_0x520b94` | 94 | | | | |
-| `0x00520e24` | `OOAnalyzer::AI_cls_0x404fd6::cls_0x404fd6` | 47 | | | | |
-| `0x00520e96` | `OOAnalyzer::cls_0x520e96::cls_0x520e96` | 48 | | | | |
-| `0x00520f5c` | `FUN_00520f5c` | 100 | | | | |
-| `0x0052101a` | `OOAnalyzer::BFTile::meth_0x52101a` | 292 | | | | |
-| `0x005210c0` | `OOAnalyzer::BFTile::meth_0x5210c0` | 23 | | | | |
-| `0x005210f8` | `FUN_005210f8` | 148 | | | | |
-| `0x00521297` | `OOAnalyzer::BFTile::meth_0x521297` | 61 | | | | |
-| `0x00522887` | `OOAnalyzer::cls_0x522887::meth_0x522887` | 7 | | | | |
-| `0x005228a3` | `OOAnalyzer::cls_0x522887::meth_0x5228a3` | 7 | | | | |
-| `0x005229bf` | `FUN_005229bf` | 2 | | | | |
-| `0x005229c1` | `FUN_005229c1` | 39 | | | | |
-| `0x005232ad` | `FUN_005232ad` | 26 | | | | |
-| `0x005232fa` | `OOAnalyzer::cls_0x5232fa::meth_0x5232fa` | 7 | | | | |
-| `0x0052330a` | `FUN_0052330a` | 4 | | | | |
-| `0x00523316` | `OOAnalyzer::cls_0x5232fa::meth_0x523316` | 7 | | | | |
-| `0x00523480` | `FUN_00523480` | 2 | | | | |
-| `0x00523482` | `FUN_00523482` | 6 | | | | |
-| `0x005234c0` | `OOAnalyzer::GXImageBMP::cls_0x63585c` | 10 | | | | |
-| `0x00523ae4` | `switchD_00523add::caseD_2` | 55 | | | | |
-| `0x00523e33` | `OOAnalyzer::BFTerrainTypeInfo::cls_0x630d38` | 72 | | | | |
-| `0x00523eff` | `FUN_00523eff` | 198 | | | | |
-| `0x00523f6d` | `FUN_00523f6d` | 166 | | | | |
-| `0x005240b7` | `OOAnalyzer::BFTerrainTypeInfo::cls_0x630d38` | 127 | | | | |
-| `0x005243e8` | `FUN_005243e8` | 183 | | | | |
-| `0x005252ea` | `FUN_005252ea` | 178 | | | | |
-| `0x00525657` | `FUN_00525657` | 183 | | | | |
-| `0x0052585e` | `FUN_0052585e` | 174 | | | | |
-| `0x0052770b` | `FUN_0052770b` | 53 | | | | |
-| `0x00527751` | `OOAnalyzer::BFSndMgr::meth_0x4c9c90` | 81 | | | | |
-| `0x005277f1` | `OOAnalyzer::cls_0x4fca44::cls_0x4fca44` | 203 | | | | |
-| `0x0052786a` | `FUN_0052786a` | 76 | | | | |
-| `0x005278e5` | `FUN_005278e5` | 96 | | | | |
+| `0x0051706c` | `FUN_0051706c` | 43 | `ZTUI::tankmodify::addCallbacks` | interface | confirmed | `ZTUI::addCallbacks` calls it where macOS calls this; same seven action ids from `0x1305` to `0x1315`, one handler. |
+| `0x00517609` | `FUN_00517609` | 13 | `ZTUI::infoplaque::addCallbacks` | interface | confirmed | `ZTUI::addCallbacks` calls it where macOS calls this; show and hide callbacks for `0x1b`. |
+| `0x0051763a` | `FUN_0051763a` | 13 | `ZTUI::keeperinfo::addCallbacks` | interface | confirmed | `ZTUI::addCallbacks` calls it where macOS calls this; show and hide callbacks for `0x1c`. |
+| `0x0051766b` | `FUN_0051766b` | 13 | `ZTUI::messagebox::addCallbacks` | interface | confirmed | `ZTUI::addCallbacks` calls it where macOS calls this; show and hide callbacks for `0x1d`. |
+| `0x0051769c` | `FUN_0051769c` | 37 | `ZTUI::scenario::addCallbacks` | interface | confirmed | `ZTUI::addCallbacks` calls it where macOS calls this; same ids `0xc352`, `0xc358`, `0xc359` and `0x20` show and hide. |
+| `0x00517cd3` | `OOAnalyzer::BFUIMgr::meth_0x517cd3` | 37 | `OOAnalyzer::BFUIMgr::addElement` | interface | confirmed | Null check, then appends to the element list; called by `BFUIMgr::load` as macOS `addElement`. |
+| `0x00517d93` | `OOAnalyzer::BFUIMgr::meth_0x517d93` | 109 | `OOAnalyzer::BFUIMgr::addElementToMap` | interface | confirmed | Inserts the element into the id map, logs a duplicate id; macOS `addElementToMap` has the same shape. |
+| `0x005191b7` | `FUN_005191b7` | 546 | `ZTUI::habitatinfo::init` | interface | confirmed | `ZTUI::init` calls it where macOS calls this; hides four elements with flag `0x10`, fills the icon-name map, clears the habitat. |
+| `0x0051981b` | `FUN_0051981b` | 32 | `ZTUI::multiguest::init` | interface | confirmed | `ZTUI::init` calls it where macOS calls this; hides the panel, caches six buttons and their colours. |
+| `0x0051987a` | `FUN_0051987a` | 32 | `ZTUI::multistaff::init` | interface | confirmed | `ZTUI::init` calls it where macOS calls this; hides the panel, caches nine buttons and their colours. |
+| `0x005198d9` | `FUN_005198d9` | 9 | `ZTUI::ncbuildinginfo::hide` | interface | confirmed | Hides element `0x14`; called on deselect and at the `ncbuildinginfo::init` position, which has the same body on macOS. |
+| `0x005198f4` | `FUN_005198f4` | 39 | `ZTUI::animalinfo::init` | interface | confirmed | `ZTUI::init` calls it where macOS calls this; hides three elements, two with flag `0x10`. |
+| `0x00519940` | `FUN_00519940` | 9 | `ZTUI::buyh::init` | interface | confirmed | `ZTUI::init` calls it where macOS calls this; hides one element. |
+| `0x0051995b` | `FUN_0051995b` | 9 | `ZTUI::terraform::init` | interface | confirmed | `ZTUI::init` calls it where macOS calls this; hides one element. |
+| `0x00519976` | `FUN_00519976` | 188 | `ZTUI::hirestaff::init` | interface | confirmed | `ZTUI::init` calls it where macOS calls this; disables `0xe1a` and `0xe1c`, hides the panel, picks a random sex string. |
+| `0x00519aba` | `FUN_00519aba` | 32 | `ZTUI::multianimal::init` | interface | confirmed | `ZTUI::init` calls it where macOS calls this; hides the panel, caches six buttons and their colours. |
+| `0x00519f4e` | `OOAnalyzer::cls_0x519f4e::cls_0x519f4e` | 45 | `msvc_std::pair<int,basic_string>::ctor_0x519f4e` | library or compiler code | confirmed | `ZTUI::general::init`'s id-to-string map (32-byte nodes), as macOS `map<int, basic_string>`. Builds the pair from a key and a string. |
+| `0x00519fb2` | `OOAnalyzer::BFTile::meth_0x519fb2` | 265 | `msvc_std::map<int,basic_string>::insert_hint_0x519fb2` | library or compiler code | confirmed | `ZTUI::general::init`'s id-to-string map (32-byte nodes), as macOS `map<int, basic_string>`. Insert with a hint position. |
+| `0x0051a040` | `OOAnalyzer::BFTile::meth_0x51a040` | 23 | `msvc_std::map<int,basic_string>::insert_hint_wrapper_0x51a040` | library or compiler code | confirmed | `ZTUI::general::init`'s id-to-string map (32-byte nodes), as macOS `map<int, basic_string>`. Forwards to the hinted insert. |
+| `0x0051a13b` | `FUN_0051a13b` | 94 | `msvc_std::map<int,basic_string>::_Buynode_value_0x51a13b` | library or compiler code | confirmed | `ZTUI::general::init`'s id-to-string map (32-byte nodes), as macOS `map<int, basic_string>`. Allocates a node and copies the pair in. |
+| `0x0051a1e4` | `OOAnalyzer::BFTile::meth_0x51a1e4` | 53 | `msvc_std::map<int,basic_string>::_Insert_0x51a1e4` | library or compiler code | confirmed | `ZTUI::general::init`'s id-to-string map (32-byte nodes), as macOS `map<int, basic_string>`. Node insert and red-black rebalance. |
+| `0x0051a268` | `OOAnalyzer::cls_0x51a268::cls_0x51a268` | 44 | `msvc_std::pair<int,basic_string>::copy_ctor_0x51a268` | library or compiler code | confirmed | `ZTUI::general::init`'s id-to-string map (32-byte nodes), as macOS `map<int, basic_string>`. Copies key and string. |
+| `0x0051dee9` | `FUN_0051dee9` | 25 | `OOAnalyzer::BFUIMgr::instantiate` | loading | confirmed | Matches macOS `BFUIMgr::instantiate`: loads string `0x5600` and stores its value as a flag. |
+| `0x0051df3f` | `FUN_0051df3f` | 192 | `OOAnalyzer::BFScriptMgr::instantiate` | loading | confirmed | `ZTApp::initInstance` calls it in macOS instantiate order; creates `GLOBAL_ZTScriptMgr` once. |
+| `0x0051e103` | `FUN_0051e103` | 183 | `OOAnalyzer::ZTResearchMgr::instantiate` | loading | confirmed | `ZTApp::initInstance` calls it in macOS instantiate order; creates `GLOBAL_ZTResearchMgr` once. |
+| `0x0051e972` | `OOAnalyzer::BFUIMgr::meth_0x51e972` | 614 | `OOAnalyzer::BFUIMgr::getSounds` | sound | confirmed | Called by `BFUIMgr::start`; checks the sound manager and loads the UI wav files into a map, as macOS `getSounds`. |
+| `0x0051efcd` | `FUN_0051efcd` | 283 | `OOAnalyzer::BFEntity::initSelectionGraphics` | drawing | confirmed | Matches macOS: builds mixers from the small, medium and large selection animations, after `ZTShowMgr`. |
+| `0x0051f411` | `FUN_0051f411` | 192 | `OOAnalyzer::ZTShowMgr::instantiate` | loading | confirmed | `ZTApp::initInstance` calls it in macOS instantiate order; creates `GLOBAL_ZTShowMgr` once. |
+| `0x005205d8` | `OOAnalyzer::cls_0x5205d8::cls_0x5205d8` | 124 | `msvc_std::list<UBEntry>::default_ctor_0x5205d8` | library or compiler code | confirmed | Allocates a 72-byte head node for the undo buffer's list in the `ZTMapView` constructor. |
+| `0x00520a08` | `OOAnalyzer::ZTMessageQueue::cls_0x631e94` | 104 | `OOAnalyzer::ZTMessageQueue::ZTMessageQueue` | interface | confirmed | Called by `CreateZTMessageQueue`: `UIText` base, message deque, vtable, reads `minimumMessageInterval`. |
+| `0x00520b94` | `OOAnalyzer::cls_0x520b94::cls_0x520b94` | 94 | `msvc_std::deque<UIMessage>::ctor_0x520b94` | library or compiler code | confirmed | Deque constructor with 32-byte elements in 512-byte blocks; built in the message queue constructor. |
+| `0x00520e24` | `OOAnalyzer::AI_cls_0x404fd6::cls_0x404fd6` | 47 | `msvc_std::pair<basic_string,GXRGB>::ctor_0x520e24` | library or compiler code | confirmed | Minimap colour map (name to 3-byte colour, 32-byte nodes), macOS `map<basic_string, GXRGB>`. Builds the pair from a string and a colour. |
+| `0x00520e96` | `OOAnalyzer::cls_0x520e96::cls_0x520e96` | 48 | `msvc_std::pair<basic_string,GXRGB>::copy_ctor_0x520e96` | library or compiler code | confirmed | Minimap colour map (name to 3-byte colour, 32-byte nodes), macOS `map<basic_string, GXRGB>`. Copies string and colour. |
+| `0x00520f5c` | `FUN_00520f5c` | 100 | `msvc_std::map<basic_string,GXRGB>::_Buynode_value_0x520f5c` | library or compiler code | confirmed | Minimap colour map (name to 3-byte colour, 32-byte nodes), macOS `map<basic_string, GXRGB>`. Allocates a node and copies the pair in. |
+| `0x0052101a` | `OOAnalyzer::BFTile::meth_0x52101a` | 292 | `msvc_std::map<basic_string,GXRGB>::insert_hint_0x52101a` | library or compiler code | confirmed | Minimap colour map (name to 3-byte colour, 32-byte nodes), macOS `map<basic_string, GXRGB>`. Insert with a hint position. |
+| `0x005210c0` | `OOAnalyzer::BFTile::meth_0x5210c0` | 23 | `msvc_std::map<basic_string,GXRGB>::insert_hint_wrapper_0x5210c0` | library or compiler code | confirmed | Minimap colour map (name to 3-byte colour, 32-byte nodes), macOS `map<basic_string, GXRGB>`. Forwards to the hinted insert. |
+| `0x005210f8` | `FUN_005210f8` | 148 | `OOAnalyzer::ZTMiniMap::load_tail_0x5210f8` | loading | confirmed | Split-off colour-reading loop of `ZTMiniMap::load` (`color` int lists into the map), as in macOS. |
+| `0x00521297` | `OOAnalyzer::BFTile::meth_0x521297` | 61 | `msvc_std::map<basic_string,GXRGB>::_Insert_0x521297` | library or compiler code | confirmed | Minimap colour map (name to 3-byte colour, 32-byte nodes), macOS `map<basic_string, GXRGB>`. Node insert and red-black rebalance. |
+| `0x00522887` | `OOAnalyzer::cls_0x522887::meth_0x522887` | 7 | `OOAnalyzer::GXImage::ySize_0x522887` | drawing | confirmed | Null-checked forward to image vtable `+0x18`, `GXImageBMP::ySize`. |
+| `0x005228a3` | `OOAnalyzer::cls_0x522887::meth_0x5228a3` | 7 | `OOAnalyzer::GXImage::xSize_0x5228a3` | drawing | confirmed | Null-checked forward to image vtable `+0x14`, `GXImageBMP::xSize`. |
+| `0x005229bf` | `FUN_005229bf` | 2 | `OOAnalyzer::GXImage::~GXImage_tail_0x5229bf` | drawing | confirmed | Split-off epilogue of the `GXImage` destructor at `0x522984`. |
+| `0x005229c1` | `FUN_005229c1` | 39 | `OOAnalyzer::ZTAdvTerrainMgr::loadTextures_tail_0x5229c1` | loading | confirmed | Split-off cleanup and return of `loadTextures`, jumped to after its `GXImage` is destroyed. |
+| `0x005232ad` | `FUN_005232ad` | 26 | `loadImage` | loading | confirmed | Entry of the image-to-LLE function: three arguments from `start2D`, then the steps of macOS `loadImage`. |
+| `0x005232fa` | `OOAnalyzer::cls_0x5232fa::meth_0x5232fa` | 7 | `OOAnalyzer::GXImage::ySize_0x5232fa` | drawing | confirmed | Same body as `ySize_0x522887`; called first in `loadImage`, as macOS calls `ySize`. |
+| `0x0052330a` | `FUN_0052330a` | 4 | `loadImage_tail_0x52330a` | loading | confirmed | Split-off middle of `loadImage`: the `xSize` call, then on to the rest of the body. |
+| `0x00523316` | `OOAnalyzer::cls_0x5232fa::meth_0x523316` | 7 | `OOAnalyzer::GXImage::xSize_0x523316` | drawing | confirmed | Same body as `xSize_0x5228a3`; called second in `loadImage`. |
+| `0x00523480` | `FUN_00523480` | 2 | `OOAnalyzer::GXImage::~GXImage_tail_0x523480` | drawing | confirmed | Split-off epilogue of the `GXImage` destructor at `0x523445`. |
+| `0x00523482` | `FUN_00523482` | 6 | `loadImage_tail_0x523482` | loading | confirmed | Split-off epilogue of `loadImage`. |
+| `0x005234c0` | `OOAnalyzer::GXImageBMP::cls_0x63585c` | 10 | `OOAnalyzer::GXImageBMP::GXImageBMP` | drawing | confirmed | Sets the `GXImageBMP` vtable, zeroes the members, calls `release`; used by `GXImage::attempt`. |
+| `0x00523ae4` | `switchD_00523add::caseD_2` | 55 | `OOAnalyzer::GXImageBMP::draw_tail_0x523ae4` | drawing | confirmed | Split-off switch case (2 bytes per pixel) of `GXImageBMP::draw`, ending in its surface unlock. |
+| `0x00523e33` | `OOAnalyzer::BFTerrainTypeInfo::cls_0x630d38` | 72 | `OOAnalyzer::BFTerrainTypeInfo::BFTerrainTypeInfo` | loading | confirmed | Default constructor: sets the vtable and members; built in `loadTextures` to size the terrain vector. |
+| `0x00523eff` | `FUN_00523eff` | 198 | `msvc_std::vector<BFTerrainTypeInfo>::resize_0x523eff` | library or compiler code | confirmed | Truncates or grows the 48-byte element vector, as macOS `loadTextures` calls `resize`. |
+| `0x00523f6d` | `FUN_00523f6d` | 166 | `msvc_std::vector<BFTerrainTypeInfo>::insert_n_0x523f6d` | library or compiler code | confirmed | Reallocating insert of n copies, 48-byte elements; only called by the resize. |
+| `0x005240b7` | `OOAnalyzer::BFTerrainTypeInfo::cls_0x630d38` | 127 | `OOAnalyzer::BFTerrainTypeInfo::BFTerrainTypeInfo` | loading | confirmed | Copy constructor (second of that name): copies members, map and string. |
+| `0x005243e8` | `FUN_005243e8` | 183 | `OOAnalyzer::BFScenarioMgr::instantiate` | loading | confirmed | `ZTApp::initInstance` calls it in macOS instantiate order; creates `GLOBAL_ZTScenarioMgr` once. |
+| `0x005252ea` | `FUN_005252ea` | 178 | `OOAnalyzer::BFTerrainMgr::instantiate` | loading | confirmed | `ZTApp::initInstance` calls it in macOS instantiate order; creates `GLOBAL_ZTAdvTerrainMgr` once. |
+| `0x00525657` | `FUN_00525657` | 183 | `OOAnalyzer::ZTMarketingMgr::instantiate` | loading | confirmed | `ZTApp::initInstance` calls it in macOS instantiate order; creates `GLOBAL_ZTMarketingMgr` once. |
+| `0x0052585e` | `FUN_0052585e` | 174 | `OOAnalyzer::BFAIMgr::instantiate` | loading | confirmed | `ZTApp::initInstance` calls it in macOS instantiate order; creates `GLOBAL_ZTAIMgr` once. |
+| `0x0052770b` | `FUN_0052770b` | 53 | `DSCreate8` | sound | confirmed | Windows side of macOS `DSCreate8`: `CoCreateInstance` and `Initialize`; same call slot in `createDirectSound`. |
+| `0x00527751` | `OOAnalyzer::BFSndMgr::meth_0x4c9c90` | 81 | `OOAnalyzer::DX8SndMgr::createDirectSound` | sound | confirmed | Matches macOS: create, set cooperative level 2, set primary buffer format, release on failure. |
+| `0x005277f1` | `OOAnalyzer::cls_0x4fca44::cls_0x4fca44` | 203 | `msvc_std::vector<ZTExpansionData>::resize_0x5277f1` | library or compiler code | confirmed | Truncates or grows the 20-byte element expansion vector in `ZTUI::expansionselect::setup`. |
+| `0x0052786a` | `FUN_0052786a` | 76 | `inflate_blocks_new` | library or compiler code | confirmed | zlib 1.1.3: allocates state, huffman space and window, then `inflate_blocks_reset`. |
+| `0x005278e5` | `FUN_005278e5` | 96 | `inflateInit2_` | library or compiler code | confirmed | zlib 1.1.3: version and stream size check, window bits, `inflate_blocks_new`, `inflateReset`. |
+
+Also renamed outside this stage's targets, so the split-off fragments have a named parent:
+`0x523326` `loadImage` to `loadImage_tail_0x523326` (the body of `loadImage`, whose entry is `0x5232ad`), and
+the two destructors `0x522984` and `0x523445` to `OOAnalyzer::GXImage::~GXImage_0x522984` and `_0x523445`.
 
 ## Stage 8: Boot and load, part 4
 
