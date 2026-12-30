@@ -2218,3 +2218,296 @@ pub(crate) fn run_ztmapview_stage6_map_clicks_test(failure_log: &mut Option<std:
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTMAPVIEW_STAGE7_TERRAFORM_LIVE`: live real-vs-port comparison for Stage 7 terraforming
+/// (`ZTEcon::canAfford`, `ZTMapView::commitTerraform`/`cancelTerraform`, and all 14 detoured `ZTTerraformMode`
+/// functions).
+pub(crate) fn run_ztmapview_stage7_terraform_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        uielement::GET_SCREEN_POS,
+        ztmapview::{CANCEL_TERRAFORM as MAPVIEW_CANCEL_TERRAFORM, COMMIT_TERRAFORM as MAPVIEW_COMMIT_TERRAFORM, USE_CURSOR},
+        ztterraformmode::{
+            ACTIVATE, CANCEL_TERRAFORM, COMMIT_TERRAFORM, DO_TERRAFORM, DO_TERRAIN_PAINT, EXIT_OVERRIDE, HANDLE_LEFT_BUTTON_DOWN, HANDLE_LEFT_BUTTON_UP,
+            HANDLE_MOUSE_MOVE, HIGHLIGHT, HILITE_HABITATS, UNHIGHLIGHT, UNHILITE_HABITATS,
+        },
+    };
+    use crate::{
+        bfmap,
+        globals::globals,
+        util::{get_from_memory, save_to_memory},
+        ztmapview::terraform_mode,
+    };
+
+    let test_name = "ZTMAPVIEW_STAGE7_TERRAFORM_LIVE";
+    let mut failures = Vec::new();
+
+    let view = unsafe { openzt_detour::generated::ztui_general::GET_MAPVIEW.hooked()() } as u32;
+    if view == 0 {
+        failures.push("GET_MAPVIEW returned null".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let tf_mode: u32 = get_from_memory(view + 0x3f8);
+    if tf_mode == 0 {
+        failures.push("ZTMapView+0x3f8 (ZTTerraformMode) is null".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let status = terraform_mode::detour_status();
+    if status.len() != 17 {
+        failures.push(format!("expected 17 terraform_mode detours, got {}", status.len()));
+    }
+    for (name, enabled) in &status {
+        if !enabled {
+            failures.push(format!("terraform_mode detour {name} is not enabled"));
+        }
+    }
+
+    // 1. ZTEcon::canAfford across boundary costs.
+    {
+        let mut fake_cash = 500.0f32;
+        let econ = &mut fake_cash as *mut f32 as u32;
+        for &cost in &[-10.0f32, 0.0, 499.9, 500.0, 500.1, 10_000.0, f32::NAN] {
+            let v = unsafe { terraform_mode::ZTECON_CAN_AFFORD.vanilla()(econ as *const u32, cost) };
+            let p = terraform_mode::can_afford(econ, cost);
+            let h = unsafe { terraform_mode::ZTECON_CAN_AFFORD.hooked()(econ as *const u32, cost) };
+            if v != p || v != h {
+                failures.push(format!("ZTEcon::canAfford(500.0, {cost}) mismatch: vanilla={v} port={p} hooked={h}"));
+            }
+        }
+    }
+
+    let map: u32 = get_from_memory(view + 0x360);
+    let saved_map_sel: [i32; 4] = get_from_memory(map + 0x1c);
+    let saved_map_hl: u8 = get_from_memory(map + 0x34);
+    let saved_brush: i32 = get_from_memory(tf_mode + 0x10);
+    let saved_painting: u8 = get_from_memory(tf_mode + 0x14);
+    let saved_terrain_idx: u32 = get_from_memory(tf_mode + 0x18);
+    let saved_smooth: u8 = get_from_memory(tf_mode + 0x09);
+    let saved_flatten: u8 = get_from_memory(tf_mode + 0x0a);
+
+    let width: i32 = get_from_memory(map + 0x2c);
+    let height: i32 = get_from_memory(map + 0x30);
+    let mut screen_pos = [0i32; 2];
+    unsafe { GET_SCREEN_POS.original()(view as *const u32, screen_pos.as_mut_ptr()) };
+    let mid_world = [(width / 2) * 64 + 32, (height / 2) * 64 + 32, 0];
+    let mid_virt = bfmap::world_to_virtual(map, mid_world);
+    let click_x = screen_pos[0] + mid_virt[0] - get_from_memory::<i32>(map + 0x14);
+    let click_y = screen_pos[1] + mid_virt[1] - get_from_memory::<i32>(map + 0x18);
+
+    // 2. setTerraformBrushSize across clamped (0, -2) and valid (1, 2, 3) sizes.
+    for &size in &[-2i32, 0, 1, 2, 3] {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            save_to_memory::<i32>(tf_mode + 0x10, 1);
+            match pole {
+                0 => unsafe { terraform_mode::SET_TERRAFORM_BRUSH_SIZE.vanilla()(tf_mode as *const u32, size) },
+                1 => terraform_mode::set_terraform_brush_size(tf_mode, size),
+                _ => unsafe { terraform_mode::SET_TERRAFORM_BRUSH_SIZE.hooked()(tf_mode as *const u32, size) },
+            }
+            snaps.push((
+                get_from_memory::<i32>(tf_mode + 0x10),
+                get_from_memory::<i32>(map + 0x24) - get_from_memory::<i32>(map + 0x1c),
+            ));
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("setTerraformBrushSize({size}) mismatch: {snaps:?}"));
+        }
+    }
+
+    // 3. activate + exit_override in both elevation mode (0) and painting mode (1).
+    for &painting in &[0u8, 1u8] {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            save_to_memory::<u8>(tf_mode + 0x04, 0);
+            save_to_memory::<u8>(tf_mode + 0x14, painting);
+            match pole {
+                0 => unsafe { ACTIVATE.vanilla()(tf_mode as *const u32) },
+                1 => terraform_mode::activate(tf_mode),
+                _ => unsafe { ACTIVATE.hooked()(tf_mode as *const u32) },
+            }
+            let after_act = (
+                get_from_memory::<u8>(tf_mode + 0x04),
+                get_from_memory::<u8>(view + 0x454),
+                get_from_memory::<u8>(view + 0x45a),
+            );
+            match pole {
+                0 => unsafe { EXIT_OVERRIDE.vanilla()(tf_mode as *const u32) },
+                1 => terraform_mode::exit_override(tf_mode),
+                _ => unsafe { EXIT_OVERRIDE.hooked()(tf_mode as *const u32) },
+            }
+            let after_exit = (
+                get_from_memory::<u8>(tf_mode + 0x04),
+                get_from_memory::<u8>(view + 0x454),
+                get_from_memory::<u8>(view + 0x45a),
+            );
+            snaps.push((after_act, after_exit));
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("activate/exit_override(painting={painting}) mismatch: {snaps:?}"));
+        }
+    }
+
+    // 4. highlight / hiliteHabitats / unhighlight / unhiliteHabitats.
+    {
+        save_to_memory::<u8>(tf_mode + 0x14, 0);
+        bfmap::sizing::set_selection(map, width / 2, height / 2, 3);
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            match pole {
+                0 => {
+                    unsafe { HIGHLIGHT.vanilla()(tf_mode as *const u32) };
+                    let c1: u32 = get_from_memory(tf_mode + 0x40);
+                    unsafe { HILITE_HABITATS.vanilla()(tf_mode as *const u32) };
+                    let c2: u32 = get_from_memory(tf_mode + 0x40);
+                    unsafe { UNHIGHLIGHT.vanilla()(tf_mode as *const u32) };
+                    let c3: u32 = get_from_memory(tf_mode + 0x40);
+                    unsafe { UNHILITE_HABITATS.vanilla()(tf_mode as *const u32) };
+                    let c4: u32 = get_from_memory(tf_mode + 0x40);
+                    snaps.push((c1, c2, c3, c4));
+                }
+                1 => {
+                    terraform_mode::highlight(tf_mode);
+                    let c1: u32 = get_from_memory(tf_mode + 0x40);
+                    terraform_mode::hilite_habitats(tf_mode);
+                    let c2: u32 = get_from_memory(tf_mode + 0x40);
+                    terraform_mode::unhighlight(tf_mode);
+                    let c3: u32 = get_from_memory(tf_mode + 0x40);
+                    terraform_mode::unhilite_habitats(tf_mode);
+                    let c4: u32 = get_from_memory(tf_mode + 0x40);
+                    snaps.push((c1, c2, c3, c4));
+                }
+                _ => {
+                    unsafe { HIGHLIGHT.hooked()(tf_mode as *const u32) };
+                    let c1: u32 = get_from_memory(tf_mode + 0x40);
+                    unsafe { HILITE_HABITATS.hooked()(tf_mode as *const u32) };
+                    let c2: u32 = get_from_memory(tf_mode + 0x40);
+                    unsafe { UNHIGHLIGHT.hooked()(tf_mode as *const u32) };
+                    let c3: u32 = get_from_memory(tf_mode + 0x40);
+                    unsafe { UNHILITE_HABITATS.hooked()(tf_mode as *const u32) };
+                    let c4: u32 = get_from_memory(tf_mode + 0x40);
+                    snaps.push((c1, c2, c3, c4));
+                }
+            }
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("highlight/unhighlight habitat count mismatch: {snaps:?}"));
+        }
+    }
+
+    // 5. Terrain paint workflow: activate -> handleMouseMove -> handleLeftButtonDown -> doTerrainPaint
+    //    -> handleLeftButtonUp -> ZTMapView::cancelTerraform (restores tiles cleanly).
+    {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            save_to_memory::<u8>(tf_mode + 0x04, 0);
+            save_to_memory::<u8>(tf_mode + 0x08, 0);
+            save_to_memory::<u8>(tf_mode + 0x14, 1);
+            save_to_memory::<u32>(tf_mode + 0x18, 2);
+            bfmap::sizing::set_selection(map, 1, 1, 1);
+            terraform_mode::activate(tf_mode);
+            match pole {
+                0 => {
+                    unsafe { HANDLE_MOUSE_MOVE.vanilla()(tf_mode as *const u32, 0, click_x, click_y) };
+                    unsafe { HANDLE_LEFT_BUTTON_DOWN.vanilla()(tf_mode as *const u32, 1, click_x, click_y) };
+                    unsafe { DO_TERRAIN_PAINT.vanilla()(tf_mode as *const u32, click_x + 8, click_y, false) };
+                    unsafe { HANDLE_LEFT_BUTTON_UP.vanilla()(tf_mode as *const u32, 0, click_x + 8, click_y) };
+                }
+                1 => {
+                    terraform_mode::handle_mouse_move(tf_mode, 0, click_x, click_y);
+                    terraform_mode::handle_left_button_down(tf_mode, 1, click_x, click_y);
+                    terraform_mode::do_terrain_paint(tf_mode, click_x + 8, click_y, false);
+                    terraform_mode::handle_left_button_up(tf_mode, 0, click_x + 8, click_y);
+                }
+                _ => {
+                    unsafe { HANDLE_MOUSE_MOVE.hooked()(tf_mode as *const u32, 0, click_x, click_y) };
+                    unsafe { HANDLE_LEFT_BUTTON_DOWN.hooked()(tf_mode as *const u32, 1, click_x, click_y) };
+                    unsafe { DO_TERRAIN_PAINT.hooked()(tf_mode as *const u32, click_x + 8, click_y, false) };
+                    unsafe { HANDLE_LEFT_BUTTON_UP.hooked()(tf_mode as *const u32, 0, click_x + 8, click_y) };
+                }
+            }
+            let cost_before_cancel: f32 = get_from_memory(map + 0x58);
+            let sel_after_paint: [i32; 4] = get_from_memory(map + 0x1c);
+            let dragging_after_up: u8 = get_from_memory(tf_mode + 0x08);
+            match pole {
+                0 => unsafe { MAPVIEW_CANCEL_TERRAFORM.vanilla()(view as *const u32, true) },
+                1 => terraform_mode::mapview_cancel_terraform(view, true),
+                _ => unsafe { MAPVIEW_CANCEL_TERRAFORM.hooked()(view as *const u32, true) },
+            }
+            let cost_after_cancel: f32 = get_from_memory(map + 0x58);
+            let active_after_cancel: u8 = get_from_memory(tf_mode + 0x04);
+            snaps.push((
+                cost_before_cancel.to_bits(),
+                sel_after_paint,
+                dragging_after_up,
+                cost_after_cancel.to_bits(),
+                active_after_cancel,
+            ));
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("terrain paint + cancelTerraform mismatch: {snaps:?}"));
+        }
+    }
+
+    // 6. Elevation raise + ZTTerraformMode::cancelTerraform, plus zero-cost ZTMapView/ZTTerraformMode::commitTerraform.
+    {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            save_to_memory::<u8>(tf_mode + 0x04, 0);
+            save_to_memory::<u8>(tf_mode + 0x08, 0);
+            save_to_memory::<u8>(tf_mode + 0x09, 1);
+            save_to_memory::<u8>(tf_mode + 0x0a, 0);
+            save_to_memory::<u8>(tf_mode + 0x14, 0);
+            bfmap::sizing::set_selection(map, width / 2, height / 2, 1);
+            terraform_mode::activate(tf_mode);
+            terraform_mode::handle_left_button_down(tf_mode, 1, click_x, click_y);
+            match pole {
+                0 => unsafe { DO_TERRAFORM.vanilla()(tf_mode as *const u32, click_x, click_y - 32) },
+                1 => terraform_mode::do_terraform(tf_mode, click_x, click_y - 32),
+                _ => unsafe { DO_TERRAFORM.hooked()(tf_mode as *const u32, click_x, click_y - 32) },
+            }
+            let cost_after_tf: f32 = get_from_memory(map + 0x58);
+            match pole {
+                0 => unsafe { CANCEL_TERRAFORM.vanilla()(tf_mode as *const u32, false) },
+                1 => terraform_mode::cancel_terraform(tf_mode, false),
+                _ => unsafe { CANCEL_TERRAFORM.hooked()(tf_mode as *const u32, false) },
+            }
+            let cost_after_cancel: f32 = get_from_memory(map + 0x58);
+            match pole {
+                0 => {
+                    unsafe { COMMIT_TERRAFORM.vanilla()(tf_mode as *const u32, false) };
+                    unsafe { MAPVIEW_COMMIT_TERRAFORM.vanilla()(view as *const u32, true) };
+                }
+                1 => {
+                    terraform_mode::commit_terraform(tf_mode, false);
+                    terraform_mode::mapview_commit_terraform(view, true);
+                }
+                _ => {
+                    unsafe { COMMIT_TERRAFORM.hooked()(tf_mode as *const u32, false) };
+                    unsafe { MAPVIEW_COMMIT_TERRAFORM.hooked()(view as *const u32, true) };
+                }
+            }
+            snaps.push((
+                cost_after_tf.to_bits(),
+                cost_after_cancel.to_bits(),
+                get_from_memory::<u8>(tf_mode + 0x04),
+                get_from_memory::<f32>(globals().ztgamemgr() as *const _ as u32 + 0x0c).to_bits(),
+            ));
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("doTerraform + cancelTerraform + commitTerraform mismatch: {snaps:?}"));
+        }
+    }
+
+    // Restore original state cleanly.
+    terraform_mode::exit_override(tf_mode);
+    save_to_memory::<i32>(tf_mode + 0x10, saved_brush);
+    save_to_memory::<u8>(tf_mode + 0x14, saved_painting);
+    save_to_memory::<u32>(tf_mode + 0x18, saved_terrain_idx);
+    save_to_memory::<u8>(tf_mode + 0x09, saved_smooth);
+    save_to_memory::<u8>(tf_mode + 0x0a, saved_flatten);
+    save_to_memory::<[i32; 4]>(map + 0x1c, saved_map_sel);
+    save_to_memory::<u8>(map + 0x34, saved_map_hl);
+    unsafe { USE_CURSOR.original()(view as *const u32, 0) };
+
+    finish_test(test_name, failures, failure_log)
+}
