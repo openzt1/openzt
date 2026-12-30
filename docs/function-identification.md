@@ -101,42 +101,42 @@ Confidence: confirmed, likely, unknown.
 
 | Address | Old name | Instr | New name | Category | Confidence | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| `0x004e9332` | `OOAnalyzer::UIImageSet::meth_0x4e9332` | 250 | | | | |
-| `0x004e9408` | `OOAnalyzer::cls_0x4e9408::cls_0x4e9408` | 309 | | | | |
-| `0x004e9a10` | `OOAnalyzer::UIElement::cls_0x63203c` | 147 | | | | |
-| `0x004e9c4f` | `OOAnalyzer::cls_0x4e9408::meth_0x4e9c4f` | 309 | | | | |
-| `0x004e9cde` | `FUN_004e9cde` | 34 | | | | |
-| `0x004e9d37` | `FUN_004e9d37` | 78 | | | | |
-| `0x004e9dbd` | `FUN_004e9dbd` | 62 | | | | |
-| `0x004e9fea` | `FUN_004e9fea` | 27 | | | | |
-| `0x004ea04f` | `FUN_004ea04f` | 146 | | | | |
-| `0x004ede8c` | `FUN_004ede8c` | 142 | | | | |
-| `0x004ee4c9` | `FUN_004ee4c9` | 62 | | | | |
-| `0x004ee5a3` | `FUN_004ee5a3` | 9 | | | | |
-| `0x004ee7fe` | `FUN_004ee7fe` | 64 | | | | |
-| `0x004f8b35` | `FUN_004f8b35` | 92 | | | | |
-| `0x004f8c1a` | `FUN_004f8c1a` | 71 | | | | |
-| `0x004f9729` | `FUN_004f9729` | 23 | | | | |
-| `0x004fb08c` | `FUN_004fb08c` | 14 | | | | |
-| `0x004fb8fe` | `FUN_004fb8fe` | 30 | | | | |
-| `0x004ff7dc` | `switchD_004ff7d5::caseD_0` | 419 | | | | |
-| `0x00508bcc` | `OOAnalyzer::AI_cls_0x404fd6::meth_0x508bcc` | 33 | | | | |
-| `0x0050abcc` | `FUN_0050abcc` | 56 | | | | |
-| `0x0050ac50` | `FUN_0050ac50` | 29 | | | | |
-| `0x0050b74c` | `OOAnalyzer::AI_cls_0x404fd6::meth_0x50b74c` | 23 | | | | |
-| `0x00589498` | `switchD_0041ce69::caseD_31` | 196 | | | | |
-| `0x0058b750` | `FUN_0058b750` | 9 | | | | |
-| `0x00592cd9` | `FUN_00592cd9` | 29 | | | | |
-| `0x0059c8e3` | `FUN_0059c8e3` | 151 | | | | |
-| `0x0059f659` | `OOAnalyzer::BFTile::meth_0x59f659` | 17 | | | | |
-| `0x0059f7db` | `OOAnalyzer::BFTile::meth_0x59f7db` | 37 | | | | |
-| `0x005b0199` | `FUN_005b0199` | 48 | | | | |
-| `0x005e60ce` | `FUN_005e60ce` | 14 | | | | |
-| `0x0061951e` | `OOAnalyzer::cls_0x61951e::cls_0x61951e` | 151 | | | | |
-| `0x00619b79` | `FUN_00619b79` | 13 | | | | |
-| `0x00619e62` | `FUN_00619e62` | 89 | | | | |
-| `0x00622bb3` | `OOAnalyzer::UIMessageQueue::meth_0x622bb3` | 83 | | | | |
-| `0x00622cad` | `OOAnalyzer::UIMessageQueue::meth_0x622cad` | 93 | | | | |
+| `0x004e9332` | `OOAnalyzer::UIImageSet::meth_0x4e9332` | 250 | `OOAnalyzer::UIControl::setIcon` | interface | confirmed | `GXMixer const&` overload: matches macOS `UIControl::setIcon` (release surface, `clearAll` on an empty set, copy the mixer, `setIconParms`); the copy constructor calls it at the macOS position. |
+| `0x004e9408` | `OOAnalyzer::cls_0x4e9408::cls_0x4e9408` | 309 | `msvc_std::deque<GXMixerChain>::operator_assign_0x4e9408` | library or compiler code | confirmed | Deque assignment (erase the surplus or copy and append); macOS `UIControl` copy constructor assigns a `deque<GXMixerChain>` there. |
+| `0x004e9a10` | `OOAnalyzer::UIElement::cls_0x63203c` | 147 | `OOAnalyzer::UIElement::UIElement` | interface | confirmed | `UIElement` copy constructor, an overload of `0x50f8e7`: macOS `UIControl` copy constructor calls `UIElement::UIElement` first. |
+| `0x004e9c4f` | `OOAnalyzer::cls_0x4e9408::meth_0x4e9c4f` | 309 | `msvc_std::deque<GXMixerChain>::erase_range_0x4e9c4f` | library or compiler code | confirmed | Deque `erase(first, last)`: moves the shorter side, destroys `vector<GXMixerLink>` elements, frees blocks, returns an iterator. |
+| `0x004e9cde` | `FUN_004e9cde` | 34 | `OOAnalyzer::UIRadioSet::addButton` | interface | confirmed | Matches macOS `UIRadioSet::addButton`: insert in the button list and set the button's set pointer (the field `removeButton` clears). |
+| `0x004e9d37` | `FUN_004e9d37` | 78 | `msvc_std::deque<GXMixerChain>::copy_0x4e9d37` | library or compiler code | confirmed | Copies a deque iterator range into another, assigning `vector<GXMixerLink>` elements across block boundaries. |
+| `0x004e9dbd` | `FUN_004e9dbd` | 62 | `msvc_std::deque<GXMixerChain>::copy_wrapper_0x4e9dbd` | library or compiler code | confirmed | Calls `copy_0x4e9d37` and returns the resulting iterator. |
+| `0x004e9fea` | `FUN_004e9fea` | 27 | `OOAnalyzer::UIScrollingRegion::setSelection` | interface | confirmed | Matches macOS `UIScrollingRegion::setSelection`: find the button by id, show it, `UIRadioSet::selectButton`; called by `repopulateObjList`. |
+| `0x004ea04f` | `FUN_004ea04f` | 146 | `ZTUI::general::convertAndEditEntityTypeVector` | interface | confirmed | Matches macOS: keep the types that are flagged and pass `entityTypeIsDisplayed`, free the by-value input vector. |
+| `0x004ede8c` | `FUN_004ede8c` | 142 | `OOAnalyzer::BFEntity::setDrawSelectionGraphic` | drawing | confirmed | Matches macOS `BFEntity::setDrawSelectionGraphic`: flag, tick count or -1 for a unit, `totalClear` the mixer chosen by footprint size. |
+| `0x004ee4c9` | `FUN_004ee4c9` | 62 | `ZTUI::multianimal::setSelection` | interface | confirmed | Matches macOS `multianimal::setSelection` (index in a tree, list box set selected); follows `animalinfo` show and hide in `setSelectedEntity`. Not `animalinfo::setAnimal`. |
+| `0x004ee5a3` | `FUN_004ee5a3` | 9 | `ZTUI::animalinfo::hide` | interface | confirmed | Hides element 6, which `animalinfo::show` shows; macOS calls it in the animal deselect branch. |
+| `0x004ee7fe` | `FUN_004ee7fe` | 64 | `ZTUI::habitatinfo::setSelection` | interface | confirmed | Matches macOS `habitatinfo::setSelection(ZTAnimal*)`: set the habitat, select the animal in the list box; called by `showAnimalInfo`. |
+| `0x004f8b35` | `FUN_004f8b35` | 92 | `OOAnalyzer::UBEntry::UBEntry` | simulation logic | confirmed | Undo entry constructor taking a string by value; macOS `ZTUndoBuffer::addAction` builds a `UBEntry` here. |
+| `0x004f8c1a` | `FUN_004f8c1a` | 71 | `msvc_std::list<UBEntry>::insert_0x4f8c1a` | library or compiler code | confirmed | List node insert copying a `UBEntry` and its string; the insert after the constructor in `addAction`. |
+| `0x004f9729` | `FUN_004f9729` | 23 | `ZTUI::general::arePlaquesShown` | interface | confirmed | Matches macOS `arePlaquesShown` (two elements visible); precedes `hidePlaques` in `cancelCurrentOperation`. |
+| `0x004fb08c` | `FUN_004fb08c` | 14 | `OOAnalyzer::ZTEcon::canAfford` | simulation logic | confirmed | Matches macOS `ZTEcon::canAfford`: true unless the cost is positive and above the cash; called by `fillTank` and `cancelTerraform`. |
+| `0x004fb8fe` | `FUN_004fb8fe` | 30 | `OOAnalyzer::ZTTankHeightMode::getMousePos` | interface | confirmed | Matches macOS `ZTTankHeightMode::getMousePos`: cursor position to client coordinates, third word zero. |
+| `0x004ff7dc` | `switchD_004ff7d5::caseD_0` | 419 | `OOAnalyzer::BFUIMgr::confirmDialog_tail_0x4ff7dc` | interface | confirmed | Split-off switch cases and modal message loop of `BFUIMgr::confirmDialog`; entered only from it. |
+| `0x00508bcc` | `OOAnalyzer::AI_cls_0x404fd6::meth_0x508bcc` | 33 | `msvc_std::set<ptr>::clear_0x508bcc` | library or compiler code | confirmed | Tree clear of the set that `selectTankMergeFence` then fills with `set<ptr>::insert_0x5b355e`. |
+| `0x0050abcc` | `FUN_0050abcc` | 56 | `msvc_std::find_pair_0x50abcc` | library or compiler code | confirmed | Linear search of a list for a two-word value; used by `confirmMergeHabitats` on the merged habitat pairs. |
+| `0x0050ac50` | `FUN_0050ac50` | 29 | `msvc_std::list16::insert_0x50ac50` | library or compiler code | confirmed | List insert of a 16-byte node holding a two-word value; same caller. |
+| `0x0050b74c` | `OOAnalyzer::AI_cls_0x404fd6::meth_0x50b74c` | 23 | `msvc_std::set<ptr>::_Erase_0x50b74c` | library or compiler code | confirmed | Recursive subtree erase used by `clear_0x508bcc` and the bulldozer mode destructor. |
+| `0x00589498` | `switchD_0041ce69::caseD_31` | 196 | `OOAnalyzer::BFApp::buildString_tail_0x589498` | interface | confirmed | Split-off format-specifier switch cases of `BFApp::buildString`, reached from its jump table. |
+| `0x0058b750` | `FUN_0058b750` | 9 | `ZTUI::staffinfo::hide` | interface | confirmed | Hides element `0x11`, which `staffinfo::show` shows; staff deselect branch. `ZTUI::init` calls it where macOS calls the identical `staffinfo::init`. |
+| `0x00592cd9` | `FUN_00592cd9` | 29 | `msvc_std::uninitialized_copy16_0x592cd9` | library or compiler code | confirmed | Uninitialized copy of 16-byte elements; used by the vector-of-vectors resize and insert. |
+| `0x0059c8e3` | `FUN_0059c8e3` | 151 | `ZTUI::general::countPanelsShown` | interface | confirmed | Matches macOS `countPanelsShown`: selected entity plus each visible panel; `cancelCurrentOperation` hides all layouts when positive. |
+| `0x0059f659` | `OOAnalyzer::BFTile::meth_0x59f659` | 17 | `msvc_std::tree24::lower_bound_0x59f659` | library or compiler code | confirmed | Lower bound by 16-bit key on the 24-byte-node map `recalcShowStats` fills with `tree24::insert_hint_0x5ab9f5`. |
+| `0x0059f7db` | `OOAnalyzer::BFTile::meth_0x59f7db` | 37 | `msvc_std::list<uint>::copy_ctor_0x59f7db` | library or compiler code | confirmed | Allocates a 12-byte head node and inserts the source list's range. |
+| `0x005b0199` | `FUN_005b0199` | 48 | `ZTUI::multiguest::setSelection` | interface | confirmed | Matches macOS `multiguest::setSelection` (index in a list, list box set selected); follows `guestinfo` show and hide. Not `guestinfo::setGuest`. |
+| `0x005e60ce` | `FUN_005e60ce` | 14 | `OOAnalyzer::ZTAssignHabitatMode::checkMouseOverEntity_tail_0x5e60ce` | interface | confirmed | Split-off branch of `ZTAssignHabitatMode::checkMouseOverEntity`; jumps back to its epilogue. |
+| `0x0061951e` | `OOAnalyzer::cls_0x61951e::cls_0x61951e` | 151 | `msvc_std::vector_rec16::ctor_capacity_0x61951e` | library or compiler code | confirmed | Allocates an empty vector with room for n 16-byte elements. |
+| `0x00619b79` | `FUN_00619b79` | 13 | `msvc_std::_Construct16_0x619b79` | library or compiler code | confirmed | Null-checked copy construction of one 16-byte element. |
+| `0x00619e62` | `FUN_00619e62` | 89 | `msvc_std::vector_vec16::uninitialized_fill_n_0x619e62` | library or compiler code | confirmed | Copy-constructs n vectors of 16-byte elements; called by `vector_vec16::resize_0x58e5b1`. |
+| `0x00622bb3` | `OOAnalyzer::UIMessageQueue::meth_0x622bb3` | 83 | `OOAnalyzer::UIListBox::moveSelectionUp` | interface | confirmed | Matches macOS `UIListBox::moveSelectionUp`; called by `moveTrickUp`. |
+| `0x00622cad` | `OOAnalyzer::UIMessageQueue::meth_0x622cad` | 93 | `OOAnalyzer::UIListBox::moveSelectionDown` | interface | confirmed | Matches macOS `UIListBox::moveSelectionDown`; called by `moveTrickDown`. |
 
 ## Stage 5: Boot and load, part 1
 
