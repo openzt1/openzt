@@ -80,16 +80,17 @@ use crate::{
     bfunit::truncated_sqrt,
     globals::get_module_base,
     std_trees, std_vectors,
+    type_setters::{is_cast_class, UNIT_TAG_RVA},
     util::{get_from_memory, low_byte_bool, position_in_tile, position_in_tile_xy, save_to_memory, virtual_method, world_to_tile},
-    vanilla_list,
+    vanilla_list, vanilla_pool,
     vanilla_rbtree::{rb_find, rb_map_insert_words, rb_set_erase, rb_set_insert, rb_tree_clear, rb_tree_destroy, SET_NODE_SIZE},
     vanilla_string::VanillaString,
-    vanilla_vector::construct_words,
+    vanilla_vector::{construct_words, push_word},
     ztmapview::BFTile,
 };
 use crate::bftile::layout::{
-    TILE_BUILDING_SLOT, TILE_FLAGS, TILE_HEIGHT, TILE_OCCUPANTS, TILE_POSITION, TILE_SAVED_PATH, TILE_SIZE, TILE_SLOPE, TILE_TANK_BIT, TILE_TERRAIN_CHANGED_BIT,
-    TILE_TERRAIN_TYPE,
+    TILE_BUILDING_SLOT, TILE_FLAGS, TILE_HEIGHT, TILE_OCCUPANTS, TILE_PAINTABLE, TILE_POSITION, TILE_SAVED_PATH, TILE_SIZE, TILE_SLOPE, TILE_TANK_BIT,
+    TILE_TERRAIN_CHANGED_BIT, TILE_TERRAIN_FLAGS, TILE_TERRAIN_TYPE, TILE_WATER_BITS,
 };
 
 /// `BFMap::getNeighbor(BFPos*, direction, dz)` (`0x0044048b`). It answers its output pointer in `EAX`, which every
@@ -105,6 +106,21 @@ pub(crate) const GET_ALL_POSITION_NEIGHBORS: FunctionDef<unsafe extern "thiscall
 
 /// `BFMap::~BFMap` (`0x0057cf19`), which has no `generated.rs` entry.
 pub(crate) const BFMAP_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x0057_cf19);
+
+/// `BFMap::getChangedTerrainBounds` (`0x004828a1`, missing from `generated.rs`).
+pub(crate) const GET_CHANGED_TERRAIN_BOUNDS: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut i32, *mut i32, *mut i32, u8)> =
+    FunctionDef::new(0x0048_28a1);
+
+/// `BFMap::validateSelection` (`0x004dccf6`, missing from `generated.rs`; subsumes its hot/cold split continuation
+/// `BFMap::validateSelection_tail_0x489303` at `0x00489303`).
+pub(crate) const VALIDATE_SELECTION: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32)> = FunctionDef::new(0x004d_ccf6);
+
+/// `BFMap::canAddPath` (`0x004dd8e8`, missing from `generated.rs`).
+pub(crate) const CAN_ADD_PATH: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const i32) -> bool> = FunctionDef::new(0x004d_d8e8);
+
+/// `BFMap::getBlockingEntities` (`0x004dfc95`, missing from `generated.rs`).
+pub(crate) const GET_BLOCKING_ENTITIES: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const i32, *mut u32) -> bool> =
+    FunctionDef::new(0x004d_fc95);
 
 /// `Sorter::releaseAnis` (`0x0057d1e9`), rendering-only helper called by `BFMap::~BFMap`.
 const SORTER_RELEASE_ANIS: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x0057_d1e9);
@@ -1099,6 +1115,182 @@ pub(crate) fn clear_tile_terrain(map: u32, pending: bool) {
     }
 }
 
+/// `BFMap::getChangedTerrainBounds` (`0x004828a1`): walks either the saved terrain map (`+0x3c`, `use_pending == false`)
+/// or the pending terrain map (`+0x4c`, `use_pending == true`), returning `(min_x, min_y, max(max_x - min_x, max_y - min_y))`.
+pub(crate) fn changed_terrain_bounds(map: u32, use_pending: bool) -> (i32, i32, i32) {
+    let mut min_x: i32 = get_from_memory(map + MAP_WIDTH);
+    let mut min_y: i32 = get_from_memory(map + MAP_HEIGHT);
+    let mut max_x: i32 = 0;
+    let mut max_y: i32 = 0;
+    let head: u32 = get_from_memory(map + if use_pending { MAP_PENDING_TERRAIN } else { MAP_SAVED_TERRAIN });
+    if head != 0 {
+        let mut node: u32 = get_from_memory(head + 8);
+        while node != head {
+            let key: u32 = get_from_memory(node + 0x10);
+            let x = (key as i32) >> 16;
+            let y = (key & 0xffff) as i32;
+            if x < min_x {
+                min_x = x;
+            }
+            if x > max_x {
+                max_x = x;
+            }
+            if y < min_y {
+                min_y = y;
+            }
+            if y > max_y {
+                max_y = y;
+            }
+            let right: u32 = get_from_memory(node + 0xc);
+            if right != 0 {
+                node = right;
+                loop {
+                    let left: u32 = get_from_memory(node + 8);
+                    if left == 0 {
+                        break;
+                    }
+                    node = left;
+                }
+            } else {
+                let mut parent: u32 = get_from_memory(node + 4);
+                while node == get_from_memory::<u32>(parent + 0xc) {
+                    node = parent;
+                    parent = get_from_memory(node + 4);
+                }
+                if get_from_memory::<u32>(node + 0xc) != parent {
+                    node = parent;
+                }
+            }
+        }
+    }
+    let dx = max_x.wrapping_sub(min_x);
+    let dy = max_y.wrapping_sub(min_y);
+    let span = if dx < dy { dy } else { dx };
+    (min_x, min_y, span)
+}
+
+/// `BFMap::validateSelection` (`0x004dccf6`, subsuming `validateSelection_tail_0x489303` at `0x00489303`): clears the
+/// invalid-tile vector at `map + 0x0`, then pushes every tile in the current selection rectangle that cannot be painted
+/// with `terrain` (except paintable tiles that already have `terrain`).
+pub(crate) fn validate_selection(map: u32, terrain: u32) {
+    let begin: u32 = get_from_memory(map);
+    save_to_memory(map + 4, begin);
+    let info = terrain_type_info(get_from_memory(base() + TERRAIN_MGR_RVA), terrain);
+    let mut y: i32 = get_from_memory(map + MAP_SELECTION_TOP);
+    while y < get_from_memory::<i32>(map + MAP_SELECTION_BOTTOM) {
+        let mut x: i32 = get_from_memory(map + MAP_SELECTION_LEFT);
+        while x < get_from_memory::<i32>(map + MAP_SELECTION_RIGHT) {
+            let tile = tile_at(map, x, y);
+            if tile != 0 {
+                let tile_terrain: u8 = get_from_memory(tile + TILE_TERRAIN_TYPE);
+                if !painting::can_paint(tile, info) && !(u32::from(tile_terrain) == terrain && get_from_memory::<u8>(tile + TILE_PAINTABLE) != 0) {
+                    push_word(map, tile, |old_begin, bytes| {
+                        vanilla_pool::free(old_begin, bytes);
+                    });
+                }
+            }
+            x = x.wrapping_add(1);
+        }
+        y = y.wrapping_add(1);
+    }
+}
+
+/// `BFMap::canAddPath` (`0x004dd8e8`): whether a path may be placed at world `position`: the tile must exist, be in the
+/// zoo, be flat or gently sloped on a single cardinal edge, and either be dry or paintable with terrain type `3`.
+pub(crate) fn can_add_path(map: u32, position: [i32; 3]) -> bool {
+    let tile = tile_at(map, world_to_tile(position[0]), world_to_tile(position[1]));
+    if tile == 0 || !bftile::is_in_zoo(tile, true) {
+        return false;
+    }
+    let slope: u8 = get_from_memory(tile + TILE_SLOPE);
+    if slope != 0 && !matches!(slope, 0x05 | 0x14 | 0x41 | 0x50) {
+        return false;
+    }
+    if get_from_memory::<u8>(tile + TILE_TERRAIN_FLAGS) & TILE_WATER_BITS == 0 {
+        return true;
+    }
+    let info = terrain_type_info(get_from_memory(base() + TERRAIN_MGR_RVA), 3);
+    painting::can_paint(tile, info)
+}
+
+/// `BFMap::getBlockingEntities` (`0x004dfc95`): populates `out_set` (`std::set<BFEntity*>`) with every entity blocking
+/// `entity` at world `position`, returning `true` if any blocking entity was found.
+pub(crate) fn get_blocking_entities(map: u32, entity: u32, position: [i32; 3], out_set: u32) -> bool {
+    if map == 0 || entity == 0 {
+        return false;
+    }
+    let mut fp = [0i32; 3];
+    let fp_ptr = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, *mut [i32; 3], u8) -> *const [i32; 3]>(entity, 0x94)(entity, &mut fp, 0) };
+    let fp = get_from_memory::<[i32; 3]>(fp_ptr as u32);
+    if fp[0] == 0 || fp[1] == 0 {
+        return false;
+    }
+    let mut pfp = [0i32; 3];
+    let pfp_ptr = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, *mut [i32; 3]) -> *const [i32; 3]>(entity, 0x98)(entity, &mut pfp) };
+    let pfp = get_from_memory::<[i32; 3]>(pfp_ptr as u32);
+
+    let mut wx = (32 - pfp[0].wrapping_mul(32)) / 2 + position[0];
+    let start_wy = (32 - pfp[1].wrapping_mul(32)) / 2 + position[1];
+    let entity_type: u32 = get_from_memory(entity + 0x128);
+    let is_unit = entity_type != 0 && is_cast_class(entity_type, UNIT_TAG_RVA);
+
+    let mut blocked = false;
+    for _ in 0..pfp[0] {
+        let mut wy = start_wy;
+        for _ in 0..pfp[1] {
+            let grid = world_to_grid([wx, wy, 0]);
+            let tile = tile_at(map, grid[0], grid[1]);
+            if tile != 0 && bftile::is_in_zoo(tile, true) {
+                let sx = wx % 64;
+                let sy = wy % 64;
+                if (0..64).contains(&sx) && (0..64).contains(&sy) {
+                    let slot = ((sx / 32) * 2 + (sy / 32)) as u32;
+                    let occ: u32 = get_from_memory(tile + TILE_OCCUPANTS + slot * 4);
+                    if occ != 0 {
+                        let walkable = is_unit && low_byte_bool(unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(occ, 0xb8)(occ, entity) });
+                        if !walkable {
+                            rb_set_insert(out_set, occ);
+                            blocked = true;
+                        }
+                    }
+                }
+                let head: u32 = get_from_memory(tile);
+                let mut has_non_transient = false;
+                if head != 0 {
+                    let mut node: u32 = get_from_memory(head);
+                    while node != head {
+                        let occupant_entity: u32 = get_from_memory(node + 8);
+                        let occ_type: u32 = get_from_memory(occupant_entity + 0x128);
+                        if get_from_memory::<u8>(occ_type + 0x6d) == 0 {
+                            has_non_transient = true;
+                            break;
+                        }
+                        node = get_from_memory(node);
+                    }
+                }
+                if has_non_transient {
+                    let mut node: u32 = get_from_memory(head);
+                    while node != head {
+                        let occupant_entity: u32 = get_from_memory(node + 8);
+                        let occ_is_unit = occupant_entity != 0 && {
+                            let occ_type: u32 = get_from_memory(occupant_entity + 0x128);
+                            occ_type != 0 && is_cast_class(occ_type, UNIT_TAG_RVA)
+                        };
+                        if occ_is_unit || !low_byte_bool(unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(occupant_entity, 0xb8)(occupant_entity, entity) }) {
+                            rb_set_insert(out_set, occupant_entity);
+                            blocked = true;
+                        }
+                        node = get_from_memory(node);
+                    }
+                }
+            }
+            wy = wy.wrapping_add(32);
+        }
+        wx = wx.wrapping_add(32);
+    }
+    blocked
+}
+
 #[detour_mod]
 mod map_detours {
     use super::*;
@@ -1209,6 +1401,29 @@ mod map_detours {
     #[detour(CLEAR_SAVED_PATH)]
     unsafe extern "thiscall" fn clear_saved_path_detour(this: *const u32, tile: u32) {
         clear_saved_path(this as u32, tile);
+    }
+
+    #[detour(GET_CHANGED_TERRAIN_BOUNDS)]
+    unsafe extern "thiscall" fn get_changed_terrain_bounds_detour(this: *const u32, min_x: *mut i32, min_y: *mut i32, max_span: *mut i32, use_pending: u8) {
+        let (x, y, span) = changed_terrain_bounds(this as u32, use_pending != 0);
+        save_to_memory(min_x as u32, x);
+        save_to_memory(min_y as u32, y);
+        save_to_memory(max_span as u32, span);
+    }
+
+    #[detour(VALIDATE_SELECTION)]
+    unsafe extern "thiscall" fn validate_selection_detour(this: *const u32, terrain: u32) {
+        validate_selection(this as u32, terrain);
+    }
+
+    #[detour(CAN_ADD_PATH)]
+    unsafe extern "thiscall" fn can_add_path_detour(this: *const u32, position: *const i32) -> bool {
+        can_add_path(this as u32, read_position(position))
+    }
+
+    #[detour(GET_BLOCKING_ENTITIES)]
+    unsafe extern "thiscall" fn get_blocking_entities_detour(this: *const u32, entity: *const u32, position: *const i32, out_set: *mut u32) -> bool {
+        get_blocking_entities(this as u32, entity as u32, read_position(position), out_set as u32)
     }
 
     #[detour(UPDATE_TERRAIN_COST)]

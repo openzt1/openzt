@@ -955,3 +955,300 @@ pub(crate) fn run_ztmapview_stage2_selection_and_removal_test(failure_log: &mut 
     reset_console();
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTMAPVIEW_STAGE3_PLACEMENT_CHECKS_LIVE`: verifies all 8 callable Stage 3 placement-check detours
+/// (`BFTile::hasSharedEntity`, `BFMap::canAddPath`, `BFMap::getChangedTerrainBounds`, `BFMap::validateSelection`
+/// [subsuming `0x489303`], `BFMap::getBlockingEntities`, `ZTMapView::checkLandPlacement`,
+/// `ZTMapView::checkFencePlacement`, `ZTMapView::getBaseTileUnderWaterSurface`) against `.vanilla()`, the Rust port,
+/// and `.hooked()` on the live zoo.
+pub(crate) fn run_ztmapview_stage3_placement_checks_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::{
+        bfentity::geometry::tile_at,
+        bfmap, bftile,
+        std_trees,
+        vanilla_rbtree::{rb_tree_destroy, SET_NODE_SIZE},
+        ztmapview::placement_checks,
+    };
+
+    let test_name = "ZTMAPVIEW_STAGE3_PLACEMENT_CHECKS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    for (name, enabled) in placement_checks::detour_status() {
+        if !enabled {
+            failures.push(format!("placement_checks detour {name} is not enabled"));
+        }
+    }
+
+    let view = crate::bfuimgr::map_view();
+    let map: u32 = get_from_memory(view + 0x360);
+    let width: i32 = get_from_memory(map + 0x2c);
+    let height: i32 = get_from_memory(map + 0x30);
+
+    // 1. BFTile::hasSharedEntity
+    {
+        let mut tiles = vec![0u32];
+        for &(x, y) in &[(0, 0), (1, 1), (5, 5), (10, 10), (10, 11), (11, 10), (15, 15), (20, 20), (width / 2, height / 2)] {
+            let t = tile_at(map, x, y);
+            if t != 0 {
+                tiles.push(t);
+            }
+        }
+        // Also include tiles under live entities so shared multi-tile entities are exercised.
+        for e in globals().ztworldmgr().entity_array().into_iter().take(20) {
+            let t = unsafe { crate::bfentity::geometry::get_tile(e) };
+            if t != 0 && !tiles.contains(&t) {
+                tiles.push(t);
+                let nb = bfmap::get_neighbor(map, t, 2);
+                if nb != 0 && !tiles.contains(&nb) {
+                    tiles.push(nb);
+                }
+            }
+        }
+        for &a in tiles.iter().filter(|&&t| t != 0).take(16) {
+            for &b in tiles.iter().take(16) {
+                let r0 = unsafe { bftile::HAS_SHARED_ENTITY.vanilla()(a as *const u32, b as *const u32) };
+                let r1 = bftile::has_shared_entity(a, b);
+                let r2 = unsafe { bftile::HAS_SHARED_ENTITY.hooked()(a as *const u32, b as *const u32) };
+                if r0 != r1 || r0 != r2 {
+                    failures.push(format!("hasSharedEntity({a:#x}, {b:#x}) mismatch: {r0}/{r1}/{r2}"));
+                    break;
+                }
+            }
+        }
+    }
+
+    // 2. BFMap::canAddPath
+    {
+        let coords = [
+            [-64, 0, 0],
+            [0, -64, 0],
+            [0, 0, 0],
+            [64 * 2, 64 * 2, 0],
+            [64 * (width / 2), 64 * (height / 2), 0],
+            [64 * (width / 2) + 32, 64 * (height / 2) + 32, 0],
+            [64 * width, 0, 0],
+            [0, 64 * height, 0],
+        ];
+        let mut all_positions: Vec<[i32; 3]> = coords.to_vec();
+        for x in (0..width).step_by(5) {
+            for y in (0..height).step_by(5) {
+                all_positions.push([x * 64 + 16, y * 64 + 16, 0]);
+            }
+        }
+        for pos in all_positions {
+            let r0 = unsafe { bfmap::CAN_ADD_PATH.vanilla()(map as *const u32, pos.as_ptr()) };
+            let r1 = bfmap::can_add_path(map, pos);
+            let r2 = unsafe { bfmap::CAN_ADD_PATH.hooked()(map as *const u32, pos.as_ptr()) };
+            if r0 != r1 || r0 != r2 {
+                failures.push(format!("canAddPath({pos:?}) mismatch: {r0}/{r1}/{r2}"));
+                break;
+            }
+        }
+    }
+
+    // 3. BFMap::getChangedTerrainBounds (both empty and populated saved-terrain tree)
+    {
+        let run_bounds = |use_pending: bool| -> Vec<(i32, i32, i32)> {
+            let mut out = Vec::new();
+            let (mut x0, mut y0, mut s0) = (0, 0, 0);
+            unsafe { bfmap::GET_CHANGED_TERRAIN_BOUNDS.vanilla()(map as *const u32, &mut x0, &mut y0, &mut s0, u8::from(use_pending)) };
+            out.push((x0, y0, s0));
+            out.push(bfmap::changed_terrain_bounds(map, use_pending));
+            let (mut x2, mut y2, mut s2) = (0, 0, 0);
+            unsafe { bfmap::GET_CHANGED_TERRAIN_BOUNDS.hooked()(map as *const u32, &mut x2, &mut y2, &mut s2, u8::from(use_pending)) };
+            out.push((x2, y2, s2));
+            out
+        };
+        for use_pending in [false, true] {
+            let snaps = run_bounds(use_pending);
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!("getChangedTerrainBounds(empty, use_pending={use_pending}) mismatch: {snaps:?}"));
+            }
+        }
+        let saved_count: u32 = get_from_memory(map + 0x40);
+        if saved_count == 0 {
+            for &(tx, ty) in &[(4, 6), (12, 5), (8, 15)] {
+                let t = tile_at(map, tx, ty);
+                if t != 0 {
+                    bfmap::save_tile_terrain(map, t);
+                }
+            }
+            let snaps = run_bounds(false);
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!("getChangedTerrainBounds(populated) mismatch: {snaps:?}"));
+            }
+            bfmap::clear_tile_terrain(map, false);
+        }
+    }
+
+    // 4. BFMap::validateSelection (subsuming validateSelection_tail_0x489303)
+    {
+        let orig_bounds: [i32; 4] = get_from_memory(map + 0x1c);
+        save_to_memory(map + 0x1c, [0i32, 0, 8.min(width), 8.min(height)]);
+        for terrain in [0u32, 1, 3, 14, 999] {
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                match pole {
+                    0 => unsafe { bfmap::VALIDATE_SELECTION.vanilla()(map as *const u32, terrain) },
+                    1 => bfmap::validate_selection(map, terrain),
+                    _ => unsafe { bfmap::VALIDATE_SELECTION.hooked()(map as *const u32, terrain) },
+                }
+                let begin: u32 = get_from_memory(map);
+                let end: u32 = get_from_memory(map + 4);
+                let mut tiles = Vec::new();
+                let mut cur = begin;
+                while cur != end {
+                    tiles.push(get_from_memory::<u32>(cur));
+                    cur = cur.wrapping_add(4);
+                }
+                snaps.push(tiles);
+            }
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!("validateSelection(terrain={terrain}) mismatch: lens {}/{}/{}", snaps[0].len(), snaps[1].len(), snaps[2].len()));
+            }
+        }
+        save_to_memory(map + 0x1c, orig_bounds);
+        save_to_memory(map + 4, get_from_memory::<u32>(map));
+    }
+
+    // 5. BFMap::getBlockingEntities
+    {
+        let read_ptr_set = |set_ptr: u32| -> Vec<u32> {
+            let head: u32 = get_from_memory(set_ptr);
+            let mut out = Vec::new();
+            if head == 0 {
+                return out;
+            }
+            let mut node: u32 = get_from_memory(head + 8);
+            while node != head {
+                out.push(get_from_memory::<u32>(node + 0x10));
+                let right: u32 = get_from_memory(node + 0xc);
+                if right != 0 {
+                    node = right;
+                    loop {
+                        let left: u32 = get_from_memory(node + 8);
+                        if left == 0 {
+                            break;
+                        }
+                        node = left;
+                    }
+                } else {
+                    let mut parent: u32 = get_from_memory(node + 4);
+                    while node == get_from_memory::<u32>(parent + 0xc) {
+                        node = parent;
+                        parent = get_from_memory(node + 4);
+                    }
+                    if get_from_memory::<u32>(node + 0xc) != parent {
+                        node = parent;
+                    }
+                }
+            }
+            out
+        };
+
+        let sample_entities: Vec<u32> = globals().ztworldmgr().entity_array().into_iter().take(12).collect();
+        for &e in &sample_entities {
+            let epos: [i32; 3] = [get_from_memory(e + 0x114), get_from_memory(e + 0x118), get_from_memory(e + 0x11c)];
+            for pos in [epos, [64 * (width / 2), 64 * (height / 2), 0], [0, 0, 0]] {
+                let mut snaps = Vec::new();
+                for pole in 0..3 {
+                    let mut set_buf = [0u32; 4];
+                    let set_ptr = set_buf.as_mut_ptr() as u32;
+                    std_trees::construct_int_float_map(set_ptr, 0);
+                    let res = match pole {
+                        0 => unsafe { bfmap::GET_BLOCKING_ENTITIES.vanilla()(map as *const u32, e as *const u32, pos.as_ptr(), set_ptr as *mut u32) },
+                        1 => bfmap::get_blocking_entities(map, e, pos, set_ptr),
+                        _ => unsafe { bfmap::GET_BLOCKING_ENTITIES.hooked()(map as *const u32, e as *const u32, pos.as_ptr(), set_ptr as *mut u32) },
+                    };
+                    let items = read_ptr_set(set_ptr);
+                    rb_tree_destroy(set_ptr, SET_NODE_SIZE);
+                    snaps.push((res, items));
+                }
+                if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                    failures.push(format!("getBlockingEntities(e={e:#x}, pos={pos:?}) mismatch: {snaps:x?}"));
+                    break;
+                }
+            }
+        }
+    }
+
+    // 6. ZTMapView::checkLandPlacement
+    {
+        let mut entities = vec![0u32];
+        entities.extend(globals().ztworldmgr().entity_array().into_iter().take(30));
+        for e in entities {
+            let r0 = unsafe { placement_checks::CHECK_LAND_PLACEMENT.vanilla()(view as *const u32, e as *const u32, std::ptr::null()) };
+            let r1 = placement_checks::check_land_placement(e);
+            let r2 = unsafe { placement_checks::CHECK_LAND_PLACEMENT.hooked()(view as *const u32, e as *const u32, std::ptr::null()) };
+            if r0 != r1 || r0 != r2 {
+                failures.push(format!("checkLandPlacement({e:#x}) mismatch: {r0}/{r1}/{r2}"));
+                break;
+            }
+        }
+    }
+
+    // 7. ZTMapView::checkFencePlacement
+    {
+        let orig_dir: i32 = get_from_memory(view + 0x35c);
+        let orig_3ac: u8 = get_from_memory(view + 0x3ac);
+        let fences: Vec<u32> = globals()
+            .ztworldmgr()
+            .entity_array()
+            .into_iter()
+            .filter(|&e| {
+                let et: u32 = get_from_memory(e + 0x128);
+                et != 0 && crate::type_setters::is_cast_class(et, crate::type_setters::FENCE_TAG_RVA)
+            })
+            .take(6)
+            .collect();
+        for &f in &fences {
+            let f_tile = unsafe { crate::bfentity::geometry::get_tile(f) };
+            let test_tiles = [f_tile, tile_at(map, 0, 0), tile_at(map, width / 2, height / 2)];
+            for &t in &test_tiles {
+                if t == 0 {
+                    continue;
+                }
+                let tx: i32 = get_from_memory(t + 0x34);
+                let ty: i32 = get_from_memory(t + 0x38);
+                for &dir in &[-1, 0, 2, 4, 6] {
+                    for &flag in &[0u8, 1u8] {
+                        save_to_memory(view + 0x35c, dir);
+                        save_to_memory(view + 0x3ac, flag);
+                        let r0 = unsafe { placement_checks::CHECK_FENCE_PLACEMENT.vanilla()(view as *const u32, f as *const u32, t as *const u32, tx, ty, 0) };
+                        let r1 = placement_checks::check_fence_placement(view, f, t, tx, ty);
+                        let r2 = unsafe { placement_checks::CHECK_FENCE_PLACEMENT.hooked()(view as *const u32, f as *const u32, t as *const u32, tx, ty, 0) };
+                        if r0 != r1 || r0 != r2 {
+                            failures.push(format!("checkFencePlacement(f={f:#x}, t={t:#x}, dir={dir}, flag={flag}) mismatch: {r0}/{r1}/{r2}"));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        save_to_memory(view + 0x35c, orig_dir);
+        save_to_memory(view + 0x3ac, orig_3ac);
+    }
+
+    // 8. ZTMapView::getBaseTileUnderWaterSurface
+    {
+        let orig_rot: i32 = get_from_memory(map + 0x10);
+        for rot in 0..4 {
+            save_to_memory(map + 0x10, rot);
+            for &(sx, sy) in &[(-50, -50), (0, 0), (160, 120), (320, 240), (480, 360)] {
+                let mut p0 = [-1i32; 3];
+                let mut p1 = [-1i32; 3];
+                let mut p2 = [-1i32; 3];
+                let t0 = unsafe { placement_checks::GET_BASE_TILE_UNDER_WATER_SURFACE.vanilla()(view as *const u32, p0.as_mut_ptr(), sx, sy) } as u32;
+                let t1 = placement_checks::get_base_tile_under_water_surface(view, p1.as_mut_ptr() as u32, sx, sy);
+                let t2 = unsafe { placement_checks::GET_BASE_TILE_UNDER_WATER_SURFACE.hooked()(view as *const u32, p2.as_mut_ptr(), sx, sy) } as u32;
+                if t0 != t1 || t0 != t2 || p0 != p1 || p0 != p2 {
+                    failures.push(format!("getBaseTileUnderWaterSurface(rot={rot}, {sx},{sy}) mismatch: t={t0:#x}/{t1:#x}/{t2:#x} p={p0:?}/{p1:?}/{p2:?}"));
+                    break;
+                }
+            }
+        }
+        save_to_memory(map + 0x10, orig_rot);
+    }
+
+    finish_test(test_name, failures, failure_log)
+}

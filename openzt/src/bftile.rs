@@ -88,6 +88,24 @@ pub(crate) fn is_in_zoo(tile: u32, allow_dev_mode: bool) -> bool {
 /// `void` `generated.rs` entry does not say.
 pub(crate) const CAN_CHANGE_ELEVATION_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef::new(0x0045_d92d);
 
+/// `BFTile::hasSharedEntity` (`0x004e04ee`, missing from `generated.rs`).
+pub(crate) const HAS_SHARED_ENTITY: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> bool> = FunctionDef::new(0x004e_04ee);
+
+/// `BFTile::hasSharedEntity` (`0x004e04ee`): whether any non-null occupant in this tile's 2x2 occupant slots
+/// (`+0x04..+0x14`) also appears in `other`'s 2x2 occupant slots.
+pub(crate) fn has_shared_entity(tile: u32, other: u32) -> bool {
+    if tile == 0 || other == 0 {
+        return false;
+    }
+    for i in 0..4 {
+        let entity = occupant(tile, i);
+        if entity != 0 && (0..4).any(|j| occupant(other, j) == entity) {
+            return true;
+        }
+    }
+    false
+}
+
 fn occupant(tile: u32, slot: u32) -> u32 {
     get_from_memory(tile + TILE_OCCUPANTS + slot * 4)
 }
@@ -647,6 +665,11 @@ mod detours {
     #[detour(EXPAND_RECT)]
     unsafe extern "cdecl" fn expand_rect_detour(rect: *const u32, image: *const u32, zoom: i32) {
         expand_rect(rect as u32, image as u32, zoom);
+    }
+
+    #[detour(HAS_SHARED_ENTITY)]
+    unsafe extern "thiscall" fn has_shared_entity_detour(this: *const u32, other: *const u32) -> bool {
+        has_shared_entity(this as u32, other as u32)
     }
 }
 

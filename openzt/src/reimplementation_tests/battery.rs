@@ -1723,6 +1723,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTMAPVIEW_CHECK_TANK_PLACEMENT_REAL_VS_PORT", run: tests::ztmapview::run_ztmapview_check_tank_placement_test },
             RegisteredTest { name: "ZTMAPVIEW_TEMP_ENTITIES_LIVE", run: tests::ztmapview::run_ztmapview_temp_entities_live_test },
             RegisteredTest { name: "ZTMAPVIEW_STAGE2_CONTAINERS_AND_UNDO_LIVE", run: tests::ztmapview::run_ztmapview_stage2_containers_and_undo_test },
+            RegisteredTest { name: "ZTMAPVIEW_STAGE3_PLACEMENT_CHECKS_LIVE", run: tests::ztmapview::run_ztmapview_stage3_placement_checks_test },
         // ZTShowScriptMgr/ZTShow live coverage: all three need a real, loaded zoo - Group 1
         // (ADD_SCRIPT/CHECK_PENDING_SCRIPTS) needs a live GLOBAL_ZTGameMgr for GET_DATE, Groups 2/3
         // need real GLOBAL_ZTHabitatMgr/GLOBAL_ZTWorldMgr data.
