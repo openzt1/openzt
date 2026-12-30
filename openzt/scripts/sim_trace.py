@@ -7,6 +7,8 @@
     py openzt/scripts/sim_trace.py --record             # which vanilla functions a ported run enters
     py openzt/scripts/sim_trace.py --suite              # run every script in sim_scripts/ (vanilla vs vanilla)
     py openzt/scripts/sim_trace.py --suite --b port     # run every script in sim_scripts/ (vanilla vs port)
+    py openzt/scripts/sim_trace.py --suite --save-golden # save verified vanilla golden traces outside git
+    py openzt/scripts/sim_trace.py --suite --golden      # compare port against saved golden traces (no vanilla launch)
     py openzt/scripts/sim_trace.py --suite --record vanilla  # record functions entered across the suite
     py openzt/scripts/sim_trace.py --saves --timeout 3600    # every save in Saved Games, vanilla twice and the port
     py openzt/scripts/sim_trace.py --saves --record vanilla --timeout 3600  # record functions entered across the saves
@@ -27,7 +29,10 @@ that a run reads back.
 import argparse
 import bisect
 import contextlib
+import datetime
+import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -45,6 +50,8 @@ VANILLA_OFF = "*,!resource_manager,!reimplementation_tests"
 CALL_GRAPH = ROOT / "private" / "resources" / "call_graph.tsv"
 SCRIPTS_DIR = ROOT / "openzt" / "resources" / "test" / "sim_scripts"
 SCRIPT_NOISE_ALLOWLIST = SCRIPTS_DIR / "noise_sites.txt"
+DEFAULT_GOLDEN_DIR = Path(os.environ.get("OPENZT_GOLDEN_DIR") or (ROOT / "target" / "sim" / "golden"))
+GOLDEN_SCHEMA_VERSION = 1
 
 
 DEFAULT_JOBS = 4
@@ -170,11 +177,142 @@ def run(side, label, args, dump=None, mask=None, record=False):
     text = status.read_text() if status.exists() else "no status file: the game exited before finishing"
     if code != 0 or text != "ok":
         sys.exit(f"{label}: exit {code:#x}: {text}")
+    rows = parse_trace_file(folder / "trace.tsv")
+    return folder, rows
+
+
+def parse_trace_file(path):
+    """Reads `trace.tsv` into `{tick: (rng, length, digest)}`."""
     rows = {}
-    for line in (folder / "trace.tsv").read_text().splitlines():
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
         tick, rng, length, digest = line.split("\t")
         rows[int(tick)] = (rng, int(length), digest)
-    return folder, rows
+    return rows
+
+
+def git_commit_info():
+    """Returns `(commit_sha, dirty)` for the repo, or `('unknown', None)` if git is unavailable."""
+    try:
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, timeout=10, check=False
+        )
+        commit = head.stdout.strip() if head.returncode == 0 and head.stdout.strip() else "unknown"
+    except OSError:
+        return "unknown", None
+    try:
+        status = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, timeout=10, check=False
+        )
+        dirty = bool(status.stdout.strip()) if status.returncode == 0 else None
+    except OSError:
+        dirty = None
+    return commit, dirty
+
+
+def resource_manager_enabled(detours_off):
+    """Whether `resource_manager` detours stay on under an `OPENZT_DETOURS_OFF` spec."""
+    if not detours_off:
+        return True
+    tokens = [tok.strip() for tok in detours_off.split(",") if tok.strip()]
+    if "*" in tokens:
+        return "!resource_manager" in tokens
+    return "resource_manager" not in tokens
+
+
+def file_sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def golden_entry_dir(golden_dir, args, script_path=None):
+    """Directory holding one saved golden trace (`meta.json`, `trace.tsv`, optional `actions.tsv`, `mask.txt`)."""
+    base = Path(golden_dir)
+    if script_path is not None:
+        return base / Path(script_path).stem
+    safe_zoo = Path(args.zoo).stem.replace(" ", "_") if args.zoo else "default"
+    return base / f"{safe_zoo}_t{args.ticks}_dt{args.dt}_se{args.save_every}"
+
+
+def save_golden_trace(entry_dir, folder, mask_path, args, script_path, commit_info):
+    """Writes a verified vanilla trace and its metadata into `entry_dir`."""
+    entry_dir = Path(entry_dir)
+    entry_dir.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = entry_dir.parent / f".{entry_dir.name}.tmp.{os.getpid()}.{threading.get_ident()}"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True)
+    try:
+        shutil.copyfile(folder / "trace.tsv", tmp_dir / "trace.tsv")
+        actions_src = folder / "actions.tsv"
+        if actions_src.exists():
+            shutil.copyfile(actions_src, tmp_dir / "actions.tsv")
+        shutil.copyfile(mask_path, tmp_dir / "mask.txt")
+        noise_mask = [line.strip() for line in Path(mask_path).read_text(encoding="utf-8").splitlines() if line.strip()]
+        commit, dirty = commit_info
+        meta = {
+            "schema_version": GOLDEN_SCHEMA_VERSION,
+            "commit": commit,
+            "commit_dirty": dirty,
+            "created_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "side": "vanilla",
+            "arena": True,
+            "resource_manager": resource_manager_enabled(VANILLA_OFF),
+            "detours_off": VANILLA_OFF,
+            "poison": bool(args.poison),
+            "real_clock": bool(args.real_clock),
+            "zoo": args.zoo,
+            "ticks": args.ticks,
+            "dt": args.dt,
+            "save_every": args.save_every,
+            "script": Path(script_path).name if script_path else None,
+            "script_sha256": file_sha256(script_path) if script_path else None,
+            "noise_mask": noise_mask,
+        }
+        (tmp_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        shutil.rmtree(entry_dir, ignore_errors=True)
+        tmp_dir.rename(entry_dir)
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+    return meta
+
+
+def load_golden_trace(entry_dir, args, script_path=None):
+    """Loads a saved golden trace from `entry_dir` and checks it matches the requested run settings."""
+    entry_dir = Path(entry_dir)
+    meta_path = entry_dir / "meta.json"
+    trace_path = entry_dir / "trace.tsv"
+    if not meta_path.exists() or not trace_path.exists():
+        sys.exit(f"missing golden trace in {entry_dir} (run with --save-golden first)")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    if meta.get("schema_version") != GOLDEN_SCHEMA_VERSION:
+        sys.exit(f"{meta_path}: unsupported schema_version {meta.get('schema_version')!r}")
+    if script_path is not None:
+        if not (entry_dir / "actions.tsv").exists():
+            sys.exit(f"{entry_dir}: missing actions.tsv for scripted golden trace")
+        expected_sha = file_sha256(script_path)
+        if meta.get("script_sha256") != expected_sha:
+            sys.exit(f"{entry_dir}: script {Path(script_path).name} changed since golden trace was saved; rerun --save-golden")
+    checks = [
+        ("arena", True),
+        ("zoo", args.zoo),
+        ("ticks", args.ticks),
+        ("dt", args.dt),
+        ("save_every", args.save_every),
+        ("poison", bool(args.poison)),
+        ("real_clock", bool(args.real_clock)),
+    ]
+    for field, current in checks:
+        if meta.get(field) != current:
+            sys.exit(f"{entry_dir}: golden trace {field}={meta.get(field)!r} does not match current run {current!r}")
+    return meta, parse_trace_file(trace_path)
+
+
+def diff_traces(rows_a, rows_b):
+    """Returns `(compared_ticks, bad_ticks)` comparing every tick in either trace."""
+    all_ticks = sorted(rows_a.keys() | rows_b.keys())
+    bad = [t for t in all_ticks if rows_a.get(t) != rows_b.get(t)]
+    return all_ticks, bad
 
 
 def functions():
@@ -431,6 +569,10 @@ def run_suite(args):
     allowlist_sites = load_script_noise_allowlist()
     mask_cache = {}
     record = bool(args.record)
+    save_golden = bool(args.save_golden)
+    use_golden = bool(args.golden)
+    golden_root = Path(args.golden_dir)
+    commit_info = git_commit_info() if save_golden else None
     suite_t0 = time.monotonic()
 
     def run_script(idx, script_path):
@@ -444,16 +586,21 @@ def run_suite(args):
         s_args.zoo = args.zoo if args.zoo is not None else header.get("zoo")
         zoo_stem = Path(s_args.zoo).stem if s_args.zoo else "default"
 
+        pair_desc = f"golden vs {s_args.b}" if use_golden else f"{s_args.a} vs {s_args.b}"
+        extra_desc = ""
+        if record:
+            extra_desc = f", record={args.record}"
+        elif save_golden:
+            extra_desc = ", save-golden"
         print(f"\n[{idx}/{len(scripts)}] {script_path.name} ({zoo_stem}, ticks={s_args.ticks}, dt={s_args.dt}, "
-              f"save_every={s_args.save_every}, {s_args.a} vs {s_args.b}"
-              f"{', record=' + args.record if record else ''})")
+              f"save_every={s_args.save_every}, {pair_desc}{extra_desc})")
 
         if s_args.zoo and not (GAME / s_args.zoo).exists():
             print(f"SKIPPED: {s_args.zoo} is not on this machine")
             return {
                 "script": script_path.name, "zoo": zoo_stem, "ticks": s_args.ticks, "dt": s_args.dt,
                 "actions": "-", "compared": 0, "diffs": 0, "first_diff": "-",
-                "funcs": "-", "status": "SKIPPED", "elapsed": time.monotonic() - t0, "ok": None,
+                "funcs": "-", "status": "SKIPPED", "elapsed": time.monotonic() - t0, "ok": None, "meta": None,
             }
 
         bad_tick = next(((ln, tk) for ln, tk in script_ticks if tk > s_args.ticks), None)
@@ -462,15 +609,23 @@ def run_suite(args):
                 "script": script_path.name, "zoo": zoo_stem, "ticks": s_args.ticks, "dt": s_args.dt,
                 "actions": f"0/{len(script_ticks)}", "compared": 0, "diffs": 0, "first_diff": "-",
                 "funcs": "-", "status": f"ERR(tick {bad_tick[1]}>{s_args.ticks})", "elapsed": time.monotonic() - t0,
-                "ok": False,
+                "ok": False, "meta": None,
             }
 
         try:
-            mask_a = learn_mask_cached(s_args.a, s_args.zoo, s_args, allowlist_sites, mask_cache, starts, rows)
-            mask_b = learn_mask_cached(s_args.b, s_args.zoo, s_args, allowlist_sites, mask_cache, starts, rows)
             slug = script_path.stem
-            folder_a, rows_a = run(s_args.a, f"suite_{slug}_a_{s_args.a}", s_args, mask=mask_a)
-            folder_b, rows_b = run(s_args.b, f"suite_{slug}_b_{s_args.b}", s_args, mask=mask_b, record=record)
+            meta = None
+            if use_golden:
+                entry_dir = golden_entry_dir(golden_root, s_args, script_path)
+                meta, rows_a = load_golden_trace(entry_dir, s_args, script_path)
+                folder_a = entry_dir
+                mask_b = learn_mask_cached(s_args.b, s_args.zoo, s_args, allowlist_sites, mask_cache, starts, rows)
+                folder_b, rows_b = run(s_args.b, f"suite_{slug}_b_{s_args.b}", s_args, mask=mask_b)
+            else:
+                mask_a = learn_mask_cached(s_args.a, s_args.zoo, s_args, allowlist_sites, mask_cache, starts, rows)
+                mask_b = learn_mask_cached(s_args.b, s_args.zoo, s_args, allowlist_sites, mask_cache, starts, rows)
+                folder_a, rows_a = run(s_args.a, f"suite_{slug}_a_{s_args.a}", s_args, mask=mask_a)
+                folder_b, rows_b = run(s_args.b, f"suite_{slug}_b_{s_args.b}", s_args, mask=mask_b, record=record)
             funcs_str = "-"
             if record:
                 total_f, tick_f = save_record(folder_b, s_args.b, s_args.zoo, label=slug)
@@ -478,11 +633,15 @@ def run_suite(args):
             actions_ok = compare_actions(folder_a, folder_b)
             actions_rows = (folder_a / "actions.tsv").read_text(encoding="utf-8").splitlines()
             n_actions = max(0, len(actions_rows) - 1)
-            shared = sorted(rows_a.keys() & rows_b.keys())
-            bad = [t for t in shared if rows_a[t] != rows_b[t]]
+            shared, bad = diff_traces(rows_a, rows_b)
             ok = actions_ok and not bad
+            if save_golden and ok:
+                entry_dir = golden_entry_dir(golden_root, s_args, script_path)
+                meta = save_golden_trace(entry_dir, folder_a, mask_a, s_args, script_path, commit_info)
+                print(f"saved golden trace: {entry_dir} (commit={meta['commit'][:12]}, "
+                      f"arena={meta['arena']}, resource_manager={meta['resource_manager']})")
             if not bad and actions_ok:
-                status = "PASS"
+                status = "SAVED" if save_golden else "PASS"
             elif bad and not actions_ok:
                 status = f"FAIL(act,@{bad[0]})"
             elif bad:
@@ -494,14 +653,14 @@ def run_suite(args):
                 "actions": f"{n_actions}" + ("" if actions_ok else "!"),
                 "compared": len(shared), "diffs": len(bad),
                 "first_diff": str(bad[0]) if bad else "-",
-                "funcs": funcs_str, "status": status, "elapsed": time.monotonic() - t0, "ok": ok,
+                "funcs": funcs_str, "status": status, "elapsed": time.monotonic() - t0, "ok": ok, "meta": meta,
             }
         except SystemExit as exc:
             print(f"ERROR: {exc}")
             return {
                 "script": script_path.name, "zoo": zoo_stem, "ticks": s_args.ticks, "dt": s_args.dt,
                 "actions": "-", "compared": 0, "diffs": 0, "first_diff": "-",
-                "funcs": "-", "status": "ERROR", "elapsed": time.monotonic() - t0, "ok": False,
+                "funcs": "-", "status": "ERROR", "elapsed": time.monotonic() - t0, "ok": False, "meta": None,
             }
 
     def cost(item):
@@ -520,7 +679,14 @@ def run_suite(args):
     failed = len(results) - passed - skipped
 
     print("\n" + "=" * 108)
-    mode_desc = f"record={args.record}" if record else f"{args.a} vs {args.b}"
+    if record:
+        mode_desc = f"record={args.record}"
+    elif save_golden:
+        mode_desc = f"save-golden -> {golden_root}"
+    elif use_golden:
+        mode_desc = f"golden({golden_root}) vs {args.b}"
+    else:
+        mode_desc = f"{args.a} vs {args.b}"
     print(f"SIM SCRIPT SUITE SUMMARY ({mode_desc})")
     print("=" * 108)
     hdr_cols = ["Script", "Zoo", "Ticks", "dt", "Acts", "Cmp", "Diff", "First", "Time", "Status"]
@@ -548,6 +714,13 @@ def run_suite(args):
         print(fmt_row(row))
     print("-" * 108)
     print(f"Total: {len(results)} scripts, {passed} passed, {failed} failed, {skipped} skipped, {total_elapsed:.1f}s")
+    if save_golden or use_golden:
+        metas = [r["meta"] for r in results if r.get("meta")]
+        if metas:
+            commits = sorted({m["commit"] for m in metas})
+            arenas = sorted({m["arena"] for m in metas})
+            rms = sorted({m["resource_manager"] for m in metas})
+            print(f"Golden dir: {golden_root} (commit={','.join(commits)}, arena={arenas}, resource_manager={rms})")
     if record:
         sim = ROOT / "target" / "sim"
         merged = sim / "executed.tsv"
@@ -723,7 +896,7 @@ def compare_draws(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--a", choices=["vanilla", "port"], default="vanilla")
-    parser.add_argument("--b", choices=["vanilla", "port"], default="vanilla")
+    parser.add_argument("--b", choices=["vanilla", "port"], default=None)
     parser.add_argument("--ticks", type=int, default=None, help="number of ticks to run (default: script header or 200)")
     parser.add_argument("--dt", type=int, default=None, help="milliseconds per tick (default: script header or 55)")
     parser.add_argument("--save-every", type=int, default=None, help="capture save every N ticks (default: script header or 1)")
@@ -735,6 +908,12 @@ def main():
     parser.add_argument("--draw-limit", type=int, default=60, help="draws listed per side when the sides differ")
     parser.add_argument("--record", nargs="?", const="port", choices=["vanilla", "port"],
                         help="compare a recorded run of this side (default port) with an unrecorded one; ignores --a/--b")
+    parser.add_argument("--save-golden", action="store_true",
+                        help="run vanilla twice to verify determinism and save golden trace(s) outside git")
+    parser.add_argument("--golden", action="store_true",
+                        help="compare against saved golden trace(s) without launching vanilla (defaults --b to port)")
+    parser.add_argument("--golden-dir", default=str(DEFAULT_GOLDEN_DIR),
+                        help=f"directory for golden traces (default: {DEFAULT_GOLDEN_DIR} or OPENZT_GOLDEN_DIR)")
     parser.add_argument("--real-clock", action="store_true")
     parser.add_argument("--off", help="switch these port detours off on the port side (an OPENZT_DETOURS_OFF spec)")
     parser.add_argument("--script", help="run scripted player actions from this file (OPENZT_SIM_SCRIPT)")
@@ -758,6 +937,14 @@ def main():
 
 
 def dispatch(parser, args):
+    if args.save_golden and args.golden:
+        parser.error("--save-golden and --golden are mutually exclusive")
+    if (args.save_golden or args.golden) and (args.record or args.draws or args.saves):
+        parser.error("--save-golden/--golden cannot be combined with --record, --draws or --saves")
+    if args.b is None:
+        args.b = "port" if args.golden else "vanilla"
+    if args.save_golden:
+        args.a = args.b = "vanilla"
     if args.saves:
         if args.script or args.suite or args.draws:
             parser.error("--saves runs on its own")
@@ -820,6 +1007,41 @@ def dispatch(parser, args):
 
     starts, rows = functions()
     allowlist_sites = load_script_noise_allowlist() if args.script else []
+    script_path = Path(args.script) if args.script else None
+    entry_dir = golden_entry_dir(Path(args.golden_dir), args, script_path) if (args.golden or args.save_golden) else None
+
+    if args.golden:
+        meta, rows_a = load_golden_trace(entry_dir, args, script_path)
+        print(f"loaded golden trace: {entry_dir} (commit={meta['commit']}, "
+              f"arena={meta['arena']}, resource_manager={meta['resource_manager']})")
+        # Learn noise mask ONLY for side B (port); never launch vanilla.
+        learn = argparse.Namespace(**{**vars(args), "ticks": 0, "save_every": 1, "script": None})
+        first, second = parallel([
+            lambda: run(args.b, f"{args.b}_load_1", learn, dump=0)[0],
+            lambda: run(args.b, f"{args.b}_load_2", learn, dump=0)[0],
+        ])
+        load_sites = noise_sites(first, second, tick=0)
+        sites = sorted(set(load_sites) | set(allowlist_sites))
+        mask_b = ROOT / "target" / "sim" / f"mask_{args.b}.txt"
+        mask_b.write_text("".join(f"{site:#x}\n" for site in sites))
+        extra = f" (+{len(allowlist_sites)} allowlisted)" if allowlist_sites else ""
+        print(f"{args.b} noise mask: {len(load_sites)} load write sites{extra}: "
+              f"{', '.join(name_of(s, starts, rows) for s in sites)}")
+        b, rows_b = run(args.b, f"b_{args.b}", args, mask=mask_b)
+        actions_ok = compare_actions(entry_dir, b) if args.script else True
+        shared, bad = diff_traces(rows_a, rows_b)
+        both = [t for t in shared if t in rows_a and t in rows_b]
+        rng_bad = [t for t in both if rows_a[t][0] != rows_b[t][0]]
+        size_bad = [t for t in both if rows_a[t][1] != rows_b[t][1]]
+        last_size = rows_a[both[-1]][1] if both else 0
+        print(f"{len(shared)} ticks compared: {len(bad)} differ; first RNG difference {rng_bad[:1] or 'none'}, "
+              f"first length difference {size_bad[:1] or 'none'}; save {last_size} bytes")
+        if not bad:
+            return 0 if actions_ok else 1
+        print(f"golden trace mismatch (commit={meta['commit']}, arena={meta['arena']}, "
+              f"resource_manager={meta['resource_manager']}); rerun without --golden to dump both sides at tick {bad[0]}")
+        return 1
+
     masks = {}
     # Learn noise masks strictly from two tick-0 loads (no script running). Any noise site that only
     # scripted runs show must be explicitly listed with its reason in `noise_sites.txt`.
@@ -845,14 +1067,18 @@ def dispatch(parser, args):
         label = Path(args.script).stem if args.script else None
         save_record(b, args.b, args.zoo, label=label)
     actions_ok = compare_actions(a, b) if args.script else True
-    shared = sorted(rows_a.keys() & rows_b.keys())
-    bad = [t for t in shared if rows_a[t] != rows_b[t]]
-    rng_bad = [t for t in shared if rows_a[t][0] != rows_b[t][0]]
-    size_bad = [t for t in shared if rows_a[t][1] != rows_b[t][1]]
+    shared, bad = diff_traces(rows_a, rows_b)
+    both = [t for t in shared if t in rows_a and t in rows_b]
+    rng_bad = [t for t in both if rows_a[t][0] != rows_b[t][0]]
+    size_bad = [t for t in both if rows_a[t][1] != rows_b[t][1]]
     print(f"{len(shared)} ticks compared: {len(bad)} differ; first RNG difference {rng_bad[:1] or 'none'}, "
-          f"first length difference {size_bad[:1] or 'none'}; save {rows_a[shared[-1]][1]} bytes")
+          f"first length difference {size_bad[:1] or 'none'}; save {rows_a[both[-1]][1]} bytes")
     print(f"distinct states seen in run A: {len({r[2] for r in rows_a.values()})} streams, {len({r[0] for r in rows_a.values()})} RNG values")
     if not bad:
+        if args.save_golden and actions_ok:
+            meta = save_golden_trace(entry_dir, a, masks[args.a], args, script_path, git_commit_info())
+            print(f"saved golden trace: {entry_dir} (commit={meta['commit']}, "
+                  f"arena={meta['arena']}, resource_manager={meta['resource_manager']})")
         return 0 if actions_ok else 1
     tick = bad[0] if args.dump is None else args.dump
     (a, again_a), (b, again_b) = parallel([
