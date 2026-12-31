@@ -262,6 +262,7 @@ pub fn init() {
         crate::bfconfigfile::init();
         crate::bfinifile::init();
         crate::bfinternat::init();
+        crate::bfresource::init();
         crate::std_containers::init();
         crate::std_vectors::init();
         crate::std_sort::init();

@@ -284,6 +284,8 @@ mod ztanimal;
 mod ztapp;
 mod bfuimgr;
 mod ztui_panels;
+/// bfresource module reimplements `BFResourceDir`, `BFResourceZip`, `BFResourcePtr` helpers, and `ZLibBuffer`/`ZLibControl`.
+mod bfresource;
 /// ztanimaltype module reimplements the animal entity-type class (`ZTAnimalType`) in place over vanilla memory.
 mod ztanimaltype;
 /// ztscenerytype module reimplements the scenery and building entity-type classes (`ZTSceneryType`, `ZTBuildingType`) in place over vanilla memory.
@@ -568,6 +570,7 @@ mod zoo_init {
             bfconfigfile::init();
             bfinifile::init();
             bfinternat::init();
+            bfresource::init();
             std_containers::init();
             std_vectors::init();
             std_sort::init();
