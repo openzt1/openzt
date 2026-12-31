@@ -32,7 +32,6 @@ use openzt_detour::generated::{
     bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     standalone::{DEALLOCATE, TIME, WRITE_BYTES_TO_FILE},
 };
-use tracing::error;
 use glam::i32::IVec3;
 
 use crate::{
@@ -2548,14 +2547,9 @@ impl ZooStatus {
     ///   every add/subtract band, so it never re-differences itself either way. No zero-fill tail here -
     ///   unlike every other reachable branch, an unreachable `[15..31)` region for a genuinely old save
     ///   simply keeps whatever [`Self::init`]/[`Self::reset_finance_info`] already zeroed it to.
-    /// - `0x26 <= version < 0x47`: the same array shape [`Self::load`]'s Stage 7 fast path already
-    ///   covers (raw reinterpreting `f32` reads, no int conversion, no migration adjustment - i.e. every
-    ///   nested `if (param_2 < 0x19)` inside `ZooStatus_load.c`'s own `else` branch is unreachable dead
-    ///   code once `version >= 0x26`, since `0x26 > 0x19`), but *without* this struct's own `>= 0x47`
-    ///   fast path's hard `category_count`/`year_count` validation - vanilla's own bound checks here are
-    ///   purely per-slot (`iVar17 < 0x1c9`/`iVar13 < 0x435`/`iVar17 < 0x1f`), silently discarding
-    ///   whatever doesn't fit rather than failing the whole load, which matters for real backward
-    ///   compatibility with saves whose category/year counts may not be this port's own `31`/`20`.
+    /// - `version >= 0x26`: every slot is read as a raw reinterpreting `f32` (no int conversion, no
+    ///   migration adjustment - the nested `if (param_2 < 0x19)` checks are unreachable here), see
+    ///   [`Self::load_history`].
     /// - `version < 0x27`: [`Self::admission_price`] defaults to `49.0` (`0x42440000`) instead of being
     ///   read.
     /// - `version < 0x47`: [`Self::last_animal_escape_timestamp_low`]/`_high` are re-seeded from
@@ -2570,19 +2564,12 @@ impl ZooStatus {
     /// (`if (local_19 == 0) return ...`) - reproduced here as an early `return 0`, reachable only once
     /// `version >= 0x17` (older saves never read these markers, so never hit this check).
     ///
-    /// This struct's own `>= 0x47` fast path keeps its Stage 7 hard-failure behavior for a
-    /// `category_count`/`year_count` that doesn't fit `31`/`20` unchanged (every save this port's own
-    /// [`Self::save`] produces is exactly `31`/`20` by construction, and no other producer of a
-    /// `version >= 0x47` save is expected to differ - see that branch's own history, kept verbatim). The
-    /// `0x26 <= version < 0x47` and `0x17 <= version < 0x26` branches added this stage instead follow
-    /// vanilla's own genuinely more permissive discard/zero-fill behavior throughout, since backward
-    /// compatibility with a real foreign/historical save's differently-shaped region is the entire point
-    /// of porting them. One deliberate, narrow divergence from a literal transcription: the `version <
-    /// 0x19` migration's yearly-region accumulator write is guarded to `year < 20` (this struct's own
-    /// row width) rather than replicated unguarded - a `year_count > 20` old save would have vanilla's
-    /// own accumulator pointer walk *past* `yearly_history[14]`'s real bounds into adjacent struct
-    /// memory, which this port cannot safely reproduce without genuine unsafe out-of-bounds writes for
-    /// an edge case no real save is expected to hit (year counts only ever grew *to* 20, never past it).
+    /// No `category_count`/`year_count` value fails the load: every saved entry is read, whatever does
+    /// not fit `31` categories, `12` months and `20` years is discarded, and loading carries on. One
+    /// deliberate, narrow divergence from vanilla in the `version < 0x19` migration: the yearly-region
+    /// accumulator write is guarded to `year < 20` (this struct's own row width), because a save with more
+    /// than 20 years would otherwise walk the accumulator pointer past `yearly_history[14]` into adjacent
+    /// struct memory.
     pub fn load(&self, file: *const u32, version: u32) -> u32 {
         if version <= 0xc {
             return self.load_tail(version, file, true);
@@ -2630,68 +2617,23 @@ impl ZooStatus {
 
         if version < 0x26 {
             ok &= self.load_history_legacy_migration(file, version, category_count, year_count);
-        } else if version < 0x47 {
-            ok &= self.load_history_compat(file, category_count, year_count);
         } else {
-            if category_count < 0
-                || year_count < 0
-                || category_count as usize > self.monthly_history.len()
-                || year_count as usize > self.yearly_history[0].len()
-            {
-                error!(
-                    "ZooStatus::load: category_count={category_count}/year_count={year_count} out of range for this port's {}-category/{}-year history regions",
-                    self.monthly_history.len(),
-                    self.yearly_history[0].len()
-                );
-                return 0;
-            }
-            let category_count = category_count as usize;
-            let year_count = year_count as usize;
-
-            for category in 0..category_count {
-                for month in 0..12 {
-                    ok &= read_bytes_at(::core::ptr::addr_of!(self.monthly_history[category][month]).cast_mut(), file);
-                }
-            }
-            for category in 0..category_count {
-                for year in 0..year_count {
-                    ok &= read_bytes_at(::core::ptr::addr_of!(self.yearly_history[category][year]).cast_mut(), file);
-                }
-            }
-            for category in 0..category_count {
-                ok &= read_bytes_at(::core::ptr::addr_of!(self.flat_totals[category]).cast_mut(), file);
-            }
-
-            // Vanilla zero-fills every remaining category/year row when an older/foreign save wrote
-            // fewer than this struct's own 31 categories (`ZooStatus_load.c`'s tail `do`/`while`) -
-            // real behavior, not a migration guess. Never exercised by this port's own round-trip
-            // (`save` always writes `31`/`20`), kept for a save written by some other build with a
-            // shorter region.
-            for category in category_count..self.monthly_history.len() {
-                unsafe { write_live_ptr(::core::ptr::addr_of!(self.monthly_history[category]), [0.0; 12]) };
-            }
-            for category in category_count..self.yearly_history.len() {
-                unsafe { write_live_ptr(::core::ptr::addr_of!(self.yearly_history[category]), [0.0; 20]) };
-            }
-            for category in category_count..self.flat_totals.len() {
-                unsafe { write_live_ptr(::core::ptr::addr_of!(self.flat_totals[category]), 0.0) };
-            }
+            ok &= self.load_history(file, category_count, year_count);
         }
 
         self.load_tail(version, file, ok)
     }
 
-    /// `0x26 <= version < 0x47` array-region read for [`Self::load`]: the same shape as `load`'s own
-    /// `>= 0x47` fast path (raw reinterpreting `f32` reads, no migration adjustment - real vanilla's own
-    /// nested `if (param_2 < 0x19)` is dead code once `version >= 0x26`), but bounds-checked per slot
-    /// rather than hard-failing on an out-of-range `category_count`/`year_count`, matching
-    /// `ZooStatus_load.c`'s own `else` branch (`iVar17 < 0x1c9`/`iVar13 < 0x435`/`iVar17 < 0x1f` inline
-    /// discards) - real backward-compatibility behavior for a foreign/historical save whose region
-    /// doesn't match this port's own `31`-category/`20`-year geometry. Every slot is still read
-    /// (discarded if out of bounds) to keep the file cursor aligned with vanilla's own read count, and
-    /// every row from `category_count` up to `31` is zero-filled afterward exactly like the `>= 0x47`
-    /// path's own tail loop (`ZooStatus_load.c`'s shared tail `do`/`while`, `.asm` label `.1599a3`).
-    fn load_history_compat(&self, file: *const u32, category_count: i32, year_count: i32) -> bool {
+    /// `version >= 0x26` array-region read for [`Self::load`], bounds-checked per slot like vanilla
+    /// (`.asm` `ESI < 0x1c9`/`ESI < 0x435` on the row's flat float index, i.e. `category < 31`;
+    /// `EBX < 0x14`; `ESI < 0x1f` for the totals). Every saved slot is read, so the file cursor stays
+    /// aligned, and every category from `category_count` up to `31` is zero-filled afterward
+    /// (`.asm` `005b101b`). Years from `year_count` to `20` of a saved category keep their values.
+    ///
+    /// A negative `category_count` diverges from vanilla, which starts its zero-fill at that negative
+    /// index and so writes before each region (`-1` zeroes `+0x124..+0x154`, including both history
+    /// cursors). Here it zero-fills the three regions only.
+    fn load_history(&self, file: *const u32, category_count: i32, year_count: i32) -> bool {
         let mut ok = true;
 
         for category in 0..category_count.max(0) {

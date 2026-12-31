@@ -1417,6 +1417,107 @@ fn build_legacy_load_bytes(version: u32, category_count: i32, year_count: i32) -
     buf
 }
 
+/// Replays one [`build_legacy_load_bytes`] stream into real `LOAD.vanilla()` and [`ZooStatus::load`], each on a
+/// standalone `ZooStatus` seeded identically, and compares the return value, the bytes consumed and the whole struct.
+fn compare_replayed_load(test_name: &str, version: u32, category_count: i32, year_count: i32, failure_log: &mut Option<std::fs::File>) -> bool {
+    let dummy_file: u32 = 0;
+    let zoostatus_size = size_of::<ZooStatus>();
+
+    let real_mgr_ptr = gamemgr_live_support::build_standalone_mgr();
+    let reimpl_mgr_ptr = gamemgr_live_support::build_standalone_mgr();
+    if real_mgr_ptr.is_null() || reimpl_mgr_ptr.is_null() {
+        error!("{}: CREATE_ZTGAME_MGR returned null for version {:#x} (real={:?}, reimpl={:?})", test_name, version, real_mgr_ptr, reimpl_mgr_ptr);
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: CREATE_ZTGAME_MGR returned null for version {:#x}\n", test_name, version).as_bytes());
+        }
+        if !real_mgr_ptr.is_null() {
+            gamemgr_live_support::destroy_standalone_mgr(real_mgr_ptr);
+        }
+        if !reimpl_mgr_ptr.is_null() {
+            gamemgr_live_support::destroy_standalone_mgr(reimpl_mgr_ptr);
+        }
+        return true;
+    }
+
+    let real_zoostatus_ptr = (real_mgr_ptr as u32 + 0x10) as *mut ZooStatus;
+    let reimpl_zoostatus_ptr = (reimpl_mgr_ptr as u32 + 0x10) as *mut ZooStatus;
+    unsafe {
+        std::ptr::write_bytes(real_zoostatus_ptr as *mut u8, 0, zoostatus_size);
+        std::ptr::write_bytes(reimpl_zoostatus_ptr as *mut u8, 0, zoostatus_size);
+    }
+    // Seed a recognizable non-zero baseline on both sides identically, so a version whose real
+    // control flow leaves some region untouched (e.g. `version <= 0xc`, or any category/year row
+    // past `category_count`/`year_count`) proves it by both sides keeping this sentinel, not by
+    // both merely staying zero (which a bug that skips a *write* could also produce).
+    seed_zoostatus_for_save_load(real_zoostatus_ptr);
+    seed_zoostatus_for_save_load(reimpl_zoostatus_ptr);
+
+    let bytes = build_legacy_load_bytes(version, category_count, year_count);
+
+    io_redirect::begin_replay(bytes.clone());
+    let real_ok = unsafe { ZOOSTATUS_LOAD.vanilla()(real_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const u8, version) };
+    let real_consumed = io_redirect::replay_position();
+    io_redirect::end_replay();
+
+    let stream_len = bytes.len();
+    io_redirect::begin_replay(bytes);
+    let reimpl_ok = unsafe { (*reimpl_zoostatus_ptr).load(&dummy_file as *const u32, version) };
+    let reimpl_consumed = io_redirect::replay_position();
+    io_redirect::end_replay();
+
+    let mut failed = false;
+    if real_ok != (reimpl_ok & 0xff != 0) {
+        error!("{}: version {version:#x} load ok mismatch (real={real_ok}, reimpl={reimpl_ok:#x})", test_name);
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: version {version:#x} load ok mismatch (real={real_ok}, reimpl={reimpl_ok:#x})\n", test_name).as_bytes());
+        }
+        failed = true;
+    }
+
+    let real_bytes_after = unsafe { std::slice::from_raw_parts(real_zoostatus_ptr as *const u8, zoostatus_size) };
+    let reimpl_bytes_after = unsafe { std::slice::from_raw_parts(reimpl_zoostatus_ptr as *const u8, zoostatus_size) };
+    let timestamp_offset = std::mem::offset_of!(ZooStatus, last_animal_escape_timestamp_low);
+    if real_consumed != stream_len || reimpl_consumed != stream_len {
+        let message = format!("version {version:#x} (category_count={category_count}, year_count={year_count}) consumed real={real_consumed}, reimpl={reimpl_consumed} of {stream_len} bytes");
+        error!("{}: {}", test_name, message);
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: {}\n", test_name, message).as_bytes());
+        }
+        failed = true;
+    }
+
+    // Vanilla zero-fills from a negative `category_count`, clobbering the fields just before
+    // `monthly_history`; the port leaves them alone (see `ZooStatus::load_history`).
+    let mut clobbered = 0..0;
+    if category_count == -1 {
+        clobbered = 0x124..std::mem::offset_of!(ZooStatus, monthly_history);
+        if real_bytes_after[clobbered.clone()].iter().any(|&b| b != 0) {
+            error!("{}: version {version:#x} vanilla did not zero +0x124..+0x154", test_name);
+            if let Some(log_file) = failure_log {
+                let _ = log_file.write_all(format!("Test Failed {}: version {version:#x} vanilla did not zero +0x124..+0x154\n", test_name).as_bytes());
+            }
+            failed = true;
+        }
+    }
+    let mismatches: Vec<(usize, u8, u8)> = (0..zoostatus_size)
+        .filter(|i| !clobbered.contains(i))
+        .filter(|&i| version >= 0x47 || !(timestamp_offset..timestamp_offset + 8).contains(&i))
+        .filter_map(|i| if real_bytes_after[i] != reimpl_bytes_after[i] { Some((i, real_bytes_after[i], reimpl_bytes_after[i])) } else { None })
+        .collect();
+    if !mismatches.is_empty() {
+        let shown = &mismatches[..mismatches.len().min(32)];
+        error!("{}: version {:#x} (category_count={}, year_count={}) {} byte mismatch(es) (offset, real, reimpl), first {}: {:?}", test_name, version, category_count, year_count, mismatches.len(), shown.len(), shown);
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: version {:#x} (category_count={}, year_count={}) {} byte mismatch(es), first {}: {:?}\n", test_name, version, category_count, year_count, mismatches.len(), shown.len(), shown).as_bytes());
+        }
+        failed = true;
+    }
+
+    gamemgr_live_support::destroy_standalone_mgr(real_mgr_ptr);
+    gamemgr_live_support::destroy_standalone_mgr(reimpl_mgr_ptr);
+    failed
+}
+
 /// `ZOOSTATUS_LOAD_LEGACY` - Stage 9 of `zoostatus-implementation-plan.md`: live comparison of
 /// [`ZooStatus::load`]'s full pre-`0x47` version range (`ZOOSTATUS_SAVE_LOAD` already covers the
 /// `>= 0x47` current-format path). For each `(version, category_count, year_count)` below - chosen to
@@ -1443,11 +1544,9 @@ fn build_legacy_load_bytes(version: u32, category_count: i32, year_count: i32) -
 ///   straight-copy path, short enough to exercise the trailing zero-fill.
 /// - `version = 0x2a`, `category_count = 31`, `year_count = 20`: same path at this struct's own exact
 ///   geometry, past the `0x27` admission-price-read threshold.
-/// - `version = 0x46`: same path, right at the boundary below the already-covered `0x47` fast path.
+/// - `version = 0x46`: same path, right at the boundary below the current format.
 pub(crate) fn run_zoostatus_load_legacy_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZOOSTATUS_LOAD_LEGACY";
-    let dummy_file: u32 = 0;
-    let zoostatus_size = size_of::<ZooStatus>();
 
     let cases: [(u32, i32, i32); 7] = [
         (8, 0, 0),
@@ -1462,74 +1561,26 @@ pub(crate) fn run_zoostatus_load_legacy_test(failure_log: &mut Option<std::fs::F
     let mut any_failed = false;
 
     for (version, category_count, year_count) in cases {
-        let real_mgr_ptr = gamemgr_live_support::build_standalone_mgr();
-        let reimpl_mgr_ptr = gamemgr_live_support::build_standalone_mgr();
-        if real_mgr_ptr.is_null() || reimpl_mgr_ptr.is_null() {
-            error!("{}: CREATE_ZTGAME_MGR returned null for version {:#x} (real={:?}, reimpl={:?})", test_name, version, real_mgr_ptr, reimpl_mgr_ptr);
-            if let Some(log_file) = failure_log {
-                let _ = log_file.write_all(format!("Test Failed {}: CREATE_ZTGAME_MGR returned null for version {:#x}\n", test_name, version).as_bytes());
-            }
-            if !real_mgr_ptr.is_null() {
-                gamemgr_live_support::destroy_standalone_mgr(real_mgr_ptr);
-            }
-            if !reimpl_mgr_ptr.is_null() {
-                gamemgr_live_support::destroy_standalone_mgr(reimpl_mgr_ptr);
-            }
-            any_failed = true;
-            continue;
-        }
+        any_failed |= compare_replayed_load(test_name, version, category_count, year_count, failure_log);
+    }
 
-        let real_zoostatus_ptr = (real_mgr_ptr as u32 + 0x10) as *mut ZooStatus;
-        let reimpl_zoostatus_ptr = (reimpl_mgr_ptr as u32 + 0x10) as *mut ZooStatus;
-        unsafe {
-            std::ptr::write_bytes(real_zoostatus_ptr as *mut u8, 0, zoostatus_size);
-            std::ptr::write_bytes(reimpl_zoostatus_ptr as *mut u8, 0, zoostatus_size);
-        }
-        // Seed a recognizable non-zero baseline on both sides identically, so a version whose real
-        // control flow leaves some region untouched (e.g. `version <= 0xc`, or any category/year row
-        // past `category_count`/`year_count`) proves it by both sides keeping this sentinel, not by
-        // both merely staying zero (which a bug that skips a *write* could also produce).
-        seed_zoostatus_for_save_load(real_zoostatus_ptr);
-        seed_zoostatus_for_save_load(reimpl_zoostatus_ptr);
+    if !any_failed {
+        write_success_line(failure_log, test_name);
+    }
+    any_failed
+}
 
-        let bytes = build_legacy_load_bytes(version, category_count, year_count);
+/// `ZOOSTATUS_LOAD_COUNTS`: current-format (`0x47`) streams whose `category_count`/`year_count` are above, below,
+/// zero or negative against the `31`/`20` history geometry. `-1` is the only negative category count used: vanilla
+/// writes `0x30` bytes per step before `monthly_history`, so a large one runs off the struct.
+pub(crate) fn run_zoostatus_load_counts_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZOOSTATUS_LOAD_COUNTS";
 
-        io_redirect::begin_replay(bytes.clone());
-        let real_ok = unsafe { ZOOSTATUS_LOAD.vanilla()(real_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const u8, version) };
-        io_redirect::end_replay();
+    let cases: [(i32, i32); 11] = [(35, 25), (32, 20), (31, 21), (30, 19), (5, 3), (31, 0), (31, -1), (0, 0), (0, 20), (-1, 20), (-1, -1)];
 
-        io_redirect::begin_replay(bytes);
-        let reimpl_ok = unsafe { (*reimpl_zoostatus_ptr).load(&dummy_file as *const u32, version) };
-        io_redirect::end_replay();
-
-        let mut failed = false;
-        if real_ok != (reimpl_ok & 0xff != 0) {
-            error!("{}: version {version:#x} load ok mismatch (real={real_ok}, reimpl={reimpl_ok:#x})", test_name);
-            if let Some(log_file) = failure_log {
-                let _ = log_file.write_all(format!("Test Failed {}: version {version:#x} load ok mismatch (real={real_ok}, reimpl={reimpl_ok:#x})\n", test_name).as_bytes());
-            }
-            failed = true;
-        }
-
-        let real_bytes_after = unsafe { std::slice::from_raw_parts(real_zoostatus_ptr as *const u8, zoostatus_size) };
-        let reimpl_bytes_after = unsafe { std::slice::from_raw_parts(reimpl_zoostatus_ptr as *const u8, zoostatus_size) };
-        let timestamp_offset = std::mem::offset_of!(ZooStatus, last_animal_escape_timestamp_low);
-        let mismatches: Vec<(usize, u8, u8)> = (0..zoostatus_size)
-            .filter(|&i| version >= 0x47 || !(timestamp_offset..timestamp_offset + 8).contains(&i))
-            .filter_map(|i| if real_bytes_after[i] != reimpl_bytes_after[i] { Some((i, real_bytes_after[i], reimpl_bytes_after[i])) } else { None })
-            .collect();
-        if !mismatches.is_empty() {
-            let shown = &mismatches[..mismatches.len().min(32)];
-            error!("{}: version {:#x} (category_count={}, year_count={}) {} byte mismatch(es) (offset, real, reimpl), first {}: {:?}", test_name, version, category_count, year_count, mismatches.len(), shown.len(), shown);
-            if let Some(log_file) = failure_log {
-                let _ = log_file.write_all(format!("Test Failed {}: version {:#x} (category_count={}, year_count={}) {} byte mismatch(es), first {}: {:?}\n", test_name, version, category_count, year_count, mismatches.len(), shown.len(), shown).as_bytes());
-            }
-            failed = true;
-        }
-
-        gamemgr_live_support::destroy_standalone_mgr(real_mgr_ptr);
-        gamemgr_live_support::destroy_standalone_mgr(reimpl_mgr_ptr);
-        any_failed |= failed;
+    let mut any_failed = false;
+    for (category_count, year_count) in cases {
+        any_failed |= compare_replayed_load(test_name, 0x47, category_count, year_count, failure_log);
     }
 
     if !any_failed {
