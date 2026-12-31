@@ -738,7 +738,6 @@ pub(crate) mod selection {
             },
             ztui_animalinfo::{FORCE_UPDATE as ANIMALINFO_FORCE_UPDATE, SHOW as ANIMALINFO_SHOW},
             ztui_cbuildinginfo::SHOW as CBUILDINGINFO_SHOW,
-            ztui_general::HIDE_ALL_LAYOUTS,
             ztui_guestinfo::SHOW as GUESTINFO_SHOW,
             ztui_habitatinfo::{SELECT_TANK_BUTTON, SET_HABITAT},
             ztui_heliinfo::SHOW as HELIINFO_SHOW,
@@ -1201,6 +1200,7 @@ pub(crate) mod selection {
         }
         let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
         if entity_is(sel, CAST_ANIMAL_RVA) {
+            crate::ztanimal::ZTAnimal::refresh_selected_animal_habitat_rating();
             unsafe { ANIMALINFO_FORCE_UPDATE.original()(std::ptr::null::<c_void>()) };
         }
     }
@@ -1291,7 +1291,7 @@ pub(crate) mod selection {
         }
 
         if unsafe { COUNT_PANELS_SHOWN.original()() } >= 1 {
-            unsafe { HIDE_ALL_LAYOUTS.original()(0) };
+            crate::ztui_panels::hide_all_layouts(0);
             return;
         }
 
@@ -2804,6 +2804,40 @@ pub(crate) mod placement_preview {
             return low_byte_bool(unsafe { is_underwater(entity_type) });
         }
         false
+    }
+
+    /// Simulation-side effect of `ZTUI::general::updateDisplayLists` (`0x0040d37f`): when `DAT_00638589 == 0`,
+    /// `mapview` exists with `field_0x40c == 0`, and the first temp placement entity's type is no longer available
+    /// (`*(type + 0xcc) == 0`), clears the map view's temp entity via [`set_temp_entity`].
+    pub(crate) fn clear_unavailable_temp_entity() {
+        let base = get_module_base("zoo.exe") as u32;
+        if get_from_memory::<u8>(base + 0x0023_8589) != 0 {
+            return;
+        }
+        let mv = bfuimgr::map_view();
+        if mv == 0 || get_from_memory::<u8>(mv + 0x40c) != 0 {
+            return;
+        }
+        let sentinel: u32 = get_from_memory(mv + MAPVIEW_TEMP_LIST + 4);
+        if sentinel == 0 {
+            return;
+        }
+        let first_node: u32 = get_from_memory(sentinel);
+        if first_node == sentinel {
+            return;
+        }
+        let entry: u32 = get_from_memory(first_node + 8);
+        if entry == 0 {
+            return;
+        }
+        let entity: u32 = get_from_memory(entry + 0x10);
+        if entity == 0 {
+            return;
+        }
+        let entity_type: u32 = get_from_memory(entity + 0x128);
+        if entity_type != 0 && get_from_memory::<u8>(entity_type + 0xcc) == 0 {
+            set_temp_entity(mv, 0, 0, false, true, true);
+        }
     }
 
     /// `ZTMapView::setTempEntity` (`0x004f189a`): sets or clears the map view's placement-preview entity, updates info

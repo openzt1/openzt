@@ -3,9 +3,6 @@
 
 use std::cell::Cell;
 
-use openzt_detour::generated::ztui_gameopts::STOP_GAME;
-use openzt_detour_macro::detour_mod;
-
 thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static COUNT: Cell<u32> = const { Cell::new(0) };
@@ -23,22 +20,14 @@ pub fn end_capture() -> u32 {
     COUNT.with(|c| c.replace(0))
 }
 
-#[detour_mod]
-mod detours {
-    use super::*;
-
-    #[detour(STOP_GAME)]
-    unsafe extern "stdcall" fn stop_game() {
-        if ACTIVE.with(|a| a.get()) {
-            COUNT.with(|c| c.set(c.get() + 1));
-            return;
-        }
-        unsafe { STOP_GAME_DETOUR.call() }
+fn intercept_stop_game() -> bool {
+    if ACTIVE.with(|a| a.get()) {
+        COUNT.with(|c| c.set(c.get() + 1));
+        return true;
     }
+    false
 }
 
 pub fn init() {
-    if let Err(e) = unsafe { detours::init_detours() } {
-        tracing::error!("Failed to initialise stop_game_recorder detours: {e:?}");
-    }
+    *crate::ztui_panels::live_support::STOP_GAME.lock().unwrap() = Some(intercept_stop_game);
 }

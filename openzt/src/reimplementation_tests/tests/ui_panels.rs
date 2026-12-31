@@ -609,3 +609,141 @@ pub(crate) fn run_stage10_panel_commands_live_test(failure_log: &mut Option<std:
     failures.truncate(12);
     finish_test(test_name, failures, failure_log)
 }
+
+/// Stage 11 live test: verifies the Stage 11 UI detours (`ZTUI::animalinfo::setAnimalDying`,
+/// `ZTUI::general::hideInfoPanels`, `ZTUI::general::hideAllLayouts`, `ZTUI::gameopts::stopGame`) are enabled and
+/// match `.vanilla()`, and verifies the simulation-side habitat-recalculation helpers ported into `ZTAnimal`
+/// (`sync_multianimal_habitat_ratings`, `refresh_selected_animal_habitat_rating`).
+pub(crate) fn run_stage11_ui_state_sync_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        ztui_animalinfo::SET_ANIMAL_DYING,
+        ztui_general::{HIDE_ALL_LAYOUTS, HIDE_INFO_PANELS},
+    };
+    use crate::ztanimal::ZTAnimal;
+
+    let test_name = "UI_STATE_SYNC_STAGE11_LIVE";
+    let mut failures = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+
+    // 1. Verify all 4 new Stage 11 detours are enabled.
+    let status = ztui_panels::live_support::detour_status();
+    for required in ["SET_ANIMAL_DYING", "HIDE_INFO_PANELS", "HIDE_ALL_LAYOUTS", "STOP_GAME"] {
+        match status.iter().find(|(name, _)| *name == required) {
+            Some((_, true)) => {}
+            Some((_, false)) => failures.push(format!("{required} is NOT enabled")),
+            None => failures.push(format!("{required} missing from detour_status")),
+        }
+    }
+
+    let mv = bfuimgr::map_view();
+    if mv == 0 {
+        failures.push("map_view is null".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    // Find a live non-egg, non-removed animal in the multi-animal set (`DAT_00639460`) that belongs to a habitat.
+    let set_head: u32 = get_from_memory(base + 0x0023_9460);
+    let mut first_animal: u32 = 0;
+    if set_head != 0 {
+        let mut node: u32 = get_from_memory(set_head + 8);
+        while node != 0 && node != set_head {
+            let cand: u32 = get_from_memory(node + 0x10);
+            if cand != 0 {
+                let is_egg: u8 = get_from_memory(cand + 0x395);
+                let removed_a: u8 = get_from_memory(cand + 0x142);
+                let removed_b: u8 = get_from_memory(cand + 0x143);
+                if is_egg == 0 && removed_a == 0 && removed_b == 0 {
+                    let get_hab: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { crate::util::virtual_method(cand, 0x24c) };
+                    if unsafe { get_hab(cand) } != 0 {
+                        first_animal = cand;
+                        break;
+                    }
+                }
+            }
+            node = crate::vanilla_rbtree::rb_increment(node);
+        }
+    }
+
+    const SELECTED_ENTITY: u32 = 0x438;
+    let saved_sel: u32 = get_from_memory(mv + SELECTED_ENTITY);
+
+    if first_animal != 0 {
+        // 2. Compare `ZTUI::animalinfo::setAnimalDying` vanilla vs hooked.
+        for &(target, dying, expect_cleared) in &[
+            (first_animal, 0i8, false),
+            (first_animal + 4, 1i8, false),
+            (first_animal, 1i8, true),
+        ] {
+            crate::ztmapview::selection::set_selected_entity(mv, first_animal, true);
+            unsafe { SET_ANIMAL_DYING.vanilla()(target as *const u32, dying) };
+            let real_sel: u32 = get_from_memory(mv + SELECTED_ENTITY);
+
+            crate::ztmapview::selection::set_selected_entity(mv, first_animal, true);
+            unsafe { SET_ANIMAL_DYING.hooked()(target as *const u32, dying) };
+            let port_sel: u32 = get_from_memory(mv + SELECTED_ENTITY);
+
+            if real_sel != port_sel {
+                failures.push(format!(
+                    "setAnimalDying({target:#x}, {dying}): real_sel={real_sel:#x}, port_sel={port_sel:#x}"
+                ));
+            }
+            if expect_cleared && port_sel != 0 {
+                failures.push(format!("setAnimalDying({target:#x}, {dying}) did not clear selection"));
+            }
+        }
+
+        // 3. Compare `ZTUI::general::hideInfoPanels` and `hideAllLayouts` vanilla vs hooked.
+        crate::ztmapview::selection::set_selected_entity(mv, first_animal, true);
+        unsafe { HIDE_INFO_PANELS.vanilla()() };
+        let real_hide_info: u32 = get_from_memory(mv + SELECTED_ENTITY);
+
+        crate::ztmapview::selection::set_selected_entity(mv, first_animal, true);
+        unsafe { HIDE_INFO_PANELS.hooked()() };
+        let port_hide_info: u32 = get_from_memory(mv + SELECTED_ENTITY);
+        if real_hide_info != port_hide_info || port_hide_info != 0 {
+            failures.push(format!("hideInfoPanels: real={real_hide_info:#x}, port={port_hide_info:#x}"));
+        }
+
+        crate::ztmapview::selection::set_selected_entity(mv, first_animal, true);
+        unsafe { HIDE_ALL_LAYOUTS.vanilla()(0) };
+        let real_hide_all: u32 = get_from_memory(mv + SELECTED_ENTITY);
+
+        crate::ztmapview::selection::set_selected_entity(mv, first_animal, true);
+        unsafe { HIDE_ALL_LAYOUTS.hooked()(0) };
+        let port_hide_all: u32 = get_from_memory(mv + SELECTED_ENTITY);
+        if real_hide_all != port_hide_all || port_hide_all != 0 {
+            failures.push(format!("hideAllLayouts: real={real_hide_all:#x}, port={port_hide_all:#x}"));
+        }
+
+        // 4. Verify `ZTAnimal::sync_multianimal_habitat_ratings` and `refresh_selected_animal_habitat_rating`
+        // recalculate a dirty habitat.
+        let get_hab: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { crate::util::virtual_method(first_animal, 0x24c) };
+        let hab = unsafe { get_hab(first_animal) };
+        if hab != 0 {
+            let hab_ref = unsafe { crate::util::ref_from_memory::<crate::zthabitat::habitat::ZTHabitat>(hab) };
+            hab_ref.set_dirty_characteristics();
+            ZTAnimal(first_animal).sync_multianimal_habitat_ratings();
+            let dirty_after_sync = hab_ref.characteristics_dirty;
+            if dirty_after_sync != 0 {
+                failures.push(format!("sync_multianimal_habitat_ratings left habitat dirty ({dirty_after_sync})"));
+            }
+
+            crate::ztmapview::selection::set_selected_entity(mv, first_animal, true);
+            hab_ref.set_dirty_characteristics();
+            ZTAnimal::refresh_selected_animal_habitat_rating();
+            let dirty_after_refresh = hab_ref.characteristics_dirty;
+            if dirty_after_refresh != 0 {
+                failures.push(format!("refresh_selected_animal_habitat_rating left habitat dirty ({dirty_after_refresh})"));
+            }
+        }
+    }
+
+    // 5. Verify `clear_unavailable_temp_entity` is a safe no-op when no temp entity is active.
+    crate::ztmapview::placement_preview::clear_unavailable_temp_entity();
+
+    // Restore original selection.
+    crate::ztmapview::selection::set_selected_entity(mv, saved_sel, saved_sel != 0);
+
+    failures.truncate(12);
+    finish_test(test_name, failures, failure_log)
+}

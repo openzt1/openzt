@@ -59,7 +59,7 @@ use openzt_detour::generated::{
     ztgamemgr::GET_DATE as GAMEMGR_GET_DATE,
     zthabitat::{GET_GATE_TILE_IN, SET_DIRTY_CHARACTERISTICS as ZTHABITAT_SET_DIRTY_CHARACTERISTICS, TRIGGER_DEATH_ARRIVED},
     ztscenery::{SET_AMOUNT_FOOD_UNITS_DELTA, SET_NAME as ZTSCENERY_SET_NAME},
-    ztui_animalinfo::{FORCE_UPDATE as ANIMALINFO_FORCE_UPDATE, SET_ANIMAL_DYING as ANIMALINFO_SET_ANIMAL_DYING},
+    ztui_animalinfo::FORCE_UPDATE as ANIMALINFO_FORCE_UPDATE,
     ztui_multianimal::{ADD_ENTITY as MULTIANIMAL_ADD_ENTITY, REMOVE_ENTITY as MULTIANIMAL_REMOVE_ENTITY},
     ztworldmgr::{
         CREATE_SCENERY as ZTWORLDMGR_CREATE_SCENERY, FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL as ZTWORLDMGR_FIND_FENCE, GET_NEED_INDEX,
@@ -1502,6 +1502,7 @@ impl ZTAnimal {
         let critical: u32 = self.read(animal_offsets::STATUS_FLAGS_CRITICAL);
         save_to_memory(self.0 + animal_offsets::STATUS_FLAGS_CRITICAL, critical & !2);
         let panel: u32 = self.read(animal_offsets::STATUS_FLAGS_UI);
+        Self::refresh_selected_animal_habitat_rating();
         unsafe { ANIMALINFO_FORCE_UPDATE.original()(panel as *const c_void) };
     }
 
@@ -2522,6 +2523,69 @@ impl ZTAnimal {
         }
     }
 
+    /// Simulation-side effect of `ZTUI::multianimal::addEntity` (`0x00453b38`): `checkCharacteristics` (`0x004537fe`)
+    /// and `refillAnimalDisplay` (`0x0045391e`) call `ZTAnimal::isUnhappyWithHabitat` on this animal and then on every
+    /// `ZTAnimal` in `multianimal_set` in red-black tree order, which calls `habitat_rating()` and recalculates any
+    /// dirty habitat. Running this directly in `ZTAnimal::add_to_map` keeps habitat recalculation (and RNG order)
+    /// identical to vanilla even if `ZTUI::multianimal::addEntity` is stubbed out in a headless build; when the UI
+    /// panel is present, habitats are already clean so vanilla `addEntity` does not recalculate twice.
+    pub(crate) fn sync_multianimal_habitat_ratings(self) {
+        let _ = self.is_unhappy_with_habitat();
+        let set = Self::multianimal_set();
+        let head: u32 = get_from_memory(set);
+        if head == 0 {
+            return;
+        }
+        let mut node: u32 = get_from_memory(head + 8);
+        while node != 0 && node != head {
+            let animal_ptr: u32 = get_from_memory(node + 0x10);
+            if animal_ptr != 0 {
+                let entity_type: u32 = get_from_memory(animal_ptr + 0x128);
+                if entity_type != 0 && type_is_animal(entity_type) {
+                    let _ = ZTAnimal(animal_ptr).is_unhappy_with_habitat();
+                }
+            }
+            node = crate::vanilla_rbtree::rb_increment(node);
+        }
+    }
+
+    /// Simulation-side effect of `ZTUI::animalinfo::forceUpdate` (`0x00427996`) -> `update(0)` (`0x0041a76f`) ->
+    /// `updateInfo` (`0x004673b5`): when the animal info panel (`0x6`) is open (or absent in headless mode) and the
+    /// currently selected entity is a live `ZTAnimal` in `GLOBAL_ZTWorldMgr`, `updateInfo` calls `getHabitatRating` /
+    /// `isUnhappyWithHabitat`, recalculating that animal's dirty habitat if needed.
+    pub(crate) fn refresh_selected_animal_habitat_rating() {
+        let panel = crate::bfuimgr::get_element(6);
+        if panel != 0 && (get_from_memory::<u32>(panel + 0x7c) & 1) != 0 {
+            return;
+        }
+        let selected = crate::bfuimgr::selected_entity();
+        if selected == 0 {
+            return;
+        }
+        let world = Self::world();
+        if world == 0 {
+            return;
+        }
+        let begin: u32 = get_from_memory(world + 0x80);
+        let end: u32 = get_from_memory(world + 0x84);
+        let mut cursor = begin;
+        let mut found = false;
+        while cursor < end {
+            if get_from_memory::<u32>(cursor) == selected {
+                found = true;
+                break;
+            }
+            cursor += 4;
+        }
+        if !found {
+            return;
+        }
+        let entity_type: u32 = get_from_memory(selected + 0x128);
+        if entity_type != 0 && type_is_animal(entity_type) {
+            let _ = ZTAnimal(selected).habitat_rating();
+        }
+    }
+
     /// `ZTAnimal::addToMap` (`0x00449c94`): an egg that is also flagged `+0x3a6` is refused. Otherwise `ZTUnit::addToMap`;
     /// on success the habitat is marked dirty, an animal that preys on man sets bit 3 of the tile's `+0x85`, an animal
     /// not excluded by `+0x142`/`+0x143`/`+0x3a6` joins the panel's set and list box, and the terrain mode is set from
@@ -2542,6 +2606,7 @@ impl ZTAnimal {
         }
         if get_from_memory::<u8>(self.0 + 0x143) == 0 && get_from_memory::<u8>(self.0 + 0x142) == 0 && !self.flag(animal_offsets::NOT_SELECTABLE) {
             self.insert_into_multianimal_set();
+            self.sync_multianimal_habitat_ratings();
             unsafe { MULTIANIMAL_ADD_ENTITY.original()(self.0 as *const i32) };
         }
         if low_byte_bool(call_slot_0(self.0, multianimal::SLOT_ON_LAND)) && get_from_memory::<u8>(tile + multianimal::TILE_FLAGS_A) & 3 != 0 {
@@ -2591,7 +2656,7 @@ impl ZTAnimal {
             crate::scripting::sources::animal_dying(self.0);
         }
         save_to_memory(self.0 + animal_offsets::NOT_SELECTABLE, flag as u8);
-        unsafe { ANIMALINFO_SET_ANIMAL_DYING.original()(self.0 as *const u32, flag as i8) };
+        crate::ztui_panels::set_animal_dying(self.0, flag as i8);
         if self.flag(animal_offsets::NOT_SELECTABLE) {
             self.remove_multianimal_row();
             self.erase_from_multianimal_set();
@@ -4906,6 +4971,7 @@ impl ZTAnimal {
         }
         unsafe {
             ZTUnit(self.0).f_zoo_message_name(eating::MESSAGE_HATCHED, 4, 1);
+            Self::refresh_selected_animal_habitat_rating();
             ANIMALINFO_FORCE_UPDATE.original()(std::ptr::null());
         }
     }
@@ -5072,6 +5138,7 @@ impl ZTAnimal {
         self.stop_chase(true);
         call_slot_0(self.0, handling::SLOT_AFTER_BOX);
         save_to_memory(self.0 + handling::VEC_END, self.read::<u32>(handling::VEC_BEGIN));
+        Self::refresh_selected_animal_habitat_rating();
         unsafe { ANIMALINFO_FORCE_UPDATE.original()(std::ptr::null()) };
         true
     }
@@ -5082,6 +5149,7 @@ impl ZTAnimal {
         save_to_memory(self.0 + animal_offsets::BOXED, 0u8);
         save_to_memory(self.0 + handling::UNBOX_BYTE, 0u8);
         self.refresh_after_boxing_change();
+        Self::refresh_selected_animal_habitat_rating();
         unsafe { ANIMALINFO_FORCE_UPDATE.original()(std::ptr::null()) };
         true
     }

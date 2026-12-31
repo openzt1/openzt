@@ -25,9 +25,13 @@ use openzt_detour::generated::{
         UNCLICK_HIRE_STAFF_LIST, UPDATE_INFO_8,
     },
     ztshowmgr::GET_SHOW_INFO,
-    ztui_animalinfo::{SET_ANIMAL_ESCAPED, SET_ANIMAL_VISIBLE, SET_CAN_SELL},
+    ztui_animalinfo::{SET_ANIMAL_DYING, SET_ANIMAL_ESCAPED, SET_ANIMAL_VISIBLE, SET_CAN_SELL},
     ztui_expansionselect::{DISABLE_EXPANSION_ID, ENABLE_EXPANSION_ID, GET_ANY_EXPANSIONS_DISABLED, IS_EXPANSION_DISABLED},
-    ztui_general::{DESELECT_BULLDOZER, FORMAT_DOUBLE_ARG, HIDE_MISC_PANELS, HIDE_MULTI_PANELS, HIDE_OBJECT_PANELS, HIDE_PLAQUES, SET_TEMP_ENTITY_ROTATION},
+    ztui_gameopts::STOP_GAME,
+    ztui_general::{
+        DESELECT_BULLDOZER, FORMAT_DOUBLE_ARG, HIDE_ALL_LAYOUTS, HIDE_INFO_PANELS, HIDE_MISC_PANELS, HIDE_MULTI_PANELS,
+        HIDE_OBJECT_PANELS, HIDE_PLAQUES, SET_TEMP_ENTITY_ROTATION,
+    },
     ztui_guestinfo::SET_GUEST_VISIBLE,
     ztui_habitatinfo::REMOVE_ALL_HABITATS,
     ztui_hirestaff::{HIDE_INFO, HIDE_INFO_LABELS, RANDOMIZE_SEX},
@@ -529,6 +533,53 @@ pub(crate) fn hide_object_panels(keep: i32) {
     hide_all_but(&OBJECT_PANELS, keep);
 }
 
+/// `ZTUI::general::hideInfoPanels` (`0x004b2355`): clears the map view's selected entity (which hides any open entity
+/// info panel).
+pub(crate) fn hide_info_panels() {
+    let view = map_view();
+    if view != 0 {
+        crate::ztmapview::selection::set_selected_entity(view, 0, true);
+    }
+}
+
+/// `ZTUI::general::hideAllLayouts` (`0x005b14a4`): hides object panels, multi panels, info panels (clearing map-view
+/// selection), and misc panels.
+pub(crate) fn hide_all_layouts(keep: i32) {
+    hide_object_panels(keep);
+    hide_multi_panels(keep);
+    hide_info_panels();
+    hide_misc_panels(keep);
+}
+
+/// `ZTUI::animalinfo::setAnimalDying` (`0x005a55f6`): if `animal` is currently selected and `dying != 0`, clears the
+/// map view's selection.
+pub(crate) fn set_animal_dying(animal: u32, dying: i8) {
+    if animal == selected_entity() && dying != 0 {
+        let view = map_view();
+        if view != 0 {
+            crate::ztmapview::selection::set_selected_entity(view, 0, true);
+        }
+    }
+}
+
+/// `ZTUI::gameopts::stopGame` (`0x00501dfb`): deselects the menu button (`0x3ee`), sets `DAT_00638f0b = 1`, hides
+/// persistent text, runs [`crate::ztgame::mgr::ZTGameMgr::stop_game_simulation`], and hides the main HUD layout (`2`).
+pub(crate) fn stop_game() {
+    #[cfg(feature = "reimplementation-tests")]
+    {
+        if let Some(intercept) = *live_support::STOP_GAME.lock().unwrap() {
+            if intercept() {
+                return;
+            }
+        }
+    }
+    deselect_element(0x3ee);
+    save_to_memory::<u8>(base() + 0x0023_8f0b, 1);
+    ui_leaves::hide_persistent_text(ui_mgr(), true);
+    crate::ztgame::mgr::ZTGameMgr::stop_game_simulation();
+    hide_by_id(2);
+}
+
 /// `ZTUI::main::setMoneyText`: shows the zoo's cash, truncated to a whole amount, in the colour of its sign.
 pub(crate) fn set_money_text() {
     let manager: u32 = get_from_memory(base() + GAME_MGR_RVA);
@@ -801,6 +852,26 @@ mod detours {
         hide_object_panels(keep);
     }
 
+    #[detour(HIDE_INFO_PANELS)]
+    unsafe extern "stdcall" fn hide_info_panels_detour() {
+        hide_info_panels();
+    }
+
+    #[detour(HIDE_ALL_LAYOUTS)]
+    unsafe extern "cdecl" fn hide_all_layouts_detour(keep: i32) {
+        hide_all_layouts(keep);
+    }
+
+    #[detour(SET_ANIMAL_DYING)]
+    unsafe extern "cdecl" fn set_animal_dying_detour(animal: *const u32, dying: i8) {
+        set_animal_dying(animal as u32, dying);
+    }
+
+    #[detour(STOP_GAME)]
+    unsafe extern "stdcall" fn stop_game_detour() {
+        stop_game();
+    }
+
     #[detour(SET_MONEY_TEXT)]
     unsafe extern "stdcall" fn set_money_text_detour() {
         set_money_text();
@@ -846,6 +917,8 @@ pub(crate) mod live_support {
     pub(crate) static SET_GUEST_VISIBLE: std::sync::Mutex<Option<fn(bool) -> bool>> = std::sync::Mutex::new(None);
     /// Stands in for `formatDoubleArg`, taking `(out, string id, first, second)`; it must construct the string at `out`.
     pub(crate) static FORMAT_DOUBLE_ARG: std::sync::Mutex<Option<fn(u32, u32, u32, u32)>> = std::sync::Mutex::new(None);
+    /// Answers `true` to stand in for `gameopts::stopGame`.
+    pub(crate) static STOP_GAME: std::sync::Mutex<Option<fn() -> bool>> = std::sync::Mutex::new(None);
 
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()

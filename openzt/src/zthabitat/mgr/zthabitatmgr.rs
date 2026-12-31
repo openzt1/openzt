@@ -3903,6 +3903,14 @@ impl ZTHabitatMgr {
         }
         save_to_memory::<u8>(get_module_base("zoo.exe") as u32 + HABITAT_LIST_DIRTY_RVA, 1);
         unsafe { ZTUI_BUYH_REFRESH.original()() };
+        // Simulation-side effect of `ZTUI::buyh::refresh` (`0x0044bb5f`): when no exhibits remain,
+        // exit gate-placement mode on `ZTMapView` even if the UI panel is absent in a headless build.
+        if self.exhibit_array.len() == 0 {
+            let mv = crate::bfuimgr::map_view();
+            if mv != 0 {
+                crate::ztmapview::fences_and_habitats::set_place_gate_mode(mv, false);
+            }
+        }
     }
 
     /// Ports `ZTHabitatMgr::mergeTanks` (`ZTHabitatMgr_mergeTanks.c`/`.asm`, `MERGE_TANKS` at `0x0048712c`):

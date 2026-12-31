@@ -884,6 +884,29 @@ impl ZTGameMgr {
             }
         }
     }
+
+    /// Simulation-side teardown from `ZTUI::gameopts::stopGame` (`0x00501dfb`): clears research branches, cheats,
+    /// the map view (and hides it if present), the world manager (`BFWorldMgr::clear`, vtable slot `+0x4c`), and
+    /// stops `ZTGameMgr`.
+    pub(crate) fn stop_game_simulation() {
+        let research_mgr = globals().ztresearchmgr_ptr();
+        if !research_mgr.is_null() {
+            unsafe { openzt_detour::generated::ztresearchmgr::CLEAR_BRANCHES.hooked()(research_mgr as *const u32) };
+        }
+        crate::ztcheat::clear();
+        let mv = crate::bfuimgr::map_view();
+        if mv != 0 {
+            unsafe { openzt_detour::generated::ztmapview::CLEAR.original()(mv as *const u32) };
+            crate::ui_leaves::hide_element(mv);
+        }
+        let world_mgr = globals().ztworldmgr_ptr();
+        if !world_mgr.is_null() {
+            let world_addr = world_mgr as u32;
+            let clear: unsafe extern "thiscall" fn(u32) = unsafe { crate::util::virtual_method(world_addr, 0x4c) };
+            unsafe { clear(world_addr) };
+        }
+        globals().ztgamemgr().stop();
+    }
 }
 
 /// a command that prints the SYSTEMTIME struct in memory in a human-readable format

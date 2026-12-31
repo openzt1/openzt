@@ -515,6 +515,7 @@ pub(crate) unsafe fn set_idle_animation_water(this: u32) -> bool {
 pub(crate) unsafe fn set_available(this: u32, available: bool) {
     unsafe {
         crate::bfentitytype::set_available(this, available);
+        crate::ztmapview::placement_preview::clear_unavailable_temp_entity();
         // `.hooked()` so that whatever is installed at the address runs.
         UPDATE_DISPLAY_LISTS.hooked()(this as *const u32);
     }

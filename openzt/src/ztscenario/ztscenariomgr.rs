@@ -34,8 +34,7 @@ use openzt_detour::generated::{
     ztscenariomgr::COMMON_SETUP,
     ztscenariotimer::CONSTRUCTOR as TIMER_CONSTRUCTOR,
     ztui_expansionselect::SET_EXPANSION_ID,
-    ztui_gameopts::{LOAD_FILE, STOP_GAME},
-    ztui_general::HIDE_ALL_LAYOUTS,
+    ztui_gameopts::LOAD_FILE,
     ztworldmgr::{ADD_AMBIENT_EFFECT, GUESTICIDE, HEAL_ALL_FENCES, RESET_ANIMAL_COUNTS, RESET_GUESTS_WITHOUT_REMOVING, RESET_SCENERY},
 };
 
@@ -396,8 +395,8 @@ pub(crate) unsafe fn end_scenario(this: u32) -> u32 {
     if !unsafe { BASE_END_SCENARIO.hooked()(this as *const u32) } {
         return 0;
     }
+    crate::ztui_panels::hide_all_layouts(0);
     unsafe {
-        HIDE_ALL_LAYOUTS.hooked()(0);
         enable_all_expansions();
     }
     if get_from_memory::<u32>(this + STATE) == 1 {
@@ -429,8 +428,8 @@ pub(crate) unsafe fn end_scenario(this: u32) -> u32 {
         let element_id = if choice.known_scenario { NEXT_SCENARIO_ELEMENT } else { FINAL_SCENARIO_ELEMENT };
         let element = crate::bfuimgr::get_element(element_id as i32);
         if element != 0 {
+            crate::ztui_panels::stop_game();
             unsafe {
-                STOP_GAME.hooked()();
                 virtual_method::<unsafe extern "thiscall" fn(u32)>(element, element_slot::SHOW)(element);
             }
         }

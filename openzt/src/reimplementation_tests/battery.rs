@@ -2287,6 +2287,10 @@ pub(super) mod detour_zoo_main {
                 name: "PANEL_COMMANDS_STAGE10_LIVE",
                 run: tests::ui_panels::run_stage10_panel_commands_live_test,
             },
+            RegisteredTest {
+                name: "UI_STATE_SYNC_STAGE11_LIVE",
+                run: tests::ui_panels::run_stage11_ui_state_sync_live_test,
+            },
             RegisteredTest { name: "SCRIPTING_STARTUP_LIVE", run: tests::scripting::run_scripting_startup_live_test },
             RegisteredTest { name: "ZTHABITATMGR_RUST_ALLOCATION_LIFECYCLE", run: tests::zthabitatmgr::run_zthabitatmgr_rust_allocation_lifecycle_test },
             RegisteredTest { name: "ZTHABITATMGR_REMOVE_ALL_HABITATS_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_remove_all_habitats_live_test },

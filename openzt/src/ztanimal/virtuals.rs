@@ -55,6 +55,7 @@ fn word(address: u32) -> u32 {
 
 /// `ZTAnimal::forceUIUpdate` (`0x4279c3`): refreshes the animal info panel.
 pub(crate) fn force_ui_update() {
+    crate::ztanimal::ZTAnimal::refresh_selected_animal_habitat_rating();
     unsafe { FORCE_UPDATE.original()(std::ptr::null()) };
 }
 

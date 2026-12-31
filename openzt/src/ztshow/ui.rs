@@ -480,6 +480,16 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
+/// Simulation-side effect of `updateAdmission` (`0x00468865`): pushes the show's current admission price
+/// (or `0.0` when no species is selected) to all grandstands associated with the exhibit via
+/// `ZTWorldMgr::setGrandstandPrice`. Calling this directly before `UPDATE_ADMISSION.original()` keeps grandstand
+/// pricing updated even when `updateAdmission`'s UI display work is stubbed in a headless build.
+fn sync_show_grandstand_price(habitat_ptr: u32, price: f32) {
+    let show_info_ptr: u32 = get_from_memory(habitat_ptr + 4);
+    let show_id: i16 = if show_info_ptr == 0 { 0 } else { get_from_memory(show_info_ptr + 0x70) };
+    unsafe { crate::ztworld::mgr::registries_and_shows::set_grandstand_price(show_id, price) };
+}
+
 /// `increaseAdmission` (`0x004758aa`): increments the selected show species' admission by `DAT_00642c70`, clamped to
 /// `DAT_00642c68`, and refreshes the UI via `updateAdmission`.
 pub fn increase_admission(element_id: i32) {
@@ -494,6 +504,7 @@ pub fn increase_admission(element_id: i32) {
     let clamped = if next >= max_admission { max_admission } else { next };
     let unit_type_id = unsafe { call_entity_vtable_u32_noargs(unit_type_ptr, 0x20) };
     crate::ztshow::info::set_admission(show_info, clamped, unit_type_id);
+    sync_show_grandstand_price(habitat_ptr, clamped);
     unsafe { UPDATE_ADMISSION.original()() };
 }
 
@@ -511,6 +522,7 @@ pub fn decrease_admission(element_id: i32) {
     let clamped = if next <= min_admission { min_admission } else { next };
     let unit_type_id = unsafe { call_entity_vtable_u32_noargs(unit_type_ptr, 0x20) };
     crate::ztshow::info::set_admission(show_info, clamped, unit_type_id);
+    sync_show_grandstand_price(habitat_ptr, clamped);
     unsafe { UPDATE_ADMISSION.original()() };
 }
 
@@ -553,6 +565,7 @@ pub fn edit_admission(element_id: i32) {
     let show_info = show_info_for_habitat(habitat_ptr);
     let unit_type_id = unsafe { call_entity_vtable_u32_noargs(unit_type_ptr, 0x20) };
     crate::ztshow::info::set_admission(show_info, clamped, unit_type_id);
+    sync_show_grandstand_price(habitat_ptr, clamped);
     unsafe { UPDATE_ADMISSION.original()() };
 }
 
