@@ -1,8 +1,9 @@
-//! Scenario progress INI key helpers: `sGetKey` (`0x004cab6a`) and `sSetKey` (`0x0048a80a`).
+//! Scenario progress INI key helpers: `sGetKey` (`0x004cab6a`), `sSetKey` (`0x0048a80a`), `sIsCompleted`
+//! (`0x004cae52`), and `sIsUnlocked` (`0x0058eafa`).
 
 use std::ffi::c_void;
 
-use openzt_detour::generated::standalone::{S_GET_KEY, S_SET_KEY};
+use openzt_detour::generated::standalone::{S_GET_KEY, S_IS_COMPLETED, S_IS_UNLOCKED, S_SET_KEY};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -45,6 +46,37 @@ pub(crate) fn s_set_key(key: u32, value: i32) {
     bfinifile::write(&section_cstr as *const u32 as u32, key, value);
 }
 
+/// `sIsCompleted` (`0x004cae52`): returns `true` when `sGetKey(key) < 2` (i.e. `<= 1`).
+pub(crate) fn s_is_completed(key: u32) -> bool {
+    s_get_key(key) < 2
+}
+
+/// `sIsUnlocked` (`0x0058eafa`): walks a `std::vector<std::string>` of required lock keys; returns `false` if any
+/// key has `sGetKey(key) > 1`, or `true` when all lock keys are satisfied (including an empty vector).
+pub(crate) fn s_is_unlocked(locks_vec: u32) -> bool {
+    const STRING_SIZE: u32 = 12;
+    let mut begin: u32 = get_from_memory(locks_vec);
+    let end: u32 = get_from_memory(locks_vec + 4);
+    if (end.wrapping_sub(begin) as i32) / (STRING_SIZE as i32) == 0 {
+        return true;
+    }
+    let mut index = 0u32;
+    let mut byte_offset = 0u32;
+    loop {
+        if s_get_key(begin.wrapping_add(byte_offset)) > 1 {
+            return false;
+        }
+        begin = get_from_memory(locks_vec);
+        let end: u32 = get_from_memory(locks_vec + 4);
+        let count = ((end.wrapping_sub(begin) as i32) / (STRING_SIZE as i32)) as u32;
+        index = index.wrapping_add(1);
+        byte_offset = byte_offset.wrapping_add(STRING_SIZE);
+        if index >= count {
+            return true;
+        }
+    }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -57,6 +89,16 @@ mod detours {
     #[detour(S_SET_KEY)]
     unsafe extern "cdecl" fn s_set_key_detour(key: *const c_void, value: i32) {
         s_set_key(key as u32, value);
+    }
+
+    #[detour(S_IS_COMPLETED)]
+    unsafe extern "cdecl" fn s_is_completed_detour(key: *const u32) -> u32 {
+        u32::from(s_is_completed(key as u32))
+    }
+
+    #[detour(S_IS_UNLOCKED)]
+    unsafe extern "cdecl" fn s_is_unlocked_detour(locks: *const i32) -> u32 {
+        u32::from(s_is_unlocked(locks as u32))
     }
 }
 

@@ -575,6 +575,45 @@ pub(crate) unsafe fn unlock_all_scenarios(this: u32) {
     }
 }
 
+/// `BFScenarioMgr::getName(int)` (`0x004cae17`): returns the name string ID (`node + 0x1c`) of the `index`th entry
+/// in the scenario tree.
+pub(crate) unsafe fn get_name_by_index(this: u32, index: i32) -> u32 {
+    let head = tree_head(this);
+    let mut node = get_from_memory::<u32>(head + node_offsets::LEFT);
+    for _ in 0..(index as u32) {
+        node = tree_next(node);
+    }
+    get_from_memory::<u32>(node + node_offsets::ID)
+}
+
+/// `BFScenarioMgr::hasCompleted(uint)` (`0x004cae6a`): returns `false` if `index` is out of range, else
+/// `sIsCompleted` on the `index`th scenario tree entry's key string (`node + 0x38`).
+pub(crate) unsafe fn has_completed(this: u32, index: u32) -> bool {
+    if index >= get_from_memory::<u32>(this + mgr_offsets::TREE_COUNT) {
+        return false;
+    }
+    let head = tree_head(this);
+    let mut node = get_from_memory::<u32>(head + node_offsets::LEFT);
+    for _ in 0..index {
+        node = tree_next(node);
+    }
+    crate::ztscenario::keys::s_is_completed(node + node_offsets::KEY)
+}
+
+/// `BFScenarioMgr::isUnlocked(uint)` (`0x0058eb28`): returns `false` if `index` is out of range, else
+/// `sIsUnlocked` on the `index`th scenario tree entry's locks vector (`node + 0x44`).
+pub(crate) unsafe fn is_unlocked(this: u32, index: u32) -> bool {
+    if index >= get_from_memory::<u32>(this + mgr_offsets::TREE_COUNT) {
+        return false;
+    }
+    let head = tree_head(this);
+    let mut node = get_from_memory::<u32>(head + node_offsets::LEFT);
+    for _ in 0..index {
+        node = tree_next(node);
+    }
+    crate::ztscenario::keys::s_is_unlocked(node + node_offsets::LOCKS)
+}
+
 /// `getString` of a `[start]` key into a default; the pointer is into the config, or the default.
 unsafe fn start_string(this: u32, key_rva: u32, default_rva: u32) -> u32 {
     let mut value = pointer_global(default_rva);
@@ -803,8 +842,9 @@ pub(crate) unsafe fn deleting_destruct(this: u32, flags: u8) -> u32 {
 
 mod manager_detours {
     use openzt_detour::generated::bfscenariomgr::{
-        ABORT_SCENARIO, ADD_GOAL, BEGIN_SCENARIO, CLEAR_GOALS, CONSTRUCTOR, LOAD_SCENARIO_0, DESTRUCTOR_0, DESTRUCTOR_1, END_SCENARIO, GET_CROWD_AMBIENTS_NAME, GET_CROWD_CONFIG_NAME, GET_EXPANSION_ID,
-        GET_WORLD_AMBIENTS_NAME, GET_WORLD_CONFIG_NAME, LOAD, LOAD_SCENARIO_1, PREPARE_SCENARIO, RESUME_SCENARIO, SAVE, UNLOCK_ALL_SCENARIOS, UPDATE,
+        ABORT_SCENARIO, ADD_GOAL, BEGIN_SCENARIO, CLEAR_GOALS, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, END_SCENARIO, GET_CROWD_AMBIENTS_NAME,
+        GET_CROWD_CONFIG_NAME, GET_EXPANSION_ID, GET_NAME_0, GET_WORLD_AMBIENTS_NAME, GET_WORLD_CONFIG_NAME, HAS_COMPLETED, IS_UNLOCKED, LOAD,
+        LOAD_SCENARIO_0, LOAD_SCENARIO_1, PREPARE_SCENARIO, RESUME_SCENARIO, SAVE, UNLOCK_ALL_SCENARIOS, UPDATE,
     };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
@@ -898,6 +938,21 @@ mod manager_detours {
         #[detour(UNLOCK_ALL_SCENARIOS)]
         unsafe extern "fastcall" fn unlock_all_scenarios_detour(this: i32) {
             unsafe { unlock_all_scenarios(this as u32) }
+        }
+
+        #[detour(GET_NAME_0)]
+        unsafe extern "thiscall" fn get_name_by_index_detour(this: *const u32, index: i32) -> u32 {
+            unsafe { get_name_by_index(this as u32, index) }
+        }
+
+        #[detour(HAS_COMPLETED)]
+        unsafe extern "thiscall" fn has_completed_detour(this: *const u32, index: u32) -> u32 {
+            u32::from(unsafe { has_completed(this as u32, index) })
+        }
+
+        #[detour(IS_UNLOCKED)]
+        unsafe extern "thiscall" fn is_unlocked_detour(this: *const u32, index: u32) -> u32 {
+            u32::from(unsafe { is_unlocked(this as u32, index) })
         }
 
         #[detour(CLEAR_GOALS)]

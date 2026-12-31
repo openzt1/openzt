@@ -21,11 +21,11 @@ use std::{
 
 use openzt_detour::generated::{
     bfscenariomgr::{
-        ABORT_SCENARIO, ADD_GOAL, BEGIN_SCENARIO, CLEAR_GOALS, CONSTRUCTOR, LOAD_SCENARIO_0, DESTRUCTOR_0, DESTRUCTOR_1, END_SCENARIO, GET_CROWD_AMBIENTS_NAME, GET_CROWD_CONFIG_NAME,
-        GET_EXPANSION_ID, GET_WORLD_AMBIENTS_NAME, GET_WORLD_CONFIG_NAME, LOAD, LOAD_SCENARIO_1, PREPARE_SCENARIO, RESUME_SCENARIO, SAVE,
-        UNLOCK_ALL_SCENARIOS, UPDATE,
+        ABORT_SCENARIO, ADD_GOAL, BEGIN_SCENARIO, CLEAR_GOALS, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, END_SCENARIO, GET_CROWD_AMBIENTS_NAME,
+        GET_CROWD_CONFIG_NAME, GET_EXPANSION_ID, GET_NAME_0, GET_WORLD_AMBIENTS_NAME, GET_WORLD_CONFIG_NAME, HAS_COMPLETED, IS_UNLOCKED, LOAD,
+        LOAD_SCENARIO_0, LOAD_SCENARIO_1, PREPARE_SCENARIO, RESUME_SCENARIO, SAVE, UNLOCK_ALL_SCENARIOS, UPDATE,
     },
-    standalone::{FCLOSE, FOPEN, OPERATOR_DELETE, OPERATOR_NEW},
+    standalone::{FCLOSE, FOPEN, OPERATOR_DELETE, OPERATOR_NEW, S_IS_COMPLETED, S_IS_UNLOCKED},
 };
 
 use super::ztscenariogoals::{class_of, construct, described, destroy, leak_name, Build, Class, LoadedConfig};
@@ -37,12 +37,14 @@ use crate::{
         display_message_recorder, harness::{finish_test, with_ports_off}, io_redirect, scenario_dialog_recorder, scenario_key_recorder,
         synthetic_config::SyntheticConfig,
     },
-    util::{get_from_memory, save_to_memory},
+    util::{get_from_memory, low_byte_bool, save_to_memory},
     vanilla_string::{c_string_bytes, object_bytes},
     ztscenario::{
         goals::{group_offsets, simple_offsets, timer_offsets},
+        keys::{s_is_completed, s_is_unlocked},
         manager::{
-            abort_scenario, add_goal, live_support, load_scenario_path, mgr_offsets, node_offsets, resume_scenario, slot, tree_nodes,
+            abort_scenario, add_goal, get_name_by_index, has_completed, is_unlocked, live_support, load_scenario_path, mgr_offsets, node_offsets,
+            resume_scenario, slot, tree_nodes,
         },
     },
 };
@@ -405,8 +407,8 @@ pub(crate) fn run_bfscenariomgr_detours_enabled_test(failure_log: &mut Option<st
     let test_name = "BFSCENARIOMGR_DETOURS_ENABLED";
     let status = live_support::detour_status();
     let mut failures: Vec<String> = status.iter().filter(|(_, enabled)| !enabled).map(|(name, _)| format!("{name} is not enabled")).collect();
-    if status.len() != 21 {
-        failures.push(format!("expected 21 detours, found {}", status.len()));
+    if status.len() != 24 {
+        failures.push(format!("expected 24 detours, found {}", status.len()));
     }
     finish_test(test_name, failures, failure_log)
 }
@@ -1304,6 +1306,142 @@ targa=5000
         if real != port && failures.is_empty() {
             failures.push("real and port lifecycle outcomes differed".to_string());
         }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// BFSCENARIOMGR_STAGE14_QUERIES_LIVE: live real-vs-port comparison for Stage 14's scenario query functions:
+/// `BFScenarioMgr::getName(int)` (`0x004cae17`), `sIsCompleted` (`0x004cae52`), `BFScenarioMgr::hasCompleted`
+/// (`0x004cae6a`), `sIsUnlocked` (`0x0058eafa`), and `BFScenarioMgr::isUnlocked` (`0x0058eb28`).
+pub(crate) fn run_bfscenariomgr_stage14_queries_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFSCENARIOMGR_STAGE14_QUERIES_LIVE";
+    let mut failures = Vec::new();
+
+    // Build a standalone BFScenarioMgr with real installed scenarios so we exercise empty, single, and multi-lock trees.
+    let mgr = new_manager(Vtable::Base);
+    let tree_count = get_from_memory::<u32>(mgr + mgr_offsets::TREE_COUNT);
+    if tree_count == 0 {
+        failures.push("scenario tree is empty".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    // 1. BFScenarioMgr::getName(int) across every valid index.
+    let mut non_zero_names = 0usize;
+    for index in 0..tree_count {
+        let real = unsafe { GET_NAME_0.vanilla()(mgr as *const u32, index as i32) };
+        let port = unsafe { get_name_by_index(mgr, index as i32) };
+        let hooked = unsafe { GET_NAME_0.hooked()(mgr as *const u32, index as i32) };
+        if real != port || real != hooked {
+            failures.push(format!("getName({index}): vanilla={real:#x}, port={port:#x}, hooked={hooked:#x}"));
+        }
+        if real != 0 {
+            non_zero_names += 1;
+        }
+    }
+    if non_zero_names == 0 {
+        failures.push("expected at least one non-zero scenario name id".to_string());
+    }
+
+    // 2. sIsCompleted, BFScenarioMgr::hasCompleted, sIsUnlocked, and BFScenarioMgr::isUnlocked across sGetKey values.
+    let nodes = tree_nodes(mgr);
+    let mut saw_empty_locks = false;
+    let mut saw_nonempty_locks = false;
+
+    for key_val in [0i32, 1, 2, 3] {
+        // Direct sIsCompleted / sIsUnlocked on every tree node's key and locks vector.
+        for (i, &node) in nodes.iter().enumerate() {
+            let key_addr = node + node_offsets::KEY;
+            let locks_addr = node + node_offsets::LOCKS;
+            let locks_begin: u32 = get_from_memory(locks_addr);
+            let locks_end: u32 = get_from_memory(locks_addr + 4);
+            if locks_begin == locks_end {
+                saw_empty_locks = true;
+            } else {
+                saw_nonempty_locks = true;
+            }
+
+            scenario_key_recorder::begin_capture(key_val);
+            let real_c = low_byte_bool(unsafe { S_IS_COMPLETED.vanilla()(key_addr as *const u32) });
+            let real_c_log = scenario_key_recorder::end_capture();
+
+            scenario_key_recorder::begin_capture(key_val);
+            let port_c = s_is_completed(key_addr);
+            let port_c_log = scenario_key_recorder::end_capture();
+
+            scenario_key_recorder::begin_capture(key_val);
+            let hooked_c = low_byte_bool(unsafe { S_IS_COMPLETED.hooked()(key_addr as *const u32) });
+            let hooked_c_log = scenario_key_recorder::end_capture();
+
+            if real_c != port_c || real_c != hooked_c || real_c_log != port_c_log || real_c_log != hooked_c_log {
+                failures.push(format!(
+                    "sIsCompleted(node {i}, key_val={key_val}): vanilla={real_c}/{real_c_log:?}, port={port_c}/{port_c_log:?}, hooked={hooked_c}/{hooked_c_log:?}"
+                ));
+            }
+
+            scenario_key_recorder::begin_capture(key_val);
+            let real_u = low_byte_bool(unsafe { S_IS_UNLOCKED.vanilla()(locks_addr as *const i32) });
+            let real_u_log = scenario_key_recorder::end_capture();
+
+            scenario_key_recorder::begin_capture(key_val);
+            let port_u = s_is_unlocked(locks_addr);
+            let port_u_log = scenario_key_recorder::end_capture();
+
+            scenario_key_recorder::begin_capture(key_val);
+            let hooked_u = low_byte_bool(unsafe { S_IS_UNLOCKED.hooked()(locks_addr as *const i32) });
+            let hooked_u_log = scenario_key_recorder::end_capture();
+
+            if real_u != port_u || real_u != hooked_u || real_u_log != port_u_log || real_u_log != hooked_u_log {
+                failures.push(format!(
+                    "sIsUnlocked(node {i}, key_val={key_val}): vanilla={real_u}/{real_u_log:?}, port={port_u}/{port_u_log:?}, hooked={hooked_u}/{hooked_u_log:?}"
+                ));
+            }
+        }
+
+        // BFScenarioMgr::hasCompleted / isUnlocked across every valid index + out-of-bounds indices.
+        for index in (0..tree_count).chain([tree_count, tree_count + 5]) {
+            scenario_key_recorder::begin_capture(key_val);
+            let real_hc = low_byte_bool(unsafe { HAS_COMPLETED.vanilla()(mgr as *const u32, index) });
+            let real_hc_log = scenario_key_recorder::end_capture();
+
+            scenario_key_recorder::begin_capture(key_val);
+            let port_hc = unsafe { has_completed(mgr, index) };
+            let port_hc_log = scenario_key_recorder::end_capture();
+
+            scenario_key_recorder::begin_capture(key_val);
+            let hooked_hc = low_byte_bool(unsafe { HAS_COMPLETED.hooked()(mgr as *const u32, index) });
+            let hooked_hc_log = scenario_key_recorder::end_capture();
+
+            if real_hc != port_hc || real_hc != hooked_hc || real_hc_log != port_hc_log || real_hc_log != hooked_hc_log {
+                failures.push(format!(
+                    "hasCompleted({index}, key_val={key_val}): vanilla={real_hc}/{real_hc_log:?}, port={port_hc}/{port_hc_log:?}, hooked={hooked_hc}/{hooked_hc_log:?}"
+                ));
+            }
+
+            scenario_key_recorder::begin_capture(key_val);
+            let real_iu = low_byte_bool(unsafe { IS_UNLOCKED.vanilla()(mgr as *const u32, index) });
+            let real_iu_log = scenario_key_recorder::end_capture();
+
+            scenario_key_recorder::begin_capture(key_val);
+            let port_iu = unsafe { is_unlocked(mgr, index) };
+            let port_iu_log = scenario_key_recorder::end_capture();
+
+            scenario_key_recorder::begin_capture(key_val);
+            let hooked_iu = low_byte_bool(unsafe { IS_UNLOCKED.hooked()(mgr as *const u32, index) });
+            let hooked_iu_log = scenario_key_recorder::end_capture();
+
+            if real_iu != port_iu || real_iu != hooked_iu || real_iu_log != port_iu_log || real_iu_log != hooked_iu_log {
+                failures.push(format!(
+                    "isUnlocked({index}, key_val={key_val}): vanilla={real_iu}/{real_iu_log:?}, port={port_iu}/{port_iu_log:?}, hooked={hooked_iu}/{hooked_iu_log:?}"
+                ));
+            }
+        }
+    }
+
+    if !saw_empty_locks || !saw_nonempty_locks {
+        failures.push(format!(
+            "expected both empty and non-empty locks vectors in scenario tree (empty={saw_empty_locks}, nonempty={saw_nonempty_locks})"
+        ));
     }
 
     finish_test(test_name, failures, failure_log)

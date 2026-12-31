@@ -1701,6 +1701,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFSCENARIOMGR_SAVE_LOAD_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_save_load_test },
             RegisteredTest { name: "BFSCENARIOMGR_DESTRUCTOR_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_destructor_test },
             RegisteredTest { name: "BFSCENARIOMGR_LIFECYCLE_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_lifecycle_test },
+            RegisteredTest { name: "BFSCENARIOMGR_STAGE14_QUERIES_LIVE", run: tests::bfscenariomgr::run_bfscenariomgr_stage14_queries_test },
             RegisteredTest { name: "ZTSCENARIOMGR_DETOURS_ENABLED", run: tests::ztscenariomgr::run_ztscenariomgr_detours_enabled_test },
             RegisteredTest { name: "ZTSCENARIOMGR_RUST_ALLOCATION_LIFECYCLE", run: tests::ztscenariomgr::run_ztscenariomgr_rust_allocation_lifecycle_test },
             RegisteredTest { name: "ZTSCENARIOMGR_CASH_REAL_VS_PORT", run: tests::ztscenariomgr::run_ztscenariomgr_cash_test },
