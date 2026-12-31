@@ -2511,3 +2511,328 @@ pub(crate) fn run_ztmapview_stage7_terraform_test(failure_log: &mut Option<std::
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTMAPVIEW_STAGE8_BULLDOZER_LIVE`: live real-vs-port comparison for Stage 8 bulldozing
+/// (all 13 `ZTBulldozerMode` detours plus `ZTMapView::removeHighlightedEntity` and `ZTMapView::setBulldozer`).
+pub(crate) fn run_ztmapview_stage8_bulldozer_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        uielement::GET_SCREEN_POS,
+        ztbulldozermode::{
+            ACTIVATE, CAN_DELETE, CHECK_MOUSE_OVER_ENTITY, CHECK_TANK_MERGE, EXIT_OVERRIDE, HANDLE_LEFT_BUTTON_DOWN, HANDLE_LEFT_BUTTON_UP, HANDLE_MOUSE_MOVE,
+            HIGHLIGHT_MULTI_SELECTION, REMOVE_LEFTOVER_FENCES, REMOVE_MULTIPLE_ENTITIES, SELECT_TANK_MERGE_FENCE, SET_HIGHLIGHTED_ENTITY as BD_SET_HIGHLIGHTED_ENTITY,
+        },
+        ztmapview::{REMOVE_HIGHLIGHTED_ENTITY, SET_BULLDOZER, USE_CURSOR},
+    };
+    use crate::{
+        bfmap,
+        globals::{get_module_base, globals},
+        util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
+        ztmapview::bulldozer_mode,
+    };
+
+    let test_name = "ZTMAPVIEW_STAGE8_BULLDOZER_LIVE";
+    let mut failures = Vec::new();
+
+    let view = unsafe { openzt_detour::generated::ztui_general::GET_MAPVIEW.hooked()() } as u32;
+    if view == 0 {
+        failures.push("GET_MAPVIEW returned null".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let bd_mode: u32 = get_from_memory(view + 0x3f4);
+    let tf_mode: u32 = get_from_memory(view + 0x3f8);
+    if bd_mode == 0 || tf_mode == 0 {
+        failures.push(format!("ZTMapView mode pointers invalid: bd={bd_mode:#x} tf={tf_mode:#x}"));
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let status = bulldozer_mode::detour_status();
+    if status.len() != 15 {
+        failures.push(format!("expected 15 bulldozer_mode detours, got {}", status.len()));
+    }
+    for (name, enabled) in &status {
+        if !enabled {
+            failures.push(format!("bulldozer_mode detour {name} is not enabled"));
+        }
+    }
+
+    let map: u32 = get_from_memory(view + 0x360);
+    let saved_map_sel: [i32; 4] = get_from_memory(map + 0x1c);
+    let saved_map_hl: u8 = get_from_memory(map + 0x34);
+    let saved_mouse_over: u32 = get_from_memory(view + 0x424);
+    let saved_prev_mouse_over: u32 = get_from_memory(view + 0x428);
+    let saved_highlighted: u32 = get_from_memory(view + 0x434);
+    let saved_selected: u32 = get_from_memory(view + 0x438);
+    let saved_tf_active: u8 = get_from_memory(tf_mode + 0x04);
+    let saved_tf_painting: u8 = get_from_memory(tf_mode + 0x14);
+
+    // Find a live scenery/fence/path entity in the zoo for read-only / highlight comparisons.
+    let mut sample_entities: Vec<u32> = vec![0];
+    let base = get_module_base("zoo.exe") as u32;
+    let fence_tag = base + 0x0023_8660;
+    let scenery_tag = base + 0x0023_8670;
+    let mut found_fence = 0u32;
+    let mut found_scenery = 0u32;
+    let world_mgr = globals().ztworldmgr() as *const _ as u32;
+    let list_head: u32 = get_from_memory(world_mgr + 0x5c);
+    if list_head != 0 {
+        let mut node: u32 = get_from_memory(list_head);
+        while node != list_head && (found_fence == 0 || found_scenery == 0) {
+            let ent: u32 = get_from_memory(node + 8);
+            if ent != 0 {
+                let etype: u32 = get_from_memory(ent + 0x128);
+                if etype != 0 {
+                    let is_cast: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(etype, 0x1c) };
+                    if found_fence == 0 && low_byte_bool(unsafe { is_cast(etype, fence_tag) }) {
+                        found_fence = ent;
+                    } else if found_scenery == 0 && low_byte_bool(unsafe { is_cast(etype, scenery_tag) }) {
+                        found_scenery = ent;
+                    }
+                }
+            }
+            node = get_from_memory(node);
+        }
+    }
+    if found_fence != 0 {
+        sample_entities.push(found_fence);
+    }
+    if found_scenery != 0 {
+        sample_entities.push(found_scenery);
+    }
+
+    // 1. setBulldozer + activate + exit_override across terraform active/inactive states.
+    for &tf_active in &[0u8, 1u8] {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            save_to_memory::<u8>(bd_mode + 0x04, 0);
+            save_to_memory::<u8>(tf_mode + 0x04, tf_active);
+            save_to_memory::<u8>(tf_mode + 0x14, 0);
+            match pole {
+                0 => unsafe { SET_BULLDOZER.vanilla()(view as *const u32, 1) },
+                1 => bulldozer_mode::set_bulldozer(view, 1),
+                _ => unsafe { SET_BULLDOZER.hooked()(view as *const u32, 1) },
+            }
+            let after_on = (
+                get_from_memory::<u8>(bd_mode + 0x04),
+                get_from_memory::<u8>(view + 0x454),
+                get_from_memory::<u8>(view + 0x458),
+            );
+            match pole {
+                0 => unsafe { SET_BULLDOZER.vanilla()(view as *const u32, 0) },
+                1 => bulldozer_mode::set_bulldozer(view, 0),
+                _ => unsafe { SET_BULLDOZER.hooked()(view as *const u32, 0) },
+            }
+            let after_off = (
+                get_from_memory::<u8>(bd_mode + 0x04),
+                get_from_memory::<u8>(view + 0x454),
+                get_from_memory::<u8>(view + 0x45a),
+            );
+            snaps.push((after_on, after_off));
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("setBulldozer(tf_active={tf_active}) mismatch: {snaps:?}"));
+        }
+    }
+
+    // Direct activate / exit_override comparison (including terraform painting=1 branch).
+    for &tf_state in &[(0u8, 0u8), (1u8, 0u8), (1u8, 1u8)] {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            save_to_memory::<u8>(bd_mode + 0x04, 0);
+            save_to_memory::<u8>(tf_mode + 0x04, tf_state.0);
+            save_to_memory::<u8>(tf_mode + 0x14, tf_state.1);
+            match pole {
+                0 => {
+                    unsafe { ACTIVATE.vanilla()(bd_mode as *const u32) };
+                    unsafe { EXIT_OVERRIDE.vanilla()(bd_mode as *const i32) };
+                }
+                1 => {
+                    bulldozer_mode::activate(bd_mode);
+                    bulldozer_mode::exit_override(bd_mode);
+                }
+                _ => {
+                    unsafe { ACTIVATE.hooked()(bd_mode as *const u32) };
+                    unsafe { EXIT_OVERRIDE.hooked()(bd_mode as *const i32) };
+                }
+            }
+            snaps.push((
+                get_from_memory::<u8>(bd_mode + 0x04),
+                get_from_memory::<u8>(bd_mode + 0x08),
+                get_from_memory::<u8>(view + 0x454),
+                get_from_memory::<u8>(view + 0x45a),
+                get_from_memory::<f32>(view + 0x45c).to_bits(),
+            ));
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("activate/exit_override(tf={tf_state:?}) mismatch: {snaps:?}"));
+        }
+    }
+    save_to_memory::<u8>(tf_mode + 0x04, 0);
+    save_to_memory::<u8>(tf_mode + 0x14, 0);
+
+    // 2. canDelete, checkTankMerge, selectTankMergeFence, setHighlightedEntity, checkMouseOverEntity.
+    for &ent in &sample_entities {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            save_to_memory::<u8>(bd_mode + 0x08, 0);
+            save_to_memory::<u32>(view + 0x424, ent);
+            save_to_memory::<u32>(view + 0x428, 0);
+            save_to_memory::<u32>(view + 0x434, 0);
+            let (cd, ctm, set_cnt_after_sel, hl_after_set, cost_after_check, paint_after_check) = match pole {
+                0 => {
+                    let cd = low_byte_bool(unsafe { CAN_DELETE.vanilla()(bd_mode as *const u32, ent as i32) });
+                    let ctm = unsafe { CHECK_TANK_MERGE.vanilla()(bd_mode as *const u32, ent as i32) } as u32;
+                    unsafe { SELECT_TANK_MERGE_FENCE.vanilla()(bd_mode as *const u32, ent as *const i32) };
+                    let cnt: u32 = get_from_memory(bd_mode + 0x30);
+                    unsafe { BD_SET_HIGHLIGHTED_ENTITY.vanilla()(bd_mode as *const u32, ent as *const u32) };
+                    let hl: u32 = get_from_memory(view + 0x434);
+                    unsafe { CHECK_MOUSE_OVER_ENTITY.vanilla()(bd_mode as *const u32, ent as *const u32) };
+                    (cd, ctm, cnt, hl, get_from_memory::<f32>(view + 0x45c).to_bits(), get_from_memory::<u8>(view + 0x45a))
+                }
+                1 => {
+                    let cd = bulldozer_mode::can_delete(bd_mode, ent);
+                    let ctm = bulldozer_mode::check_tank_merge(bd_mode, ent);
+                    bulldozer_mode::select_tank_merge_fence(bd_mode, ent);
+                    let cnt: u32 = get_from_memory(bd_mode + 0x30);
+                    bulldozer_mode::set_highlighted_entity(bd_mode, ent);
+                    let hl: u32 = get_from_memory(view + 0x434);
+                    bulldozer_mode::check_mouse_over_entity(bd_mode, ent);
+                    (cd, ctm, cnt, hl, get_from_memory::<f32>(view + 0x45c).to_bits(), get_from_memory::<u8>(view + 0x45a))
+                }
+                _ => {
+                    let cd = low_byte_bool(unsafe { CAN_DELETE.hooked()(bd_mode as *const u32, ent as i32) });
+                    let ctm = unsafe { CHECK_TANK_MERGE.hooked()(bd_mode as *const u32, ent as i32) } as u32;
+                    unsafe { SELECT_TANK_MERGE_FENCE.hooked()(bd_mode as *const u32, ent as *const i32) };
+                    let cnt: u32 = get_from_memory(bd_mode + 0x30);
+                    unsafe { BD_SET_HIGHLIGHTED_ENTITY.hooked()(bd_mode as *const u32, ent as *const u32) };
+                    let hl: u32 = get_from_memory(view + 0x434);
+                    unsafe { CHECK_MOUSE_OVER_ENTITY.hooked()(bd_mode as *const u32, ent as *const u32) };
+                    (cd, ctm, cnt, hl, get_from_memory::<f32>(view + 0x45c).to_bits(), get_from_memory::<u8>(view + 0x45a))
+                }
+            };
+            bulldozer_mode::set_highlighted_entity(bd_mode, 0);
+            snaps.push((cd, ctm, set_cnt_after_sel, hl_after_set, cost_after_check, paint_after_check));
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("entity queries/hover(ent={ent:#x}) mismatch: {snaps:?}"));
+        }
+    }
+
+    // 3. handleLeftButtonDown -> handleMouseMove (small + drag) -> highlightMultiSelection / removeMultipleEntities(highlight)
+    //    -> removeLeftoverFences (empty border rect) -> handleLeftButtonUp (drag cancelled) -> removeHighlightedEntity(null).
+    {
+        let width: i32 = get_from_memory(map + 0x2c);
+        let height: i32 = get_from_memory(map + 0x30);
+        let mut screen_pos = [0i32; 2];
+        unsafe { GET_SCREEN_POS.original()(view as *const u32, screen_pos.as_mut_ptr()) };
+        let mid_world = [(width / 2) * 64 + 32, (height / 2) * 64 + 32, 0];
+        let mid_virt = bfmap::world_to_virtual(map, mid_world);
+        let click_x = screen_pos[0] + mid_virt[0] - get_from_memory::<i32>(map + 0x14);
+        let click_y = screen_pos[1] + mid_virt[1] - get_from_memory::<i32>(map + 0x18);
+
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            save_to_memory::<u8>(bd_mode + 0x04, 0);
+            save_to_memory::<u32>(view + 0x424, 0);
+            save_to_memory::<u32>(view + 0x434, 0);
+            save_to_memory::<u32>(view + 0x438, 0);
+            bfmap::sizing::set_selection(map, width / 2, height / 2, 2);
+            bulldozer_mode::activate(bd_mode);
+
+            let (r_down, r_move1, r_move2, multi_after_drag, end_xy, cost_hl, r_up, sel_restored) = match pole {
+                0 => {
+                    let rd = unsafe { HANDLE_LEFT_BUTTON_DOWN.vanilla()(bd_mode as *const u32, 1, click_x, click_y) };
+                    let rm1 = unsafe { HANDLE_MOUSE_MOVE.vanilla()(bd_mode as *const u32, 1, click_x + 4, click_y + 4) };
+                    let rm2 = unsafe { HANDLE_MOUSE_MOVE.vanilla()(bd_mode as *const u32, 1, click_x + 80, click_y + 40) };
+                    let multi: u8 = get_from_memory(bd_mode + 0x08);
+                    let exy = (get_from_memory::<i32>(bd_mode + 0x18), get_from_memory::<i32>(bd_mode + 0x1c));
+                    unsafe { HIGHLIGHT_MULTI_SELECTION.vanilla()(bd_mode as *const u32, 1) };
+                    unsafe { REMOVE_MULTIPLE_ENTITIES.vanilla()(bd_mode as *const u32, 1, 1) };
+                    let cost = get_from_memory::<f32>(view + 0x45c).to_bits();
+                    unsafe { HIGHLIGHT_MULTI_SELECTION.vanilla()(bd_mode as *const u32, 0) };
+                    // Test removeLeftoverFences on an out-of-zoo corner tile (non-destructive).
+                    let saved_rect: [i32; 6] = get_from_memory(bd_mode + 0x0c);
+                    save_to_memory::<i32>(bd_mode + 0x0c, 0);
+                    save_to_memory::<i32>(bd_mode + 0x10, 0);
+                    save_to_memory::<i32>(bd_mode + 0x18, 0);
+                    save_to_memory::<i32>(bd_mode + 0x1c, 0);
+                    unsafe { REMOVE_LEFTOVER_FENCES.vanilla()(bd_mode as i32) };
+                    save_to_memory::<[i32; 6]>(bd_mode + 0x0c, saved_rect);
+                    // Cancel drag so handleLeftButtonUp does not delete live zoo entities.
+                    save_to_memory::<u8>(bd_mode + 0x08, 0);
+                    save_to_memory::<u8>(bd_mode + 0x09, 1);
+                    let ru = unsafe { HANDLE_LEFT_BUTTON_UP.vanilla()(bd_mode, 0, 0, click_x, click_y as u32) };
+                    unsafe { REMOVE_HIGHLIGHTED_ENTITY.vanilla()(view as *const u32, 0) };
+                    let sel: [i32; 4] = get_from_memory(map + 0x1c);
+                    (rd, rm1, rm2, multi, exy, cost, ru, sel)
+                }
+                1 => {
+                    let rd = bulldozer_mode::handle_left_button_down(bd_mode, 1, click_x, click_y);
+                    let rm1 = bulldozer_mode::handle_mouse_move(bd_mode, 1, click_x + 4, click_y + 4);
+                    let rm2 = bulldozer_mode::handle_mouse_move(bd_mode, 1, click_x + 80, click_y + 40);
+                    let multi: u8 = get_from_memory(bd_mode + 0x08);
+                    let exy = (get_from_memory::<i32>(bd_mode + 0x18), get_from_memory::<i32>(bd_mode + 0x1c));
+                    bulldozer_mode::highlight_multi_selection(bd_mode, 1);
+                    bulldozer_mode::remove_multiple_entities(bd_mode, 1, 1);
+                    let cost = get_from_memory::<f32>(view + 0x45c).to_bits();
+                    bulldozer_mode::highlight_multi_selection(bd_mode, 0);
+                    let saved_rect: [i32; 6] = get_from_memory(bd_mode + 0x0c);
+                    save_to_memory::<i32>(bd_mode + 0x0c, 0);
+                    save_to_memory::<i32>(bd_mode + 0x10, 0);
+                    save_to_memory::<i32>(bd_mode + 0x18, 0);
+                    save_to_memory::<i32>(bd_mode + 0x1c, 0);
+                    bulldozer_mode::remove_leftover_fences(bd_mode);
+                    save_to_memory::<[i32; 6]>(bd_mode + 0x0c, saved_rect);
+                    save_to_memory::<u8>(bd_mode + 0x08, 0);
+                    save_to_memory::<u8>(bd_mode + 0x09, 1);
+                    let ru = bulldozer_mode::handle_left_button_up(bd_mode);
+                    bulldozer_mode::remove_highlighted_entity(view, 0);
+                    let sel: [i32; 4] = get_from_memory(map + 0x1c);
+                    (rd, rm1, rm2, multi, exy, cost, ru, sel)
+                }
+                _ => {
+                    let rd = unsafe { HANDLE_LEFT_BUTTON_DOWN.hooked()(bd_mode as *const u32, 1, click_x, click_y) };
+                    let rm1 = unsafe { HANDLE_MOUSE_MOVE.hooked()(bd_mode as *const u32, 1, click_x + 4, click_y + 4) };
+                    let rm2 = unsafe { HANDLE_MOUSE_MOVE.hooked()(bd_mode as *const u32, 1, click_x + 80, click_y + 40) };
+                    let multi: u8 = get_from_memory(bd_mode + 0x08);
+                    let exy = (get_from_memory::<i32>(bd_mode + 0x18), get_from_memory::<i32>(bd_mode + 0x1c));
+                    unsafe { HIGHLIGHT_MULTI_SELECTION.hooked()(bd_mode as *const u32, 1) };
+                    unsafe { REMOVE_MULTIPLE_ENTITIES.hooked()(bd_mode as *const u32, 1, 1) };
+                    let cost = get_from_memory::<f32>(view + 0x45c).to_bits();
+                    unsafe { HIGHLIGHT_MULTI_SELECTION.hooked()(bd_mode as *const u32, 0) };
+                    let saved_rect: [i32; 6] = get_from_memory(bd_mode + 0x0c);
+                    save_to_memory::<i32>(bd_mode + 0x0c, 0);
+                    save_to_memory::<i32>(bd_mode + 0x10, 0);
+                    save_to_memory::<i32>(bd_mode + 0x18, 0);
+                    save_to_memory::<i32>(bd_mode + 0x1c, 0);
+                    unsafe { REMOVE_LEFTOVER_FENCES.hooked()(bd_mode as i32) };
+                    save_to_memory::<[i32; 6]>(bd_mode + 0x0c, saved_rect);
+                    save_to_memory::<u8>(bd_mode + 0x08, 0);
+                    save_to_memory::<u8>(bd_mode + 0x09, 1);
+                    let ru = unsafe { HANDLE_LEFT_BUTTON_UP.hooked()(bd_mode, 0, 0, click_x, click_y as u32) };
+                    unsafe { REMOVE_HIGHLIGHTED_ENTITY.hooked()(view as *const u32, 0) };
+                    let sel: [i32; 4] = get_from_memory(map + 0x1c);
+                    (rd, rm1, rm2, multi, exy, cost, ru, sel)
+                }
+            };
+            bulldozer_mode::exit_override(bd_mode);
+            snaps.push((r_down, r_move1, r_move2, multi_after_drag, end_xy, cost_hl, r_up, sel_restored));
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("drag/multi-select workflow mismatch: {snaps:?}"));
+        }
+    }
+
+    // Restore original state cleanly.
+    bulldozer_mode::exit_override(bd_mode);
+    save_to_memory::<u8>(tf_mode + 0x04, saved_tf_active);
+    save_to_memory::<u8>(tf_mode + 0x14, saved_tf_painting);
+    save_to_memory::<u32>(view + 0x424, saved_mouse_over);
+    save_to_memory::<u32>(view + 0x428, saved_prev_mouse_over);
+    save_to_memory::<u32>(view + 0x434, saved_highlighted);
+    save_to_memory::<u32>(view + 0x438, saved_selected);
+    save_to_memory::<[i32; 4]>(map + 0x1c, saved_map_sel);
+    save_to_memory::<u8>(map + 0x34, saved_map_hl);
+    unsafe { USE_CURSOR.original()(view as *const u32, 0) };
+
+    finish_test(test_name, failures, failure_log)
+}
