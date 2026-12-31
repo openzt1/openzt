@@ -2279,6 +2279,10 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTMAPVIEW_STAGE6_MAP_CLICKS_LIVE", run: tests::ztmapview::run_ztmapview_stage6_map_clicks_test },
             RegisteredTest { name: "ZTMAPVIEW_STAGE7_TERRAFORM_LIVE", run: tests::ztmapview::run_ztmapview_stage7_terraform_test },
             RegisteredTest { name: "ZTMAPVIEW_STAGE8_BULLDOZER_LIVE", run: tests::ztmapview::run_ztmapview_stage8_bulldozer_test },
+            RegisteredTest {
+                name: "ZTMAPVIEW_STAGE9_HABITAT_ASSIGN_AND_TANK_LIVE",
+                run: tests::ztmapview::run_ztmapview_stage9_habitat_assign_and_tank_test,
+            },
             RegisteredTest { name: "SCRIPTING_STARTUP_LIVE", run: tests::scripting::run_scripting_startup_live_test },
             RegisteredTest { name: "ZTHABITATMGR_RUST_ALLOCATION_LIFECYCLE", run: tests::zthabitatmgr::run_zthabitatmgr_rust_allocation_lifecycle_test },
             RegisteredTest { name: "ZTHABITATMGR_REMOVE_ALL_HABITATS_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_remove_all_habitats_live_test },

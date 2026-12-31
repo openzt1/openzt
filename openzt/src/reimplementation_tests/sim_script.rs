@@ -2074,9 +2074,6 @@ const TANK_WATER_LEVEL_OFFSET: u32 = 0x188;
 const TANK_IS_FILLED_OFFSET: u32 = 0x198;
 const TANKWALL_HEIGHT_OFFSET: u32 = 0x454;
 
-/// `ZTUI::tankmodify::drainTank` (`0x00611487`, renamed in Ghidra from `FUN_00611487`).
-/// Replace with `ztui_tankmodify::DRAIN_TANK.hooked()` once `generated.rs` is regenerated.
-const ZTUI_TANKMODIFY_DRAIN_TANK_ADDR: u32 = 0x0061_1487;
 
 fn is_tank_exhibit(hab: u32) -> bool {
     if hab == 0 {
@@ -2174,9 +2171,8 @@ fn exec_tank_drain(tx: i32, ty: i32) -> Result<ExecOutcome, String> {
         });
     }
 
-    let drain_tank: unsafe extern "stdcall" fn() = unsafe { std::mem::transmute(ZTUI_TANKMODIFY_DRAIN_TANK_ADDR) };
     unsafe {
-        drain_tank();
+        ztui_tankmodify::DRAIN_TANK.hooked()();
         ztui_tankmodify::SET_TANK.hooked()(0);
     }
     let now_drained = get_from_memory::<u8>(tank + TANK_IS_FILLED_OFFSET) == 0;

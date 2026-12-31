@@ -2836,3 +2836,469 @@ pub(crate) fn run_ztmapview_stage8_bulldozer_test(failure_log: &mut Option<std::
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Live real-vs-port comparison for Stage 9 (`ZTAssignHabitatMode`, `ZTTankHeightMode`, and `ZTUI::tankmodify`).
+pub(crate) fn run_ztmapview_stage9_habitat_assign_and_tank_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        ztassignhabitatmode::{
+            ACTIVATE as AH_ACTIVATE, CHECK_MOUSE_OVER_ENTITY as AH_CHECK_MOUSE_OVER, EXIT_OVERRIDE as AH_EXIT_OVERRIDE,
+            HANDLE_LEFT_BUTTON_UP as AH_HANDLE_LBUTTON_UP,
+        },
+        ztmapview::USE_CURSOR,
+        zttankheightmode::{
+            ACTIVATE as TH_ACTIVATE,
+            ADJUST_PRICE as TH_CAN_AFFORD,
+            CAN_AFFORD as TH_ADJUST_PRICE,
+            EXIT_OVERRIDE as TH_EXIT_OVERRIDE,
+            GET_HIT_BUFFER as TH_GET_HIT_BUFFER,
+            HANDLE_LEFT_BUTTON_DOWN as TH_HANDLE_LBUTTON_DOWN,
+            HANDLE_LEFT_BUTTON_UP as TH_HANDLE_LBUTTON_UP,
+            HANDLE_MOUSE_MOVE as TH_HANDLE_MOUSE_MOVE,
+        },
+        ztui_tankmodify::{ADJUST_TANK_BASE, ADJUST_TANK_HEIGHT, DRAIN_TANK, FILL_TANK, SET_SALINITY},
+    };
+    use crate::{
+        globals::{get_module_base, globals},
+        util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
+        ztmapview::{assign_habitat_mode, tank_height_mode, tank_modify},
+    };
+
+    let test_name = "ZTMAPVIEW_STAGE9_HABITAT_ASSIGN_AND_TANK_LIVE";
+    let mut failures = Vec::new();
+
+    let view = unsafe { openzt_detour::generated::ztui_general::GET_MAPVIEW.hooked()() } as u32;
+    if view == 0 {
+        failures.push("GET_MAPVIEW returned null".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let ah_mode: u32 = get_from_memory(view + 0x3fc);
+    let th_mode: u32 = get_from_memory(view + 0x400);
+    if ah_mode == 0 || th_mode == 0 {
+        failures.push(format!("ZTMapView Stage 9 mode pointers invalid: ah={ah_mode:#x} th={th_mode:#x}"));
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    // 1. Verify all 19 Stage 9 detours are enabled.
+    let ah_status = assign_habitat_mode::detour_status();
+    if ah_status.len() != 4 {
+        failures.push(format!("expected 4 assign_habitat_mode detours, got {}", ah_status.len()));
+    }
+    for (name, enabled) in &ah_status {
+        if !enabled {
+            failures.push(format!("assign_habitat_mode detour {name} is not enabled"));
+        }
+    }
+    let th_status = tank_height_mode::detour_status();
+    if th_status.len() != 10 {
+        failures.push(format!("expected 10 tank_height_mode detours, got {}", th_status.len()));
+    }
+    for (name, enabled) in &th_status {
+        if !enabled {
+            failures.push(format!("tank_height_mode detour {name} is not enabled"));
+        }
+    }
+    let tm_status = tank_modify::detour_status();
+    if tm_status.len() != 5 {
+        failures.push(format!("expected 5 tank_modify detours, got {}", tm_status.len()));
+    }
+    for (name, enabled) in &tm_status {
+        if !enabled {
+            failures.push(format!("tank_modify detour {name} is not enabled"));
+        }
+    }
+
+    let base = get_module_base("zoo.exe") as u32;
+    let map: u32 = get_from_memory(view + 0x360);
+    let saved_map_sel: [i32; 4] = get_from_memory(map + 0x1c);
+    let saved_map_hl: u8 = get_from_memory(map + 0x34);
+    let saved_map_zoom: i32 = get_from_memory(map + 0xc);
+    let saved_selected: u32 = get_from_memory(view + 0x438);
+    let saved_view_hl: u8 = get_from_memory(view + 0x454);
+    let saved_view_45a: u8 = get_from_memory(view + 0x45a);
+    let saved_view_cost: f32 = get_from_memory(view + 0x45c);
+
+    // Find a live staff entity, a live non-tank fence, and a live tank wall fence (and its tank) in the zoo.
+    let staff_tag = base + 0x0023_8710;
+    let fence_tag = base + 0x0023_8660;
+    let mut found_staff = 0u32;
+    let mut found_plain_fence = 0u32;
+    let mut found_tank_wall = 0u32;
+    let mut found_tank = 0u32;
+    let world_mgr = globals().ztworldmgr() as *const _ as u32;
+    let list_head: u32 = get_from_memory(world_mgr + 0x5c);
+    if list_head != 0 {
+        let mut node: u32 = get_from_memory(list_head);
+        while node != list_head && (found_staff == 0 || found_plain_fence == 0 || found_tank_wall == 0) {
+            let ent: u32 = get_from_memory(node + 8);
+            if ent != 0 {
+                let etype: u32 = get_from_memory(ent + 0x128);
+                if etype != 0 {
+                    let is_cast: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(etype, 0x1c) };
+                    if found_staff == 0 && low_byte_bool(unsafe { is_cast(etype, staff_tag) }) {
+                        found_staff = ent;
+                    } else if low_byte_bool(unsafe { is_cast(etype, fence_tag) }) {
+                        let is_tank_wall = get_from_memory::<u8>(etype + 0x193) != 0 && get_from_memory::<u8>(ent + 0x464) != 0;
+                        if is_tank_wall && found_tank_wall == 0 {
+                            let tile = unsafe { crate::bfentity::geometry::get_tile(ent) };
+                            if tile != 0 {
+                                let hab = globals()
+                                    .zthabitatmgr()
+                                    .get_habitat_ptr(get_from_memory::<i32>(tile + 0x34), get_from_memory::<i32>(tile + 0x38));
+                                if hab != 0 {
+                                    let is_tank_fn: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(hab, 0x20) };
+                                    if low_byte_bool(unsafe { is_tank_fn(hab) }) {
+                                        found_tank_wall = ent;
+                                        found_tank = hab;
+                                    }
+                                }
+                            }
+                        } else if !is_tank_wall && found_plain_fence == 0 {
+                            found_plain_fence = ent;
+                        }
+                    }
+                }
+            }
+            node = get_from_memory(node);
+        }
+    }
+
+    // 2. ZTAssignHabitatMode: activate (no staff + with staff), checkMouseOverEntity, handleLeftButtonUp, exit_override.
+    {
+        for sel_ent in [0u32, found_staff] {
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                assign_habitat_mode::exit_override(ah_mode);
+                save_to_memory::<u32>(ah_mode + 0x08, 0);
+                save_to_memory::<u32>(ah_mode + 0x0c, 0);
+                save_to_memory::<u8>(ah_mode + 0x04, 0);
+                save_to_memory::<u32>(view + 0x438, sel_ent);
+                let snap = match pole {
+                    0 => {
+                        unsafe { AH_ACTIVATE.vanilla()(ah_mode as *const u32) };
+                        let s1 = (
+                            get_from_memory::<u8>(ah_mode + 0x04),
+                            get_from_memory::<u32>(ah_mode + 0x08),
+                            get_from_memory::<u32>(ah_mode + 0x0c),
+                        );
+                        unsafe { AH_CHECK_MOUSE_OVER.vanilla()(ah_mode as *const u32, std::ptr::null()) };
+                        let s2 = (
+                            get_from_memory::<u32>(ah_mode + 0x0c),
+                            get_from_memory::<u8>(view + 0x454),
+                            get_from_memory::<u8>(map + 0x34),
+                        );
+                        let saved_hab: u32 = get_from_memory(ah_mode + 0x0c);
+                        save_to_memory::<u32>(ah_mode + 0x0c, 0);
+                        let lbu = unsafe { AH_HANDLE_LBUTTON_UP.vanilla()(ah_mode as *const u32, 0, 0, 0) };
+                        save_to_memory::<u32>(ah_mode + 0x0c, saved_hab);
+                        unsafe { AH_EXIT_OVERRIDE.vanilla()(ah_mode as *const u32) };
+                        let s3 = (
+                            get_from_memory::<u8>(ah_mode + 0x04),
+                            get_from_memory::<u32>(ah_mode + 0x0c),
+                            get_from_memory::<u8>(view + 0x454),
+                        );
+                        (s1, s2, lbu, s3)
+                    }
+                    1 => {
+                        assign_habitat_mode::activate(ah_mode);
+                        let s1 = (
+                            get_from_memory::<u8>(ah_mode + 0x04),
+                            get_from_memory::<u32>(ah_mode + 0x08),
+                            get_from_memory::<u32>(ah_mode + 0x0c),
+                        );
+                        assign_habitat_mode::check_mouse_over_entity(ah_mode, 0);
+                        let s2 = (
+                            get_from_memory::<u32>(ah_mode + 0x0c),
+                            get_from_memory::<u8>(view + 0x454),
+                            get_from_memory::<u8>(map + 0x34),
+                        );
+                        let saved_hab: u32 = get_from_memory(ah_mode + 0x0c);
+                        save_to_memory::<u32>(ah_mode + 0x0c, 0);
+                        let lbu = assign_habitat_mode::handle_left_button_up(ah_mode);
+                        save_to_memory::<u32>(ah_mode + 0x0c, saved_hab);
+                        assign_habitat_mode::exit_override(ah_mode);
+                        let s3 = (
+                            get_from_memory::<u8>(ah_mode + 0x04),
+                            get_from_memory::<u32>(ah_mode + 0x0c),
+                            get_from_memory::<u8>(view + 0x454),
+                        );
+                        (s1, s2, lbu, s3)
+                    }
+                    _ => {
+                        unsafe { AH_ACTIVATE.hooked()(ah_mode as *const u32) };
+                        let s1 = (
+                            get_from_memory::<u8>(ah_mode + 0x04),
+                            get_from_memory::<u32>(ah_mode + 0x08),
+                            get_from_memory::<u32>(ah_mode + 0x0c),
+                        );
+                        unsafe { AH_CHECK_MOUSE_OVER.hooked()(ah_mode as *const u32, std::ptr::null()) };
+                        let s2 = (
+                            get_from_memory::<u32>(ah_mode + 0x0c),
+                            get_from_memory::<u8>(view + 0x454),
+                            get_from_memory::<u8>(map + 0x34),
+                        );
+                        let saved_hab: u32 = get_from_memory(ah_mode + 0x0c);
+                        save_to_memory::<u32>(ah_mode + 0x0c, 0);
+                        let lbu = unsafe { AH_HANDLE_LBUTTON_UP.hooked()(ah_mode as *const u32, 0, 0, 0) };
+                        save_to_memory::<u32>(ah_mode + 0x0c, saved_hab);
+                        unsafe { AH_EXIT_OVERRIDE.hooked()(ah_mode as *const u32) };
+                        let s3 = (
+                            get_from_memory::<u8>(ah_mode + 0x04),
+                            get_from_memory::<u32>(ah_mode + 0x0c),
+                            get_from_memory::<u8>(view + 0x454),
+                        );
+                        (s1, s2, lbu, s3)
+                    }
+                };
+                snaps.push(snap);
+            }
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!("ZTAssignHabitatMode workflow mismatch for sel={sel_ent:#x}: {snaps:?}"));
+            }
+        }
+    }
+
+    // 3. ZTTankHeightMode: getMousePos, getHitBuffer, checkHitTest, activate, handleLeftButtonDown,
+    //    canAfford, adjustPrice, handleMouseMove, handleLeftButtonUp, exit_override.
+    {
+        let mut p0 = [0i32; 3];
+        let mut p1 = [0i32; 3];
+        let mut p2 = [0i32; 3];
+        let r0 = unsafe { tank_height_mode::GET_MOUSE_POS_LOCAL.vanilla()(p0.as_mut_ptr()) };
+        let r1 = tank_height_mode::get_mouse_pos(p1.as_mut_ptr());
+        let r2 = unsafe { tank_height_mode::GET_MOUSE_POS_LOCAL.hooked()(p2.as_mut_ptr()) };
+        if r0 != p0.as_mut_ptr() || r1 != p1.as_mut_ptr() || r2 != p2.as_mut_ptr() {
+            failures.push("ZTTankHeightMode::getMousePos return pointer mismatch".to_string());
+        }
+        if p0 != p1 || p0 != p2 {
+            failures.push(format!("ZTTankHeightMode::getMousePos value mismatch: v={p0:?} p={p1:?} h={p2:?}"));
+        }
+
+        for zoom in [-4i32, -2, -1, 0, 1, 2, 4] {
+            save_to_memory::<i32>(map + 0xc, zoom);
+            let v = unsafe { TH_GET_HIT_BUFFER.vanilla()(20) };
+            let p = tank_height_mode::get_hit_buffer(20);
+            let h = unsafe { TH_GET_HIT_BUFFER.hooked()(20) };
+            if v != p || v != h {
+                failures.push(format!("ZTTankHeightMode::getHitBuffer(zoom={zoom}): v={v} p={p} h={h}"));
+            }
+        }
+        save_to_memory::<i32>(map + 0xc, saved_map_zoom);
+
+        for fence in [0u32, found_plain_fence, found_tank_wall] {
+            let v = unsafe { tank_height_mode::CHECK_HIT_TEST_LOCAL.vanilla()(th_mode as *const u32, fence as *const u32) };
+            let p = tank_height_mode::check_hit_test(th_mode, fence);
+            let h = unsafe { tank_height_mode::CHECK_HIT_TEST_LOCAL.hooked()(th_mode as *const u32, fence as *const u32) };
+            if v != p || v != h {
+                failures.push(format!("ZTTankHeightMode::checkHitTest(fence={fence:#x}): v={v} p={p} h={h}"));
+            }
+        }
+
+        let mut fences_to_test = vec![0u32];
+        if found_tank_wall != 0 {
+            fences_to_test.push(found_tank_wall);
+        }
+        for fence in fences_to_test {
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                save_to_memory::<u8>(th_mode + 0x04, 0);
+                save_to_memory::<u32>(th_mode + 0x08, fence);
+                save_to_memory::<u32>(th_mode + 0x0c, 0);
+                save_to_memory::<i32>(th_mode + 0x10, 0);
+                save_to_memory::<i32>(th_mode + 0x14, 0);
+                save_to_memory::<f32>(th_mode + 0x18, 0.0);
+                let snap = match pole {
+                    0 => {
+                        unsafe { TH_ACTIVATE.vanilla()(th_mode as *const u32) };
+                        let s1 = (
+                            get_from_memory::<u8>(th_mode + 0x04),
+                            get_from_memory::<u32>(th_mode + 0x0c),
+                            get_from_memory::<i32>(th_mode + 0x10),
+                            get_from_memory::<u8>(view + 0x45a),
+                        );
+                        let mut s2 = (0u32, 0i32, 0u32, 0u32, 0u32, 0u32);
+                        if s1.0 != 0 {
+                            let lbd = unsafe { TH_HANDLE_LBUTTON_DOWN.vanilla()(th_mode as *const u32, 1, 10, 200) };
+                            let drag_y: i32 = get_from_memory(th_mode + 0x14);
+                            let ca0 = u32::from(low_byte_bool(unsafe { TH_CAN_AFFORD.vanilla()(th_mode as *const u32, 0) }));
+                            let ca1 = u32::from(low_byte_bool(unsafe { TH_CAN_AFFORD.vanilla()(th_mode as *const u32, 1) }));
+                            unsafe { TH_ADJUST_PRICE.vanilla()(th_mode as *const u32, 0) };
+                            let cost_bits = get_from_memory::<f32>(th_mode + 0x18).to_bits();
+                            let mm = unsafe { TH_HANDLE_MOUSE_MOVE.vanilla()(th_mode as *const u32, 1, 10, 200) };
+                            let lbu = unsafe { TH_HANDLE_LBUTTON_UP.vanilla()(th_mode as *const u32, 0, 10, 200) };
+                            s2 = (lbd, drag_y, ca0 | (ca1 << 1), cost_bits, mm, lbu);
+                        } else {
+                            unsafe { TH_EXIT_OVERRIDE.vanilla()(th_mode as *const u32) };
+                        }
+                        let s3 = (
+                            get_from_memory::<u8>(th_mode + 0x04),
+                            get_from_memory::<u32>(th_mode + 0x08),
+                            get_from_memory::<u32>(th_mode + 0x0c),
+                            get_from_memory::<u8>(view + 0x45a),
+                        );
+                        (s1, s2, s3)
+                    }
+                    1 => {
+                        tank_height_mode::activate(th_mode);
+                        let s1 = (
+                            get_from_memory::<u8>(th_mode + 0x04),
+                            get_from_memory::<u32>(th_mode + 0x0c),
+                            get_from_memory::<i32>(th_mode + 0x10),
+                            get_from_memory::<u8>(view + 0x45a),
+                        );
+                        let mut s2 = (0u32, 0i32, 0u32, 0u32, 0u32, 0u32);
+                        if s1.0 != 0 {
+                            let lbd = tank_height_mode::handle_left_button_down(th_mode, 1, 10, 200);
+                            let drag_y: i32 = get_from_memory(th_mode + 0x14);
+                            let ca0 = u32::from(tank_height_mode::can_afford(th_mode, 0));
+                            let ca1 = u32::from(tank_height_mode::can_afford(th_mode, 1));
+                            tank_height_mode::adjust_price(th_mode, 0);
+                            let cost_bits = get_from_memory::<f32>(th_mode + 0x18).to_bits();
+                            let mm = tank_height_mode::handle_mouse_move(th_mode, 1, 10, 200);
+                            let lbu = tank_height_mode::handle_left_button_up(th_mode);
+                            s2 = (lbd, drag_y, ca0 | (ca1 << 1), cost_bits, mm, lbu);
+                        } else {
+                            tank_height_mode::exit_override(th_mode);
+                        }
+                        let s3 = (
+                            get_from_memory::<u8>(th_mode + 0x04),
+                            get_from_memory::<u32>(th_mode + 0x08),
+                            get_from_memory::<u32>(th_mode + 0x0c),
+                            get_from_memory::<u8>(view + 0x45a),
+                        );
+                        (s1, s2, s3)
+                    }
+                    _ => {
+                        unsafe { TH_ACTIVATE.hooked()(th_mode as *const u32) };
+                        let s1 = (
+                            get_from_memory::<u8>(th_mode + 0x04),
+                            get_from_memory::<u32>(th_mode + 0x0c),
+                            get_from_memory::<i32>(th_mode + 0x10),
+                            get_from_memory::<u8>(view + 0x45a),
+                        );
+                        let mut s2 = (0u32, 0i32, 0u32, 0u32, 0u32, 0u32);
+                        if s1.0 != 0 {
+                            let lbd = unsafe { TH_HANDLE_LBUTTON_DOWN.hooked()(th_mode as *const u32, 1, 10, 200) };
+                            let drag_y: i32 = get_from_memory(th_mode + 0x14);
+                            let ca0 = u32::from(low_byte_bool(unsafe { TH_CAN_AFFORD.hooked()(th_mode as *const u32, 0) }));
+                            let ca1 = u32::from(low_byte_bool(unsafe { TH_CAN_AFFORD.hooked()(th_mode as *const u32, 1) }));
+                            unsafe { TH_ADJUST_PRICE.hooked()(th_mode as *const u32, 0) };
+                            let cost_bits = get_from_memory::<f32>(th_mode + 0x18).to_bits();
+                            let mm = unsafe { TH_HANDLE_MOUSE_MOVE.hooked()(th_mode as *const u32, 1, 10, 200) };
+                            let lbu = unsafe { TH_HANDLE_LBUTTON_UP.hooked()(th_mode as *const u32, 0, 10, 200) };
+                            s2 = (lbd, drag_y, ca0 | (ca1 << 1), cost_bits, mm, lbu);
+                        } else {
+                            unsafe { TH_EXIT_OVERRIDE.hooked()(th_mode as *const u32) };
+                        }
+                        let s3 = (
+                            get_from_memory::<u8>(th_mode + 0x04),
+                            get_from_memory::<u32>(th_mode + 0x08),
+                            get_from_memory::<u32>(th_mode + 0x0c),
+                            get_from_memory::<u8>(view + 0x45a),
+                        );
+                        (s1, s2, s3)
+                    }
+                };
+                snaps.push(snap);
+            }
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!("ZTTankHeightMode workflow mismatch for fence={fence:#x}: {snaps:?}"));
+            }
+        }
+    }
+
+    // 4. ZTUI::tankmodify: setSalinity, adjustTankHeight, adjustTankBase, drainTank, fillTank.
+    {
+        for sal in [0u32, 1u32] {
+            unsafe { SET_SALINITY.vanilla()(sal) };
+            tank_modify::set_salinity(sal);
+            unsafe { SET_SALINITY.hooked()(sal) };
+        }
+
+        if found_tank != 0 {
+            let tank_ptr_addr = base + 0x0023_9158;
+            let base_cost_addr = base + 0x0023_e454;
+            let fresh_cost_addr = base + 0x0023_e464;
+            let salt_cost_addr = base + 0x0023_e468;
+            let saved_tank_ptr: u32 = get_from_memory(tank_ptr_addr);
+            let saved_base_cost: f32 = get_from_memory(base_cost_addr);
+            let saved_fresh_cost: f32 = get_from_memory(fresh_cost_addr);
+            let saved_salt_cost: f32 = get_from_memory(salt_cost_addr);
+            let cash_addr = (globals().ztgamemgr() as *const _ as u32) + 0x0c;
+            let saved_cash: f32 = get_from_memory(cash_addr);
+
+            save_to_memory::<u32>(tank_ptr_addr, found_tank);
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                save_to_memory::<f32>(cash_addr, 0.0);
+                save_to_memory::<f32>(base_cost_addr, 500.0);
+                save_to_memory::<f32>(fresh_cost_addr, 500.0);
+                save_to_memory::<f32>(salt_cost_addr, 500.0);
+                match pole {
+                    0 => {
+                        unsafe { ADJUST_TANK_HEIGHT.vanilla()(0) };
+                        unsafe { ADJUST_TANK_HEIGHT.vanilla()(1) };
+                        unsafe { ADJUST_TANK_BASE.vanilla()(1) };
+                        unsafe { FILL_TANK.vanilla()(0) };
+                        unsafe { FILL_TANK.vanilla()(1) };
+                    }
+                    1 => {
+                        tank_modify::adjust_tank_height(0);
+                        tank_modify::adjust_tank_height(1);
+                        tank_modify::adjust_tank_base(1);
+                        tank_modify::fill_tank(0);
+                        tank_modify::fill_tank(1);
+                    }
+                    _ => {
+                        unsafe { ADJUST_TANK_HEIGHT.hooked()(0) };
+                        unsafe { ADJUST_TANK_HEIGHT.hooked()(1) };
+                        unsafe { ADJUST_TANK_BASE.hooked()(1) };
+                        unsafe { FILL_TANK.hooked()(0) };
+                        unsafe { FILL_TANK.hooked()(1) };
+                    }
+                }
+                let h: i32 = get_from_memory(found_tank + 0x184);
+                let filled: u8 = get_from_memory(found_tank + 0x198);
+                let cash_bits = get_from_memory::<f32>(cash_addr).to_bits();
+                snaps.push((h, filled, cash_bits));
+            }
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!("ZTUI::tankmodify mismatch: {snaps:?}"));
+            }
+
+            if get_from_memory::<u8>(found_tank + 0x198) == 0 {
+                let mut dsnaps = Vec::new();
+                for pole in 0..3 {
+                    match pole {
+                        0 => unsafe { DRAIN_TANK.vanilla()() },
+                        1 => tank_modify::drain_tank(),
+                        _ => unsafe { DRAIN_TANK.hooked()() },
+                    }
+                    dsnaps.push(get_from_memory::<u8>(found_tank + 0x198));
+                }
+                if dsnaps[0] != dsnaps[1] || dsnaps[0] != dsnaps[2] {
+                    failures.push(format!("ZTUI::tankmodify::drainTank mismatch: {dsnaps:?}"));
+                }
+            }
+
+            save_to_memory::<f32>(cash_addr, saved_cash);
+            save_to_memory::<f32>(base_cost_addr, saved_base_cost);
+            save_to_memory::<f32>(fresh_cost_addr, saved_fresh_cost);
+            save_to_memory::<f32>(salt_cost_addr, saved_salt_cost);
+            save_to_memory::<u32>(tank_ptr_addr, saved_tank_ptr);
+        }
+    }
+
+    // Restore original state cleanly.
+    assign_habitat_mode::exit_override(ah_mode);
+    tank_height_mode::exit_override(th_mode);
+    save_to_memory::<u32>(view + 0x438, saved_selected);
+    save_to_memory::<u8>(view + 0x454, saved_view_hl);
+    save_to_memory::<u8>(view + 0x45a, saved_view_45a);
+    save_to_memory::<f32>(view + 0x45c, saved_view_cost);
+    save_to_memory::<[i32; 4]>(map + 0x1c, saved_map_sel);
+    save_to_memory::<u8>(map + 0x34, saved_map_hl);
+    save_to_memory::<i32>(map + 0xc, saved_map_zoom);
+    unsafe { USE_CURSOR.original()(view as *const u32, 0) };
+
+    finish_test(test_name, failures, failure_log)
+}

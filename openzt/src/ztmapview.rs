@@ -270,6 +270,9 @@ pub fn init() {
     map_clicks::init();
     terraform_mode::init();
     bulldozer_mode::init();
+    assign_habitat_mode::init();
+    tank_height_mode::init();
+    tank_modify::init();
 }
 
 /// The player's removal: `ZTMapView::removeEntity` (`0x0050a432`), `ZTMapView::removeEntityFromMap` (`0x0050a0b0`),
@@ -4375,7 +4378,6 @@ pub(crate) mod map_clicks {
             },
             ztui_hirestaff::RANDOMIZE_SEX,
         },
-        FunctionDef,
     };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
@@ -4397,9 +4399,7 @@ pub(crate) mod map_clicks {
         },
     };
 
-    /// Vanilla helpers missing from `generated.rs` (`BFUIMgr::playSound` and `ZTTankHeightMode::checkHitTest`).
     use openzt_detour::generated::bfuimgr::PLAY_SOUND;
-    const TANK_HEIGHT_CHECK_HIT_TEST: FunctionDef<unsafe extern "thiscall" fn(u32, u32) -> u32> = FunctionDef::new(0x004fb5ab);
 
     const BFUIMGR_RVA: u32 = 0x0023_8de0;
     const CAST_FENCE_RVA: u32 = 0x0023_8660;
@@ -4661,7 +4661,7 @@ pub(crate) mod map_clicks {
                         fence = 0;
                     }
                     let tank_height: u32 = get_from_memory(map_view + MAPVIEW_TANK_HEIGHT_MODE);
-                    if low_byte_bool(unsafe { TANK_HEIGHT_CHECK_HIT_TEST.original()(tank_height, fence) }) {
+                    if crate::ztmapview::tank_height_mode::check_hit_test(tank_height, fence) {
                         let subtype_ptr: u32 = get_from_memory(get_from_memory::<u32>(fence + ENTITY_TYPE) + 0xa4);
                         if get_from_memory::<u8>(subtype_ptr) != b'g' {
                             save_to_memory::<u32>(tank_height + 8, fence);
@@ -6957,6 +6957,770 @@ pub(crate) mod bulldozer_mode {
     pub fn init() {
         if let Err(e) = unsafe { detours::init_detours() } {
             error!("Failed to initialise ztmapview bulldozer_mode detours: {e:?}");
+        }
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
+}
+
+/// Stage 9: `ZTAssignHabitatMode` (`activate`, `checkMouseOverEntity` including its `0x005e60ce` hot/cold split tail,
+/// `exit_override`, and `handleLeftButtonUp`).
+pub(crate) mod assign_habitat_mode {
+    use openzt_detour::generated::{
+        bfuimgr::{DISPLAY_HELP_0, DISPLAY_MESSAGE_0, PLAY_SOUND},
+        uielement::GET_SCREEN_POS,
+        ztassignhabitatmode::{ACTIVATE, CHECK_MOUSE_OVER_ENTITY, EXIT_OVERRIDE, HANDLE_LEFT_BUTTON_UP},
+        ztmapview::{HIGHLIGHT_MAP, USE_CURSOR},
+        ztui_staffinfo::FORCE_UIUPDATE,
+    };
+    use openzt_detour_macro::detour_mod;
+    use tracing::error;
+
+    use crate::{
+        bfmap, bfuimgr,
+        globals::globals,
+        leaf_queries,
+        type_setters::is_cast_class,
+        util::{game_import, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
+        zthabitatmgr::ZTHabitat,
+        ztstaff::ZTStaff,
+    };
+
+    const CAST_STAFF_RVA: u32 = 0x0023_8710;
+    const GET_CURSOR_POS_IAT_RVA: u32 = 0x0062_d214 - 0x40_0000;
+    const SCREEN_TO_CLIENT_IAT_RVA: u32 = 0x0062_d210 - 0x40_0000;
+
+    const MODE_ACTIVE: u32 = 0x04;
+    const MODE_STAFF: u32 = 0x08;
+    const MODE_HABITAT: u32 = 0x0c;
+
+    const MAPVIEW_FLAGS: u32 = 0x7c;
+    const MAPVIEW_MAP: u32 = 0x360;
+    const MAPVIEW_SELECTED_ENTITY: u32 = 0x438;
+    const MAPVIEW_HIGHLIGHT: u32 = 0x454;
+
+    const ENTITY_TYPE: u32 = 0x128;
+    const HABITAT_IS_WORLD: u32 = 0x2c;
+
+    fn set_map_highlight_inline(map_view: u32, enable: u8) {
+        save_to_memory(map_view + MAPVIEW_HIGHLIGHT, enable);
+        if (get_from_memory::<u32>(map_view + MAPVIEW_FLAGS) >> 2) & 1 != 0 {
+            let map: u32 = get_from_memory(map_view + MAPVIEW_MAP);
+            save_to_memory(map + 0x34, enable);
+        }
+    }
+
+    /// `ZTAssignHabitatMode::activate` (`0x00471cd7`).
+    pub(crate) fn activate(mode: u32) {
+        if get_from_memory::<u8>(mode + MODE_ACTIVE) != 0 {
+            return;
+        }
+        save_to_memory(mode + MODE_ACTIVE, 1u8);
+        let map_view = bfuimgr::map_view();
+        let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED_ENTITY);
+        let staff = if sel != 0 && is_cast_class(get_from_memory::<u32>(sel + ENTITY_TYPE), CAST_STAFF_RVA) {
+            sel
+        } else {
+            0
+        };
+        save_to_memory(mode + MODE_STAFF, staff);
+        if staff == 0 {
+            let exit_fn: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(mode, 0x4) };
+            unsafe { exit_fn(mode) };
+            return;
+        }
+        bfuimgr::deselect_element(0x404);
+        unsafe { USE_CURSOR.original()(map_view as *const u32, 0) };
+        save_to_memory(mode + MODE_HABITAT, 0u32);
+    }
+
+    /// `ZTAssignHabitatMode::checkMouseOverEntity` (`0x00471d52`, subsuming hot/cold split tail `0x005e60ce`).
+    pub(crate) fn check_mouse_over_entity(mode: u32, _entity: u32) {
+        let map_view = bfuimgr::map_view();
+        let map: u32 = get_from_memory(map_view + MAPVIEW_MAP);
+
+        let mut pt = [0i32; 2];
+        let get_cursor_pos: unsafe extern "system" fn(*mut [i32; 2]) -> i32 = unsafe { game_import(GET_CURSOR_POS_IAT_RVA) };
+        unsafe { get_cursor_pos(&mut pt) };
+        let hwnd: u32 = get_from_memory(leaf_queries::app() + 0x4c4);
+        let screen_to_client: unsafe extern "system" fn(u32, *mut [i32; 2]) -> i32 = unsafe { game_import(SCREEN_TO_CLIENT_IAT_RVA) };
+        unsafe { screen_to_client(hwnd, &mut pt) };
+
+        let mut screen_pos = [0i32; 2];
+        unsafe { GET_SCREEN_POS.original()(map_view as *const u32, screen_pos.as_mut_ptr()) };
+
+        let vx = get_from_memory::<i32>(map + 0x14).wrapping_add(pt[0].wrapping_sub(screen_pos[0]));
+        let vy = get_from_memory::<i32>(map + 0x18).wrapping_add(pt[1].wrapping_sub(screen_pos[1]));
+        let world = bfmap::virtual_to_world(map, [vx, vy, 0]);
+        let tx = world[0] / 64;
+        let ty = world[1] / 64;
+        bfmap::sizing::set_selection(map, tx, ty, 1);
+
+        let map_w: i32 = get_from_memory(map + 0x2c);
+        let map_h: i32 = get_from_memory(map + 0x30);
+        let tile = if tx >= 0 && ty >= 0 && tx < map_w && ty < map_h {
+            let tiles_base: u32 = get_from_memory(map + 0x38);
+            tiles_base.wrapping_add(((map_w.wrapping_mul(ty).wrapping_add(tx)) as u32).wrapping_mul(0x8c))
+        } else {
+            0
+        };
+
+        let hab = if tile == 0 {
+            0
+        } else {
+            globals()
+                .zthabitatmgr()
+                .get_habitat_ptr(get_from_memory::<i32>(tile + 0x34), get_from_memory::<i32>(tile + 0x38))
+        };
+
+        let prev_hab: u32 = get_from_memory(mode + MODE_HABITAT);
+        if prev_hab == hab {
+            return;
+        }
+        if prev_hab != 0 {
+            unsafe { ref_from_memory::<ZTHabitat>(prev_hab as *const u32) }.unhighlight();
+        }
+        save_to_memory(mode + MODE_HABITAT, hab);
+        if hab != 0 && get_from_memory::<u8>(hab + HABITAT_IS_WORLD) == 0 {
+            let staff: u32 = get_from_memory(mode + MODE_STAFF);
+            let hab_ref = unsafe { ref_from_memory::<ZTHabitat>(hab as *const u32) };
+            let blocked = hab_ref.block_service(staff, true, true);
+            hab_ref.highlight(blocked == 0);
+            set_map_highlight_inline(map_view, 1);
+            unsafe { DISPLAY_HELP_0.original()(bfuimgr::ui_mgr() as *const u32, 0xe06, true) };
+            unsafe { USE_CURSOR.original()(map_view as *const u32, 1) };
+            return;
+        }
+        unsafe { HIGHLIGHT_MAP.original()(map_view as *const u32, 0) };
+        unsafe { DISPLAY_HELP_0.original()(bfuimgr::ui_mgr() as *const u32, 0, true) };
+        unsafe { USE_CURSOR.original()(map_view as *const u32, 0) };
+    }
+
+    /// `ZTAssignHabitatMode::exit_override` (`0x00471f3a`).
+    pub(crate) fn exit_override(mode: u32) {
+        if get_from_memory::<u8>(mode + MODE_ACTIVE) == 0 {
+            return;
+        }
+        let map_view = bfuimgr::map_view();
+        let prev_hab: u32 = get_from_memory(mode + MODE_HABITAT);
+        if prev_hab != 0 {
+            unsafe { ref_from_memory::<ZTHabitat>(prev_hab as *const u32) }.unhighlight();
+        }
+        set_map_highlight_inline(map_view, 0);
+        unsafe { DISPLAY_HELP_0.original()(bfuimgr::ui_mgr() as *const u32, 0, true) };
+        unsafe { USE_CURSOR.original()(map_view as *const u32, 0) };
+        save_to_memory(mode + MODE_HABITAT, 0u32);
+        save_to_memory(mode + MODE_ACTIVE, 0u8);
+    }
+
+    /// `ZTAssignHabitatMode::handleLeftButtonUp` (`0x00472061`).
+    pub(crate) fn handle_left_button_up(mode: u32) -> u32 {
+        let staff: u32 = get_from_memory(mode + MODE_STAFF);
+        let hab: u32 = get_from_memory(mode + MODE_HABITAT);
+        if staff == 0 || hab == 0 {
+            return 0;
+        }
+        let hab_ref = unsafe { ref_from_memory::<ZTHabitat>(hab as *const u32) };
+        let blocked = hab_ref.block_service(staff, true, true);
+        if blocked == 1 {
+            unsafe { DISPLAY_MESSAGE_0.hooked()(bfuimgr::ui_mgr() as *const u32, 0x2853, 3, std::ptr::null(), std::ptr::null(), true, false) };
+            unsafe { PLAY_SOUND.original()(bfuimgr::ui_mgr() as *const u32, 6) };
+            return 0;
+        }
+        if blocked != 2 {
+            ZTStaff(staff).assign_habitat(hab);
+            unsafe { FORCE_UIUPDATE.original()(std::ptr::null()) };
+            return 0;
+        }
+        let is_tank_fn: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(hab, 0x20) };
+        let is_tank = low_byte_bool(unsafe { is_tank_fn(hab) });
+        let has_surrounding_species = hab_ref.surrounding_species().next().is_some();
+        let staff_type: u32 = get_from_memory(staff + ENTITY_TYPE);
+        let get_type_id: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(staff_type, 0x20) };
+        let msg_id = match unsafe { get_type_id(staff_type) } {
+            0x251c => Some(if !is_tank && !has_surrounding_species { 0x2859 } else { 0x2850 }),
+            0x254f => Some(if !is_tank && !has_surrounding_species { 0x2859 } else { 0x2854 }),
+            0x2550 => Some(if is_tank && !has_surrounding_species { 0x2859 } else { 0x2858 }),
+            _ => None,
+        };
+        if let Some(id) = msg_id {
+            unsafe { DISPLAY_MESSAGE_0.hooked()(bfuimgr::ui_mgr() as *const u32, id, 3, std::ptr::null(), std::ptr::null(), true, false) };
+        }
+        unsafe { PLAY_SOUND.original()(bfuimgr::ui_mgr() as *const u32, 6) };
+        0
+    }
+
+    #[detour_mod]
+    mod detours {
+        use super::*;
+
+        #[detour(ACTIVATE)]
+        unsafe extern "thiscall" fn activate_detour(this: *const u32) {
+            activate(this as u32);
+        }
+
+        #[detour(CHECK_MOUSE_OVER_ENTITY)]
+        unsafe extern "thiscall" fn check_mouse_over_entity_detour(this: *const u32, entity: *const u32) {
+            check_mouse_over_entity(this as u32, entity as u32);
+        }
+
+        #[detour(EXIT_OVERRIDE)]
+        unsafe extern "thiscall" fn exit_override_detour(this: *const u32) {
+            exit_override(this as u32);
+        }
+
+        #[detour(HANDLE_LEFT_BUTTON_UP)]
+        unsafe extern "thiscall" fn handle_left_button_up_detour(this: *const u32, _flags: u32, _x: i32, _y: i32) -> u32 {
+            handle_left_button_up(this as u32)
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise ztmapview assign_habitat_mode detours: {e:?}");
+        }
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
+}
+
+/// Stage 9: `ZTTankHeightMode` (`activate`, `handleLeftButtonDown`, `handleMouseMove`, `canAfford`,
+/// `adjustPrice`, `handleLeftButtonUp`, `exit_override`, `checkHitTest`, `getMousePos`, `getHitBuffer`).
+pub(crate) mod tank_height_mode {
+    use openzt_detour::{
+        generated::{
+            bfuimgr::DISPLAY_HELP_0,
+            ztmapview::SET_CURRENT_COST,
+            zttankheightmode::{
+                ACTIVATE,
+                // Note: `ADJUST_PRICE` (`0x00489efc`) and `CAN_AFFORD` (`0x00489f53`) were swapped in Ghidra
+                // when `generated.rs` was generated. Swapped and retyped in Ghidra; replace aliases after regen.
+                ADJUST_PRICE as REAL_CAN_AFFORD,
+                CAN_AFFORD as REAL_ADJUST_PRICE,
+                EXIT_OVERRIDE,
+                GET_HIT_BUFFER,
+                HANDLE_LEFT_BUTTON_DOWN,
+                HANDLE_LEFT_BUTTON_UP,
+                HANDLE_MOUSE_MOVE,
+            },
+        },
+        FunctionDef,
+    };
+    use openzt_detour_macro::detour_mod;
+    use tracing::error;
+
+    use crate::{
+        bfentity::geometry,
+        bfmap, bfuimgr,
+        globals::globals,
+        leaf_queries,
+        type_setters::is_cast_class,
+        util::{game_import, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
+        zoostatus::ZooStatus,
+        zthabitat::tank_exhibit::ZTTankExhibit,
+        ztmapview::{terraform_mode, undo_buffer},
+    };
+
+    /// `ZTTankHeightMode::checkHitTest` (`0x004fb5ab`): real ABI is `__thiscall` (`RET 0x4`), listed `stdcall` in `generated.rs`.
+    pub(crate) const CHECK_HIT_TEST_LOCAL: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> bool> = FunctionDef::new(0x004fb5ab);
+    /// `ZTTankHeightMode::getMousePos` (`0x004fb8fe`): returns `out_pos` in `EAX` (listed `-> ()` in `generated.rs`, retyped in Ghidra).
+    pub(crate) const GET_MOUSE_POS_LOCAL: FunctionDef<unsafe extern "stdcall" fn(*mut i32) -> *mut i32> = FunctionDef::new(0x004fb8fe);
+
+    const CAST_FENCE_RVA: u32 = 0x0023_8660;
+    const GET_CURSOR_POS_IAT_RVA: u32 = 0x0062_d214 - 0x40_0000;
+    const SCREEN_TO_CLIENT_IAT_RVA: u32 = 0x0062_d210 - 0x40_0000;
+
+    const MODE_ACTIVE: u32 = 0x04;
+    const MODE_FENCE: u32 = 0x08;
+    const MODE_TANK: u32 = 0x0c;
+    const MODE_START_HEIGHT: u32 = 0x10;
+    const MODE_DRAG_START_Y: u32 = 0x14;
+    const MODE_COST_NEG: u32 = 0x18;
+
+    const MAPVIEW_MAP: u32 = 0x360;
+    const MAPVIEW_MOVING_FLAG_45A: u32 = 0x45a;
+
+    const ENTITY_POS: u32 = 0x114;
+    const ENTITY_TYPE: u32 = 0x128;
+    const FENCE_WALL_HEIGHT: u32 = 0x454;
+    const FENCE_IN_TANK: u32 = 0x464;
+    const FENCETYPE_IS_TANK_WALL: u32 = 0x193;
+    const TANK_HEIGHT: u32 = 0x184;
+
+    fn empty_pool_string() -> (u32, u32, u32) {
+        let p = crate::std_vectors::allocate(1);
+        save_to_memory::<u8>(p, 0);
+        (p, p, p + 1)
+    }
+
+    fn zoom_step(zoom: i32) -> i32 {
+        if zoom > 1 {
+            zoom << 4
+        } else if zoom < -1 {
+            -16 / zoom
+        } else {
+            16
+        }
+    }
+
+    /// `ZTTankHeightMode::activate` (`0x00489d80`).
+    pub(crate) fn activate(mode: u32) {
+        if get_from_memory::<u8>(mode + MODE_ACTIVE) != 0 {
+            return;
+        }
+        save_to_memory(mode + MODE_ACTIVE, 1u8);
+        let map_view = bfuimgr::map_view();
+        let fence: u32 = get_from_memory(mode + MODE_FENCE);
+        if fence != 0 && get_from_memory::<u8>(fence + FENCE_IN_TANK) != 0 {
+            let tile = unsafe { geometry::get_tile(fence) };
+            let hab = if tile == 0 {
+                0
+            } else {
+                globals()
+                    .zthabitatmgr()
+                    .get_habitat_ptr(get_from_memory::<i32>(tile + 0x34), get_from_memory::<i32>(tile + 0x38))
+            };
+            if hab != 0 {
+                let is_tank_fn: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(hab, 0x20) };
+                if low_byte_bool(unsafe { is_tank_fn(hab) }) {
+                    save_to_memory(mode + MODE_TANK, hab);
+                    let start_h: i32 = get_from_memory(hab + TANK_HEIGHT);
+                    save_to_memory(mode + MODE_START_HEIGHT, start_h);
+                    save_to_memory(mode + MODE_COST_NEG, 0.0f32);
+                    save_to_memory(map_view + MAPVIEW_MOVING_FLAG_45A, 1u8);
+                    unsafe { SET_CURRENT_COST.original()(map_view as *const u32, 0.0) };
+                    unsafe { DISPLAY_HELP_0.original()(bfuimgr::ui_mgr() as *const u32, 0, true) };
+                    return;
+                }
+            }
+        }
+        let exit_fn: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(mode, 0x4) };
+        unsafe { exit_fn(mode) };
+    }
+
+    /// `ZTTankHeightMode::handleLeftButtonDown` (`0x00489e38`).
+    pub(crate) fn handle_left_button_down(mode: u32, _flags: u32, _x: i32, y: i32) -> u32 {
+        let map_view = bfuimgr::map_view();
+        let map: u32 = get_from_memory(map_view + MAPVIEW_MAP);
+        let scroll_y: i32 = get_from_memory(map + 0x18);
+        save_to_memory(mode + MODE_DRAG_START_Y, scroll_y.wrapping_add(y));
+        0
+    }
+
+    /// `ZTTankHeightMode::canAfford` (`0x00489efc`; misnamed `adjustPrice` in old `generated.rs`).
+    pub(crate) fn can_afford(mode: u32, delta: i32) -> bool {
+        let start_h: i32 = get_from_memory(mode + MODE_START_HEIGHT);
+        let tank: u32 = get_from_memory(mode + MODE_TANK);
+        let cost = unsafe { ref_from_memory::<ZTTankExhibit>(tank as *const u32) }.get_cost_to_change_height(start_h, start_h.wrapping_add(delta));
+        let econ = (globals().ztgamemgr() as *const _ as u32) + 0x0c;
+        terraform_mode::can_afford(econ, cost)
+    }
+
+    /// `ZTTankHeightMode::adjustPrice` (`0x00489f53`; misnamed `canAfford` in old `generated.rs`).
+    pub(crate) fn adjust_price(mode: u32, delta: i32) {
+        let map_view = bfuimgr::map_view();
+        let start_h: i32 = get_from_memory(mode + MODE_START_HEIGHT);
+        let tank: u32 = get_from_memory(mode + MODE_TANK);
+        let cost = unsafe { ref_from_memory::<ZTTankExhibit>(tank as *const u32) }.get_cost_to_change_height(start_h, start_h.wrapping_add(delta));
+        let neg_cost = -cost;
+        save_to_memory(mode + MODE_COST_NEG, neg_cost);
+        unsafe { SET_CURRENT_COST.original()(map_view as *const u32, neg_cost) };
+    }
+
+    /// `ZTTankHeightMode::handleMouseMove` (`0x00489e6c`).
+    pub(crate) fn handle_mouse_move(mode: u32, _flags: u32, _x: i32, y: i32) -> u32 {
+        let map_view = bfuimgr::map_view();
+        let map: u32 = get_from_memory(map_view + MAPVIEW_MAP);
+        let step = zoom_step(get_from_memory::<i32>(map + 0xc));
+        let start_h: i32 = get_from_memory(mode + MODE_START_HEIGHT);
+        let drag_y: i32 = get_from_memory(mode + MODE_DRAG_START_Y);
+        let scroll_y: i32 = get_from_memory(map + 0x18);
+        let tank: u32 = get_from_memory(mode + MODE_TANK);
+        let tank_ref = unsafe { ref_from_memory::<ZTTankExhibit>(tank as *const u32) };
+        tank_ref.set_tank_height(start_h.wrapping_add(drag_y.wrapping_sub(scroll_y.wrapping_add(y)) / step));
+        let mut delta = get_from_memory::<i32>(tank + TANK_HEIGHT).wrapping_sub(start_h);
+        while !can_afford(mode, delta) {
+            delta -= 1;
+        }
+        tank_ref.set_tank_height(start_h.wrapping_add(delta));
+        adjust_price(mode, delta);
+        0
+    }
+
+    /// `ZTTankHeightMode::handleLeftButtonUp` (`0x00489fc3`).
+    pub(crate) fn handle_left_button_up(mode: u32) -> u32 {
+        let exit_fn: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(mode, 0x4) };
+        unsafe { exit_fn(mode) };
+        0
+    }
+
+    /// `ZTTankHeightMode::exit_override` (`0x00489fcd`).
+    pub(crate) fn exit_override(mode: u32) {
+        if get_from_memory::<u8>(mode + MODE_ACTIVE) == 0 {
+            return;
+        }
+        let map_view = bfuimgr::map_view();
+        save_to_memory(map_view + MAPVIEW_MOVING_FLAG_45A, 0u8);
+        let tank: u32 = get_from_memory(mode + MODE_TANK);
+        let start_h: i32 = get_from_memory(mode + MODE_START_HEIGHT);
+        if tank != 0 && get_from_memory::<i32>(tank + TANK_HEIGHT) != start_h {
+            let cost = -get_from_memory::<f32>(mode + MODE_COST_NEG);
+            let game_mgr = globals().ztgamemgr();
+            let zoo_status = unsafe { ref_from_memory::<ZooStatus>(((game_mgr as *const _ as u32) + 0x10) as *const u32) };
+            zoo_status.spend_construction(cost);
+            game_mgr.subtract_cash(cost);
+            let map_view = bfuimgr::map_view();
+            undo_buffer::clear_undo_actions(map_view, 1);
+            let fence: u32 = get_from_memory(mode + MODE_FENCE);
+            let tile = unsafe { geometry::get_tile(fence) };
+            let tx: u32 = get_from_memory(tile + 0x34);
+            let ty: u32 = get_from_memory(tile + 0x38);
+            let (b, e, c) = empty_pool_string();
+            undo_buffer::add_undo_action(map_view, 4, 0, 0, 0, u32::MAX, cost.to_bits(), tx, ty, start_h as u32, 0, b, e, c);
+        }
+        save_to_memory(mode + MODE_FENCE, 0u32);
+        save_to_memory(mode + MODE_TANK, 0u32);
+        save_to_memory(mode + MODE_ACTIVE, 0u8);
+    }
+
+    /// `ZTTankHeightMode::getMousePos` (`0x004fb8fe`).
+    pub(crate) fn get_mouse_pos(out_pos: *mut i32) -> *mut i32 {
+        let mut pt = [0i32; 2];
+        let get_cursor_pos: unsafe extern "system" fn(*mut [i32; 2]) -> i32 = unsafe { game_import(GET_CURSOR_POS_IAT_RVA) };
+        unsafe { get_cursor_pos(&mut pt) };
+        let hwnd: u32 = get_from_memory(leaf_queries::app() + 0x4c4);
+        let screen_to_client: unsafe extern "system" fn(u32, *mut [i32; 2]) -> i32 = unsafe { game_import(SCREEN_TO_CLIENT_IAT_RVA) };
+        unsafe { screen_to_client(hwnd, &mut pt) };
+        unsafe {
+            out_pos.write(pt[0]);
+            out_pos.add(1).write(pt[1]);
+            out_pos.add(2).write(0);
+        }
+        out_pos
+    }
+
+    /// `ZTTankHeightMode::getHitBuffer` (`0x004fb95b`).
+    pub(crate) fn get_hit_buffer(amount: i32) -> i32 {
+        let map_view = bfuimgr::map_view();
+        let map: u32 = get_from_memory(map_view + MAPVIEW_MAP);
+        let zoom: i32 = get_from_memory(map + 0xc);
+        if zoom > 1 {
+            zoom.wrapping_mul(amount)
+        } else if zoom < -1 {
+            (amount / zoom).wrapping_neg()
+        } else {
+            amount
+        }
+    }
+
+    /// `ZTTankHeightMode::checkHitTest` (`0x004fb5ab`).
+    pub(crate) fn check_hit_test(_mode: u32, fence: u32) -> bool {
+        if fence == 0 {
+            return false;
+        }
+        let fence_type: u32 = get_from_memory(fence + ENTITY_TYPE);
+        if fence_type == 0 || !is_cast_class(fence_type, CAST_FENCE_RVA) {
+            return false;
+        }
+        if get_from_memory::<u8>(fence_type + FENCETYPE_IS_TANK_WALL) == 0 || get_from_memory::<u8>(fence + FENCE_IN_TANK) == 0 {
+            return false;
+        }
+        let map_view = bfuimgr::map_view();
+        let map: u32 = get_from_memory(map_view + MAPVIEW_MAP);
+        let mut mouse = [0i32; 3];
+        get_mouse_pos(mouse.as_mut_ptr());
+        let fence_pos: [i32; 3] = get_from_memory(fence + ENTITY_POS);
+        let virt = bfmap::world_to_virtual(map, fence_pos);
+        let scroll_y: i32 = get_from_memory(map + 0x18);
+        let wall_h: i32 = get_from_memory(fence + FENCE_WALL_HEIGHT);
+        let step = zoom_step(get_from_memory::<i32>(map + 0xc));
+        let top_y = virt[1].wrapping_sub(scroll_y).wrapping_sub(step.wrapping_mul(wall_h));
+        mouse[1] <= top_y.wrapping_add(get_hit_buffer(0x14))
+    }
+
+    #[detour_mod]
+    mod detours {
+        use super::*;
+
+        #[detour(ACTIVATE)]
+        unsafe extern "thiscall" fn activate_detour(this: *const u32) {
+            activate(this as u32);
+        }
+
+        #[detour(HANDLE_LEFT_BUTTON_DOWN)]
+        unsafe extern "thiscall" fn handle_left_button_down_detour(this: *const u32, flags: u32, x: i32, y: i32) -> u32 {
+            handle_left_button_down(this as u32, flags, x, y)
+        }
+
+        #[detour(HANDLE_MOUSE_MOVE)]
+        unsafe extern "thiscall" fn handle_mouse_move_detour(this: *const u32, flags: u32, x: i32, y: i32) -> u32 {
+            handle_mouse_move(this as u32, flags, x, y)
+        }
+
+        #[detour(REAL_CAN_AFFORD)]
+        unsafe extern "thiscall" fn can_afford_detour(this: *const u32, delta: i32) -> u32 {
+            u32::from(can_afford(this as u32, delta))
+        }
+
+        #[detour(REAL_ADJUST_PRICE)]
+        unsafe extern "thiscall" fn adjust_price_detour(this: *const u32, delta: i32) {
+            adjust_price(this as u32, delta);
+        }
+
+        #[detour(HANDLE_LEFT_BUTTON_UP)]
+        unsafe extern "thiscall" fn handle_left_button_up_detour(this: *const u32, _flags: u32, _x: i32, _y: i32) -> u32 {
+            handle_left_button_up(this as u32)
+        }
+
+        #[detour(EXIT_OVERRIDE)]
+        unsafe extern "thiscall" fn exit_override_detour(this: *const u32) {
+            exit_override(this as u32);
+        }
+
+        #[detour(CHECK_HIT_TEST_LOCAL)]
+        unsafe extern "thiscall" fn check_hit_test_detour(this: *const u32, fence: *const u32) -> bool {
+            check_hit_test(this as u32, fence as u32)
+        }
+
+        #[detour(GET_MOUSE_POS_LOCAL)]
+        unsafe extern "stdcall" fn get_mouse_pos_detour(out_pos: *mut i32) -> *mut i32 {
+            get_mouse_pos(out_pos)
+        }
+
+        #[detour(GET_HIT_BUFFER)]
+        unsafe extern "stdcall" fn get_hit_buffer_detour(amount: i32) -> i32 {
+            get_hit_buffer(amount)
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise ztmapview tank_height_mode detours: {e:?}");
+        }
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
+}
+
+/// Stage 9: `ZTUI::tankmodify` (`setSalinity`, `adjustTankHeight`, `adjustTankBase`, `drainTank`, `fillTank`).
+pub(crate) mod tank_modify {
+    use openzt_detour::generated::{
+        bfuimgr::DISPLAY_MESSAGE_0,
+        ztui_tankmodify::{ADJUST_TANK_BASE, ADJUST_TANK_HEIGHT, DRAIN_TANK, FILL_TANK, SET_SALINITY},
+    };
+    use openzt_detour_macro::detour_mod;
+    use tracing::error;
+
+    use crate::{
+        bfentity::geometry,
+        bfmap, bfuimgr,
+        globals::{get_module_base, globals},
+        util::{get_from_memory, ref_from_memory, save_to_memory, virtual_method},
+        zoostatus::ZooStatus,
+        zthabitat::tank_exhibit::ZTTankExhibit,
+        ztmapview::{terraform_mode, undo_buffer},
+    };
+
+    const TANK_PTR_RVA: u32 = 0x0023_9158;
+    const BASE_COST_RVA: u32 = 0x0023_e454;
+    const FRESH_COST_RVA: u32 = 0x0023_e464;
+    const SALT_COST_RVA: u32 = 0x0023_e468;
+
+    const TANK_OWNED_TILES: u32 = 0x40;
+    const TANK_HEIGHT: u32 = 0x184;
+    const TANK_FILLED: u32 = 0x198;
+    const TANK_WALL_TYPE: u32 = 0x1a8;
+
+    fn empty_pool_string() -> (u32, u32, u32) {
+        let p = crate::std_vectors::allocate(1);
+        save_to_memory::<u8>(p, 0);
+        (p, p, p + 1)
+    }
+
+    fn first_tile_base_level(tank_ptr: u32) -> i32 {
+        let head: u32 = get_from_memory(tank_ptr + TANK_OWNED_TILES);
+        let first_node: u32 = get_from_memory(head);
+        let tile: u32 = get_from_memory(first_node + 8);
+        if tile == 0 {
+            0
+        } else {
+            get_from_memory(tile + 0x3c)
+        }
+    }
+
+    /// `ZTUI::tankmodify::setSalinity` (`0x00468fe4`).
+    pub(crate) fn set_salinity(salinity: u32) {
+        let elem = bfuimgr::get_element(0x1304);
+        if elem != 0 {
+            let set_fn: unsafe extern "thiscall" fn(u32, u32, u32) = unsafe { virtual_method(elem, 0xc8) };
+            unsafe { set_fn(elem, salinity, 0) };
+        }
+    }
+
+    /// `ZTUI::tankmodify::adjustTankHeight` (`0x004691cd`).
+    pub(crate) fn adjust_tank_height(delta: i32) {
+        let base = get_module_base("zoo.exe") as u32;
+        let game_mgr = globals().ztgamemgr();
+        let tank_ptr: u32 = get_from_memory(base + TANK_PTR_RVA);
+        let tank = unsafe { ref_from_memory::<ZTTankExhibit>(tank_ptr as *const u32) };
+        let old_h: i32 = get_from_memory(tank_ptr + TANK_HEIGHT);
+        let new_h = old_h.wrapping_add(delta);
+        let cost = tank.get_cost_to_change_height(old_h, new_h);
+        let econ = (game_mgr as *const _ as u32) + 0x0c;
+        if terraform_mode::can_afford(econ, cost) {
+            tank.set_tank_height(new_h);
+            let tank_ptr: u32 = get_from_memory(base + TANK_PTR_RVA);
+            if get_from_memory::<i32>(tank_ptr + TANK_HEIGHT) != old_h {
+                let zoo_status = unsafe { ref_from_memory::<ZooStatus>(((game_mgr as *const _ as u32) + 0x10) as *const u32) };
+                zoo_status.spend_construction(cost);
+                game_mgr.subtract_cash(cost);
+                let map_view = bfuimgr::map_view();
+                undo_buffer::clear_undo_actions(map_view, 1);
+                let gate = unsafe { ref_from_memory::<ZTTankExhibit>(tank_ptr as *const u32) }.habitat.get_gate();
+                if gate != 0 {
+                    let tile = unsafe { geometry::get_tile(gate) };
+                    let tx: u32 = get_from_memory(tile + 0x34);
+                    let ty: u32 = get_from_memory(tile + 0x38);
+                    let (b, e, c) = empty_pool_string();
+                    undo_buffer::add_undo_action(map_view, 4, 0, 0, 0, u32::MAX, cost.to_bits(), tx, ty, old_h as u32, 0, b, e, c);
+                }
+            }
+        } else {
+            unsafe { DISPLAY_MESSAGE_0.hooked()(bfuimgr::ui_mgr() as *const u32, 0x2712, 5, std::ptr::null(), std::ptr::null(), true, false) };
+        }
+    }
+
+    /// `ZTUI::tankmodify::adjustTankBase` (`0x0046937e`).
+    pub(crate) fn adjust_tank_base(delta: i32) {
+        let base = get_module_base("zoo.exe") as u32;
+        let game_mgr = globals().ztgamemgr();
+        let cost: f32 = get_from_memory(base + BASE_COST_RVA);
+        let econ = (game_mgr as *const _ as u32) + 0x0c;
+        if terraform_mode::can_afford(econ, cost) {
+            let tank_ptr: u32 = get_from_memory(base + TANK_PTR_RVA);
+            let old_base = first_tile_base_level(tank_ptr);
+            let map = (globals().ztworldmgr() as *const _ as u32) + 0x8;
+            bfmap::clear_tile_terrain(map, true);
+            let tank_ptr: u32 = get_from_memory(base + TANK_PTR_RVA);
+            unsafe { ref_from_memory::<ZTTankExhibit>(tank_ptr as *const u32) }.set_base_level(old_base.wrapping_add(delta));
+            let tank_ptr: u32 = get_from_memory(base + TANK_PTR_RVA);
+            let new_base = first_tile_base_level(tank_ptr);
+            if new_base != old_base {
+                let cost_now: f32 = get_from_memory(base + BASE_COST_RVA);
+                let zoo_status = unsafe { ref_from_memory::<ZooStatus>(((game_mgr as *const _ as u32) + 0x10) as *const u32) };
+                zoo_status.spend_construction(cost_now);
+                game_mgr.subtract_cash(cost_now);
+                let map_view = bfuimgr::map_view();
+                undo_buffer::clear_undo_actions(map_view, 1);
+                let (b, e, c) = empty_pool_string();
+                let cost_undo: f32 = get_from_memory(base + BASE_COST_RVA);
+                undo_buffer::add_undo_action(map_view, 3, 0, 0, 0, u32::MAX, cost_undo.to_bits(), 0, 0, 0, 0, b, e, c);
+            }
+        } else {
+            unsafe { DISPLAY_MESSAGE_0.hooked()(bfuimgr::ui_mgr() as *const u32, 0x2712, 5, std::ptr::null(), std::ptr::null(), true, false) };
+        }
+    }
+
+    /// `ZTUI::tankmodify::drainTank` (`0x00611487`).
+    pub(crate) fn drain_tank() {
+        let base = get_module_base("zoo.exe") as u32;
+        let tank_ptr: u32 = get_from_memory(base + TANK_PTR_RVA);
+        let old_wall_type: u32 = get_from_memory(tank_ptr + TANK_WALL_TYPE);
+        unsafe { ref_from_memory::<ZTTankExhibit>(tank_ptr as *const u32) }.drain();
+        let tank_ptr: u32 = get_from_memory(base + TANK_PTR_RVA);
+        if get_from_memory::<u8>(tank_ptr + TANK_FILLED) == 0 {
+            let map_view = bfuimgr::map_view();
+            undo_buffer::clear_undo_actions(map_view, 1);
+            let gate = unsafe { ref_from_memory::<ZTTankExhibit>(tank_ptr as *const u32) }.habitat.get_gate();
+            if gate != 0 {
+                let tile = unsafe { geometry::get_tile(gate) };
+                let tx: u32 = get_from_memory(tile + 0x34);
+                let ty: u32 = get_from_memory(tile + 0x38);
+                let (b1, e1, c1) = empty_pool_string();
+                undo_buffer::add_undo_action(map_view, 7, 0, 0, 0, u32::MAX, 0, tx, ty, old_wall_type, 0, b1, e1, c1);
+                let (b2, e2, c2) = empty_pool_string();
+                undo_buffer::add_undo_action(map_view, 8, 0, 0, 0, u32::MAX, 0, tx, ty, 1, 0, b2, e2, c2);
+            }
+        }
+    }
+
+    /// `ZTUI::tankmodify::fillTank` (`0x006115f2`).
+    pub(crate) fn fill_tank(salinity: i32) {
+        let base = get_module_base("zoo.exe") as u32;
+        let cost: f32 = if salinity > 0 {
+            get_from_memory(base + SALT_COST_RVA)
+        } else {
+            get_from_memory(base + FRESH_COST_RVA)
+        };
+        let game_mgr = globals().ztgamemgr();
+        let econ = (game_mgr as *const _ as u32) + 0x0c;
+        if terraform_mode::can_afford(econ, cost) {
+            let tank_ptr: u32 = get_from_memory(base + TANK_PTR_RVA);
+            let tank = unsafe { ref_from_memory::<ZTTankExhibit>(tank_ptr as *const u32) };
+            tank.set_salinity(salinity);
+            let zoo_status = unsafe { ref_from_memory::<ZooStatus>(((game_mgr as *const _ as u32) + 0x10) as *const u32) };
+            zoo_status.spend_construction(cost);
+            game_mgr.subtract_cash(cost);
+            let tank_ptr: u32 = get_from_memory(base + TANK_PTR_RVA);
+            unsafe { ref_from_memory::<ZTTankExhibit>(tank_ptr as *const u32) }.fill();
+            let map_view = bfuimgr::map_view();
+            undo_buffer::clear_undo_actions(map_view, 1);
+            let tank_ptr: u32 = get_from_memory(base + TANK_PTR_RVA);
+            let gate = unsafe { ref_from_memory::<ZTTankExhibit>(tank_ptr as *const u32) }.habitat.get_gate();
+            if gate != 0 {
+                let tile = unsafe { geometry::get_tile(gate) };
+                let tx: u32 = get_from_memory(tile + 0x34);
+                let ty: u32 = get_from_memory(tile + 0x38);
+                let (b, e, c) = empty_pool_string();
+                undo_buffer::add_undo_action(map_view, 8, 0, 0, 0, u32::MAX, cost.to_bits(), tx, ty, 0, 0, b, e, c);
+            }
+        } else {
+            unsafe { DISPLAY_MESSAGE_0.hooked()(bfuimgr::ui_mgr() as *const u32, 0x2712, 5, std::ptr::null(), std::ptr::null(), true, false) };
+        }
+    }
+
+    #[detour_mod]
+    mod detours {
+        use super::*;
+
+        #[detour(SET_SALINITY)]
+        unsafe extern "cdecl" fn set_salinity_detour(salinity: u32) {
+            set_salinity(salinity);
+        }
+
+        #[detour(ADJUST_TANK_HEIGHT)]
+        unsafe extern "cdecl" fn adjust_tank_height_detour(delta: i32) {
+            adjust_tank_height(delta);
+        }
+
+        #[detour(ADJUST_TANK_BASE)]
+        unsafe extern "cdecl" fn adjust_tank_base_detour(delta: i32) {
+            adjust_tank_base(delta);
+        }
+
+        #[detour(DRAIN_TANK)]
+        unsafe extern "stdcall" fn drain_tank_detour() {
+            drain_tank();
+        }
+
+        #[detour(FILL_TANK)]
+        unsafe extern "cdecl" fn fill_tank_detour(salinity: i32) {
+            fill_tank(salinity);
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise ztmapview tank_modify detours: {e:?}");
         }
     }
 

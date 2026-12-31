@@ -309,6 +309,9 @@ pub fn init() {
         crate::ztmapview::map_clicks::init();
         crate::ztmapview::terraform_mode::init();
         crate::ztmapview::bulldozer_mode::init();
+        crate::ztmapview::assign_habitat_mode::init();
+        crate::ztmapview::tank_height_mode::init();
+        crate::ztmapview::tank_modify::init();
 
         // ztawardmgr's own-method detours (ADD_AWARD/GET_AWARD/SAVE/LOAD/START) are deliberately NOT
         // installed here - ZTAWARDMGR_ADD_AWARD_SAVE_LOAD/START/GET_AWARD rely on `.original()` reaching
