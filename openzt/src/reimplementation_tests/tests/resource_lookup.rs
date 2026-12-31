@@ -78,7 +78,6 @@ pub(crate) fn run_make_name_test(failure_log: &mut Option<std::fs::File>) -> boo
     finish_test(failure_log, test_name, &failures)
 }
 
-
 /// The name pointers and size word of a listing built in place, freeing it.
 fn take_listing(build: impl FnOnce(*mut u32), failures: &mut Vec<String>, what: &str) -> (Vec<u32>, u32) {
     let mut set = Box::new([0u32; 3]);
@@ -140,7 +139,6 @@ pub(crate) fn run_find_test(failure_log: &mut Option<std::fs::File>) -> bool {
     }
     finish_test(failure_log, test_name, &failures)
 }
-
 
 #[derive(Clone, Copy)]
 enum Lookup {
@@ -281,10 +279,10 @@ pub(crate) fn run_stage12_resource_io_live_test(failure_log: &mut Option<std::fs
     let test_name = "BFRESOURCE_STAGE12_LIVE";
     let mut failures = Vec::new();
 
-    // 1. Verify all 41 Stage 12 detours are enabled.
+    // 1. Verify all 48 Stage 12+13 detours are enabled.
     let status = bfresource::detour_status();
-    if status.len() != 41 {
-        failures.push(format!("expected 41 bfresource detours, got {}", status.len()));
+    if status.len() != 48 {
+        failures.push(format!("expected 48 bfresource detours, got {}", status.len()));
     }
     for (name, enabled) in &status {
         if !enabled {
@@ -657,5 +655,401 @@ pub(crate) fn run_stage12_resource_io_live_test(failure_log: &mut Option<std::fs
         }
     }
 
+    finish_test(failure_log, test_name, &failures)
+}
+
+/// Builds a minimal valid stored (method 0) ZIP archive in memory for Stage 13 indexing tests.
+fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+
+    for &(name, data) in entries {
+        let local_offset = out.len() as u32;
+        let name_bytes = name.as_bytes();
+        let crc = crate::bfresource::bf_resource_hash_key(data.as_ptr() as u32, data.len() as u32);
+
+        // Local file header (30 bytes + name + data)
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method 0 (stored)
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+
+        // Central directory header (46 bytes + name)
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        central.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        central.extend_from_slice(&0u16.to_le_bytes()); // flags
+        central.extend_from_slice(&0u16.to_le_bytes()); // method 0
+        central.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        central.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        central.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        central.extend_from_slice(&0u16.to_le_bytes()); // disk start
+        central.extend_from_slice(&0u16.to_le_bytes()); // internal attr
+        central.extend_from_slice(&0u32.to_le_bytes()); // external attr
+        central.extend_from_slice(&local_offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    out.extend_from_slice(&central);
+
+    // End of central directory record (22 bytes)
+    let count = entries.len() as u16;
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk number
+    out.extend_from_slice(&0u16.to_le_bytes()); // cd start disk
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    out
+}
+
+/// Reads a vanilla `std::vector<std::string>` into `Vec<Vec<u8>>` and frees all its vanilla buffers.
+fn take_string_vec(vec_hdr: &mut [u32; 3]) -> Vec<Vec<u8>> {
+    let begin = vec_hdr[0];
+    let end = vec_hdr[1];
+    let cap_end = vec_hdr[2];
+    let mut out = Vec::new();
+    if begin != 0 {
+        let count = end.wrapping_sub(begin) / 12;
+        for i in 0..count {
+            let elem = begin + i * 12;
+            let sb = get_from_memory::<u32>(elem);
+            let se = get_from_memory::<u32>(elem + 4);
+            let len = se.wrapping_sub(sb) as usize;
+            let bytes = if sb != 0 && len > 0 {
+                unsafe { std::slice::from_raw_parts(sb as *const u8, len).to_vec() }
+            } else {
+                Vec::new()
+            };
+            out.push(bytes);
+            crate::vanilla_string::free_buffer(elem);
+        }
+        crate::vanilla_pool::free(begin, cap_end.wrapping_sub(begin));
+    }
+    *vec_hdr = [0, 0, 0];
+    out
+}
+
+/// Live real-vs-port comparison test for Stage 13 (`openzt/src/bfresource.rs`):
+/// `splitPath`, `BFResourceDir::treeSearch`, `BFResourceDir::BFResourceDir`/`index`,
+/// `BFResourceZip::BFResourceZip`/`index`, and `BFResourceMgr::addPath`.
+pub(crate) fn run_stage13_resource_indexing_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::ffi::c_void;
+
+    use openzt_detour::generated::{
+        bfresourcedir::{
+            CONSTRUCTOR as DIR_CONSTRUCTOR, DESTRUCTOR_0 as DIR_DESTRUCTOR, INDEX as DIR_INDEX, LOAD as DIR_LOAD, TREE_SEARCH,
+        },
+        bfresourcemgr::ADD_PATH,
+        bfresourcezip::{
+            CONSTRUCTOR as ZIP_CONSTRUCTOR, DESTRUCTOR_0 as ZIP_DESTRUCTOR, INDEX as ZIP_INDEX, LOAD as ZIP_LOAD, VALID as ZIP_VALID,
+        },
+        standalone::SPLIT_PATH,
+    };
+
+    use crate::{
+        bfresource::{bf_resource_hash_key, bf_resource_ptr_deallocate},
+        util::virtual_method,
+        vanilla_rbtree::walk_nodes,
+        vanilla_string::VanillaString,
+    };
+
+    let test_name = "BFRESOURCE_STAGE13_LIVE";
+    let mut failures = Vec::new();
+
+    // 1. splitPath (0x0052b6d0)
+    for &sample in &["", ";;;", "single", "./updates;./xpack1;./xpack2;.", ";a;;b;c;"] {
+        let in_str = VanillaString::from_bytes(sample.as_bytes());
+        let mut van_vec = [0u32; 3];
+        let mut hook_vec = [0u32; 3];
+        let rv = unsafe { SPLIT_PATH.vanilla()(van_vec.as_mut_ptr(), in_str.as_ptr() as *const i32) as u32 };
+        let rh = unsafe { SPLIT_PATH.hooked()(hook_vec.as_mut_ptr(), in_str.as_ptr() as *const i32) as u32 };
+        let van_items = take_string_vec(&mut van_vec);
+        let hook_items = take_string_vec(&mut hook_vec);
+        if rv != van_vec.as_ptr() as u32 || rh != hook_vec.as_ptr() as u32 || van_items != hook_items {
+            failures.push(format!("splitPath({sample:?}) mismatch: van={van_items:?} hooked={hook_items:?}"));
+        }
+    }
+
+    // Create a clean temporary directory tree for treeSearch, BFResourceDir, BFResourceZip, and addPath.
+    let tmp_root = std::env::temp_dir().join(format!("openzt_stage13_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_root);
+    let sub_dir = tmp_root.join("SubDir");
+    if let Err(e) = std::fs::create_dir_all(&sub_dir) {
+        failures.push(format!("failed to create temp dir {}: {e}", tmp_root.display()));
+        return finish_test(failure_log, test_name, &failures);
+    }
+
+    let loose_cfg = b"[section]\nkey = value\n";
+    let _ = std::fs::write(tmp_root.join("Loose.CFG"), loose_cfg);
+    let _ = std::fs::write(tmp_root.join("Notes.TXT"), b"hello");
+    let _ = std::fs::write(sub_dir.join("Nested.AI"), b"ai-body");
+    let _ = std::fs::write(
+        tmp_root.join("a_archive.zip"),
+        build_stored_zip(&[
+            ("Items/Alpha.CFG", b"alpha=1"),
+            ("Animals/Beta.AI", b"beta=2"),
+            ("Empty.CFG", b""),
+        ]),
+    );
+    let _ = std::fs::write(
+        tmp_root.join("b_archive.ztd"),
+        build_stored_zip(&[
+            ("Scenery/Gamma.UCS", b"gamma=3"),
+            ("Freeform/Delta.SCN", b"delta=4"),
+        ]),
+    );
+    let _ = std::fs::write(tmp_root.join("bad_archive.ztd"), b"not a zip file");
+
+    let tmp_root_str = tmp_root.to_string_lossy().replace('\\', "/");
+    let tmp_root_c = CString::new(tmp_root_str.as_str()).unwrap();
+    let missing_c = CString::new(format!("{tmp_root_str}/does_not_exist")).unwrap();
+
+    // 2. BFResourceDir::treeSearch (0x00529796)
+    let ztd_c = CString::new(".ztd").unwrap();
+    let zip_c = CString::new(".zip").unwrap();
+    for &(dir_s, recursive, suffix_opt) in &[
+        (tmp_root_str.as_str(), 1i8, None),
+        (tmp_root_str.as_str(), 0i8, Some(ztd_c.as_ptr() as *const u8)),
+        (tmp_root_str.as_str(), 0i8, Some(zip_c.as_ptr() as *const u8)),
+        (missing_c.to_str().unwrap(), 1i8, None),
+    ] {
+        let dir_vs = VanillaString::from_bytes(dir_s.as_bytes());
+        let suffix_ptr = suffix_opt.unwrap_or(std::ptr::null());
+        let mut van_vec = [0u32; 3];
+        let mut hook_vec = [0u32; 3];
+        let rv = unsafe { TREE_SEARCH.vanilla()(van_vec.as_mut_ptr() as *const c_void, dir_vs.as_ptr() as *const i32, recursive, suffix_ptr) as u32 };
+        let rh = unsafe { TREE_SEARCH.hooked()(hook_vec.as_mut_ptr() as *const c_void, dir_vs.as_ptr() as *const i32, recursive, suffix_ptr) as u32 };
+        let mut van_items = take_string_vec(&mut van_vec);
+        let mut hook_items = take_string_vec(&mut hook_vec);
+        van_items.sort();
+        hook_items.sort();
+        if rv != van_vec.as_ptr() as u32 || rh != hook_vec.as_ptr() as u32 || van_items != hook_items {
+            failures.push(format!("treeSearch({dir_s:?}, rec={recursive}) mismatch: van={van_items:?} hooked={hook_items:?}"));
+        }
+    }
+
+    // 3. BFResourceDir::BFResourceDir (0x00529464) + BFResourceDir::index (0x006030a4)
+    {
+        let mut dir_v = [0u32; 7];
+        let mut dir_h = [0u32; 7];
+        let rv = unsafe { DIR_CONSTRUCTOR.vanilla()(dir_v.as_mut_ptr(), tmp_root_c.as_ptr()) as u32 };
+        let rh = unsafe { DIR_CONSTRUCTOR.hooked()(dir_h.as_mut_ptr(), tmp_root_c.as_ptr()) as u32 };
+        let valid_v = get_from_memory::<u8>(dir_v.as_ptr() as u32 + 4);
+        let valid_h = get_from_memory::<u8>(dir_h.as_ptr() as u32 + 4);
+        let fname_v = text(dir_v[2]);
+        let fname_h = text(dir_h[2]);
+        let dpath_v = text(dir_v[3]);
+        let dpath_h = text(dir_h[3]);
+        if rv != dir_v.as_ptr() as u32 || rh != dir_h.as_ptr() as u32 || valid_v != 1 || valid_h != 1 || fname_v != fname_h || dpath_v != dpath_h || dir_v[5] != dir_h[5] {
+            failures.push(format!("BFResourceDir::ctor mismatch: valid=({valid_v},{valid_h}) count=({},{}) name=({fname_v:?},{fname_h:?})", dir_v[5], dir_h[5]));
+        }
+        if let Err(e) = rb_validate(dir_h.as_ptr() as u32 + 0x10) {
+            failures.push(format!("BFResourceDir::ctor invalid tree: {e}"));
+        }
+
+        // index() comparison
+        let idx_v = take_listing(|set| unsafe { DIR_INDEX.vanilla()(dir_v.as_ptr(), set as *const c_void); }, &mut failures, "dir::index(van)");
+        let idx_h = take_listing(|set| unsafe { DIR_INDEX.hooked()(dir_h.as_ptr(), set as *const c_void); }, &mut failures, "dir::index(hook)");
+        let names_v: Vec<String> = idx_v.0.iter().map(|&p| text(p)).collect();
+        let names_h: Vec<String> = idx_h.0.iter().map(|&p| text(p)).collect();
+        if names_v != names_h || names_v.is_empty() {
+            failures.push(format!("BFResourceDir::index mismatch: van={names_v:?} hooked={names_h:?}"));
+        }
+
+        // Verify BFResourceDir::load reads loose.cfg identically on both constructed objects.
+        let target_c = CString::new("loose.cfg").unwrap();
+        let hash = bf_resource_hash_key(target_c.as_ptr() as u32, 9);
+        let mut rp_v = [0u32, 0, target_c.as_ptr() as u32, 0, 0];
+        let mut rp_h = [0u32, 0, target_c.as_ptr() as u32, 0, 0];
+        let ok_v = unsafe { DIR_LOAD.vanilla()(dir_v.as_ptr(), rp_v.as_ptr(), hash) };
+        let ok_h = unsafe { DIR_LOAD.hooked()(dir_h.as_ptr(), rp_h.as_ptr(), hash) };
+        if !ok_v || !ok_h || rp_v[4] != loose_cfg.len() as u32 || rp_h[4] != loose_cfg.len() as u32 {
+            failures.push(format!("BFResourceDir::load after ctor mismatch: ok=({ok_v},{ok_h}) len=({},{})", rp_v[4], rp_h[4]));
+        }
+        bf_resource_ptr_deallocate(rp_v.as_mut_ptr() as u32);
+        bf_resource_ptr_deallocate(rp_h.as_mut_ptr() as u32);
+
+        unsafe {
+            DIR_DESTRUCTOR.vanilla()(dir_v.as_ptr());
+            DIR_DESTRUCTOR.vanilla()(dir_h.as_ptr());
+        }
+
+        // Nonexistent dir -> valid == 0
+        let mut bad_v = [0u32; 7];
+        let mut bad_h = [0u32; 7];
+        unsafe {
+            DIR_CONSTRUCTOR.vanilla()(bad_v.as_mut_ptr(), missing_c.as_ptr());
+            DIR_CONSTRUCTOR.hooked()(bad_h.as_mut_ptr(), missing_c.as_ptr());
+        }
+        if get_from_memory::<u8>(bad_v.as_ptr() as u32 + 4) != 0 || get_from_memory::<u8>(bad_h.as_ptr() as u32 + 4) != 0 {
+            failures.push("BFResourceDir::ctor on missing dir reported valid".to_string());
+        }
+        unsafe {
+            DIR_DESTRUCTOR.vanilla()(bad_v.as_ptr());
+            DIR_DESTRUCTOR.vanilla()(bad_h.as_ptr());
+        }
+    }
+
+    // 4. BFResourceZip::BFResourceZip (0x00528ac1) + BFResourceZip::index (0x00602f65)
+    {
+        // Find a real .ztd archive from the live BFResourceMgr, plus our synthetic archive.
+        let mut zip_paths: Vec<CString> = vec![
+            CString::new(format!("{tmp_root_str}/a_archive.zip")).unwrap(),
+            CString::new(format!("{tmp_root_str}/bad_archive.ztd")).unwrap(),
+        ];
+        let manager = vanilla_lookup::instance();
+        let arr_start = get_from_memory::<u32>(manager);
+        let arr_end = get_from_memory::<u32>(manager + 4);
+        let count = (arr_end.wrapping_sub(arr_start) as i32) >> 2;
+        for idx in 0..count.max(0) as u32 {
+            let obj = get_from_memory::<u32>(arr_start + idx * 4);
+            if get_from_memory::<u32>(obj) == 0x0063_0b0c {
+                let zname = text(get_from_memory::<u32>(obj + 0x10));
+                if let Some(stripped) = zname.strip_prefix("zip::") {
+                    if let Ok(cs) = CString::new(stripped) {
+                        zip_paths.push(cs);
+                        break;
+                    }
+                }
+            }
+        }
+
+        for zip_c in &zip_paths {
+            let mut zip_v = [0u32; 6];
+            let mut zip_h = [0u32; 6];
+            let rv = unsafe { ZIP_CONSTRUCTOR.vanilla()(zip_v.as_mut_ptr(), zip_c.as_ptr() as u32) as u32 };
+            let rh = unsafe { ZIP_CONSTRUCTOR.hooked()(zip_h.as_mut_ptr(), zip_c.as_ptr() as u32) as u32 };
+            let valid_v = unsafe { ZIP_VALID.vanilla()(zip_v.as_ptr()) };
+            let valid_h = unsafe { ZIP_VALID.hooked()(zip_h.as_ptr()) };
+            let name_v = text(zip_v[4]);
+            let name_h = text(zip_h[4]);
+            if rv != zip_v.as_ptr() as u32 || rh != zip_h.as_ptr() as u32 || valid_v != valid_h || name_v != name_h || zip_v[2] != zip_h[2] {
+                failures.push(format!("BFResourceZip::ctor({zip_c:?}) mismatch: valid=({valid_v},{valid_h}) count=({},{}) name=({name_v:?},{name_h:?})", zip_v[2], zip_h[2]));
+            }
+            if let Err(e) = rb_validate(zip_h.as_ptr() as u32 + 4) {
+                failures.push(format!("BFResourceZip::ctor({zip_c:?}) invalid tree: {e}"));
+            }
+
+            // Compare every (hash, local_offset, optional_name) entry in tree order.
+            let entries_v: Vec<(u32, u32, Option<String>)> = walk_nodes(zip_v[1])
+                .map(|n| {
+                    let np = get_from_memory::<u32>(n + 0x18);
+                    (get_from_memory::<u32>(n + 0x10), get_from_memory::<u32>(n + 0x14), if np != 0 { Some(text(np)) } else { None })
+                })
+                .collect();
+            let entries_h: Vec<(u32, u32, Option<String>)> = walk_nodes(zip_h[1])
+                .map(|n| {
+                    let np = get_from_memory::<u32>(n + 0x18);
+                    (get_from_memory::<u32>(n + 0x10), get_from_memory::<u32>(n + 0x14), if np != 0 { Some(text(np)) } else { None })
+                })
+                .collect();
+            if entries_v != entries_h {
+                failures.push(format!("BFResourceZip::ctor({zip_c:?}) entries mismatch: {} vs {}", entries_v.len(), entries_h.len()));
+            }
+
+            if valid_v {
+                let idx_v = take_listing(|set| unsafe { ZIP_INDEX.vanilla()(zip_v.as_ptr(), set as *const c_void); }, &mut failures, "zip::index(van)");
+                let idx_h = take_listing(|set| unsafe { ZIP_INDEX.hooked()(zip_h.as_ptr(), set as *const c_void); }, &mut failures, "zip::index(hook)");
+                let names_v: Vec<String> = idx_v.0.iter().map(|&p| text(p)).collect();
+                let names_h: Vec<String> = idx_h.0.iter().map(|&p| text(p)).collect();
+                if names_v != names_h {
+                    failures.push(format!("BFResourceZip::index({zip_c:?}) mismatch: {} vs {}", names_v.len(), names_h.len()));
+                }
+
+                // Load first indexed entry from both zips and compare bytes.
+                if let Some(&first_name_ptr) = idx_v.0.first() {
+                    let nb = c_string_bytes(first_name_ptr);
+                    let hash = bf_resource_hash_key(first_name_ptr, nb.len() as u32);
+                    let mut rp_v = [0u32, 0, first_name_ptr, 0, 0];
+                    let mut rp_h = [0u32, 0, first_name_ptr, 0, 0];
+                    let ok_v = unsafe { ZIP_LOAD.vanilla()(zip_v.as_ptr(), rp_v.as_ptr(), hash) };
+                    let ok_h = unsafe { ZIP_LOAD.hooked()(zip_h.as_ptr(), rp_h.as_ptr(), hash) };
+                    let bytes_v = if ok_v && rp_v[3] != 0 { unsafe { std::slice::from_raw_parts(rp_v[3] as *const u8, rp_v[4] as usize).to_vec() } } else { Vec::new() };
+                    let bytes_h = if ok_h && rp_h[3] != 0 { unsafe { std::slice::from_raw_parts(rp_h[3] as *const u8, rp_h[4] as usize).to_vec() } } else { Vec::new() };
+                    if ok_v != ok_h || bytes_v != bytes_h {
+                        failures.push(format!("BFResourceZip::load({zip_c:?}) mismatch: ok=({ok_v},{ok_h}) len=({},{})", bytes_v.len(), bytes_h.len()));
+                    }
+                    bf_resource_ptr_deallocate(rp_v.as_mut_ptr() as u32);
+                    bf_resource_ptr_deallocate(rp_h.as_mut_ptr() as u32);
+                }
+            }
+
+            unsafe {
+                ZIP_DESTRUCTOR.vanilla()(zip_v.as_ptr());
+                ZIP_DESTRUCTOR.vanilla()(zip_h.as_ptr());
+            }
+        }
+    }
+
+    // 5. BFResourceMgr::addPath (0x0052870b)
+    {
+        let mut mgr_v = [0u32; 6];
+        let mut mgr_h = [0u32; 6];
+
+        let ok_miss_v = unsafe { ADD_PATH.vanilla()(mgr_v.as_mut_ptr(), missing_c.as_ptr()) };
+        let ok_miss_h = unsafe { ADD_PATH.hooked()(mgr_h.as_mut_ptr(), missing_c.as_ptr()) };
+        if !ok_miss_v || !ok_miss_h || mgr_v[0] != mgr_v[1] || mgr_h[0] != mgr_h[1] {
+            failures.push(format!("addPath(missing) mismatch: ok=({ok_miss_v},{ok_miss_h})"));
+        }
+
+        let ok_v = unsafe { ADD_PATH.vanilla()(mgr_v.as_mut_ptr(), tmp_root_c.as_ptr()) };
+        let ok_h = unsafe { ADD_PATH.hooked()(mgr_h.as_mut_ptr(), tmp_root_c.as_ptr()) };
+
+        let collect_loaders = |mgr: &[u32; 6]| -> Vec<(u32, String)> {
+            let count = mgr[1].wrapping_sub(mgr[0]) / 4;
+            (0..count)
+                .map(|i| {
+                    let obj = get_from_memory::<u32>(mgr[0] + i * 4);
+                    let vt = get_from_memory::<u32>(obj);
+                    let name = if vt == 0x0063_0aec {
+                        text(get_from_memory::<u32>(obj + 8))
+                    } else {
+                        text(get_from_memory::<u32>(obj + 0x10))
+                    };
+                    (vt, name)
+                })
+                .collect()
+        };
+
+        let loaders_v = collect_loaders(&mgr_v);
+        let loaders_h = collect_loaders(&mgr_h);
+        // Expect 3 valid loaders: BFResourceDir, b_archive.ztd, a_archive.zip (reverse order, bad_archive.ztd skipped).
+        if !ok_v || !ok_h || loaders_v != loaders_h || loaders_v.len() != 3 {
+            failures.push(format!("addPath(tmp_root) mismatch: ok=({ok_v},{ok_h}) van={loaders_v:?} hooked={loaders_h:?}"));
+        }
+
+        // Clean up both standalone loader vectors.
+        for mgr in [&mut mgr_v, &mut mgr_h] {
+            let count = mgr[1].wrapping_sub(mgr[0]) / 4;
+            for i in 0..count {
+                let obj = get_from_memory::<u32>(mgr[0] + i * 4);
+                unsafe { virtual_method::<extern "thiscall" fn(u32, u32) -> u32>(obj, 0x1c)(obj, 1) };
+            }
+            if mgr[0] != 0 {
+                crate::vanilla_pool::free(mgr[0], mgr[2].wrapping_sub(mgr[0]));
+            }
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp_root);
     finish_test(failure_log, test_name, &failures)
 }

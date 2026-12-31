@@ -180,7 +180,7 @@ mod zoo_resource_mgr {
                 info!("Adding mods directory to BFResourceMgr");
 
                 if let Ok(mods_path) = CString::new("./mods") {
-                    unsafe { ADD_PATH.original()(this_ptr, mods_path.as_ptr()); }
+                    unsafe { ADD_PATH.hooked()(this_ptr, mods_path.as_ptr()); }
                 }
 
                 paths.insert(0, "./mods".to_owned());

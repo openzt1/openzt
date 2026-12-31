@@ -487,6 +487,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFRESOURCE_FIND", run: tests::resource_lookup::run_find_test },
             RegisteredTest { name: "BFRESOURCE_ATTEMPT_PREPARE", run: tests::resource_lookup::run_attempt_prepare_test },
             RegisteredTest { name: "BFRESOURCE_STAGE12_LIVE", run: tests::resource_lookup::run_stage12_resource_io_live_test },
+            RegisteredTest { name: "BFRESOURCE_STAGE13_LIVE", run: tests::resource_lookup::run_stage13_resource_indexing_live_test },
             RegisteredTest { name: "SYNTHETIC_CONFIG_VISIBILITY", run: tests::synthetic_config::run_synthetic_config_visibility_test },
             RegisteredTest { name: "SYNTHETIC_CONFIG_SMOKE", run: tests::synthetic_config::run_synthetic_config_smoke_test },
             RegisteredTest { name: "BFENTITYTYPE_LOADERS_SYNTHETIC", run: tests::bfentitytype_config::run_bfentitytype_loaders_synthetic_test },
