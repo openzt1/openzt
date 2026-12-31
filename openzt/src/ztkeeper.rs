@@ -13,17 +13,17 @@ use crate::util::virtual_method;
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    bfentity::GET_TILE as BFENTITY_GET_TILE,
     bfcoggoal::{SET as COG_GOAL_SET, SET_ID as COG_GOAL_SET_ID},
+    bfentity::GET_TILE as BFENTITY_GET_TILE,
+    msvc_crt::FREAD,
     poolalloc::DEALLOCATE as POOL_DEALLOCATE,
-    standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE},
-    ztkeeper::{
-        ADD_TO_MAP, CHECK_ASSIGNED_HABITATS, CLEANS_UP, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DO_CONDITIONALS, DROP, F_ESCAPED_ANIMAL_ROUTINE,
-        F_HABITAT_ROUTINE, F_ROUTINE, GET_EVENTS, GET_EVENTS_0X43F40D, GET_GOAL_TEXT, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST, IN_TARGET_HABITAT,
-        INIT_AFTER_LOAD, INIT_STATUS_VARS, LISTEN, LOAD, NOTIFY_HABITAT_NOT_COMING, REMOVE_FROM_MAP, RESET_AI, SAVE, SET_SPEED, SET_TARGET_TILE,
-        UPDATE_GOALS,
-    },
+    standalone::{OPERATOR_DELETE, WRITE_BYTES_TO_FILE},
     ztfence::CLOSE_GATE as ZTFENCE_CLOSE_GATE,
+    ztkeeper::{
+        ADD_TO_MAP, CHECK_ASSIGNED_HABITATS, CLEANS_UP, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DO_CONDITIONALS, DROP, F_ESCAPED_ANIMAL_ROUTINE, F_HABITAT_ROUTINE,
+        F_ROUTINE, GET_EVENTS, GET_EVENTS_0X43F40D, GET_GOAL_TEXT, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST, IN_TARGET_HABITAT, INIT_AFTER_LOAD,
+        INIT_STATUS_VARS, LISTEN, LOAD, NOTIFY_HABITAT_NOT_COMING, REMOVE_FROM_MAP, RESET_AI, SAVE, SET_SPEED, SET_TARGET_TILE, UPDATE_GOALS,
+    },
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -226,7 +226,7 @@ pub(crate) fn write_field(address: u32, size: u32, file: *const u32) -> bool {
 
 /// Reads `size` bytes into `address` through vanilla's file-read primitive (the misnamed `deallocate`).
 pub(crate) fn read_field(address: u32, size: u32, file: *const u32) -> bool {
-    unsafe { DEALLOCATE.hooked()(address as *const u32, size, 1, file as *const u8) == 1 }
+    unsafe { FREAD.hooked()(address as *const u32, size, 1, file as *const u8) == 1 }
 }
 
 /// The bytes of the `{begin, end}` string at `item + offset`; empty when `item` is null.

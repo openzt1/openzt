@@ -181,9 +181,8 @@ pub(crate) fn run_vanilla_on_store<R>(f: impl FnOnce() -> R) -> R {
 
 #[cfg(feature = "reimplementation-tests")]
 mod vanilla {
-    use std::ffi::c_void;
 
-    use openzt_detour::generated::msvc_std_basic_string::BASIC_STRING_0;
+    use openzt_detour::generated::msvc_std_vector_plain::RELEASE_BUFFER;
 
     use crate::util::{get_from_memory, save_to_memory};
     use crate::vanilla_rbtree;
@@ -216,7 +215,7 @@ mod vanilla {
     pub(super) fn clear() {
         let map_addr = static_addr(COUNTER_MAP_RVA);
         vanilla_rbtree::rb_string_map_clear(map_addr, &|node| unsafe {
-            BASIC_STRING_0.vanilla()((node + STRING_MAP_KEY_OFFSET) as *const c_void);
+            RELEASE_BUFFER.vanilla()((node + STRING_MAP_KEY_OFFSET) as *const u32);
         });
     }
 

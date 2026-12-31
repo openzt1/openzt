@@ -24,7 +24,7 @@ use crate::{
     vanilla_list,
     ztscenario::{
         manager::{clear_tree, node_offsets, tree_next},
-        ui_triggers::{live_support, HANDLE_ELE_DISABLE, ZT_SCENARIO_MGR_TRIGGER},
+        ui_triggers::{live_support, HANDLE_ELE_DISABLE, ZTSCENARIO_MGR_TRIGGER},
     },
 };
 
@@ -349,11 +349,11 @@ pub(crate) fn run_ztscenariouitriggers_check_and_click_test(failure_log: &mut Op
         for port in [false, true] {
             guard.reset(port, &[(6000, 0), (6001, 1), (6002, 2), (6003, 3)], 1, true);
             with_ui_triggers_port(port, || unsafe {
-                ZT_SCENARIO_MGR_TRIGGER.hooked()(6999); // untracked -> ignored
-                ZT_SCENARIO_MGR_TRIGGER.hooked()(6000); // 0 -> 2
-                ZT_SCENARIO_MGR_TRIGGER.hooked()(6001); // 1 -> 3
-                ZT_SCENARIO_MGR_TRIGGER.hooked()(6002); // 2 -> 2
-                ZT_SCENARIO_MGR_TRIGGER.hooked()(6003); // 3 -> 3
+                ZTSCENARIO_MGR_TRIGGER.hooked()(6999); // untracked -> ignored
+                ZTSCENARIO_MGR_TRIGGER.hooked()(6000); // 0 -> 2
+                ZTSCENARIO_MGR_TRIGGER.hooked()(6001); // 1 -> 3
+                ZTSCENARIO_MGR_TRIGGER.hooked()(6002); // 2 -> 2
+                ZTSCENARIO_MGR_TRIGGER.hooked()(6003); // 3 -> 3
             });
             if port && !vanilla_table_is_untouched() {
                 failures.push("ZTScenarioMgrTrigger: port modified vanilla table or installed byte".to_string());
@@ -375,7 +375,7 @@ pub(crate) fn run_ztscenariouitriggers_check_and_click_test(failure_log: &mut Op
             guard.reset(port, &[], 1, true);
             let seq = with_ui_triggers_port(port, || unsafe {
                 let r0 = CHECK_TRIGGER_ELE.hooked()(7001);
-                ZT_SCENARIO_MGR_TRIGGER.hooked()(7001);
+                ZTSCENARIO_MGR_TRIGGER.hooked()(7001);
                 let mid = snapshot_table(port);
                 let r1 = CHECK_TRIGGER_ELE.hooked()(7001);
                 let r2 = CHECK_TRIGGER_ELE.hooked()(7001);
@@ -728,7 +728,7 @@ pub(crate) fn run_ztscenariouitriggers_handle_ele_disable_test(failure_log: &mut
             harness.configure(a_is_radio, a_flags, a_has_set, b_flags, initial_sel);
             radio_fixture::clear_events();
             with_ui_triggers_port(port, || unsafe {
-                HANDLE_ELE_DISABLE.hooked()(btn_a as *const u32);
+                HANDLE_ELE_DISABLE.hooked()(btn_a as *const i32);
             });
             results.push((harness.selected(), radio_fixture::take_events()));
         }

@@ -25,8 +25,8 @@ use crate::bfentity::{
     geometry::{world_manager, world_map},
     APP, APP_GUARD, APP_GUARD_INIT,
 };
-use crate::bfmap::{self, GET_NEIGHBOR_WITH_RESULT};
-use crate::bftile::{self, SNAP_TO_EDGE_WITH_RESULT};
+use crate::bfmap::{self, GET_NEIGHBOR_2};
+use crate::bftile::{self, SNAP_TO_EDGE};
 use crate::globals::globals;
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::finish_test;
@@ -148,11 +148,11 @@ fn snap_and_rects(checks: &mut Checks) {
             match pole {
                 Pole::Port => (bftile::snap_to_edge(direction), true),
                 Pole::Vanilla => {
-                    let returned = unsafe { SNAP_TO_EDGE_WITH_RESULT.vanilla()(out.as_mut_ptr(), direction) };
+                    let returned = unsafe { SNAP_TO_EDGE.vanilla()(out.as_mut_ptr(), direction) };
                     (out, returned == out.as_mut_ptr())
                 }
                 Pole::Hooked => {
-                    let returned = unsafe { SNAP_TO_EDGE_WITH_RESULT.hooked()(out.as_mut_ptr(), direction) };
+                    let returned = unsafe { SNAP_TO_EDGE.hooked()(out.as_mut_ptr(), direction) };
                     (out, returned == out.as_mut_ptr())
                 }
             }
@@ -256,8 +256,8 @@ fn edges(checks: &mut Checks) {
                     }
                     let added = match pole {
                         Pole::Port => u32::from(bftile::add_edge(tile.addr(), fence_address, direction)),
-                        Pole::Vanilla => unsafe { ADD_EDGE.vanilla()(tile.addr() as *const u32, fence_address as *const u32, direction as u32) },
-                        Pole::Hooked => unsafe { ADD_EDGE.hooked()(tile.addr() as *const u32, fence_address as *const u32, direction as u32) },
+                        Pole::Vanilla => u32::from(unsafe { ADD_EDGE.vanilla()(tile.addr() as *const u32, fence_address as *const u32, direction as u32) }),
+                        Pole::Hooked => u32::from(unsafe { ADD_EDGE.hooked()(tile.addr() as *const u32, fence_address as *const u32, direction as u32) }),
                     };
                     (added & 0xff, words::<TILE_WORDS>(tile.addr()))
                 });
@@ -270,8 +270,8 @@ fn edges(checks: &mut Checks) {
                     }
                     let removed = match pole {
                         Pole::Port => u32::from(bftile::remove_edge(tile.addr(), direction)),
-                        Pole::Vanilla => unsafe { REMOVE_EDGE.vanilla()(tile.addr() as *const u32, direction as usize as *const u32) },
-                        Pole::Hooked => unsafe { REMOVE_EDGE.hooked()(tile.addr() as *const u32, direction as usize as *const u32) },
+                        Pole::Vanilla => u32::from(unsafe { REMOVE_EDGE.vanilla()(tile.addr() as *const u32, direction as i32) }),
+                        Pole::Hooked => u32::from(unsafe { REMOVE_EDGE.hooked()(tile.addr() as *const u32, direction as i32) }),
                     };
                     (removed & 0xff, words::<TILE_WORDS>(tile.addr()))
                 });
@@ -379,11 +379,11 @@ fn map_queries(checks: &mut Checks) {
                     match pole {
                         Pole::Port => (bfmap::neighbor(position, direction as usize, dz), true),
                         Pole::Vanilla => {
-                            let returned = unsafe { GET_NEIGHBOR_WITH_RESULT.vanilla()(pointer, pointer, direction, dz) };
+                            let returned = unsafe { GET_NEIGHBOR_2.vanilla()(pointer, pointer, direction, dz) };
                             (buffer, returned == pointer)
                         }
                         Pole::Hooked => {
-                            let returned = unsafe { GET_NEIGHBOR_WITH_RESULT.hooked()(pointer, pointer, direction, dz) };
+                            let returned = unsafe { GET_NEIGHBOR_2.hooked()(pointer, pointer, direction, dz) };
                             (buffer, returned == pointer)
                         }
                     }
@@ -554,8 +554,8 @@ fn overlays(checks: &mut Checks) {
             for (add, entity) in [(true, 0u32), (true, 10), (true, 20), (true, 10), (true, 30), (false, 0), (false, 10), (false, 99), (false, 30), (true, 40)] {
                 let answer = match (add, pole) {
                     (true, Pole::Port) => u32::from(bfmap::add_overlay(address, entity)),
-                    (true, Pole::Vanilla) => unsafe { ADD_OVERLAY.vanilla()(address as *const u32, entity as i32) & 0xff },
-                    (true, Pole::Hooked) => unsafe { ADD_OVERLAY.hooked()(address as *const u32, entity as i32) & 0xff },
+                    (true, Pole::Vanilla) => u32::from(unsafe { ADD_OVERLAY.vanilla()(address as *const u32, entity as i32) }),
+                    (true, Pole::Hooked) => u32::from(unsafe { ADD_OVERLAY.hooked()(address as *const u32, entity as i32) }),
                     (false, pole) => {
                         match pole {
                             Pole::Port => bfmap::remove_overlay(address, entity),
@@ -641,15 +641,15 @@ fn fence_placement(checks: &mut Checks) {
                     }
                     let added = match pole {
                         Pole::Port => u32::from(bfmap::add_edge(address, entity, direction as u32)),
-                        Pole::Vanilla => unsafe { MAP_ADD_EDGE.vanilla()(address as *const u32, entity as i32, direction as u32) },
-                        Pole::Hooked => unsafe { MAP_ADD_EDGE.hooked()(address as *const u32, entity as i32, direction as u32) },
+                        Pole::Vanilla => u32::from(unsafe { MAP_ADD_EDGE.vanilla()(address as *const u32, entity as i32, direction as u32) }),
+                        Pole::Hooked => u32::from(unsafe { MAP_ADD_EDGE.hooked()(address as *const u32, entity as i32, direction as u32) }),
                     };
                     (added & 0xff, map.tiles.clone())
                 });
             }
         }
         let (address, port_answer) = (map.address(), bfmap::add_edge(map.address(), 0, 0));
-        let vanilla_answer = unsafe { MAP_ADD_EDGE.vanilla()(address as *const u32, 0, 0) } & 0xff;
+        let vanilla_answer = u32::from(unsafe { MAP_ADD_EDGE.vanilla()(address as *const u32, 0, 0) });
         checks.compare(|| "BFMap::addEdge(null)".to_string(), vanilla_answer, u32::from(port_answer), u32::from(port_answer));
     }
 }
@@ -692,8 +692,8 @@ fn shadows(checks: &mut Checks) {
                     }
                     match pole {
                         Pole::Port => u32::from(bfmap::add_shadow(address, key)),
-                        Pole::Vanilla => unsafe { ADD_SHADOW.vanilla()(address as *const u32, key as *const u32) & 0xff },
-                        Pole::Hooked => unsafe { ADD_SHADOW.hooked()(address as *const u32, key as *const u32) & 0xff },
+                        Pole::Vanilla => u32::from(unsafe { ADD_SHADOW.vanilla()(address as *const u32, key as *const std::ffi::c_void) }),
+                        Pole::Hooked => u32::from(unsafe { ADD_SHADOW.hooked()(address as *const u32, key as *const std::ffi::c_void) }),
                     }
                 } else {
                     // Vanilla corrupts the tree removing a key that is not in it.

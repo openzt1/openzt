@@ -1,15 +1,13 @@
 //! The `ZTAIMgr`/`BFAIMgr` detours and the real-body wrappers the live battery calls.
 
-use openzt_detour::FunctionDef;
 
 use super::*;
 
 /// Local `FunctionDef`s for `BFAIMgr`'s base vtable slots (`0x0063536c` +0x28..+0x34, not yet in `generated.rs`).
-pub(crate) const BFAIMGR_IS_SLOW_MOVE_FUNCTION: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32> = FunctionDef::new(0x004a9b8e);
-pub(crate) const BFAIMGR_IS_MEDIUM_MOVE_FUNCTION: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32> = FunctionDef::new(0x004a9f0d);
-pub(crate) const BFAIMGR_IS_FAST_MOVE_FUNCTION: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32> = FunctionDef::new(0x004aa02f);
-pub(crate) const BFAIMGR_CONVERT_CONSTANT_PARAM: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const c_void, *const u32) -> i32> =
-    FunctionDef::new(0x00601e0a);
+pub(crate) use openzt_detour::generated::bfaimgr::IS_SLOW_MOVE_FUNCTION as BFAIMGR_IS_SLOW_MOVE_FUNCTION;
+pub(crate) use openzt_detour::generated::bfaimgr::IS_MEDIUM_MOVE_FUNCTION as BFAIMGR_IS_MEDIUM_MOVE_FUNCTION;
+pub(crate) use openzt_detour::generated::bfaimgr::IS_FAST_MOVE_FUNCTION as BFAIMGR_IS_FAST_MOVE_FUNCTION;
+pub(crate) use openzt_detour::generated::bfaimgr::CONVERT_CONSTANT_PARAM as BFAIMGR_CONVERT_CONSTANT_PARAM;
 
 pub(crate) unsafe fn bf_is_slow_move_function(call: *const u32) -> bool {
     unsafe { &*(call as *const RawFunctionCall) }.name.bytes() == b"fMoveSlow"
@@ -472,22 +470,22 @@ pub(super) mod ztaimgr_detours {
     }
 
     #[detour(BFAIMGR_IS_SLOW_MOVE_FUNCTION)]
-    unsafe extern "thiscall" fn bf_is_slow_move_function_detour(_this: *const u32, call: *const u32) -> u32 {
-        u32::from(unsafe { bf_is_slow_move_function(call) })
+    unsafe extern "thiscall" fn bf_is_slow_move_function_detour(_this: *const u32, call: *const c_void) -> bool {
+        unsafe { bf_is_slow_move_function(call.cast()) }
     }
 
     #[detour(BFAIMGR_IS_MEDIUM_MOVE_FUNCTION)]
-    unsafe extern "thiscall" fn bf_is_medium_move_function_detour(_this: *const u32, call: *const u32) -> u32 {
-        u32::from(unsafe { bf_is_medium_move_function(call) })
+    unsafe extern "thiscall" fn bf_is_medium_move_function_detour(_this: *const u32, call: *const c_void) -> bool {
+        unsafe { bf_is_medium_move_function(call.cast()) }
     }
 
     #[detour(BFAIMGR_IS_FAST_MOVE_FUNCTION)]
-    unsafe extern "thiscall" fn bf_is_fast_move_function_detour(_this: *const u32, call: *const u32) -> u32 {
-        u32::from(unsafe { bf_is_fast_move_function(call) })
+    unsafe extern "thiscall" fn bf_is_fast_move_function_detour(_this: *const u32, call: *const c_void) -> bool {
+        unsafe { bf_is_fast_move_function(call.cast()) }
     }
 
     #[detour(BFAIMGR_CONVERT_CONSTANT_PARAM)]
-    unsafe extern "thiscall" fn bf_convert_constant_param_detour(_this: *const u32, name: *const c_void, _entity: *const u32) -> i32 {
+    unsafe extern "thiscall" fn bf_convert_constant_param_detour(_this: *const u32, name: *const c_void, _entity: *const c_void) -> i32 {
         unsafe { bf_convert_constant_param(name) }
     }
 

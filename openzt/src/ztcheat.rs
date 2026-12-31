@@ -7,15 +7,10 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
-use openzt_detour::{
-    generated::{
-        standalone::{
-            ASSIGN_IF_POSITIVE, COLLOSEUM, DEALLOCATE, FLYINGOBJECT, GEORGE_W, HITCHCOCK, OPERATOR_NEW, PERMANENTFLYINGOBJECT, POO_ROCK,
-            WRITE_BYTES_TO_FILE,
-        },
-        ztcheat::{CLEAR, ENTITY_REMOVED, GUEST_ENTERS, INIT, LOAD, RENAME_ENTITY, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
-    },
-    FunctionDef,
+use openzt_detour::generated::{
+    msvc_crt::FREAD,
+    standalone::{ASSIGN_IF_POSITIVE, COLLOSEUM, FLYINGOBJECT, GEORGE_W, HITCHCOCK, OPERATOR_NEW, POO_ROCK, WRITE_BYTES_TO_FILE},
+    ztcheat::{CLEAR, ENTITY_REMOVED, GUEST_ENTERS, INIT, LOAD, RENAME_ENTITY, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -42,9 +37,8 @@ use crate::{
     },
 };
 
-/// `generated.rs` declares only the first argument.
-pub(crate) const PERMANENT_FLYING_OBJECT: FunctionDef<unsafe extern "cdecl" fn(i32, u32)> =
-    FunctionDef::new(PERMANENTFLYINGOBJECT.address);
+/// `ZTCheat`'s permanent flying object spawner.
+pub(crate) use openzt_detour::generated::standalone::PERMANENTFLYINGOBJECT;
 
 /// The saved names, `{head*, size}`.
 pub(crate) const NAME_SET_RVA: u32 = 0x0064_1860 - 0x40_0000;
@@ -897,7 +891,7 @@ fn write(source: u32, size: u32, file: *const i8) -> bool {
 }
 
 fn read(destination: *mut u8, size: u32, file: *const u8) -> bool {
-    unsafe { DEALLOCATE.hooked()(destination as *const u32, size, 1, file) == 1 }
+    unsafe { FREAD.hooked()(destination as *const u32, size, 1, file) == 1 }
 }
 
 /// `ZTCheat::save` (`0x0047a10c`): the count of names, then each as a length and its bytes. Fails on a name of
@@ -996,8 +990,8 @@ mod detours {
     }
 
     #[detour(LOAD)]
-    unsafe extern "cdecl" fn load_detour(file: *const u8, version: u32) -> u32 {
-        u32::from(load(file, version))
+    unsafe extern "cdecl" fn load_detour(file: *const c_void, version: u32) -> bool {
+        load(file as *const u8, version)
     }
 
     #[detour(RENAME_ENTITY)]
@@ -1015,7 +1009,7 @@ mod detours {
         poo_rock();
     }
 
-    #[detour(PERMANENT_FLYING_OBJECT)]
+    #[detour(PERMANENTFLYINGOBJECT)]
     unsafe extern "cdecl" fn permanent_flying_object_detour(id: i32, value: u32) {
         permanent_flying_object(id, value);
     }

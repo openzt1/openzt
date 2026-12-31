@@ -1332,11 +1332,11 @@ pub(crate) fn run_ztunittype_tank_anim_symbols_live_test(failure_log: &mut Optio
         RISE_SYMBOL, SUB_IDLE_SYMBOL, SUB_SWIM_SYMBOL, SURF_IDLE_SYMBOL, SURF_SWIM_SYMBOL,
     };
 
-    type AtexitFn = unsafe extern "cdecl" fn(u32) -> i32;
+    type AtexitFn = unsafe extern "cdecl" fn(i32) -> i32;
     static ATEXIT_CALLS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
     static ATEXIT_DETOUR: OnceLock<GenericDetour<AtexitFn>> = OnceLock::new();
-    unsafe extern "cdecl" fn record_atexit(destructor: u32) -> i32 {
-        ATEXIT_CALLS.lock().unwrap().push(destructor);
+    unsafe extern "cdecl" fn record_atexit(destructor: i32) -> i32 {
+        ATEXIT_CALLS.lock().unwrap().push(destructor as u32);
         0
     }
 

@@ -3,9 +3,7 @@ use std::cell::{Cell, RefCell};
 use openzt_detour::{
     generated::{
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-        ztshowmgr::GET_SHOW_SCRIPT_ITEMS,
     },
-    FunctionDef,
 };
 
 use crate::{
@@ -193,12 +191,10 @@ pub(crate) fn list_insert_item(before: u32, item: u32) -> u32 {
 
 /// `ZTShowMgr::getShowScriptItems` (`0x004755d1`) passes its whole second argument on as the type id; the
 /// `generated.rs` entry declares a byte.
-pub(crate) const SHOW_MGR_GET_SHOW_SCRIPT_ITEMS: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32)> =
-    FunctionDef::new(GET_SHOW_SCRIPT_ITEMS.address);
+pub(crate) use openzt_detour::generated::ztshowscriptmgr::GET_SHOW_SCRIPT_ITEMS as SHOW_MGR_GET_SHOW_SCRIPT_ITEMS;
 
 /// `ZTShowScriptItem::init` returns `true` in `AL`; the `generated.rs` entry declares no return value.
-pub(crate) const ITEM_INIT: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> =
-    FunctionDef::new(openzt_detour::generated::ztshowscriptitem::INIT.address);
+pub(crate) use openzt_detour::generated::ztshowscriptitem::INIT as ITEM_INIT;
 
 /// Frees an item's strings (`0x0046d633`).
 pub(crate) fn release_item(item: u32) {

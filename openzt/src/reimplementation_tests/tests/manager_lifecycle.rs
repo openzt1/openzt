@@ -971,9 +971,9 @@ pub(crate) fn run_bfmgr_lookup_create_live_test(failure_log: &mut Option<std::fs
 
     for (label, name) in [("test_factory", &known), ("ZTHabitatMgr", &habitat), ("unknown", &unknown), ("empty", &empty)] {
         for flag in [false, true] {
-            let real = with_all_ports_off(KEPT_ON, || unsafe { crate::bfmgr::LOOKUP_FULL.vanilla()(name.as_ptr() as *const i8, u32::from(flag)) });
+            let real = with_all_ports_off(KEPT_ON, || unsafe { crate::bfmgr::LOOKUP.vanilla()(name.as_ptr() as *const i8, flag) });
             let port = crate::bfmgr::lookup(name.as_ptr() as u32, flag);
-            let hooked = unsafe { crate::bfmgr::LOOKUP_FULL.hooked()(name.as_ptr() as *const i8, u32::from(flag)) };
+            let hooked = unsafe { crate::bfmgr::LOOKUP.hooked()(name.as_ptr() as *const i8, flag) };
             if real != port || real != hooked {
                 failures.push(format!("lookup {label} flag={flag}: real={real:#x} port={port:#x} hooked={hooked:#x}"));
             }

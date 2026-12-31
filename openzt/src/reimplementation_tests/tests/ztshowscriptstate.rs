@@ -23,7 +23,7 @@ use crate::reimplementation_tests::tests::ztshowscriptmgr::{add_matching_item, m
 use crate::util::{get_from_memory, save_to_memory};
 use crate::ztshowscriptmgr;
 use crate::ztshowscriptstate::live_support as ztshowscriptstate_live_support;
-use crate::ztshowscriptstate::{RVA_SCRIPT_STATE_VTABLE, SET_NEXT_ITEM_CURRENT_WITH_RESULT};
+use crate::ztshowscriptstate::{RVA_SCRIPT_STATE_VTABLE, SET_NEXT_ITEM_1};
 
 /// `ZTSHOWSCRIPTSTATE_DETOURS_ENABLED` - wiring check: `reimplementation_tests::init()` installs
 /// `ztshowscriptstate::init()`, and this asserts all seven of its detours actually report enabled
@@ -398,7 +398,7 @@ pub(crate) fn run_ztshowscriptstate_set_next_item_test(failure_log: &mut Option<
         poison_for_set_next_item(rust_state, script_id, current);
         poison_for_set_next_item(real_state, script_id, current);
 
-        let rust_result = unsafe { SET_NEXT_ITEM_CURRENT_WITH_RESULT.hooked()(rust_state as *const u32) };
+        let rust_result = unsafe { SET_NEXT_ITEM_1.hooked()(rust_state as *const u32) };
         let real_result = ztshowscriptstate_live_support::real_set_next_item_current(real_state);
         if rust_result != real_result {
             failures.push(format!("{case}: returned rust={rust_result} real={real_result}"));

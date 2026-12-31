@@ -129,7 +129,7 @@ pub(crate) fn run_get_trick_list_test(failure_log: &mut Option<std::fs::File>) -
             match pole {
                 0 => unsafe { GET_SHOW_SCRIPT_ITEMS.vanilla()(out as *const u32, id) },
                 1 => unsafe { GET_SHOW_SCRIPT_ITEMS.hooked()(out as *const u32, id) },
-                _ => unsafe { SHOW_MGR_GET_SHOW_SCRIPT_ITEMS.hooked()(std::ptr::null(), out as *const u32, id) },
+                _ => unsafe { SHOW_MGR_GET_SHOW_SCRIPT_ITEMS.hooked()(out as *const u32, id) },
             }
             let state = list_state(out);
             list_destroy(out);

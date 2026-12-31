@@ -178,8 +178,8 @@ mod detours {
     }
 
     #[detour(TILE_WITHIN_AVA)]
-    unsafe extern "cdecl" fn tile_within_ava_detour(tile: i32, habitat: i32) -> u32 {
-        u32::from(tile_within_ava(tile as u32, habitat as u32))
+    unsafe extern "cdecl" fn tile_within_ava_detour(tile: i32, habitat: i32) -> bool {
+        tile_within_ava(tile as u32, habitat as u32)
     }
 }
 

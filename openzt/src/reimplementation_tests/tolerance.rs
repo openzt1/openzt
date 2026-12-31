@@ -31,7 +31,6 @@ use openzt_detour::{
         ztui_general::GET_MAPVIEW,
         ztui_showpanel,
     },
-    FunctionDef,
 };
 
 use super::{
@@ -125,9 +124,9 @@ const GUEST_PANEL_FORCE: u32 = 0x0063_90df;
 /// The habitat whose thoughts the habitat panel lists.
 const PANEL_HABITAT: u32 = 0x0063_915c;
 
-const GUEST_UPDATE_INFO: FunctionDef<unsafe extern "cdecl" fn(u32)> = FunctionDef::new(0x0046_a144);
-const REFILL_THOUGHTS_LIST: FunctionDef<unsafe extern "cdecl" fn(u8)> = FunctionDef::new(0x0046_7e76);
-const FILL_OBJECT_THOUGHTS: FunctionDef<unsafe extern "cdecl" fn(u32)> = FunctionDef::new(0x0046_7a33);
+use openzt_detour::generated::standalone::UPDATE_INFO_1;
+use openzt_detour::generated::standalone::REFILL_THOUGHTS_LIST;
+use openzt_detour::generated::standalone::FILL_LIST_BOX_0;
 
 const LIST_GUEST_THOUGHTS: i32 = 0xd8d;
 const LIST_HABITAT_THOUGHTS: i32 = 0x10ea;
@@ -655,7 +654,7 @@ fn read_panels(show_panel: bool) -> Result<String, String> {
     for &guest in &guests {
         select(guest);
         save_to_memory(GUEST_PANEL_FORCE, 1u8);
-        unsafe { GUEST_UPDATE_INFO.hooked()(guest) };
+        unsafe { UPDATE_INFO_1.hooked()(guest as *const u32) };
         guest_thoughts += list_box_len(LIST_GUEST_THOUGHTS);
     }
     select(0);
@@ -672,7 +671,7 @@ fn read_panels(show_panel: bool) -> Result<String, String> {
 
     let mut object_thoughts = 0;
     for object in live_entities(BUILDING_TYPE_TAG_RVA) {
-        unsafe { FILL_OBJECT_THOUGHTS.hooked()(object) };
+        unsafe { FILL_LIST_BOX_0.hooked()(object as *const i32) };
         object_thoughts += list_box_len(LIST_OBJECT_THOUGHTS);
     }
 

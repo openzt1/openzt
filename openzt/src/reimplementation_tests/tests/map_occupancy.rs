@@ -264,8 +264,8 @@ fn add_unit(pole: Pole, map: u32, unit: u32) -> u32 {
     let (this, unit_pointer) = (map as *const u32, unit as *const u32);
     match pole {
         Pole::Port => u32::from(occupancy::add_unit(map, unit)),
-        Pole::Vanilla => unsafe { ADD_UNIT.vanilla()(this, unit_pointer) & 0xff },
-        Pole::Hooked => unsafe { ADD_UNIT.hooked()(this, unit_pointer) & 0xff },
+        Pole::Vanilla => u32::from(unsafe { ADD_UNIT.vanilla()(this, unit_pointer) }),
+        Pole::Hooked => u32::from(unsafe { ADD_UNIT.hooked()(this, unit_pointer) }),
     }
 }
 

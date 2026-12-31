@@ -73,8 +73,9 @@
 //! map size at `+0x20`. That address takes a `ZTShow*`, so it must never be given a bare `ZTShowState*`.
 
 use openzt_detour::generated::{
+    msvc_crt::FREAD,
     poolalloc::REFILL as ALLOCATE_SMALL_OBJECT_SLOW,
-    standalone::{DEALLOCATE, OPERATOR_DELETE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
+    standalone::{OPERATOR_DELETE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
     ztshowstate::{CLEAR, CONSTRUCTOR, INIT, LOAD, SAVE},
 };
 use openzt_detour_macro::detour_mod;
@@ -281,7 +282,7 @@ pub(super) fn write_field(addr: u32, size: u32, file: *const i8) -> bool {
 }
 
 pub(super) fn read_field(addr: u32, size: u32, file: *const u32) -> bool {
-    unsafe { DEALLOCATE.hooked()(addr as *const u32, size, 1, file as *const u8) == 1 }
+    unsafe { FREAD.hooked()(addr as *const u32, size, 1, file as *const u8) == 1 }
 }
 
 /// Reimplementation of `ZTShowState::init`, per `ZTShowState_init.c`/`.asm` (both read in full) - the

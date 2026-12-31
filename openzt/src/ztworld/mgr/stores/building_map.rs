@@ -203,12 +203,8 @@ pub(crate) fn replace_vanilla_map(map: &BTreeMap<Vec<u8>, Vec<u32>>) {
 #[cfg(feature = "reimplementation-tests")]
 mod vanilla {
     use std::collections::BTreeMap;
-    use std::ffi::c_void;
 
-    use openzt_detour::generated::{
-        msvc_std_basic_string::BASIC_STRING_0,
-        poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
-    };
+    use openzt_detour::generated::{msvc_std_vector_plain::RELEASE_BUFFER, poolalloc::ALLOCATE as POOLALLOC_ALLOCATE};
 
     use crate::util::{get_from_memory, save_to_memory};
     use crate::vanilla_list;
@@ -240,7 +236,7 @@ mod vanilla {
             vanilla_rbtree::rb_string_map_clear(map_addr, &|node| {
                 let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
                 free_list_with_sentinel(sentinel);
-                unsafe { BASIC_STRING_0.vanilla()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
+                unsafe { RELEASE_BUFFER.vanilla()((node + STRING_MAP_KEY_OFFSET) as *const u32) };
             });
         }
     }

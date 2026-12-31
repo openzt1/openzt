@@ -297,15 +297,14 @@ pub(crate) mod removal {
     };
 
     /// `ZTMapView::confirmRemove` (`0x0050bf8d`, missing from `generated.rs`).
-    pub(crate) const CONFIRM_REMOVE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32, i32) -> bool> =
-        FunctionDef::new(0x0050bf8d);
+    pub(crate) use openzt_detour::generated::ztmapview::CONFIRM_REMOVE;
 
     /// `BFApp::buildString` (`0x0041ca7f`), variadic `cdecl` invoked with one extra `u32` format argument.
     const BUILD_STRING_1: FunctionDef<unsafe extern "cdecl" fn(u32, *mut [u32; 3], u32, u32) -> *mut [u32; 3]> =
         FunctionDef::new(0x0041ca7f);
 
     /// `ZTUI::habitatinfo::removeSelection` (`0x004a0932`, missing from `generated.rs`).
-    const HABITATINFO_REMOVE_SELECTION: FunctionDef<unsafe extern "cdecl" fn(u32)> = FunctionDef::new(0x004a0932);
+    use openzt_detour::generated::ztui_habitatinfo::REMOVE_SELECTION;
 
     /// `ZTMapView::checkMouseOverEntity` (`0x00433b30` / call at `0x005ce08d`: `0x5ce092 + (-0x19a562)` = `0x00433b30`).
     /// Wait: let's verify via `CHECK_MOUSE_OVER_ENTITY` in `generated.rs`!
@@ -506,7 +505,7 @@ pub(crate) mod removal {
         }
 
         if animal != 0 {
-            unsafe { HABITATINFO_REMOVE_SELECTION.original()(animal) };
+            unsafe { REMOVE_SELECTION.original()(animal as *const i32) };
         }
 
         if fence_check != 0 {
@@ -698,8 +697,8 @@ pub(crate) mod removal {
         }
 
         #[detour(CONFIRM_REMOVE)]
-        unsafe extern "thiscall" fn confirm_remove_detour(this: *const u32, entity: *const u32, string_id: u32, amount: i32) -> bool {
-            confirm_remove(this as u32, entity as u32, string_id, amount)
+        unsafe extern "thiscall" fn confirm_remove_detour(this: *const u32, entity: u32, string_id: *const u32, amount: u32) -> bool {
+            confirm_remove(this as u32, entity, string_id as u32, amount as i32)
         }
     }
 
@@ -743,7 +742,6 @@ pub(crate) mod selection {
             ztui_showpanel::{SELECT_SHOW_TAB, SET_EXHIBIT, SHOW_0 as SHOWPANEL_HIDE, SHOW_1 as SHOWPANEL_SHOW},
             ztui_staffinfo::{FORCE_UIUPDATE as STAFFINFO_FORCE_UPDATE, SHOW as STAFFINFO_SHOW},
         },
-        FunctionDef,
     };
     use openzt_detour_macro::detour_mod;
 
@@ -765,21 +763,20 @@ pub(crate) mod selection {
     };
 
     /// Vanilla helpers missing from `generated.rs` (mostly UI show/hide/selection and RB-tree erase).
-    const TREE20_ERASE_KEY: FunctionDef<unsafe extern "thiscall" fn(u32, *const u32) -> u32> = FunctionDef::new(0x0047f919);
-    const SET_DRAW_SELECTION_GRAPHIC: FunctionDef<unsafe extern "thiscall" fn(u32, u8)> = FunctionDef::new(0x004ede8c);
-    const ANIMALINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x004ee5a3);
-    const MULTIANIMAL_SET_SELECTION: FunctionDef<unsafe extern "cdecl" fn(u32)> = FunctionDef::new(0x004ee4c9);
-    const GUESTINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x004b2afd);
-    const MULTIGUEST_SET_SELECTION: FunctionDef<unsafe extern "cdecl" fn(u32)> = FunctionDef::new(0x005b0199);
-    const HELIINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x0050f5fc);
-    const STAFFINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x0058b750);
-    const MULTISTAFF_SET_SELECTION: FunctionDef<unsafe extern "cdecl" fn(u32)> = FunctionDef::new(0x0047158c);
-    const NCBUILDINGINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x005198d9);
-    const CBUILDINGINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x0058b735);
-    const FILTERINFO_HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x00516aef);
-    const FILTERINFO_SHOW: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x0061613c);
-    const ARE_PLAQUES_SHOWN: FunctionDef<unsafe extern "stdcall" fn() -> u32> = FunctionDef::new(0x004f9729);
-    const COUNT_PANELS_SHOWN: FunctionDef<unsafe extern "stdcall" fn() -> i32> = FunctionDef::new(0x0059c8e3);
+    use openzt_detour::generated::msvc_std_tree20::ERASE_KEY_0X47F919;
+    use openzt_detour::generated::bfentity::SET_DRAW_SELECTION_GRAPHIC;
+    use openzt_detour::generated::ztui_animalinfo;
+    use openzt_detour::generated::ztui_multianimal::SET_SELECTION as MULTIANIMAL_SET_SELECTION;
+    use openzt_detour::generated::ztui_guestinfo;
+    use openzt_detour::generated::ztui_multiguest::SET_SELECTION as MULTIGUEST_SET_SELECTION;
+    use openzt_detour::generated::ztui_heliinfo;
+    use openzt_detour::generated::ztui_staffinfo;
+    use openzt_detour::generated::ztui_multistaff::SET_SELECTION as MULTISTAFF_SET_SELECTION;
+    use openzt_detour::generated::ztui_ncbuildinginfo;
+    use openzt_detour::generated::ztui_cbuildinginfo;
+    use openzt_detour::generated::ztui_filterinfo;
+    use openzt_detour::generated::ztui_general::ARE_PLAQUES_SHOWN;
+    use openzt_detour::generated::ztui_general::COUNT_PANELS_SHOWN;
 
     const MAPVIEW_MAP: u32 = 0x360;
     const MAPVIEW_SCROLL_REGION: u32 = 0x364;
@@ -930,7 +927,7 @@ pub(crate) mod selection {
             std_containers::tree_find(tree, &mut found as *mut u32 as u32, &key as *const u32 as u32);
             if found != head {
                 set_entity_highlight(entity, 0, 0);
-                unsafe { TREE20_ERASE_KEY.original()(tree, &key as *const u32) };
+                unsafe { ERASE_KEY_0X47F919.original()(tree as *const u32, &key as *const u32) };
             }
         }
     }
@@ -983,7 +980,7 @@ pub(crate) mod selection {
         let prev: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
         if entity != prev {
             if prev != 0 {
-                unsafe { SET_DRAW_SELECTION_GRAPHIC.original()(prev, 0) };
+                unsafe { SET_DRAW_SELECTION_GRAPHIC.original()(prev as *const u32, 0) };
                 let cur_sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
                 if cur_sel == get_from_memory::<u32>(map_view + MAPVIEW_HIGHLIGHTED) {
                     let bulldozer: u32 = get_from_memory(map_view + MAPVIEW_BULLDOZER_MODE);
@@ -1001,7 +998,7 @@ pub(crate) mod selection {
                 if world_contains_entity(cur_sel) {
                     let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
                     if entity_is(sel, CAST_ANIMAL_RVA) {
-                        unsafe { ANIMALINFO_HIDE.original()() };
+                        unsafe { ztui_animalinfo::HIDE.original()() };
                         unsafe { MULTIANIMAL_SET_SELECTION.original()(0) };
                         if !entity_is(entity, CAST_ANIMAL_RVA) {
                             ztui_panels::hide_keeper_info();
@@ -1011,15 +1008,15 @@ pub(crate) mod selection {
                             }
                         }
                     } else if entity_is(get_from_memory(map_view + MAPVIEW_SELECTED), CAST_GUEST_RVA) {
-                        unsafe { GUESTINFO_HIDE.original()() };
-                        unsafe { MULTIGUEST_SET_SELECTION.original()(0) };
+                        unsafe { ztui_guestinfo::HIDE.original()() };
+                        unsafe { MULTIGUEST_SET_SELECTION.original()(0 as *const i32) };
                     } else if entity_is(get_from_memory(map_view + MAPVIEW_SELECTED), CAST_STAFF_RVA) {
                         let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
                         if type_id(get_from_memory(sel + ENTITY_TYPE)) == HELI_STAFF_TYPE_ID {
-                            unsafe { HELIINFO_HIDE.original()() };
+                            unsafe { ztui_heliinfo::HIDE.original()() };
                         } else {
-                            unsafe { STAFFINFO_HIDE.original()() };
-                            unsafe { MULTISTAFF_SET_SELECTION.original()(0) };
+                            unsafe { ztui_staffinfo::HIDE.original()() };
+                            unsafe { MULTISTAFF_SET_SELECTION.original()(0 as *const i32) };
                             bfuimgr::deselect_element(0xdfa);
                         }
                     } else {
@@ -1031,11 +1028,11 @@ pub(crate) mod selection {
                             if low_byte_bool(unsafe { is_on_map(scenery) }) {
                                 let btype: u32 = get_from_memory(sel + ENTITY_TYPE);
                                 if type_id(btype) == HELI_PAD_TYPE_ID {
-                                    unsafe { HELIINFO_HIDE.original()() };
+                                    unsafe { ztui_heliinfo::HIDE.original()() };
                                 } else if get_from_memory::<u8>(btype + 0x23d) == 0 {
-                                    unsafe { NCBUILDINGINFO_HIDE.original()() };
+                                    unsafe { ztui_ncbuildinginfo::HIDE.original()() };
                                 } else {
-                                    unsafe { CBUILDINGINFO_HIDE.original()() };
+                                    unsafe { ztui_cbuildinginfo::HIDE.original()() };
                                 }
                                 let tid = type_id(btype);
                                 if tid == SHOW_STAND_TYPE_ID_1 || tid == SHOW_STAND_TYPE_ID_2 {
@@ -1047,7 +1044,7 @@ pub(crate) mod selection {
                             if low_byte_bool(unsafe { is_on_map(scenery) })
                                 && entity_is(get_from_memory(map_view + MAPVIEW_SELECTED), CAST_TANK_FILTER_RVA)
                             {
-                                unsafe { FILTERINFO_HIDE.original()() };
+                                unsafe { ztui_filterinfo::HIDE.original()() };
                             }
                         }
                     }
@@ -1061,7 +1058,7 @@ pub(crate) mod selection {
         if sel == 0 {
             return;
         }
-        unsafe { SET_DRAW_SELECTION_GRAPHIC.original()(sel, 1) };
+        unsafe { SET_DRAW_SELECTION_GRAPHIC.original()(sel as *const u32, 1) };
         let sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
         let on_map = if world_contains_entity(sel) {
             let is_on_map: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(sel, 0xa4) };
@@ -1133,7 +1130,7 @@ pub(crate) mod selection {
                     }
                 }
             } else if entity_is(get_from_memory(map_view + MAPVIEW_SELECTED), CAST_TANK_FILTER_RVA) {
-                unsafe { FILTERINFO_SHOW.original()() };
+                unsafe { ztui_filterinfo::SHOW.original()() };
             }
         }
 
@@ -1264,7 +1261,7 @@ pub(crate) mod selection {
             return;
         }
 
-        if low_byte_bool(unsafe { ARE_PLAQUES_SHOWN.original()() }) {
+        if low_byte_bool(unsafe { ARE_PLAQUES_SHOWN.original()() as u32 }) {
             ztui_panels::hide_plaques(0);
             return;
         }
@@ -1467,7 +1464,6 @@ pub(crate) mod undo_buffer {
             ztmapview::{ADD_UNDO_ACTION, CHECK_UNDO_BUFFER, CLEAR_UNDO_ACTIONS},
             ztundobuffer::{ADD_ACTION, CLEAR, REMOVE_ACTION},
         },
-        FunctionDef,
     };
     use openzt_detour_macro::detour_mod;
 
@@ -1478,11 +1474,8 @@ pub(crate) mod undo_buffer {
         vanilla_pool, vanilla_string,
     };
 
-    /// `UBEntry::UBEntry` (`0x004f8b35`, missing from `generated.rs`).
-    #[allow(clippy::type_complexity)]
-    pub(crate) const UB_ENTRY_CTOR: FunctionDef<
-        unsafe extern "thiscall" fn(*const u32, u32, u32, u32, *const u32, u32, u32, u32, u32, u32, u32, *const u32, u32, u32) -> *const u32,
-    > = FunctionDef::new(0x004f8b35);
+    /// `UBEntry::UBEntry` (`0x004f8b35`).
+    pub(crate) use openzt_detour::generated::ubentry::CONSTRUCTOR as UB_ENTRY_CTOR;
 
     /// The undo buffer in the map view, and the list of actions in the buffer.
     const MAPVIEW_UNDO_BUFFER: u32 = 0x374;
@@ -1816,7 +1809,7 @@ pub(crate) mod undo_buffer {
         #[detour(UB_ENTRY_CTOR)]
         #[allow(clippy::too_many_arguments)]
         unsafe extern "thiscall" fn ub_entry_ctor_detour(
-            this: *const u32,
+            this: *const std::ffi::c_void,
             action: u32,
             entity: u32,
             p3: u32,
@@ -1828,8 +1821,8 @@ pub(crate) mod undo_buffer {
             p9: u32,
             p10: u32,
             str_begin: *const u32,
-            str_end: u32,
-            str_cap: u32,
+            str_end: i32,
+            str_cap: i32,
         ) -> *const u32 {
             construct_ub_entry(
                 this as u32,
@@ -1844,8 +1837,8 @@ pub(crate) mod undo_buffer {
                 p9,
                 p10,
                 str_begin as u32,
-                str_end,
-                str_cap,
+                str_end as u32,
+                str_cap as u32,
             ) as *const u32
         }
 
@@ -2143,7 +2136,6 @@ pub(crate) mod temp_entities {
                 ADD_ENTITY as TEMP_ENTITY_LIST_ADD_ENTITY, CLEAR as TEMP_ENTITY_LIST_CLEAR, DESTRUCTOR as TEMP_ENTITY_LIST_DESTRUCTOR,
             },
         },
-        FunctionDef,
     };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
@@ -2154,8 +2146,8 @@ pub(crate) mod temp_entities {
         vanilla_pool,
     };
 
-    /// `ZTMapView::getTempEntity` (`0x00443c33`, missing from `generated.rs`).
-    pub(crate) const GET_TEMP_ENTITY: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef::new(0x00443c33);
+    /// `ZTMapView::getTempEntity` (`0x00443c33`).
+    pub(crate) use openzt_detour::generated::ztmapview::GET_TEMP_ENTITY;
 
     const TEMP_ENTITY_VTABLE_RVA: u32 = 0x0023_51a0;
     const TEMP_ENTITY_LIST_VTABLE_RVA: u32 = 0x0023_58a8;
@@ -2305,7 +2297,6 @@ pub(crate) mod temp_entities {
 /// Stage 3 placement checks on `ZTMapView`: `checkLandPlacement` (`0x004df3e8`),
 /// `checkFencePlacement` (`0x004e027a`), and `getBaseTileUnderWaterSurface` (`0x004e18a2`).
 pub(crate) mod placement_checks {
-    use openzt_detour::FunctionDef;
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
@@ -2329,16 +2320,13 @@ pub(crate) mod placement_checks {
     const ENTITY_TYPE: u32 = 0x128;
 
     /// `ZTMapView::checkLandPlacement` (`0x004df3e8`, missing from `generated.rs`).
-    pub(crate) const CHECK_LAND_PLACEMENT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const u32) -> bool> =
-        FunctionDef::new(0x004d_f3e8);
+    pub(crate) use openzt_detour::generated::ztmapview::CHECK_LAND_PLACEMENT;
 
     /// `ZTMapView::checkFencePlacement` (`0x004e027a`, missing from `generated.rs`).
-    pub(crate) const CHECK_FENCE_PLACEMENT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const u32, i32, i32, i32) -> bool> =
-        FunctionDef::new(0x004e_027a);
+    pub(crate) use openzt_detour::generated::ztmapview::CHECK_FENCE_PLACEMENT;
 
     /// `ZTMapView::getBaseTileUnderWaterSurface` (`0x004e18a2`, missing from `generated.rs`).
-    pub(crate) const GET_BASE_TILE_UNDER_WATER_SURFACE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut i32, i32, i32) -> *const u32> =
-        FunctionDef::new(0x004e_18a2);
+    pub(crate) use openzt_detour::generated::ztmapview::GET_BASE_TILE_UNDER_WATER_SURFACE;
 
     fn tile_habitat(tile: u32) -> u32 {
         if tile == 0 {
@@ -2600,30 +2588,18 @@ pub(crate) mod placement_checks {
         use super::*;
 
         #[detour(CHECK_LAND_PLACEMENT)]
-        unsafe extern "thiscall" fn check_land_placement_detour(_this: *const u32, entity: *const u32, _tile: *const u32) -> bool {
+        unsafe extern "stdcall" fn check_land_placement_detour(entity: *const std::ffi::c_void, _tile: *const std::ffi::c_void) -> bool {
             check_land_placement(entity as u32)
         }
 
         #[detour(CHECK_FENCE_PLACEMENT)]
-        unsafe extern "thiscall" fn check_fence_placement_detour(
-            this: *const u32,
-            fence: *const u32,
-            tile: *const u32,
-            tile_x: i32,
-            tile_y: i32,
-            _tile_z: i32,
-        ) -> bool {
+        unsafe extern "thiscall" fn check_fence_placement_detour(this: *const u32, fence: *const std::ffi::c_void, tile: *const u32, tile_x: i32, tile_y: i32, _tile_z: i32) -> bool {
             check_fence_placement(this as u32, fence as u32, tile as u32, tile_x, tile_y)
         }
 
         #[detour(GET_BASE_TILE_UNDER_WATER_SURFACE)]
-        unsafe extern "thiscall" fn get_base_tile_under_water_surface_detour(
-            this: *const u32,
-            out_pos: *mut i32,
-            screen_x: i32,
-            screen_y: i32,
-        ) -> *const u32 {
-            get_base_tile_under_water_surface(this as u32, out_pos as u32, screen_x, screen_y) as *const u32
+        unsafe extern "thiscall" fn get_base_tile_under_water_surface_detour(this: *const u32, out_pos: *const i32, screen_x: i32, screen_y: i32) -> i32 {
+            get_base_tile_under_water_surface(this as u32, out_pos as u32, screen_x, screen_y) as *const u32 as i32
         }
     }
 
@@ -2653,7 +2629,6 @@ pub(crate) mod placement_preview {
             uielement::GET_SCREEN_POS,
             ztmapview::{HIGHLIGHT_MAP, SET_CURRENT_COST, SET_ENTITY_POSITION, SET_MAP_SELECTION_SIZE, SET_TEMP_ENTITY, USE_CURSOR},
         },
-        FunctionDef,
     };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
@@ -2676,8 +2651,7 @@ pub(crate) mod placement_preview {
 
     /// `ZTMapView::isObjectSurfacePlacement` (`0x004dfae5`, missing from `generated.rs`; retyped in Ghidra to
     /// `bool isObjectSurfacePlacement(BFEntity * param_1)`).
-    pub(crate) const IS_OBJECT_SURFACE_PLACEMENT: FunctionDef<unsafe extern "stdcall" fn(*const u32) -> bool> =
-        FunctionDef::new(0x004d_fae5);
+    pub(crate) use openzt_detour::generated::ztmapview::IS_OBJECT_SURFACE_PLACEMENT;
 
     const CAST_FENCE_RVA: u32 = 0x0023_8660;
     const CAST_SCENERY_RVA: u32 = 0x0023_8670;
@@ -3433,7 +3407,7 @@ pub(crate) mod fences_and_habitats {
     };
 
     /// `ZTMapView::setTankWallSnakeOrder` (`0x0048edc3`, missing from `generated.rs`).
-    pub(crate) const SET_TANK_WALL_SNAKE_ORDER: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x0048_edc3);
+    pub(crate) use openzt_detour::generated::ztmapview::SET_TANK_WALL_SNAKE_ORDER;
 
     /// `BFApp::buildString` (`0x0041ca7f`), variadic `cdecl` invoked with one extra `u32` format argument.
     const BUILD_STRING_1: FunctionDef<unsafe extern "cdecl" fn(u32, *mut [u32; 3], u32, u32) -> *mut [u32; 3]> =
@@ -4335,7 +4309,7 @@ pub(crate) mod fences_and_habitats {
         }
 
         #[detour(SET_TANK_WALL_SNAKE_ORDER)]
-        unsafe extern "thiscall" fn set_tank_wall_snake_order_detour(this: *const u32) {
+        unsafe extern "fastcall" fn set_tank_wall_snake_order_detour(this: *const u32) {
             set_tank_wall_snake_order(this as u32);
         }
 
@@ -4348,15 +4322,15 @@ pub(crate) mod fences_and_habitats {
         unsafe extern "thiscall" fn check_fence_deletes_habitat_detour(
             this: *const u32,
             fence: *const u32,
-            out_hab1: u32,
-            out_hab2: u32,
-        ) -> u32 {
+            out_hab1: *const i32,
+            out_hab2: *const i32,
+        ) -> bool {
             let mut h1 = 0u32;
             let mut h2 = 0u32;
             let res = check_fence_deletes_habitat(this as u32, fence as u32, &mut h1, &mut h2);
-            save_to_memory::<u32>(out_hab1, h1);
-            save_to_memory::<u32>(out_hab2, h2);
-            u32::from(res)
+            save_to_memory::<u32>(out_hab1 as u32, h1);
+            save_to_memory::<u32>(out_hab2 as u32, h2);
+            res
         }
 
         #[detour(CONFIRM_MERGE_HABITATS)]
@@ -4423,7 +4397,7 @@ pub(crate) mod map_clicks {
     };
 
     /// Vanilla helpers missing from `generated.rs` (`BFUIMgr::playSound` and `ZTTankHeightMode::checkHitTest`).
-    const BFUIMGR_PLAY_SOUND: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32)> = FunctionDef::new(0x004436f6);
+    use openzt_detour::generated::bfuimgr::PLAY_SOUND;
     const TANK_HEIGHT_CHECK_HIT_TEST: FunctionDef<unsafe extern "thiscall" fn(u32, u32) -> u32> = FunctionDef::new(0x004fb5ab);
 
     const BFUIMGR_RVA: u32 = 0x0023_8de0;
@@ -5076,7 +5050,7 @@ pub(crate) mod map_clicks {
                     false
                 };
                 if !played_custom {
-                    unsafe { BFUIMGR_PLAY_SOUND.original()(bfuimgr_ptr(), 5) };
+                    unsafe { PLAY_SOUND.original()(bfuimgr_ptr(), 5) };
                 }
 
                 if first_type != 0
@@ -5171,7 +5145,7 @@ pub(crate) mod map_clicks {
                     unsafe { RANDOMIZE_SEX.original()() };
                 }
             } else {
-                unsafe { BFUIMGR_PLAY_SOUND.original()(bfuimgr_ptr(), 6) };
+                unsafe { PLAY_SOUND.original()(bfuimgr_ptr(), 6) };
                 if count_temp_entities(map_view) > 1 {
                     let cur_temp = temp_entities::get_temp_entity(map_view);
                     let pos: [i32; 3] = get_from_memory(cur_temp + ENTITY_WORLD_POS);
@@ -5258,7 +5232,6 @@ pub(crate) mod terraform_mode {
             },
             ztui_terraform::{SET_MONEY_TEXT, SET_UNIT_COST},
         },
-        FunctionDef,
     };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
@@ -5281,11 +5254,11 @@ pub(crate) mod terraform_mode {
     };
 
     // Missing from `generated.rs` — surfaced for generator regeneration.
-    pub(crate) const ZTECON_CAN_AFFORD: FunctionDef<unsafe extern "thiscall" fn(*const u32, f32) -> bool> = FunctionDef::new(0x004fb08c);
-    pub(crate) const SET_TERRAFORM_BRUSH_SIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32)> = FunctionDef::new(0x004497f7);
-    const BFUIMGR_PLAY_SOUND: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32)> = FunctionDef::new(0x004436f6);
-    const ZTMAPVIEW_SET_MAP_GRID: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8)> = FunctionDef::new(0x004da07d);
-    const ZTUI_MAIN_SET_BULLDOZER_ENABLED: FunctionDef<unsafe extern "cdecl" fn(u8)> = FunctionDef::new(0x004da045);
+    pub(crate) use openzt_detour::generated::ztecon::CAN_AFFORD as ZTECON_CAN_AFFORD;
+    pub(crate) use openzt_detour::generated::ztterraformmode::SET_TERRAFORM_BRUSH_SIZE;
+    use openzt_detour::generated::bfuimgr::PLAY_SOUND;
+    use openzt_detour::generated::ztmapview::SET_MAP_GRID;
+    use openzt_detour::generated::ztui_main::SET_BULLDOZER_ENABLED;
 
     fn empty_pool_string() -> (u32, u32, u32) {
         let begin = crate::std_vectors::allocate(1);
@@ -5542,7 +5515,7 @@ pub(crate) mod terraform_mode {
         }
         unsafe { USE_CURSOR.original()(map_view as *const u32, 0) };
         if get_from_memory::<u8>(map_view + MAPVIEW_SHOW_GRID) == 0 {
-            unsafe { ZTMAPVIEW_SET_MAP_GRID.original()(map_view as *const u32, 0) };
+            unsafe { SET_MAP_GRID.original()(0) };
         }
         save_to_memory::<u8>(map_view + MAPVIEW_PAINT_PREVIEW, 0);
         let base = get_module_base("zoo.exe") as u32;
@@ -5553,7 +5526,7 @@ pub(crate) mod terraform_mode {
         if get_from_memory::<u8>(mode + TF_IS_TERRAFORMING) != 0 {
             set_terraforming(mode + TF_IS_TERRAFORMING, 2);
         }
-        unsafe { ZTUI_MAIN_SET_BULLDOZER_ENABLED.original()(1) };
+        unsafe { SET_BULLDOZER_ENABLED.original()(1) };
         save_to_memory::<u8>(mode + TF_ACTIVE, 0);
     }
 
@@ -5577,7 +5550,7 @@ pub(crate) mod terraform_mode {
         } else {
             unsafe { USE_CURSOR.original()(map_view as *const u32, 3) };
         }
-        unsafe { ZTUI_MAIN_SET_BULLDOZER_ENABLED.original()(0) };
+        unsafe { SET_BULLDOZER_ENABLED.original()(0) };
     }
 
     /// `ZTTerraformMode::handleMouseMove` (`0x004dc202`).
@@ -5823,7 +5796,7 @@ pub(crate) mod terraform_mode {
                 validate_tiles(map);
                 let (b, e, c) = empty_pool_string();
                 undo_buffer::add_undo_action(map_view, 3, 0, 0, 0, u32::MAX, 0, 0, 0, 0, 0, b, e, c);
-                unsafe { BFUIMGR_PLAY_SOUND.original()(bfuimgr::ui_mgr() as *const u32, sound_id) };
+                unsafe { PLAY_SOUND.original()(bfuimgr::ui_mgr() as *const u32, sound_id) };
             }
         }
         hab_mgr.terrain_changed();
@@ -5864,7 +5837,7 @@ pub(crate) mod terraform_mode {
             if paint_cell(map, info) {
                 let (b, e, c) = empty_pool_string();
                 undo_buffer::add_undo_action(map_view, 3, 0, 0, 0, u32::MAX, 0, 0, 0, 0, 0, b, e, c);
-                unsafe { BFUIMGR_PLAY_SOUND.original()(bfuimgr::ui_mgr() as *const u32, 7) };
+                unsafe { PLAY_SOUND.original()(bfuimgr::ui_mgr() as *const u32, 7) };
                 let mut cost = bfmap::update_terrain_cost(map);
                 let econ = (globals().ztgamemgr() as *const _ as u32) + 0x0c;
                 if !can_afford(econ, cost) {
@@ -5923,13 +5896,13 @@ pub(crate) mod terraform_mode {
         use super::*;
 
         #[detour(ZTECON_CAN_AFFORD)]
-        unsafe extern "thiscall" fn can_afford_detour(this: *const u32, cost: f32) -> bool {
+        unsafe extern "thiscall" fn can_afford_detour(this: *const std::ffi::c_void, cost: f32) -> bool {
             can_afford(this as u32, cost)
         }
 
         #[detour(SET_TERRAFORM_BRUSH_SIZE)]
-        unsafe extern "thiscall" fn set_terraform_brush_size_detour(this: *const u32, size: i32) {
-            set_terraform_brush_size(this as u32, size);
+        unsafe extern "thiscall" fn set_terraform_brush_size_detour(this: *const u32, size: u32) {
+            set_terraform_brush_size(this as u32, size as i32);
         }
 
         #[detour(UNHILITE_HABITATS)]

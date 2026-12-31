@@ -69,7 +69,6 @@ use openzt_detour::{
         sorter::ACQUIRE_ANIS as SORTER_ACQUIRE_ANIS,
         standalone::OPERATOR_DELETE,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -95,35 +94,33 @@ use crate::bftile::layout::{
 
 /// `BFMap::getNeighbor(BFPos*, direction, dz)` (`0x0044048b`). It answers its output pointer in `EAX`, which every
 /// vanilla caller reads and the `void` `generated.rs` entry does not say.
-pub(crate) const GET_NEIGHBOR_WITH_RESULT: FunctionDef<unsafe extern "stdcall" fn(*mut i32, *const i32, u32, i32) -> *mut i32> = FunctionDef::new(0x0044_048b);
+pub(crate) use openzt_detour::generated::bfmap::GET_NEIGHBOR_2;
 
 /// `BFMap::virtualToWorld` (`0x004441ab`). It answers its output pointer in `EAX`, which its vanilla callers read and
 /// the `void` `generated.rs` entry does not say.
-pub(crate) const VIRTUAL_TO_WORLD_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut i32, *const i32) -> *mut i32> = FunctionDef::new(0x0044_41ab);
+pub(crate) use openzt_detour::generated::bfmap::VIRTUAL_TO_WORLD;
 
 /// `BFMap::getAllNeighbors(position, dz)` (`0x00420e06`). Its `generated.rs` entry is missing a parameter.
-pub(crate) const GET_ALL_POSITION_NEIGHBORS: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const i32, i32) -> *mut u32> = FunctionDef::new(0x0042_0e06);
+pub(crate) use openzt_detour::generated::bfmap::GET_ALL_NEIGHBORS_0X420E06;
 
-/// `BFMap::~BFMap` (`0x0057cf19`), which has no `generated.rs` entry.
-pub(crate) const BFMAP_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x0057_cf19);
+/// `BFMap::~BFMap` (`0x0057cf19`).
+pub(crate) use openzt_detour::generated::bfmap::DESTRUCTOR as BFMAP_DESTRUCTOR;
 
 /// `BFMap::getChangedTerrainBounds` (`0x004828a1`, missing from `generated.rs`).
-pub(crate) const GET_CHANGED_TERRAIN_BOUNDS: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut i32, *mut i32, *mut i32, u8)> =
-    FunctionDef::new(0x0048_28a1);
+pub(crate) use openzt_detour::generated::bfmap::GET_CHANGED_TERRAIN_BOUNDS;
 
-/// `BFMap::validateSelection` (`0x004dccf6`, missing from `generated.rs`; subsumes its hot/cold split continuation
+/// `BFMap::validateSelection` (`0x004dccf6`; subsumes its hot/cold split continuation
 /// `BFMap::validateSelection_tail_0x489303` at `0x00489303`).
-pub(crate) const VALIDATE_SELECTION: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32)> = FunctionDef::new(0x004d_ccf6);
+pub(crate) use openzt_detour::generated::bfmap::VALIDATE_SELECTION;
 
 /// `BFMap::canAddPath` (`0x004dd8e8`, missing from `generated.rs`).
-pub(crate) const CAN_ADD_PATH: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const i32) -> bool> = FunctionDef::new(0x004d_d8e8);
+pub(crate) use openzt_detour::generated::bfmap::CAN_ADD_PATH;
 
 /// `BFMap::getBlockingEntities` (`0x004dfc95`, missing from `generated.rs`).
-pub(crate) const GET_BLOCKING_ENTITIES: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const i32, *mut u32) -> bool> =
-    FunctionDef::new(0x004d_fc95);
+pub(crate) use openzt_detour::generated::bfmap::GET_BLOCKING_ENTITIES;
 
 /// `Sorter::releaseAnis` (`0x0057d1e9`), rendering-only helper called by `BFMap::~BFMap`.
-const SORTER_RELEASE_ANIS: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x0057_d1e9);
+use openzt_detour::generated::sorter::RELEASE_ANIS;
 
 /// `GLOBAL_Sorter` (`0x00639628`) as an RVA from the `zoo.exe` base.
 const GLOBAL_SORTER_RVA: u32 = 0x0023_9628;
@@ -196,7 +193,7 @@ pub(crate) fn destruct(map: u32) {
     }
     rb_tree_clear(map + 0x3c, TREE44_NODE_SIZE);
     let sorter = get_module_base("zoo.exe") as u32 + GLOBAL_SORTER_RVA;
-    unsafe { SORTER_RELEASE_ANIS.original()(sorter as *const u32) };
+    unsafe { RELEASE_ANIS.original()(sorter as *const u32) };
     rb_tree_destroy(map + 0x68, SET_NODE_SIZE);
     vanilla_list::destroy(map + 0x64, vanilla_list::WORD_NODE_SIZE);
     rb_tree_destroy(map + 0x4c, TREE44_NODE_SIZE);
@@ -379,11 +376,11 @@ pub(crate) fn are_neighbors(first: u32, second: u32) -> bool {
 /// `BFMap::isCloseDirection(direction, other)` (`0x0043e511`): whether `other` is `direction` or one of its two
 /// neighbours on the compass. A `direction` outside `0..=7` answers `direction & 0xffffff00`, as the register vanilla
 /// leaves behind (callers test its low byte only, which is `0`).
-pub(crate) fn is_close_direction(direction: u32, other: i32) -> u32 {
+pub(crate) fn is_close_direction(direction: u32, other: i32) -> bool {
     if direction > 7 {
-        return direction & 0xffff_ff00;
+        return false;
     }
-    u32::from((0..=7).contains(&other) && matches!((other - direction as i32).rem_euclid(8), 0 | 1 | 7))
+    (0..=7).contains(&other) && matches!((other - direction as i32).rem_euclid(8), 0 | 1 | 7)
 }
 
 /// `BFMap::getNearestDirection(BFPos*)` (`0x00440b46`): the compass direction (`0..=7`) nearest to the angle of an
@@ -1295,8 +1292,8 @@ pub(crate) fn get_blocking_entities(map: u32, entity: u32, position: [i32; 3], o
 mod map_detours {
     use super::*;
 
-    #[detour(GET_NEIGHBOR_WITH_RESULT)]
-    unsafe extern "stdcall" fn get_neighbor_position_detour(out: *mut i32, position: *const i32, direction: u32, dz: i32) -> *mut i32 {
+    #[detour(GET_NEIGHBOR_2)]
+    unsafe extern "stdcall" fn get_neighbor_position_detour(out: *const i32, position: *const i32, direction: u32, dz: i32) -> *const i32 {
         save_to_memory(out as u32, neighbor(read_position(position), direction as usize, dz));
         out
     }
@@ -1318,8 +1315,8 @@ mod map_detours {
     }
 
     #[detour(TILE_IN_SELECTION)]
-    unsafe extern "thiscall" fn tile_in_selection_detour(this: *const u32, tile: *const u32) -> i32 {
-        i32::from(tile_in_selection(this as u32, tile as u32))
+    unsafe extern "thiscall" fn tile_in_selection_detour(this: *const u32, tile: *const u32) -> bool {
+        tile_in_selection(this as u32, tile as u32)
     }
 
     #[detour(GET_SUBTILE_QUADRANT)]
@@ -1338,15 +1335,15 @@ mod map_detours {
         out
     }
 
-    #[detour(VIRTUAL_TO_WORLD_WITH_RESULT)]
-    unsafe extern "thiscall" fn virtual_to_world_detour(this: *const u32, out: *mut i32, position: *const i32) -> *mut i32 {
-        save_to_memory(out as u32, virtual_to_world(this as u32, read_position(position)));
+    #[detour(VIRTUAL_TO_WORLD)]
+    unsafe extern "thiscall" fn virtual_to_world_detour(this: *const u32, out: *const IVec3, position: *const IVec3) -> *const IVec3 {
+        save_to_memory(out as u32, virtual_to_world(this as u32, read_position(position.cast())));
         out
     }
 
-    #[detour(GET_ALL_POSITION_NEIGHBORS)]
-    unsafe extern "thiscall" fn get_all_position_neighbors_detour(_this: *const u32, out: *mut u32, position: *const i32, dz: i32) -> *mut u32 {
-        write_all_position_neighbors(out as u32, read_position(position), dz);
+    #[detour(GET_ALL_NEIGHBORS_0X420E06)]
+    unsafe extern "thiscall" fn get_all_position_neighbors_detour(_this: *const u32, out: *const c_void, position: *const IVec3, dz: i32) -> *const c_void {
+        write_all_position_neighbors(out as u32, read_position(position.cast()), dz);
         out
     }
 
@@ -1357,8 +1354,8 @@ mod map_detours {
     }
 
     #[detour(ADD_OVERLAY)]
-    unsafe extern "thiscall" fn add_overlay_detour(this: *const u32, entity: i32) -> u32 {
-        u32::from(add_overlay(this as u32, entity as u32))
+    unsafe extern "thiscall" fn add_overlay_detour(this: *const u32, entity: i32) -> bool {
+        add_overlay(this as u32, entity as u32)
     }
 
     #[detour(REMOVE_OVERLAY)]
@@ -1404,7 +1401,7 @@ mod map_detours {
     }
 
     #[detour(GET_CHANGED_TERRAIN_BOUNDS)]
-    unsafe extern "thiscall" fn get_changed_terrain_bounds_detour(this: *const u32, min_x: *mut i32, min_y: *mut i32, max_span: *mut i32, use_pending: u8) {
+    unsafe extern "thiscall" fn get_changed_terrain_bounds_detour(this: *const u32, min_x: *const i32, min_y: *const u32, max_span: *const i32, use_pending: i8) {
         let (x, y, span) = changed_terrain_bounds(this as u32, use_pending != 0);
         save_to_memory(min_x as u32, x);
         save_to_memory(min_y as u32, y);
@@ -1422,7 +1419,7 @@ mod map_detours {
     }
 
     #[detour(GET_BLOCKING_ENTITIES)]
-    unsafe extern "thiscall" fn get_blocking_entities_detour(this: *const u32, entity: *const u32, position: *const i32, out_set: *mut u32) -> bool {
+    unsafe extern "thiscall" fn get_blocking_entities_detour(this: *const u32, entity: *const c_void, position: *const i32, out_set: *const c_void) -> bool {
         get_blocking_entities(this as u32, entity as u32, read_position(position), out_set as u32)
     }
 
@@ -1447,13 +1444,13 @@ mod map_detours {
     }
 
     #[detour(ADD_EDGE)]
-    unsafe extern "thiscall" fn add_edge_detour(this: *const u32, entity: i32, direction: u32) -> u32 {
-        u32::from(add_edge(this as u32, entity as u32, direction))
+    unsafe extern "thiscall" fn add_edge_detour(this: *const u32, entity: i32, direction: u32) -> bool {
+        add_edge(this as u32, entity as u32, direction)
     }
 
     #[detour(ADD_SHADOW)]
-    unsafe extern "thiscall" fn add_shadow_detour(this: *const u32, entity: *const u32) -> u32 {
-        u32::from(add_shadow(this as u32, entity as u32))
+    unsafe extern "thiscall" fn add_shadow_detour(this: *const u32, entity: *const c_void) -> bool {
+        add_shadow(this as u32, entity as u32)
     }
 
     #[detour(REMOVE_SHADOW)]
@@ -1531,32 +1528,32 @@ mod detours {
     }
 
     #[detour(DISTANCE_CARTESIAN)]
-    unsafe extern "fastcall" fn distance_cartesian_detour(_ecx: u32, _edx: u32, from_tile: *const i32, to_tile: *const i32) -> i32 {
+    unsafe extern "stdcall" fn distance_cartesian_detour(from_tile: *const u32, to_tile: *const u32) -> i32 {
         distance_cartesian(from_tile as u32, to_tile as u32)
     }
 
     #[detour(DISTANCE_CARTESIAN_SQUARED)]
-    unsafe extern "thiscall" fn distance_cartesian_squared_detour(_this: *const u32, from_tile: *const u32, to_tile: *const u32) -> i32 {
+    unsafe extern "stdcall" fn distance_cartesian_squared_detour(from_tile: *const u32, to_tile: *const u32) -> i32 {
         distance_cartesian_squared(from_tile as u32, to_tile as u32)
     }
 
     #[detour(ARE_NEIGHBORS)]
-    unsafe extern "thiscall" fn are_neighbors_detour(_this: *const u32, first: *const u32, second: *const u32) -> bool {
+    unsafe extern "stdcall" fn are_neighbors_detour(first: *const u32, second: *const u32) -> bool {
         are_neighbors(first as u32, second as u32)
     }
 
     #[detour(IS_CLOSE_DIRECTION)]
-    unsafe extern "stdcall" fn is_close_direction_detour(direction: u32, other: i32) -> u32 {
+    unsafe extern "stdcall" fn is_close_direction_detour(direction: u32, other: i32) -> bool {
         is_close_direction(direction, other)
     }
 
     #[detour(GET_NEAREST_DIRECTION_0)]
-    unsafe extern "fastcall" fn get_nearest_direction_tiles_detour(_ecx: u32, _edx: u32, from_tile: i32, to_tile: i32) -> i32 {
+    unsafe extern "stdcall" fn get_nearest_direction_tiles_detour(from_tile: *const u32, to_tile: *const u32) -> i32 {
         nearest_tile_direction(from_tile as u32, to_tile as u32)
     }
 
     #[detour(GET_NEAREST_DIRECTION_1)]
-    unsafe extern "fastcall" fn get_nearest_direction_offset_detour(_ecx: u32, _edx: u32, offset: *const i32) -> i32 {
+    unsafe extern "stdcall" fn get_nearest_direction_offset_detour(offset: *const i32) -> i32 {
         nearest_direction_of_offset(get_from_memory(offset as u32), get_from_memory(offset as u32 + 4))
     }
 

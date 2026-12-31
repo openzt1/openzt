@@ -1547,7 +1547,7 @@ impl ZTHabitat {
             .map(|node| get_from_memory::<u32>(node + 0x8))
             .filter(|&tile| {
                 let dir = bfmap::tile_direction(from_tile, tile);
-                low_byte_bool(bfmap::is_close_direction(direction, dir))
+                bfmap::is_close_direction(direction, dir)
             })
             .collect();
         self.pick_random_candidate_tile(candidates)
@@ -1581,7 +1581,7 @@ impl ZTHabitat {
                     return false;
                 }
                 let dir = bfmap::tile_direction(unit_tile as u32, tile);
-                !low_byte_bool(bfmap::is_close_direction(heading, dir))
+                !bfmap::is_close_direction(heading, dir)
             })
             .collect();
         self.pick_random_candidate_tile(candidates)

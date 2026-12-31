@@ -22,11 +22,7 @@
 //! None. `BFEvent` owns no heap memory, so there is no cross-allocator hazard and no destructor to port
 //! (vanilla never runs one; the vector's storage is released as a plain block).
 
-use openzt_detour::generated::{
-    bfevent::{CONSTRUCTOR, INIT, LOAD, SAVE},
-    bfeventinfo::INIT as INFO_INIT,
-    standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE},
-};
+use openzt_detour::generated::{bfevent::{CONSTRUCTOR, INIT, LOAD, SAVE}, bfeventinfo::INIT as INFO_INIT, msvc_crt::FREAD, standalone::WRITE_BYTES_TO_FILE};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -147,7 +143,7 @@ fn write_field(addr: u32, size: u32, file: *const i8) -> bool {
 }
 
 fn read_field(addr: u32, size: u32, file: *const u32) -> bool {
-    unsafe { DEALLOCATE.hooked()(addr as *const u32, size, 1, file as *const u8) == 1 }
+    unsafe { FREAD.hooked()(addr as *const u32, size, 1, file as *const u8) == 1 }
 }
 
 /// Free-function entry points over a raw `BFEvent*`, for other ported modules that hold the record by

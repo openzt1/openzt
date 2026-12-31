@@ -30,8 +30,9 @@
 
 use openzt_detour::generated::{
     bfeventmgr::{CONSTRUCTOR, GET_EVENTS, INIT, LOAD, POST_EVENT, SAVE, UPDATE},
+    msvc_crt::FREAD as READ_BYTES_FROM_FILE,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
-    standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
+    standalone::{OPERATOR_NEW, WRITE_BYTES_TO_FILE},
 };
 use openzt_detour_macro::detour_mod;
 use std::ffi::c_void;

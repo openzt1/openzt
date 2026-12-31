@@ -15,7 +15,7 @@ use openzt_detour::generated::ztscenery::{
 };
 use tracing::error;
 
-use openzt_detour::generated::ztscenerytype::INIT_STATUS_VARS;
+use openzt_detour::generated::ztscenery::INIT_STATUS_VARS;
 
 use super::bfentity_lifecycle::color_type;
 use crate::globals::{get_module_base, globals};

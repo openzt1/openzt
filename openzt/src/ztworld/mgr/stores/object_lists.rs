@@ -196,13 +196,8 @@ pub(crate) fn replace_vanilla_map(map: &BTreeMap<Vec<u8>, Vec<u32>>) {
 #[cfg(feature = "reimplementation-tests")]
 mod vanilla {
     use std::collections::BTreeMap;
-    use std::ffi::c_void;
 
-    use openzt_detour::generated::{
-        msvc_std_basic_string::BASIC_STRING_0,
-        poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
-        standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    };
+    use openzt_detour::generated::{msvc_std_vector_plain::RELEASE_BUFFER, poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE, standalone::{OPERATOR_DELETE, OPERATOR_NEW}};
 
     use crate::util::{get_from_memory, save_to_memory};
     use crate::vanilla_rbtree;
@@ -302,7 +297,7 @@ mod vanilla {
         if new_end == start {
             free_vec(vec_ptr);
             vanilla_rbtree::rb_string_map_erase_node(map_addr, node, &|key_str_addr| unsafe {
-                BASIC_STRING_0.vanilla()(key_str_addr as *const c_void);
+                RELEASE_BUFFER.vanilla()(key_str_addr as *const u32);
             });
         }
     }
@@ -342,7 +337,7 @@ mod vanilla {
             vanilla_rbtree::rb_string_map_clear(map_addr, &|node| {
                 let vec_ptr: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
                 free_vec(vec_ptr);
-                unsafe { BASIC_STRING_0.vanilla()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
+                unsafe { RELEASE_BUFFER.vanilla()((node + STRING_MAP_KEY_OFFSET) as *const u32) };
             });
         }
     }

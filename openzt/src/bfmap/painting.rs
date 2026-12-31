@@ -108,13 +108,13 @@ mod detours {
     use super::*;
 
     #[detour(CAN_PAINT)]
-    unsafe extern "stdcall" fn can_paint_detour(tile: *const u32, info: i32) -> u32 {
-        u32::from(can_paint(tile as u32, info as u32))
+    unsafe extern "stdcall" fn can_paint_detour(tile: *const u32, info: *const i32) -> bool {
+        can_paint(tile as u32, info as u32)
     }
 
     #[detour(PAINT_CELL)]
-    unsafe extern "thiscall" fn paint_cell_detour(this: *const u32, info: i32, _unused: bool) -> u32 {
-        u32::from(paint_cell(this as u32, info as u32))
+    unsafe extern "thiscall" fn paint_cell_detour(this: *const u32, info: *const i32, _unused: bool) -> bool {
+        paint_cell(this as u32, info as u32)
     }
 
     #[detour(GET_TERRAIN_PAINT_COST)]

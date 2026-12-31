@@ -250,10 +250,10 @@ pub(crate) fn run_ztshow_event_sends_real_vs_port_test(failure_log: &mut Option<
             fixture.set_state(2, 0, 0);
             let result = match pole {
                 Pole::Vanilla => unsafe { ABORT_CURRENT_ITEM.vanilla()(this as *const u32, unit, reason) },
-                Pole::Port => ztshow::abort_current_item(this, unit, reason).into(),
+                Pole::Port => ztshow::abort_current_item(this, unit, reason),
                 Pole::Hooked => unsafe { ABORT_CURRENT_ITEM.hooked()(this as *const u32, unit, reason) },
             };
-            (result & 0xff, fixture.state_flags(), take_log())
+            (u32::from(result), fixture.state_flags(), take_log())
         });
         let expected = if unit == STATE_UNIT {
             (1, (1, 1), vec![sent(info, 0x2723, 0, 0x57, 0, 0), sent(info, 0x2723, unit, 0x55, 0, 0)])

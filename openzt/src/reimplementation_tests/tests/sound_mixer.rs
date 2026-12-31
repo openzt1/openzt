@@ -10,7 +10,7 @@ use std::{ffi::c_void, fmt::Debug};
 
 use openzt_detour::generated::{
     dx8sound::CONSTRUCTOR as SOUND_CONSTRUCTOR,
-    gxmixer::{ADVANCE_SET, CONSTRUCTOR, GET_TOTAL_TIME, SET_BASE_0, SET_BASE_1, SET_PLAYING},
+    gxmixer::{ADVANCE_SET, CONSTRUCTOR, GET_TOTAL_TIME, SET_BASE, SET_PLAYING},
     gxmixerlink::{CONSTRUCTOR as LINK_CONSTRUCTOR, DESTRUCTOR as LINK_DESTRUCTOR, DURATION as LINK_DURATION},
     msvc_std_dequegxmixerchain::INIT_0X40E4D6,
 };
@@ -215,9 +215,9 @@ impl Drop for Mixer {
 
 fn set_base(pole: Pole, mixer: u32, links: u32, play_now: bool) {
     match pole {
-        Pole::Vanilla => unsafe { SET_BASE_0.vanilla()(mixer as *const u32, links as *const i32, i8::from(play_now)) },
+        Pole::Vanilla => unsafe { SET_BASE.vanilla()(mixer as *const u32, links as *const i32, i8::from(play_now)) },
         Pole::Port => gxmixer::set_base(mixer, links, play_now),
-        Pole::Hooked => unsafe { SET_BASE_0.hooked()(mixer as *const u32, links as *const i32, i8::from(play_now)) },
+        Pole::Hooked => unsafe { SET_BASE.hooked()(mixer as *const u32, links as *const i32, i8::from(play_now)) },
     }
 }
 
@@ -452,9 +452,9 @@ fn check_insert(failures: &mut Vec<String>) {
                     }
                     let at = word(vector) + position * MIXER_LINK_SIZE;
                     match pole {
-                        Pole::Vanilla => unsafe { SET_BASE_1.vanilla()(vector as *const u32, at as *const i32, value.as_ptr() as *const i32, count as *const i32) },
+                        Pole::Vanilla => unsafe { std_vectors::MIXER_LINKS_INSERT_N.vanilla()(vector as *const u32, at as *const std::ffi::c_void, value.as_ptr().cast(), count) },
                         Pole::Port => std_vectors::mixer_links_insert_n(vector, at, value.as_ptr() as u32, count),
-                        Pole::Hooked => unsafe { SET_BASE_1.hooked()(vector as *const u32, at as *const i32, value.as_ptr() as *const i32, count as *const i32) },
+                        Pole::Hooked => unsafe { std_vectors::MIXER_LINKS_INSERT_N.hooked()(vector as *const u32, at as *const std::ffi::c_void, value.as_ptr().cast(), count) },
                     }
                     let log = (vector_log(&sets, vector), sets.counts());
                     std_vectors::mixer_links_destroy(vector);

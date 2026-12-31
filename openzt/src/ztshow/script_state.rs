@@ -34,12 +34,12 @@
 use std::mem;
 
 use openzt_detour::generated::{
-    standalone::{DEALLOCATE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
+    msvc_crt::FREAD,
+    standalone::{OPERATOR_NEW, WRITE_BYTES_TO_FILE},
     // `CONSTRUCTOR` is really `ZTShow::createShowScriptState` (`0x005a4075`, a find-or-insert-and-construct
     // entry point taking a `ZTShow*`, not `ZTShowScriptState*`; belongs under `ztshow` at the next regen).
     ztshowscriptstate::{CONSTRUCTOR as CREATE_SHOW_SCRIPT_STATE, GET_NUM_ITEMS, INIT, LOAD, SAVE, SET_NEXT_ITEM_0},
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -71,10 +71,8 @@ pub struct ZTShowScriptState {
 
 const _: () = assert!(mem::size_of::<ZTShowScriptState>() == 0x14);
 
-/// `setNextItem()` (`0x005a67d0`) with its return value: `generated.rs` declares none, but `ZTShow::run` reads the
-/// `setNextItem(u16)` result it leaves in `EAX`.
-pub(crate) const SET_NEXT_ITEM_CURRENT_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> =
-    FunctionDef::new(0x005a_67d0);
+/// `setNextItem()` (`0x005a67d0`). `ZTShow::run` reads the `setNextItem(u16)` result it returns.
+pub(crate) use openzt_detour::generated::ztshowscriptstate::SET_NEXT_ITEM_1;
 
 /// RVA of `ZTShowScriptState`'s own vtable (`ZTShowScriptState__vftable_63502c_0063502c` in the
 /// decompile corpus - VA `0x0063502c`). Stamped onto every value object - [`create_show_script_state`]'s
@@ -93,7 +91,7 @@ fn write_bytes_to_file<T>(value: &T, file: *const i8) -> bool {
     unsafe { WRITE_BYTES_TO_FILE.hooked()(value as *const T as *const u32, mem::size_of::<T>() as u32, 1, file) == 1 }
 }
 
-/// Reads `value`'s raw bytes through real vanilla `deallocate` (`standalone::DEALLOCATE`, the
+/// Reads `value`'s raw bytes through real vanilla `fread` (`msvc_crt::FREAD`, the
 /// `fread`-shaped primitive despite its misleading decompiler-given name - see
 /// [`write_bytes_to_file`]'s doc comment for the full `.hooked()`/`io_redirect` reasoning, which
 /// applies identically here).
@@ -101,7 +99,7 @@ fn write_bytes_to_file<T>(value: &T, file: *const i8) -> bool {
 /// `!Freeze`/`LiveMemory` discipline), so a field there is reached via `addr_of!(self.field).cast_mut()`,
 /// never a `&mut` reference.
 fn read_bytes_at<T>(ptr: *mut T, file: *const u32) -> bool {
-    unsafe { DEALLOCATE.hooked()(ptr as *const u32, mem::size_of::<T>() as u32, 1, file as *const u8) == 1 }
+    unsafe { FREAD.hooked()(ptr as *const u32, mem::size_of::<T>() as u32, 1, file as *const u8) == 1 }
 }
 
 impl ZTShowScriptState {
@@ -280,7 +278,7 @@ mod detours {
         unsafe { ref_from_memory::<ZTShowScriptState>(this) }.set_next_item(index)
     }
 
-    #[detour(SET_NEXT_ITEM_CURRENT_WITH_RESULT)]
+    #[detour(SET_NEXT_ITEM_1)]
     unsafe extern "thiscall" fn set_next_item_current_detour(this: *const u32) -> u32 {
         unsafe { ref_from_memory::<ZTShowScriptState>(this) }.set_next_item_current()
     }
@@ -323,7 +321,7 @@ mod detours {
         }
 
         pub(crate) fn set_next_item_current(this: u32) -> u32 {
-            unsafe { super::SET_NEXT_ITEM_CURRENT_WITH_RESULT_DETOUR.call(this as *const u32) }
+            unsafe { super::SET_NEXT_ITEM_1_DETOUR.call(this as *const u32) }
         }
     }
 }

@@ -534,7 +534,7 @@ pub(crate) fn run_ztmapview_stage2_containers_and_undo_test(failure_log: &mut Op
             let ret = match pole {
                 0 => unsafe {
                     undo_buffer::UB_ENTRY_CTOR.vanilla()(
-                        buf.as_mut_ptr(),
+                        buf.as_mut_ptr().cast(),
                         7,
                         0x1111,
                         0x2222,
@@ -546,14 +546,14 @@ pub(crate) fn run_ztmapview_stage2_containers_and_undo_test(failure_log: &mut Op
                         9,
                         10,
                         b as *const u32,
-                        e,
-                        c,
+                        e as i32,
+                        c as i32,
                     ) as u32
                 },
                 1 => undo_buffer::construct_ub_entry(buf.as_mut_ptr() as u32, 7, 0x1111, 0x2222, pos_ptr as u32, 5, 6, 7, 8, 9, 10, b, e, c),
                 _ => unsafe {
                     undo_buffer::UB_ENTRY_CTOR.hooked()(
-                        buf.as_mut_ptr(),
+                        buf.as_mut_ptr().cast(),
                         7,
                         0x1111,
                         0x2222,
@@ -565,8 +565,8 @@ pub(crate) fn run_ztmapview_stage2_containers_and_undo_test(failure_log: &mut Op
                         9,
                         10,
                         b as *const u32,
-                        e,
-                        c,
+                        e as i32,
+                        c as i32,
                     ) as u32
                 },
             };
@@ -879,9 +879,9 @@ pub(crate) fn run_ztmapview_stage2_selection_and_removal_test(failure_log: &mut 
                 for pole in 0..3 {
                     scenario_dialog_recorder::begin_capture();
                     let ok = match pole {
-                        0 => unsafe { removal::CONFIRM_REMOVE.vanilla()(view as *const u32, animal as *const u32, 0x9a, 250) },
+                        0 => unsafe { removal::CONFIRM_REMOVE.vanilla()(view as *const u32, animal, 0x9a as *const u32, 250) },
                         1 => removal::confirm_remove(view, animal, 0x9a, 250),
-                        _ => unsafe { removal::CONFIRM_REMOVE.hooked()(view as *const u32, animal as *const u32, 0x9a, 250) },
+                        _ => unsafe { removal::CONFIRM_REMOVE.hooked()(view as *const u32, animal, 0x9a as *const u32, 250) },
                     };
                     let dialogs = scenario_dialog_recorder::end_capture();
                     csnaps.push((ok, dialogs));
@@ -1053,13 +1053,13 @@ pub(crate) fn run_ztmapview_stage3_placement_checks_test(failure_log: &mut Optio
     {
         let run_bounds = |use_pending: bool| -> Vec<(i32, i32, i32)> {
             let mut out = Vec::new();
-            let (mut x0, mut y0, mut s0) = (0, 0, 0);
-            unsafe { bfmap::GET_CHANGED_TERRAIN_BOUNDS.vanilla()(map as *const u32, &mut x0, &mut y0, &mut s0, u8::from(use_pending)) };
-            out.push((x0, y0, s0));
+            let (mut x0, mut y0, mut s0) = (0, 0u32, 0);
+            unsafe { bfmap::GET_CHANGED_TERRAIN_BOUNDS.vanilla()(map as *const u32, &mut x0, &mut y0, &mut s0, u8::from(use_pending) as i8) };
+            out.push((x0, y0 as i32, s0));
             out.push(bfmap::changed_terrain_bounds(map, use_pending));
-            let (mut x2, mut y2, mut s2) = (0, 0, 0);
-            unsafe { bfmap::GET_CHANGED_TERRAIN_BOUNDS.hooked()(map as *const u32, &mut x2, &mut y2, &mut s2, u8::from(use_pending)) };
-            out.push((x2, y2, s2));
+            let (mut x2, mut y2, mut s2) = (0, 0u32, 0);
+            unsafe { bfmap::GET_CHANGED_TERRAIN_BOUNDS.hooked()(map as *const u32, &mut x2, &mut y2, &mut s2, u8::from(use_pending) as i8) };
+            out.push((x2, y2 as i32, s2));
             out
         };
         for use_pending in [false, true] {
@@ -1159,9 +1159,9 @@ pub(crate) fn run_ztmapview_stage3_placement_checks_test(failure_log: &mut Optio
                     let set_ptr = set_buf.as_mut_ptr() as u32;
                     std_trees::construct_int_float_map(set_ptr, 0);
                     let res = match pole {
-                        0 => unsafe { bfmap::GET_BLOCKING_ENTITIES.vanilla()(map as *const u32, e as *const u32, pos.as_ptr(), set_ptr as *mut u32) },
+                        0 => unsafe { bfmap::GET_BLOCKING_ENTITIES.vanilla()(map as *const u32, e as *const std::ffi::c_void, pos.as_ptr(), set_ptr as *const std::ffi::c_void) },
                         1 => bfmap::get_blocking_entities(map, e, pos, set_ptr),
-                        _ => unsafe { bfmap::GET_BLOCKING_ENTITIES.hooked()(map as *const u32, e as *const u32, pos.as_ptr(), set_ptr as *mut u32) },
+                        _ => unsafe { bfmap::GET_BLOCKING_ENTITIES.hooked()(map as *const u32, e as *const std::ffi::c_void, pos.as_ptr(), set_ptr as *const std::ffi::c_void) },
                     };
                     let items = read_ptr_set(set_ptr);
                     rb_tree_destroy(set_ptr, SET_NODE_SIZE);
@@ -1180,9 +1180,9 @@ pub(crate) fn run_ztmapview_stage3_placement_checks_test(failure_log: &mut Optio
         let mut entities = vec![0u32];
         entities.extend(globals().ztworldmgr().entity_array().into_iter().take(30));
         for e in entities {
-            let r0 = unsafe { placement_checks::CHECK_LAND_PLACEMENT.vanilla()(view as *const u32, e as *const u32, std::ptr::null()) };
+            let r0 = unsafe { placement_checks::CHECK_LAND_PLACEMENT.vanilla()(e as *const std::ffi::c_void, std::ptr::null()) };
             let r1 = placement_checks::check_land_placement(e);
-            let r2 = unsafe { placement_checks::CHECK_LAND_PLACEMENT.hooked()(view as *const u32, e as *const u32, std::ptr::null()) };
+            let r2 = unsafe { placement_checks::CHECK_LAND_PLACEMENT.hooked()(e as *const std::ffi::c_void, std::ptr::null()) };
             if r0 != r1 || r0 != r2 {
                 failures.push(format!("checkLandPlacement({e:#x}) mismatch: {r0}/{r1}/{r2}"));
                 break;
@@ -1217,9 +1217,9 @@ pub(crate) fn run_ztmapview_stage3_placement_checks_test(failure_log: &mut Optio
                     for &flag in &[0u8, 1u8] {
                         save_to_memory(view + 0x35c, dir);
                         save_to_memory(view + 0x3ac, flag);
-                        let r0 = unsafe { placement_checks::CHECK_FENCE_PLACEMENT.vanilla()(view as *const u32, f as *const u32, t as *const u32, tx, ty, 0) };
+                        let r0 = unsafe { placement_checks::CHECK_FENCE_PLACEMENT.vanilla()(view as *const u32, f as *const std::ffi::c_void, t as *const u32, tx, ty, 0) };
                         let r1 = placement_checks::check_fence_placement(view, f, t, tx, ty);
-                        let r2 = unsafe { placement_checks::CHECK_FENCE_PLACEMENT.hooked()(view as *const u32, f as *const u32, t as *const u32, tx, ty, 0) };
+                        let r2 = unsafe { placement_checks::CHECK_FENCE_PLACEMENT.hooked()(view as *const u32, f as *const std::ffi::c_void, t as *const u32, tx, ty, 0) };
                         if r0 != r1 || r0 != r2 {
                             failures.push(format!("checkFencePlacement(f={f:#x}, t={t:#x}, dir={dir}, flag={flag}) mismatch: {r0}/{r1}/{r2}"));
                             break;
@@ -1532,7 +1532,7 @@ pub(crate) fn run_ztmapview_stage5_fences_and_habitats_test(failure_log: &mut Op
         bfmap,
         globals::{get_module_base, globals},
         type_setters::{is_cast_class, FENCE_TAG_RVA},
-        util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
+        util::{get_from_memory, save_to_memory, virtual_method},
         vanilla_pool,
         ztmapview::{fences_and_habitats, placement_preview, temp_entities, undo_buffer},
     };
@@ -1643,23 +1643,23 @@ pub(crate) fn run_ztmapview_stage5_fences_and_habitats_test(failure_log: &mut Op
                 let mut h1 = 0u32;
                 let mut h2 = 0u32;
                 let del = match pole {
-                    0 => low_byte_bool(unsafe {
+                    0 => unsafe {
                         CHECK_FENCE_DELETES_HABITAT.vanilla()(
                             view as *const u32,
                             f as *const u32,
-                            &mut h1 as *mut u32 as u32,
-                            &mut h2 as *mut u32 as u32,
+                            &mut h1 as *mut u32 as *const i32,
+                            &mut h2 as *mut u32 as *const i32,
                         )
-                    }),
+                    },
                     1 => fences_and_habitats::check_fence_deletes_habitat(view, f, &mut h1, &mut h2),
-                    _ => low_byte_bool(unsafe {
+                    _ => unsafe {
                         CHECK_FENCE_DELETES_HABITAT.hooked()(
                             view as *const u32,
                             f as *const u32,
-                            &mut h1 as *mut u32 as u32,
-                            &mut h2 as *mut u32 as u32,
+                            &mut h1 as *mut u32 as *const i32,
+                            &mut h2 as *mut u32 as *const i32,
                         )
-                    }),
+                    },
                 };
                 res.push((del, h1, h2));
             }
@@ -2267,9 +2267,9 @@ pub(crate) fn run_ztmapview_stage7_terraform_test(failure_log: &mut Option<std::
         let mut fake_cash = 500.0f32;
         let econ = &mut fake_cash as *mut f32 as u32;
         for &cost in &[-10.0f32, 0.0, 499.9, 500.0, 500.1, 10_000.0, f32::NAN] {
-            let v = unsafe { terraform_mode::ZTECON_CAN_AFFORD.vanilla()(econ as *const u32, cost) };
+            let v = unsafe { terraform_mode::ZTECON_CAN_AFFORD.vanilla()(econ as *const std::ffi::c_void, cost) };
             let p = terraform_mode::can_afford(econ, cost);
-            let h = unsafe { terraform_mode::ZTECON_CAN_AFFORD.hooked()(econ as *const u32, cost) };
+            let h = unsafe { terraform_mode::ZTECON_CAN_AFFORD.hooked()(econ as *const std::ffi::c_void, cost) };
             if v != p || v != h {
                 failures.push(format!("ZTEcon::canAfford(500.0, {cost}) mismatch: vanilla={v} port={p} hooked={h}"));
             }
@@ -2300,9 +2300,9 @@ pub(crate) fn run_ztmapview_stage7_terraform_test(failure_log: &mut Option<std::
         for pole in 0..3 {
             save_to_memory::<i32>(tf_mode + 0x10, 1);
             match pole {
-                0 => unsafe { terraform_mode::SET_TERRAFORM_BRUSH_SIZE.vanilla()(tf_mode as *const u32, size) },
+                0 => unsafe { terraform_mode::SET_TERRAFORM_BRUSH_SIZE.vanilla()(tf_mode as *const u32, size as u32) },
                 1 => terraform_mode::set_terraform_brush_size(tf_mode, size),
-                _ => unsafe { terraform_mode::SET_TERRAFORM_BRUSH_SIZE.hooked()(tf_mode as *const u32, size) },
+                _ => unsafe { terraform_mode::SET_TERRAFORM_BRUSH_SIZE.hooked()(tf_mode as *const u32, size as u32) },
             }
             snaps.push((
                 get_from_memory::<i32>(tf_mode + 0x10),

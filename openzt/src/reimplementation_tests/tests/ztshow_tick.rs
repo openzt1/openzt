@@ -33,7 +33,7 @@ use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_list;
 use crate::zthabitatmgr::intercept::GET_GATE_TILE_IN;
 use crate::ztmegatilemgr::entity_type_matches;
-use crate::ztshow::{self, find_or_insert_pending_script_node, live_support as show_live_support, RUN_CURRENT_ITEM_WITH_RESULT};
+use crate::ztshow::{self, find_or_insert_pending_script_node, live_support as show_live_support, RUN_CURRENT_ITEM};
 use crate::ztshowscriptstate;
 
 const UNIT_IDS: [u32; 2] = [10, 11];
@@ -355,9 +355,9 @@ fn prepare(pole: Pole, show: u32, unit_id: u32, perform: u32) -> i32 {
 
 fn run_item(pole: Pole, show: u32, unit_id: u32) -> i32 {
     match pole {
-        Pole::Vanilla => unsafe { RUN_CURRENT_ITEM_WITH_RESULT.vanilla()(show as *const u32, unit_id) },
+        Pole::Vanilla => unsafe { RUN_CURRENT_ITEM.vanilla()(show as *const u32, unit_id) },
         Pole::Port => ztshow::run_current_item(show, unit_id),
-        Pole::Hooked => unsafe { RUN_CURRENT_ITEM_WITH_RESULT.hooked()(show as *const u32, unit_id) },
+        Pole::Hooked => unsafe { RUN_CURRENT_ITEM.hooked()(show as *const u32, unit_id) },
     }
 }
 

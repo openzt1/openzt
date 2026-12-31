@@ -2473,9 +2473,7 @@ fn exec_show_admission(op: ShowAdmissionOp, species: &str, tx: i32, ty: i32) -> 
                 INCREASE_ADMISSION.hooked()(0x2b61);
             }
             ShowAdmissionOp::Dec => {
-                // `decreaseAdmission` (`0x00615576`) takes `int param_1` (element id `0x2b62`), retyped in Ghidra;
-                // pass the raw 32-bit pattern until `generated.rs` is regenerated.
-                DECREASE_ADMISSION.hooked()(f32::from_bits(0x2b62));
+                DECREASE_ADMISSION.hooked()(0x2b62);
             }
             ShowAdmissionOp::Set(price) => {
                 let max_adm: f32 = get_from_memory(show_dat(SHOW_MAX_ADMISSION_RVA));
@@ -2939,7 +2937,7 @@ fn exec_upgrade(selector: &EntitySelector, index: u32) -> Result<ExecOutcome, St
         get_from_memory::<u32>(entity + 0x188) == index
     } else {
         let ret = unsafe { ztbuilding::USE_UPGRADE.hooked()(entity as *const std::ffi::c_void, index) };
-        low_byte_bool(ret)
+        ret
     };
     let after: u32 = get_from_memory(entity + 0x188);
     Ok(ExecOutcome {

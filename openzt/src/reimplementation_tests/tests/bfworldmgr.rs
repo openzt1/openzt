@@ -3837,15 +3837,10 @@ pub(crate) fn run_ztworldmgr_load_truncated_live_test(failure_log: &mut Option<s
 /// count/order/`getNameId()`s, and the static registries `loadTypeMembers` populates
 /// (`ZTAnimalType` ID map, `ZTItem` map, and `SATISFIERS`).
 pub(crate) fn run_ztworldmgr_load_types_compare_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use std::ffi::c_void;
 
     use crate::reimplementation_tests::{alloc_poison, type_snapshot};
     use crate::ztworld::mgr::statics::{static_addr, SATISFIERS_RVA};
-    use openzt_detour::generated::{
-        msvc_std_basic_string::BASIC_STRING_0,
-        standalone::OPERATOR_DELETE,
-        ztworldmgr::LOAD_TYPES as ZTWORLDMGR_LOAD_TYPES,
-    };
+    use openzt_detour::generated::{msvc_std_vector_plain::RELEASE_BUFFER, standalone::OPERATOR_DELETE, ztworldmgr::LOAD_TYPES as ZTWORLDMGR_LOAD_TYPES};
 
     const ANIMAL_ID_MAP_RVA: u32 = 0x0023_86e0;
     const ANIMAL_ID_MAP_NODE_SIZE: u32 = 0x18;
@@ -3886,10 +3881,10 @@ pub(crate) fn run_ztworldmgr_load_types_compare_live_test(failure_log: &mut Opti
     }
 
     fn destroy_item_node(node: u32) {
-        unsafe { BASIC_STRING_0.vanilla()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
+        unsafe { RELEASE_BUFFER.vanilla()((node + STRING_MAP_KEY_OFFSET) as *const u32) };
         let item_ptr: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
         if item_ptr != 0 {
-            unsafe { BASIC_STRING_0.vanilla()((item_ptr + ZTITEM_ICON_OFFSET) as *const c_void) };
+            unsafe { RELEASE_BUFFER.vanilla()((item_ptr + ZTITEM_ICON_OFFSET) as *const u32) };
             unsafe { OPERATOR_DELETE.original()(item_ptr) };
         }
     }
@@ -4029,7 +4024,7 @@ pub(crate) fn run_ztworldmgr_load_types_compare_live_test(failure_log: &mut Opti
         if sat_begin != 0 {
             let mut cur = sat_begin;
             while cur < sat_end {
-                unsafe { BASIC_STRING_0.vanilla()(cur as *const c_void) };
+                unsafe { RELEASE_BUFFER.vanilla()(cur as *const u32) };
                 cur += 12;
             }
             if sat_cap > sat_begin {

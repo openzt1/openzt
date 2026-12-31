@@ -331,9 +331,9 @@ pub(crate) fn run_bfaimgr_base_virtuals_test(failure_log: &mut Option<std::fs::F
         let call = Call::new(name, &["a", "b", "walk"]);
         unsafe {
             let checks = [
-                ("isSlow", BFAIMGR_IS_SLOW_MOVE_FUNCTION.vanilla()(this, call.ptr()), u32::from(bf_is_slow_move_function(call.ptr())), BFAIMGR_IS_SLOW_MOVE_FUNCTION.hooked()(this, call.ptr())),
-                ("isMedium", BFAIMGR_IS_MEDIUM_MOVE_FUNCTION.vanilla()(this, call.ptr()), u32::from(bf_is_medium_move_function(call.ptr())), BFAIMGR_IS_MEDIUM_MOVE_FUNCTION.hooked()(this, call.ptr())),
-                ("isFast", BFAIMGR_IS_FAST_MOVE_FUNCTION.vanilla()(this, call.ptr()), u32::from(bf_is_fast_move_function(call.ptr())), BFAIMGR_IS_FAST_MOVE_FUNCTION.hooked()(this, call.ptr())),
+                ("isSlow", BFAIMGR_IS_SLOW_MOVE_FUNCTION.vanilla()(this, call.ptr().cast()), bf_is_slow_move_function(call.ptr()), BFAIMGR_IS_SLOW_MOVE_FUNCTION.hooked()(this, call.ptr().cast())),
+                ("isMedium", BFAIMGR_IS_MEDIUM_MOVE_FUNCTION.vanilla()(this, call.ptr().cast()), bf_is_medium_move_function(call.ptr()), BFAIMGR_IS_MEDIUM_MOVE_FUNCTION.hooked()(this, call.ptr().cast())),
+                ("isFast", BFAIMGR_IS_FAST_MOVE_FUNCTION.vanilla()(this, call.ptr().cast()), bf_is_fast_move_function(call.ptr()), BFAIMGR_IS_FAST_MOVE_FUNCTION.hooked()(this, call.ptr().cast())),
             ];
             for (which, real, port, hooked) in checks {
                 if real != port || real != hooked {

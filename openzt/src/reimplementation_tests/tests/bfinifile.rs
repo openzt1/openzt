@@ -394,9 +394,9 @@ pub(crate) fn run_bfinifile_file_name_test(failure_log: &mut Option<std::fs::Fil
         save_to_memory(get_from_memory::<u32>(string + 4), 0u8);
         let returned = match pole {
             Pole::Vanilla => unsafe { GET_FILE_NAME.vanilla()() },
-            _ => bfinifile::file_name(),
+            _ => bfinifile::file_name() as *const u32,
         };
-        let returned_begin = returned == get_from_memory::<u32>(string);
+        let returned_begin = returned == get_from_memory::<u32>(string) as *const u32;
         (returned_begin, take_string(string))
     });
     save_to_memory(string, saved);

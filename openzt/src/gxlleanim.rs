@@ -21,12 +21,10 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfresource::{RELEASE_2, SET_HANDLE_6},
-    gxlleanim::{DESTRUCTOR, RELEASE},
+    gxlleanim::{DESTRUCTOR, RELEASE, SCALAR_DELETING_DESTRUCTOR_0X60E4F5 as ANIM_DELETING_DESTRUCTOR},
     gxlleanimset::RELEASE as SET_RELEASE,
-    msvc_std_vector_deleter::VECTOR_DELETER as ANIM_DELETING_DESTRUCTOR,
     standalone::OPERATOR_DELETE,
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -102,8 +100,7 @@ pub(crate) fn release_set(set: u32) {
 
 /// `msvc_std::vector_GXLLEAnim::uninitialized_copy_GXLLEAnim` (`0x004bff2d`). It returns the advanced destination
 /// pointer in `EAX`, which callers store as the vector's `end` and the `void` `generated.rs` entry does not say.
-pub(crate) const UNINITIALIZED_COPY_GXLLEANIM: FunctionDef<unsafe extern "cdecl" fn(*const u32, *const u32, *mut u32) -> *mut u32> =
-    FunctionDef::new(0x004b_ff2d);
+pub(crate) use openzt_detour::generated::msvc_std_vector_gxlleanim::UNINITIALIZED_COPY_GXLLEANIM;
 
 /// `uninitialized_copy(first, last, dst)` for `GXLLEAnim` (`0x1c`-byte elements): placement-copies each animation
 /// (copying its frame vector into a new buffer and taking a reference on its `BFResource` handle) and returns `dst`
@@ -166,7 +163,7 @@ mod detours {
     }
 
     #[detour(ANIM_DELETING_DESTRUCTOR)]
-    unsafe extern "thiscall" fn anim_deleting_destructor_detour(this: *const c_void, flags: u8) -> *const u32 {
+    unsafe extern "thiscall" fn anim_deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
         destruct_anim_deleting(this as u32, flags) as *const u32
     }
 
@@ -176,7 +173,7 @@ mod detours {
     }
 
     #[detour(UNINITIALIZED_COPY_GXLLEANIM)]
-    unsafe extern "cdecl" fn uninitialized_copy_gxlleanim_detour(first: *const u32, last: *const u32, dst: *mut u32) -> *mut u32 {
+    unsafe extern "cdecl" fn uninitialized_copy_gxlleanim_detour(first: *const u32, last: *const u32, dst: *const u32) -> *const u32 {
         uninitialized_copy_gxlleanim(first as u32, last as u32, dst as u32) as *mut u32
     }
 }

@@ -17,9 +17,7 @@ use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::Mutex;
 
 use openzt_detour::generated::{
-    msvc_std_basic_string::BASIC_STRING_0,
-    standalone::OPERATOR_NEW,
-    ztfencetype, ztfoodtype, ztpathtype, ztrubbletype, zttankfiltertype, zttankwalltype,
+    msvc_std_vector_plain::RELEASE_BUFFER, standalone::OPERATOR_NEW, ztfencetype, ztfoodtype, ztpathtype, ztrubbletype, zttankfiltertype, zttankwalltype,
 };
 
 use crate::bfentity::ENTITY_TYPE;
@@ -1511,9 +1509,9 @@ pub(crate) fn run_ztscenerysubtypes_fence_get_anim_root_test(failure_log: &mut O
         expect(&mut failures, &format!("{label}: vtable string"), string_state(vtable_ptr), string_state(real_ptr));
 
         unsafe {
-            BASIC_STRING_0.vanilla()(real_ptr as *const std::ffi::c_void);
-            BASIC_STRING_0.vanilla()(port_ptr as *const std::ffi::c_void);
-            BASIC_STRING_0.vanilla()(vtable_ptr as *const std::ffi::c_void);
+            RELEASE_BUFFER.vanilla()(real_ptr as *const u32);
+            RELEASE_BUFFER.vanilla()(port_ptr as *const u32);
+            RELEASE_BUFFER.vanilla()(vtable_ptr as *const u32);
         }
     }
 

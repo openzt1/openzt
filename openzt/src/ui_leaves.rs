@@ -21,16 +21,14 @@ use std::ffi::c_void;
 use openzt_detour::{
     generated::{
         bfuimgr::HIDE_PERSISTENT_TEXT,
-        uibutton::VALIDATE_SELECTED_BUTTON,
         uicallbackmgr::{ADD_GLOBAL_TRIGGER, DO_ACTION, REMOVE_GLOBAL_TRIGGER},
         uielement::{DIRTY, DISABLE, ENABLE, SET_FLAG},
         uilistbox::{CLEAR as LIST_BOX_CLEAR, GET_ITEM, GET_ITEM_STRING},
-        uiradioset::SELECT_BUTTON,
-        uiscrollbar::RECALC_THUMB_POSITION,
         uilistboxitem::{DISABLE as LIST_BOX_ITEM_DISABLE, GET_STRING},
+        uiradioset::{SELECT_BUTTON, VALIDATE_SELECTED_BUTTON},
+        uiscrollbar::RECALC_THUMB_POSITION,
         ztui_multianimal::FORCE_UPDATE,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -45,7 +43,7 @@ use crate::{
 
 /// `msvc_std::find_list4` (`0x0041796a`), `std::find` over a list of 4-byte values. It returns `out` in `EAX`, which the
 /// `void` `generated.rs` entry does not say and every caller dereferences.
-pub(crate) const FIND_LIST4_WITH_RESULT: FunctionDef<unsafe extern "cdecl" fn(*mut u32, u32, u32, *const u32) -> *mut u32> = FunctionDef::new(0x0041_796a);
+pub(crate) use openzt_detour::generated::msvc_std::FIND_LIST4;
 
 const ELEMENT_PARENT_OFFSET: u32 = 0x74;
 const ELEMENT_FLAGS_OFFSET: u32 = 0x7c;
@@ -467,9 +465,9 @@ mod detours {
         do_action(callbacks as u32, id, argument);
     }
 
-    #[detour(FIND_LIST4_WITH_RESULT)]
-    unsafe extern "cdecl" fn find_list4_detour(out: *mut u32, first: u32, last: u32, value: *const u32) -> *mut u32 {
-        unsafe { *out = find_list_node(first, last, *value) };
+    #[detour(FIND_LIST4)]
+    unsafe extern "cdecl" fn find_list4_detour(out: *const i32, first: *const i32, last: *const i32, value: *const i32) -> *const i32 {
+        unsafe { *out.cast_mut() = find_list_node(first as u32, last as u32, *value as u32) as i32 };
         out
     }
 }

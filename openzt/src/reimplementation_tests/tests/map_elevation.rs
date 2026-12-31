@@ -355,9 +355,9 @@ fn adjust_cell(pole: Pole, map: u32, level: i32, stepwise: bool) -> u32 {
         Pole::Port => u32::from(elevation::adjust_cell(map, level, stepwise)),
         Pole::Vanilla => {
             let callees = [&CORNER_CALLEES[..], &HEIGHT_CALLEES[..], &["ADJUST_CELL_HEIGHT"]].concat();
-            real(&callees, || unsafe { ADJUST_CELL.vanilla()(this, level, stepwise) } & 0xff)
+            real(&callees, || u32::from(unsafe { ADJUST_CELL.vanilla()(this, level, stepwise) }))
         }
-        Pole::Hooked => unsafe { ADJUST_CELL.hooked()(this, level, stepwise) & 0xff },
+        Pole::Hooked => u32::from(unsafe { ADJUST_CELL.hooked()(this, level, stepwise) }),
     }
 }
 
@@ -378,8 +378,8 @@ fn corner(pole: Pole, tile: u32, corner: u32, level: i32, map: u32, mode: u32, a
     match pole {
         Pole::Port if adjust => u32::from(elevation::adjust_corner(tile, corner as i32, level, map, mode)),
         Pole::Port => u32::from(elevation::set_corner_elevation(tile, corner as i32, level, map, mode)),
-        Pole::Vanilla => real(&CORNER_CALLEES, || unsafe { function.vanilla()(this, corner, level, map_pointer, mode) } & 0xff),
-        Pole::Hooked => unsafe { function.hooked()(this, corner, level, map_pointer, mode) & 0xff },
+        Pole::Vanilla => real(&CORNER_CALLEES, || u32::from(unsafe { function.vanilla()(this, corner as i32, level, map_pointer, mode as i32) })),
+        Pole::Hooked => u32::from(unsafe { function.hooked()(this, corner as i32, level, map_pointer, mode as i32) }),
     }
 }
 

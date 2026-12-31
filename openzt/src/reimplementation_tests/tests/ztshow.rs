@@ -11,7 +11,6 @@ use std::io::Write;
 
 use tracing::{error, info};
 
-use openzt_detour::FunctionDef;
 use openzt_detour::generated::ztshow::GET_SHOW_SCRIPT_STATE;
 use openzt_detour::generated::ztshowinfo;
 use openzt_detour::generated::ztshowinfo::GET_NUM_UNITS as ZTSHOWINFO_GET_NUM_UNITS;
@@ -397,9 +396,9 @@ pub(crate) fn run_ztshowinfo_pending_script_tree_stress_live_test(failure_log: &
 /// `map<uint, ZTShowUnitTypeInfo>::operator[]` (`0x005a997f`), vanilla's own insert into the map at
 /// `ZTShowInfo+0x44`: returns the value of the node for `*key`, inserting it if absent. Nothing on its path
 /// (`0x005abe74`, `0x005abde6`, `0x005ac0f5`) is detoured to the port's insert.
-const PENDING_SCRIPT_MAP_INDEX: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32> = FunctionDef::new(0x005a_997f);
+use openzt_detour::generated::msvc_std_mapuint_ztshowunittypeinfo::OPERATOR_INDEX_0X5A997F;
 /// `_Tree::iterator::_Dec` (`0x00403103`).
-const TREE_ITERATOR_DECREMENT: FunctionDef<unsafe extern "cdecl" fn(*mut u32)> = FunctionDef::new(0x0040_3103);
+use openzt_detour::generated::tree_iterator::DEC;
 
 /// The header of the map at `ZTShowInfo+0x44`, then every node in preorder: colour and links, named by key.
 fn describe_pending_tree(show_info: u32) -> Vec<String> {
@@ -447,14 +446,14 @@ fn port_pending_insert(show_info: u32, key: u32) -> u32 {
 
 /// The node for `key` after vanilla's find-or-insert.
 fn vanilla_pending_insert(show_info: u32, key: u32) -> u32 {
-    unsafe { PENDING_SCRIPT_MAP_INDEX.vanilla()((show_info + 0x44) as *const u32, &key) - 0x18 }
+    unsafe { OPERATOR_INDEX_0X5A997F.vanilla()((show_info + 0x44) as *const u32, &key) as u32 - 0x18 }
 }
 
 /// `_Dec` from `end()`, as the key reached.
 fn last_pending_key(show_info: u32) -> String {
     let header = get_from_memory::<u32>(show_info + 0x44);
     let mut iterator = header;
-    unsafe { TREE_ITERATOR_DECREMENT.vanilla()(&mut iterator) };
+    unsafe { DEC.vanilla()((&raw mut iterator).cast()) };
     if iterator == header { "end".to_string() } else { format!("{:#x}", get_from_memory::<u32>(iterator + 0x10)) }
 }
 

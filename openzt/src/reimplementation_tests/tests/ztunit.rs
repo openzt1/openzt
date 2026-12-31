@@ -1342,11 +1342,11 @@ pub(crate) fn run_ztunit_debug_check_habitat_live_test(failure_log: &mut Option<
 
     // Null receiver
     HABITAT_CALLS.lock().unwrap().clear();
-    let real_null = unsafe { crate::ztunit::DEBUG_CHECK_HABITAT.vanilla()(std::ptr::null()) };
+    let real_null = crate::util::low_byte_bool(unsafe { crate::ztunit::DEBUG_CHECK_HABITAT_0X61315B.vanilla()(std::ptr::null()) });
     let real_null_calls = std::mem::take(&mut *HABITAT_CALLS.lock().unwrap());
     let port_null = ZTUnit(0).debug_check_habitat();
     let port_null_calls = std::mem::take(&mut *HABITAT_CALLS.lock().unwrap());
-    let hooked_null = unsafe { crate::ztunit::DEBUG_CHECK_HABITAT.hooked()(std::ptr::null()) };
+    let hooked_null = crate::util::low_byte_bool(unsafe { crate::ztunit::DEBUG_CHECK_HABITAT_0X61315B.hooked()(std::ptr::null()) });
     let hooked_null_calls = std::mem::take(&mut *HABITAT_CALLS.lock().unwrap());
     check(&mut failures, "null real vs port", (real_null, &real_null_calls), (port_null, &port_null_calls));
     check(&mut failures, "null real vs hooked", (real_null, &real_null_calls), (hooked_null, &hooked_null_calls));
@@ -1370,7 +1370,7 @@ pub(crate) fn run_ztunit_debug_check_habitat_live_test(failure_log: &mut Option<
             continue;
         }
         let slot: u32 = get_from_memory(vtable + 0x190);
-        if slot != crate::ztunit::DEBUG_CHECK_HABITAT.address as u32 {
+        if slot != crate::ztunit::DEBUG_CHECK_HABITAT_0X61315B.address as u32 {
             continue;
         }
         seen_vtables.insert(vtable);
@@ -1389,7 +1389,7 @@ pub(crate) fn run_ztunit_debug_check_habitat_live_test(failure_log: &mut Option<
         let saved_break: u8 = get_from_memory(debug_break_addr);
         save_to_memory(debug_break_addr, 0u8);
         HABITAT_CALLS.lock().unwrap().clear();
-        let real_ans = unsafe { crate::ztunit::DEBUG_CHECK_HABITAT.vanilla()(entity as *const u32) };
+        let real_ans = crate::util::low_byte_bool(unsafe { crate::ztunit::DEBUG_CHECK_HABITAT_0X61315B.vanilla()(entity as *const u32) });
         let real_calls = std::mem::take(&mut *HABITAT_CALLS.lock().unwrap());
         save_to_memory(debug_break_addr, saved_break);
 

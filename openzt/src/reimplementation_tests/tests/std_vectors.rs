@@ -22,31 +22,29 @@ use std::ffi::c_void;
 use std::io::Write;
 
 use openzt_detour::generated::{
-    bfconfigfile::UNRESOLVED_CTOR_0X4D3CAB as WORD_VECTOR_ASSIGN,
     gxmixerlink::COPY_0X40DDD5,
     msvc_std::STORE4,
-    msvc_std_vector_slottype::{INSERT_N as SLOT_TYPE_INSERT_N, RESIZE as SLOT_TYPE_RESIZE},
-    msvc_std_vector_ztbuilding_slot::INSERT_N as SLOT_INSERT_N,
     msvc_std_vector_pod::{ERASE, INSERT_N},
-    msvc_std_vector_t_12::VECTOR_N_0X4162F6,
-    msvc_std_vector_t_28::VECTOR_T_28,
+    msvc_std_vector_slottype::{INSERT_N as SLOT_TYPE_INSERT_N, RESIZE as SLOT_TYPE_RESIZE},
     msvc_std_vector_t_4::{DESTROY_FLAG_0X4F255F, VECTOR_T_4},
+    msvc_std_vector_t_12::VECTOR_N_0X4162F6,
+    msvc_std_vector_t_20::FREE_BUFFER_0X40DCE2,
+    msvc_std_vector_t_28::VECTOR_T_28,
+    msvc_std_vector_ztbuilding_slot::INSERT_N as SLOT_INSERT_N,
     msvc_std_vectorbfevent::ALLOCATE_AND_COPY,
     msvc_std_vectorgxmixerlink::{CONSTRUCT_0X612956, COPY_CTOR_0X4A047E, DESTRUCTOR_0X411C0F, FREE_BUFFER_0X402970},
     msvc_std_vectorgxrgb::SCALAR_DELETING_DESTRUCTOR_0X4F25A5,
-    msvc_std_vectorint::{BUY, BUY_40190A, INSERT_N as INT_INSERT_N, VECTORINT_0},
-    msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA,
+    msvc_std_vectorint::{BUY, BUY_40190A, INSERT_N as INT_INSERT_N, OPERATOR_ASSIGN_0X4D3CAB as WORD_VECTOR_ASSIGN, VECTORINT_0},
     msvc_std_vectoruchar::INSERT_N as BYTE_INSERT_FILL,
-    msvc_std_vectoruint::INSERT_N as WORD_INSERT_FILL,
+    msvc_std_vectoruint::INSERT_N_0 as WORD_INSERT_FILL,
+    msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA,
     msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A, RESIZE_0X4C85DA},
     msvc_std_vectorzttankwalldrawrecord::{FREE_BUFFER, PUSH_BACK},
     standalone::{COPY4_MEMMOVE, OPERATOR_DELETE, OPERATOR_NEW},
     ztbuilding_slot::{SLOT_0, SLOT_1},
-    cls_0x40dce2::FREE_BUFFER_0X40DCE2,
-    zttankwalldrawrecord::COPY,
     ztstaff::ADD_INVALID_TILE,
+    zttankwalldrawrecord::COPY,
 };
-use openzt_detour::FunctionDef;
 use tracing::error;
 
 use super::std_containers::{base, compare_poles, compare_poles_sizes, head_address, prime, Allocator, Pole, Rng, ARENA_CURRENT_RVA, ARENA_END_RVA};
@@ -56,8 +54,8 @@ use crate::globals::globals;
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::{finish_test, with_ports_off, write_success_line};
 use crate::std_vectors::{
-    self, live_support, BYTE3_COLUMNS_RESIZE, BYTE3_COLUMN_SIZE, BYTE3_INSERT_N, BYTE3_SIZE, BYTE_RESIZE, CELL_COLUMN_SIZE, CELL_SIZE, EVENT_SIZE, INT3_RESIZE, INT3_SIZE, MIXER_LINK_SIZE, RECORD_SIZE, SLOT_SIZE,
-    SLOT_TYPE_SIZE, WORD_INSERT_N_4BBEA9, WORD_RESIZE, WORD_SIZE,
+    self, live_support, RESIZE_0X4C1D0C, BYTE3_COLUMN_SIZE, BYTE3_INSERT_N, BYTE3_SIZE, RESIZE_0X4C200C, CELL_COLUMN_SIZE, CELL_SIZE, EVENT_SIZE, RESIZE_0X4C16BB, INT3_SIZE, MIXER_LINK_SIZE, RECORD_SIZE, SLOT_SIZE,
+    SLOT_TYPE_SIZE, INSERT_N_1, RESIZE_0X4BB471, WORD_SIZE,
 };
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_pool;
@@ -742,9 +740,9 @@ fn check_word_resize(failures: &mut Vec<String>) -> usize {
                     let value = Box::new(0x5566_7788u32);
                     let (this, value_pointer) = (header.address() as *const u32, &*value as *const u32);
                     match pole {
-                        Pole::Vanilla => unsafe { WORD_RESIZE.vanilla()(this, wanted, value_pointer) },
+                        Pole::Vanilla => unsafe { RESIZE_0X4BB471.vanilla()(this.cast(), wanted as *const i32, value_pointer.cast()) },
                         Pole::Port => std_vectors::word_resize(this as u32, wanted, value_pointer as u32),
-                        Pole::Hooked => unsafe { WORD_RESIZE.hooked()(this, wanted, value_pointer) },
+                        Pole::Hooked => unsafe { RESIZE_0X4BB471.hooked()(this.cast(), wanted as *const i32, value_pointer.cast()) },
                     }
                     let log = vec![header.shape(), header.elements(), Allocator::dump(old), Allocator::dump(new)];
                     header.release();
@@ -762,9 +760,9 @@ fn check_word_resize(failures: &mut Vec<String>) -> usize {
                     let value = Box::new(0x0bad_cafeu32);
                     let (this, position, value_pointer) = (header.address() as *const u32, (begin + index * WORD_SIZE) as *const u32, &*value as *const u32);
                     match pole {
-                        Pole::Vanilla => unsafe { WORD_INSERT_N_4BBEA9.vanilla()(this, position, count, value_pointer) },
+                        Pole::Vanilla => unsafe { INSERT_N_1.vanilla()(this, position, count, value_pointer) },
                         Pole::Port => std_vectors::word_insert_fill(this as u32, position as u32, value_pointer as u32, count),
-                        Pole::Hooked => unsafe { WORD_INSERT_N_4BBEA9.hooked()(this, position, count, value_pointer) },
+                        Pole::Hooked => unsafe { INSERT_N_1.hooked()(this, position, count, value_pointer) },
                     }
                     let log = vec![header.shape(), header.elements(), Allocator::dump(old), Allocator::dump(new)];
                     header.release();
@@ -793,12 +791,12 @@ fn check_small_resize(failures: &mut Vec<String>) -> usize {
                         let value = Box::new([0x1122_3344u32, 0x5566_7788, 0x99aa_bbcc]);
                         let (this, words, bytes) = (header.address() as *const u32, value.as_ptr(), value.as_ptr() as *const u8);
                         match (pole, size == 1) {
-                            (Pole::Vanilla, true) => unsafe { BYTE_RESIZE.vanilla()(this, wanted, bytes) },
-                            (Pole::Vanilla, false) => unsafe { INT3_RESIZE.vanilla()(this, wanted, words) },
+                            (Pole::Vanilla, true) => unsafe { RESIZE_0X4C200C.vanilla()(this.cast(), wanted as *const u32, bytes) },
+                            (Pole::Vanilla, false) => unsafe { RESIZE_0X4C16BB.vanilla()(this.cast(), wanted, words) },
                             (Pole::Port, true) => std_vectors::byte_resize(this as u32, wanted, bytes as u32),
                             (Pole::Port, false) => std_vectors::int3_resize(this as u32, wanted, words as u32),
-                            (Pole::Hooked, true) => unsafe { BYTE_RESIZE.hooked()(this, wanted, bytes) },
-                            (Pole::Hooked, false) => unsafe { INT3_RESIZE.hooked()(this, wanted, words) },
+                            (Pole::Hooked, true) => unsafe { RESIZE_0X4C200C.hooked()(this.cast(), wanted as *const u32, bytes) },
+                            (Pole::Hooked, false) => unsafe { RESIZE_0X4C16BB.hooked()(this.cast(), wanted, words) },
                         }
                         let log = vec![header.shape(), bytes_of(&mut header), Allocator::dump(old), Allocator::dump(new)];
                         header.release();
@@ -830,9 +828,9 @@ fn check_byte3_insert(failures: &mut Vec<String>) -> usize {
                     let value = Box::new([0xa1u8, 0xb2, 0xc3]);
                     let (this, position, value_pointer) = (header.address() as *const u32, (begin + index * BYTE3_SIZE) as *const u8, value.as_ptr());
                     match pole {
-                        Pole::Vanilla => unsafe { BYTE3_INSERT_N.vanilla()(this, position, value_pointer, count) },
+                        Pole::Vanilla => unsafe { BYTE3_INSERT_N.vanilla()(this.cast(), position as *const u16, value_pointer.cast(), count as *const u32) },
                         Pole::Port => std_vectors::byte3_insert_n(this as u32, position as u32, value_pointer as u32, count),
-                        Pole::Hooked => unsafe { BYTE3_INSERT_N.hooked()(this, position, value_pointer, count) },
+                        Pole::Hooked => unsafe { BYTE3_INSERT_N.hooked()(this.cast(), position as *const u16, value_pointer.cast(), count as *const u32) },
                     }
                     let log = vec![header.shape(), bytes_of(&mut header), Allocator::dump(old), Allocator::dump(new)];
                     header.release();
@@ -847,7 +845,7 @@ fn check_byte3_insert(failures: &mut Vec<String>) -> usize {
 
 /// `vector<byte[3]>`'s assignment. It is not detoured: nothing but the detoured `resize` reaches it, and only from
 /// branches an appending resize never takes.
-const BYTE3_ASSIGN: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> *const u32> = FunctionDef::new(0x0061_4b3b);
+use openzt_detour::generated::msvc_std_vectoruchar3::OPERATOR_0X614B3B;
 
 fn check_byte3_assign(failures: &mut Vec<String>) -> usize {
     let mut cases = 0;
@@ -863,12 +861,12 @@ fn check_byte3_assign(failures: &mut Vec<String>) -> usize {
                     let mut source = patterned(BYTE3_SIZE, wanted, wanted, 0x83);
                     let (this, from) = (header.address() as *const u32, source.address() as *const u32);
                     let returned_this = match pole {
-                        Pole::Vanilla => unsafe { BYTE3_ASSIGN.vanilla()(this, from) == this },
+                        Pole::Vanilla => unsafe { OPERATOR_0X614B3B.vanilla()(this.cast(), from.cast()) == this.cast() },
                         Pole::Port => {
                             std_vectors::byte3_column_assign(this as u32, from as u32);
                             true
                         }
-                        Pole::Hooked => unsafe { BYTE3_ASSIGN.hooked()(this, from) == this },
+                        Pole::Hooked => unsafe { OPERATOR_0X614B3B.hooked()(this.cast(), from.cast()) == this.cast() },
                     };
                     let log = vec![header.shape(), bytes_of(&mut header), vec![returned_this as u32], Allocator::dump(old), Allocator::dump(new)];
                     header.release();
@@ -886,11 +884,11 @@ fn check_byte3_assign(failures: &mut Vec<String>) -> usize {
         let this = header.address() as *const u32;
         match pole {
             Pole::Vanilla => unsafe {
-                BYTE3_ASSIGN.vanilla()(this, this);
+                OPERATOR_0X614B3B.vanilla()(this.cast(), this.cast());
             },
             Pole::Port => std_vectors::byte3_column_assign(this as u32, this as u32),
             Pole::Hooked => unsafe {
-                BYTE3_ASSIGN.hooked()(this, this);
+                OPERATOR_0X614B3B.hooked()(this.cast(), this.cast());
             },
         }
         let log = vec![header.shape(), bytes_of(&mut header), Allocator::dump(size)];
@@ -902,9 +900,9 @@ fn check_byte3_assign(failures: &mut Vec<String>) -> usize {
 
 fn resize_byte3_columns(pole: Pole, vector: u32, count: u32, value: u32) {
     match pole {
-        Pole::Vanilla => unsafe { BYTE3_COLUMNS_RESIZE.vanilla()(vector as *const u32, count, value as *const u32) },
+        Pole::Vanilla => unsafe { RESIZE_0X4C1D0C.vanilla()(vector as *const u8, count, value as *const i32) },
         Pole::Port => std_vectors::byte3_columns_resize(vector, count, value),
-        Pole::Hooked => unsafe { BYTE3_COLUMNS_RESIZE.hooked()(vector as *const u32, count, value as *const u32) },
+        Pole::Hooked => unsafe { RESIZE_0X4C1D0C.hooked()(vector as *const u8, count, value as *const i32) },
     }
 }
 
@@ -1664,9 +1662,9 @@ pub(crate) fn run_std_vectors_copy4_unchecked_live_test(failure_log: &mut Option
             let last = base + last_idx as u32 * 4;
             let dst = base + dst_idx as u32 * 4;
             let ret = match pole {
-                Pole::Vanilla => unsafe { std_vectors::COPY4_UNCHECKED.vanilla()(first as *const u32, last as *const u32, dst as *mut u32) as u32 },
+                Pole::Vanilla => unsafe { std_vectors::COPY4_UNCHECKED.vanilla()(first as i32, last as i32, dst as *const u32) as u32 },
                 Pole::Port => std_vectors::copy_words(first, last, dst),
-                Pole::Hooked => unsafe { std_vectors::COPY4_UNCHECKED.hooked()(first as *const u32, last as *const u32, dst as *mut u32) as u32 },
+                Pole::Hooked => unsafe { std_vectors::COPY4_UNCHECKED.hooked()(first as i32, last as i32, dst as *const u32) as u32 },
             };
             let ret_offset = ret.wrapping_sub(base) as usize;
             (ret_offset, buf)
@@ -1763,13 +1761,13 @@ pub(crate) fn run_std_vectors_word_assign_live_test(failure_log: &mut Option<std
             let mut src = if is_self { Header::new(0, 0, 0) } else { build_vec(src_len, src_len, 0x500) };
             let src_addr = if is_self { dst.address() } else { src.address() };
             let ret = match pole {
-                Pole::Vanilla => unsafe { WORD_VECTOR_ASSIGN.vanilla()(dst.address() as *const u32, src_addr as *const i32) as u32 },
+                Pole::Vanilla => unsafe { WORD_VECTOR_ASSIGN.vanilla()(dst.address() as *const i32, src_addr as *const i32) as u32 },
                 Pole::Port => {
                     std_vectors::word_column_assign(dst.address(), src_addr);
                     dst.address()
                 }
                 Pole::Hooked => unsafe {
-                    WORD_VECTOR_ASSIGN.hooked()(dst.address() as *const u32, src_addr as *const i32) as u32
+                    WORD_VECTOR_ASSIGN.hooked()(dst.address() as *const i32, src_addr as *const i32) as u32
                 },
             };
             let [begin, end, cap_end] = dst.words();

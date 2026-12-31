@@ -20,19 +20,18 @@ use std::sync::Mutex;
 
 use openzt_detour::generated::{
     bfuimgr::HIDE_PERSISTENT_TEXT,
-    uibutton::VALIDATE_SELECTED_BUTTON,
     uicallbackmgr::{ADD_GLOBAL_TRIGGER, REMOVE_GLOBAL_TRIGGER},
     uielement::{DIRTY, DISABLE, ENABLE, SET_FLAG},
     uilistbox::{GET_ITEM, GET_ITEM_STRING},
     uilistboxitem::{DISABLE as LIST_BOX_ITEM_DISABLE, GET_STRING},
-    uiradioset::SELECT_BUTTON,
+    uiradioset::{SELECT_BUTTON, VALIDATE_SELECTED_BUTTON},
     ztui_multianimal::FORCE_UPDATE,
 };
 
 use super::std_containers::{prime, Allocator, Pole, Rng, POLES};
 use crate::globals::get_module_base;
 use crate::reimplementation_tests::harness::finish_test;
-use crate::ui_leaves::{self, live_support, FIND_LIST4_WITH_RESULT};
+use crate::ui_leaves::{self, live_support, FIND_LIST4};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_list::{self, WORD_NODE_SIZE};
 use crate::vanilla_string::{self, VanillaString};
@@ -147,14 +146,14 @@ fn find(pole: Pole, first: u32, last: u32, value: u32) -> (u32, bool) {
     let mut out = 0u32;
     let out_ptr = std::ptr::from_mut(&mut out);
     let returned = match pole {
-        Pole::Vanilla => unsafe { FIND_LIST4_WITH_RESULT.vanilla()(out_ptr, first, last, &value) },
+        Pole::Vanilla => unsafe { FIND_LIST4.vanilla()(out_ptr.cast(), first as *const i32, last as *const i32, (&raw const value).cast()) },
         Pole::Port => {
             out = ui_leaves::find_list_node(first, last, value);
-            out_ptr
+            out_ptr.cast()
         }
-        Pole::Hooked => unsafe { FIND_LIST4_WITH_RESULT.hooked()(out_ptr, first, last, &value) },
+        Pole::Hooked => unsafe { FIND_LIST4.hooked()(out_ptr.cast(), first as *const i32, last as *const i32, (&raw const value).cast()) },
     };
-    (out, returned == out_ptr)
+    (out, returned == out_ptr.cast())
 }
 
 /// A list laid out as vanilla's in Rust memory: a sentinel and `{next, previous, value}` nodes. Only for reads.

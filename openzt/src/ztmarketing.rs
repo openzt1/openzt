@@ -483,10 +483,7 @@ pub(crate) mod marketing_save_reimplementation {
     /// Detours `ZTMarketingMgr::save`/`load` onto this module's native reimplementation.
     #[detour_mod]
     pub(super) mod detours {
-        use openzt_detour::generated::{
-            standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE},
-            ztmarketingmgr::{LOAD, SAVE},
-        };
+        use openzt_detour::generated::{msvc_crt::FREAD, standalone::WRITE_BYTES_TO_FILE, ztmarketingmgr::{LOAD, SAVE}};
 
         use super::*;
         use crate::util::ref_from_memory;
@@ -510,7 +507,7 @@ pub(crate) mod marketing_save_reimplementation {
             }
 
             let mut buf = 0u32;
-            let ok = unsafe { DEALLOCATE.hooked()(&mut buf as *mut u32 as *const u32, 4, 1, file as *const u8) };
+            let ok = unsafe { FREAD.hooked()(&mut buf as *mut u32 as *const u32, 4, 1, file as *const u8) };
             if ok != 1 {
                 return false;
             }
@@ -863,6 +860,9 @@ mod marketing_config_reimplementation {
         #[detour(LOAD_CONFIGURATIONS)]
         unsafe extern "thiscall" fn load_configurations(this: *const u32, path: *const i8) -> bool {
             let path_str = unsafe { std::ffi::CStr::from_ptr(path) }.to_string_lossy().into_owned();
+            // Recorded here because a second detour on this address is lost when a test switches this one off and on.
+            #[cfg(feature = "reimplementation-tests")]
+            let _ = crate::ztmarketing::live_support::CAPTURED_MARKETING_PATH.set(path_str.clone());
             let mgr = unsafe { ref_from_memory::<ZTMarketingMgr>(this) };
             let ok = mgr.load_configurations(&path_str);
             let level_count = mgr.marketing().map(|m| m.funding_levels().len()).unwrap_or(0);
@@ -986,6 +986,10 @@ pub fn init() {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     use super::*;
+
+    /// The resource-relative path of vanilla's boot-time `loadConfigurations` call (e.g. `"mktg.cfg"`), for
+    /// `run_marketingmgr_load_configurations_test`. Only the first call's path is kept.
+    pub(crate) static CAPTURED_MARKETING_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         let mut status = super::marketing_save_reimplementation::detours::status();

@@ -9,7 +9,7 @@ use crate::globals::get_module_base;
 use crate::std_trees;
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory};
 use crate::write_live;
-use openzt_detour::generated::standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE};
+use openzt_detour::generated::{msvc_crt::FREAD, standalone::{OPERATOR_DELETE, WRITE_BYTES_TO_FILE}};
 use crate::vanilla_rbtree::rb_tree_destroy;
 use openzt_detour::generated::ztshowscriptmgr::SAVE as ZTSHOWSCRIPTMGR_SAVE;
 
@@ -268,7 +268,7 @@ impl ZTShowMgr {
         if version > 0x60 {
             let mut counter: u16 = 0;
             let read_ok =
-                unsafe { DEALLOCATE.hooked()(&raw mut counter as *const u32, 2, 1, file as *const u8) } == 1;
+                unsafe { FREAD.hooked()(&raw mut counter as *const u32, 2, 1, file as *const u8) } == 1;
             if read_ok {
                 lock_show_store().show_id_counter = counter;
             }

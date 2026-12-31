@@ -48,15 +48,14 @@ use std::{ffi::c_void, fmt};
 use openzt_configparser::ini::Ini;
 use openzt_detour::{
     generated::{
-        ai_cls_0x404fd6::TREE_CLEAR_0X401E85,
         bfconfigfile::{
-            ACQUIRE, ADD_BLOCK, ADD_KEY_VAL, ATTEMPT_0, ATTEMPT_1, CONSTRUCTOR_0, CONSTRUCTOR_1, CONSTRUCTOR_2, CONSTRUCTOR_3, DESTRUCTOR, GET_BLOCKS, GET_FLOAT,
+            ACQUIRE_0, ADD_BLOCK, ADD_KEY_VAL, ATTEMPT_0, ATTEMPT_1, CONSTRUCTOR_0, CONSTRUCTOR_1, CONSTRUCTOR_2, CONSTRUCTOR_3, DESTRUCTOR, GET_BLOCKS, GET_FLOAT,
             GET_FLOAT_LIST, GET_INT, GET_INT_LIST, GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR, PARSE, RELEASE,
         },
         bfconfigstringtable::{ADD_STRING, DEL_STRING},
+        msvc_std_mapbfconfigsection::CLEAR_0X401E85,
         msvc_std_tree32::ERASE_SUBTREE_0X40A959,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -80,11 +79,10 @@ use crate::{
 
 /// `searchConfigMethod(out, key)` (`0x00401eb1`): `key` points at the key's `char*`. It answers `out` in `EAX`, which
 /// every vanilla caller reads and the `void` `generated.rs` entry does not say.
-pub(crate) const SEARCH_CONFIG_METHOD_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const u32) -> *mut u32> =
-    FunctionDef::new(0x0040_1eb1);
+pub(crate) use openzt_detour::generated::standalone::SEARCH_CONFIG_METHOD;
 
 /// The destructor of a config's section map (`0x004ab2f7`), which has no `generated.rs` entry.
-pub(crate) const SECTION_MAP_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x004a_b2f7);
+pub(crate) use openzt_detour::generated::msvc_std_mapbfconfigsection::DESTRUCTOR_0X4AB2F7;
 
 /// A tree node's key (`const char*`) and value.
 const NODE_KEY: u32 = 0x10;
@@ -539,7 +537,7 @@ mod detours {
         attempt_data(this as u32, data as u32, size)
     }
 
-    #[detour(ACQUIRE)]
+    #[detour(ACQUIRE_0)]
     unsafe extern "thiscall" fn acquire_detour(this: *const u32, path: *const u8) {
         attempt(this as u32, path as u32);
     }
@@ -608,8 +606,8 @@ mod detours {
         destroy(this as u32);
     }
 
-    #[detour(SEARCH_CONFIG_METHOD_WITH_RESULT)]
-    unsafe extern "thiscall" fn search_detour(this: *const u32, out: *mut u32, key_slot: *const u32) -> *mut u32 {
+    #[detour(SEARCH_CONFIG_METHOD)]
+    unsafe extern "thiscall" fn search_detour(this: *const c_void, out: *const u32, key_slot: *const i8) -> *const u32 {
         search(this as u32, out as u32, key_slot as u32) as *mut u32
     }
 
@@ -653,13 +651,13 @@ mod detours {
         get_blocks(this as u32, out as u32) as *const u32
     }
 
-    #[detour(TREE_CLEAR_0X401E85)]
+    #[detour(CLEAR_0X401E85)]
     unsafe extern "thiscall" fn clear_sections_detour(this: *const u32) {
         clear_sections(this as u32);
     }
 
-    #[detour(SECTION_MAP_DESTRUCTOR)]
-    unsafe extern "thiscall" fn destroy_sections_detour(this: *const u32) {
+    #[detour(DESTRUCTOR_0X4AB2F7)]
+    unsafe extern "fastcall" fn destroy_sections_detour(this: *const c_void) {
         destroy_sections(this as u32);
     }
 

@@ -24,7 +24,7 @@ use crate::{
 
 /// `getFileName`, which has no `generated.rs` entry: the path of `zoo.ini`.
 #[cfg(feature = "reimplementation-tests")]
-pub(crate) const GET_FILE_NAME: openzt_detour::FunctionDef<unsafe extern "cdecl" fn() -> u32> = openzt_detour::FunctionDef::new(0x0041_b3f7);
+pub(crate) use openzt_detour::generated::bfinifile::GET_FILE_NAME;
 
 /// The scratch buffer every profile call reads into.
 pub(crate) const BUFFER_RVA: u32 = 0x0063_e500 - 0x40_0000;
@@ -68,7 +68,7 @@ pub(crate) fn file_name() -> u32 {
         save_to_memory(flags_address, flags | 1);
         vanilla_string::construct_buffer(path, 8);
         save_to_memory(get_from_memory::<u32>(path + 4), 0u8);
-        unsafe { ATEXIT.original()(address(PATH_DESTRUCTOR_RVA)) };
+        unsafe { ATEXIT.original()(address(PATH_DESTRUCTOR_RVA) as i32) };
     }
     if get_from_memory::<u32>(path) == get_from_memory::<u32>(path + 4) {
         let buffer = address(BUFFER_RVA);

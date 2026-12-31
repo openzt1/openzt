@@ -32,13 +32,7 @@
 //! through vanilla's allocator, so an object is always freed by whoever allocated each piece of it.
 
 
-use openzt_detour::{
-    generated::{
-        bffunctioncall::{LOAD as CALL_LOAD, SAVE as CALL_SAVE},
-        bfscriptmgr::PARSE_FUNCTION,
-        standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE},
-    },
-};
+use openzt_detour::generated::{bffunctioncall::{LOAD as CALL_LOAD, SAVE as CALL_SAVE}, bfscriptmgr::PARSE_FUNCTION, msvc_crt::FREAD, standalone::WRITE_BYTES_TO_FILE};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -226,7 +220,7 @@ const FILE_STRING_LIMIT: u32 = 0x1000;
 /// Reads `size` bytes from a save file into `dest` through vanilla's file-read primitive (the hooked
 /// address, so the test harness can replay bytes into it). True when the read succeeded.
 pub(crate) unsafe fn read_file_bytes(dest: *mut u8, size: u32, file: *const u8) -> bool {
-    unsafe { DEALLOCATE.hooked()(dest as *const u32, size, 1, file) == 1 }
+    unsafe { FREAD.hooked()(dest as *const u32, size, 1, file) == 1 }
 }
 
 /// Reads a 4-byte count from a save file.

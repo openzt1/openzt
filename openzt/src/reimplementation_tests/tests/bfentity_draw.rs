@@ -1196,9 +1196,9 @@ fn swim_answers(entity: u32, forced: [u8; 2], port: bool) -> (u8, u8) {
     for (address, value) in flags.into_iter().zip(forced) {
         save_to_memory(address, value);
     }
-    let answer = |definition: openzt_detour::FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32>| {
+    let answer = |definition: openzt_detour::FunctionDef<unsafe extern "thiscall" fn(*const std::ffi::c_void) -> bool>| {
         let target = unsafe { if port { definition.hooked() } else { definition.vanilla() } };
-        unsafe { target(entity as *const u32) as u8 }
+        unsafe { u8::from(target(entity as *const std::ffi::c_void)) }
     };
     let answers = (answer(crate::ztscenery::GET_ONLY_SWIMS), answer(crate::ztscenery::GET_SWIMS));
     for (address, value) in flags.into_iter().zip(saved) {

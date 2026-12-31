@@ -15,7 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-use openzt_detour::generated::standalone::{DEALLOCATE, FSEEK, FTELL, WRITE_BYTES_TO_FILE};
+use openzt_detour::generated::{msvc_crt::FREAD, standalone::{FSEEK, FTELL, WRITE_BYTES_TO_FILE}};
 use openzt_detour_macro::detour_mod;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -155,7 +155,7 @@ pub fn end_capture() -> Vec<u8> {
     })
 }
 
-/// Starts redirecting `DEALLOCATE`/`FSEEK`/`FTELL` calls to read from `bytes` instead of a real file.
+/// Starts redirecting `FREAD`/`FSEEK`/`FTELL` calls to read from `bytes` instead of a real file.
 pub fn begin_replay(bytes: Vec<u8>) {
     TARGET_FILE.with(|t| t.set(None));
     REPLAY_CURSOR.with(|cursor| *cursor.borrow_mut() = (bytes, 0));
@@ -223,7 +223,7 @@ mod detours {
         unsafe { WRITE_BYTES_TO_FILE_DETOUR.call(source_ptr, size_in_bytes, count, file_ptr) }
     }
 
-    #[detour(DEALLOCATE)]
+    #[detour(FREAD)]
     unsafe extern "cdecl" fn deallocate(dest_ptr: *const u32, size_in_bytes: u32, count: u32, file_ptr: *const u8) -> u32 {
         if REDIRECT_MODE.with(|mode| mode.get()) == RedirectMode::Replay && matches_target(file_ptr as usize) {
             let total = (size_in_bytes as usize) * (count as usize);
@@ -240,7 +240,7 @@ mod detours {
             });
             return if read_ok { count } else { 0 };
         }
-        unsafe { DEALLOCATE_DETOUR.call(dest_ptr, size_in_bytes, count, file_ptr) }
+        unsafe { FREAD_DETOUR.call(dest_ptr, size_in_bytes, count, file_ptr) }
     }
 
     #[detour(FSEEK)]

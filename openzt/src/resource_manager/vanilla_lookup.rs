@@ -59,7 +59,7 @@ pub(crate) fn instance() -> u32 {
     if flags & 1 == 0 {
         save_to_memory(flags_address, flags | 1);
         unsafe { CONSTRUCTOR.hooked()(manager as *const u32) };
-        unsafe { ATEXIT.original()(address(RESOURCE_MGR_DESTRUCTOR_RVA)) };
+        unsafe { ATEXIT.original()(address(RESOURCE_MGR_DESTRUCTOR_RVA) as i32) };
     }
     manager
 }

@@ -15,12 +15,14 @@ use std::{
 };
 
 use openzt_detour::generated::{
-    standalone::{FIX_FENCE_ON_TILE, FORCE_RESEARCH, IS_ANIMAL_BUILDING_SATISFIER, IS_ANIMAL_REST_SATISFIER, IS_ZOO_GATE, IS_ZOO_WALL, LISTABLE_OBJECT, VIEW_NEARBY_EXHIBIT},
+    standalone::{
+        FIX_FENCE_ON_TILE, FORCE_RESEARCH, IS_ANIMAL_BUILDING_SATISFIER, IS_ANIMAL_REST_SATISFIER, IS_ZOO_GATE, IS_ZOO_WALL, LISTABLE_OBJECT, VIEW_NEARBY_EXHIBIT,
+    },
     ztgamemgr::REMOVED_ZOO_DOO,
     ztguest::{GET_GAWK_OBJECT_STRING, THROW_TRASH},
     ztmaint::{GET_FENCE_LIST, TRASH_IN_TILE},
+    ztobservablearea::GET_SPECIES_LIST,
     ztshowinfo::VALIDATE_TRICK,
-    ztviewingarea::GET_SPECIES_LIST,
     ztvisibilitytesting::TEST_LOS,
     ztworldmgr::SEND_EVENT,
 };

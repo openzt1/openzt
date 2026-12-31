@@ -28,7 +28,6 @@ use openzt_detour::{
         standalone::CHECK_TRIGGER_ELE,
         ztui_scenario::{GRAY_OUT_ELEMENT, HIDE_ELEMENT},
     },
-    FunctionDef,
 };
 
 use crate::{
@@ -62,10 +61,10 @@ mod element_slot {
 }
 
 /// `handleEleDisable(UIElement*)` (`0x5a0ec8`, renamed in Ghidra; not yet in `generated.rs`).
-pub(crate) const HANDLE_ELE_DISABLE: FunctionDef<unsafe extern "cdecl" fn(*const u32)> = FunctionDef::new(0x005a_0ec8);
+pub(crate) use openzt_detour::generated::standalone::HANDLE_ELE_DISABLE;
 
-/// `ZTScenarioMgrTrigger(int)` (`0x5b0f51`, created and named in Ghidra; not yet in `generated.rs`).
-pub(crate) const ZT_SCENARIO_MGR_TRIGGER: FunctionDef<unsafe extern "cdecl" fn(i32)> = FunctionDef::new(GLOBAL_TRIGGER_FUNCTION);
+/// `ZTScenarioMgrTrigger(int)` (`0x5b0f51`).
+pub(crate) use openzt_detour::generated::standalone::ZTSCENARIO_MGR_TRIGGER;
 
 /// Per-element state tracked in the scenario UI trigger table.
 ///
@@ -204,7 +203,7 @@ pub(crate) unsafe fn gray_out_element(id: i32) -> bool {
     }
     unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(element, element_slot::SET_GLOBAL_GRAYED)(element, 1) };
     UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner()).mark_changed(id);
-    unsafe { HANDLE_ELE_DISABLE.hooked()(element as *const u32) };
+    unsafe { HANDLE_ELE_DISABLE.hooked()(element as *const i32) };
     true
 }
 
@@ -221,7 +220,7 @@ pub(crate) unsafe fn hide_element(id: i32) -> bool {
     unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(element, element_slot::HIDE)(element) };
     ui_leaves::set_element_flag(element, ELEMENT_FLAG_SCENARIO_HIDDEN, 1);
     UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner()).mark_changed(id);
-    unsafe { HANDLE_ELE_DISABLE.hooked()(element as *const u32) };
+    unsafe { HANDLE_ELE_DISABLE.hooked()(element as *const i32) };
     true
 }
 
@@ -274,7 +273,7 @@ mod ui_trigger_detours {
             unsafe { check_trigger_ele(id) }
         }
 
-        #[detour(ZT_SCENARIO_MGR_TRIGGER)]
+        #[detour(ZTSCENARIO_MGR_TRIGGER)]
         unsafe extern "cdecl" fn scenario_mgr_trigger_detour(id: i32) {
             scenario_mgr_trigger(id);
         }
@@ -290,7 +289,7 @@ mod ui_trigger_detours {
         }
 
         #[detour(HANDLE_ELE_DISABLE)]
-        unsafe extern "cdecl" fn handle_ele_disable_detour(element: *const u32) {
+        unsafe extern "cdecl" fn handle_ele_disable_detour(element: *const i32) {
             unsafe { handle_ele_disable(element as u32) };
         }
     }

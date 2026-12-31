@@ -25,32 +25,29 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     msvc_std::COPY_BYTES_0X4049E2,
     msvc_std_basic_string::{
-        APPEND_RANGE as STRING_APPEND, APPEND_RANGE_0X4055F1 as STRING_APPEND_4055F1, APPEND_RANGE_0X405CC0 as STRING_APPEND_405CC0, ASSIGN_0X4AB456 as STRING_ASSIGN,
-        ASSIGN_RANGE as STRING_ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F as STRING_APPEND_405C1F, ASSIGN_RANGE_0X406C55 as STRING_ASSIGN_RANGE_406C55,
-        BASIC_STRING_0 as STRING_FREE_BUFFER, BASIC_STRING_1 as POOL_FREE, BASIC_STRING_2 as STRING_CTOR_401CAB,
-        BASIC_STRING_3 as STRING_CTOR_401DA8, BASIC_STRING_4 as STRING_CTOR_RESERVED, BASIC_STRING_5 as STRING_CTOR_404D91,
-        BASIC_STRING_RANGE as STRING_CTOR_RANGE,
-        CONSTRUCT_CSTR_0X40505A as STRING_CTOR_CSTR, DEFAULT_CONSTRUCT_0X404D5E as STRING_CTOR_DEFAULT, ERASE_RANGE as STRING_ERASE,
-        RESIZE_0X44F13A as STRING_RESIZE,
+        APPEND_RANGE as STRING_APPEND, APPEND_RANGE_0X405C1F as STRING_APPEND_405C1F, APPEND_RANGE_0X405CC0 as STRING_APPEND_405CC0,
+        APPEND_RANGE_0X4055F1 as STRING_APPEND_4055F1, ASSIGN_0X4AB456 as STRING_ASSIGN, ASSIGN_RANGE as STRING_ASSIGN_RANGE,
+        ASSIGN_RANGE_0X406C55 as STRING_ASSIGN_RANGE_406C55, BASIC_STRING_0 as STRING_CTOR_401CAB, BASIC_STRING_1 as STRING_CTOR_401DA8,
+        BASIC_STRING_2 as STRING_CTOR_RESERVED, BASIC_STRING_3 as STRING_CTOR_404D91, BASIC_STRING_RANGE as STRING_CTOR_RANGE,
+        CONSTRUCT_CSTR_0X40505A as STRING_CTOR_CSTR, COPY_CTOR_0X40495E as STRING_COPY_CTOR, DEFAULT_CONSTRUCT_0X404D5E as STRING_CTOR_DEFAULT,
+        ERASE_RANGE as STRING_ERASE, RESIZE_0X44F13A as STRING_RESIZE,
     },
-    standalone::{ATOI, ATOL},
-    msvc_std_list24::LIST24_CTOR,
     msvc_std_list_ivec3::INSERT_IVEC3 as LIST_PATH_STEP_INSERT,
-    msvc_std_listbfpos::CLEAR_0X440AAA as LIST_PATH_STEP_CLEAR,
     msvc_std_list_ztbuildingupgrade::{
-        ERASE_ZTBUILDING_UPGRADE as LIST_UPGRADE_ERASE, INSERT_ZTBUILDING_UPGRADE as LIST_UPGRADE_INSERT,
-        LIST_ZTBUILDING_UPGRADE as LIST_UPGRADE_CTOR,
+        ERASE_ZTBUILDING_UPGRADE as LIST_UPGRADE_ERASE, INSERT_ZTBUILDING_UPGRADE as LIST_UPGRADE_INSERT, LIST_ZTBUILDING_UPGRADE as LIST_UPGRADE_CTOR,
     },
-    msvc_std_listbasic_string::DESTRUCTOR_0X5B0E55 as LIST_UPGRADE_DTOR,
+    msvc_std_list24::LIST24_CTOR,
+    msvc_std_listbfpos::CLEAR_0X440AAA as LIST_PATH_STEP_CLEAR,
     msvc_std_listuint::{
-        ERASE as LIST_WORD_ERASE, INSERT as LIST_WORD_INSERT, INSERT_RANGE as LIST_WORD_INSERT_RANGE, LIST as LIST_WORD_DTOR,
-        LIST_UINT_CTOR as LIST_WORD_CTOR,
+        ERASE as LIST_WORD_ERASE, INSERT as LIST_WORD_INSERT, INSERT_RANGE as LIST_WORD_INSERT_RANGE, LIST as LIST_WORD_DTOR, LIST_UINT_CTOR as LIST_WORD_CTOR,
     },
+    msvc_std_listztbuildingupgrade::DESTRUCTOR_0X5B0E55 as LIST_UPGRADE_DTOR,
     msvc_std_pairint_float::PAIR as PAIR_CTOR,
+    msvc_std_vector_plain::RELEASE_BUFFER as STRING_FREE_BUFFER,
     msvc_std_vectorbyte::VECTORBYTE as STRING_CTOR_BUFFER,
-    uitext::SET_TEXT_0 as STRING_COPY_CTOR,
+    poolalloc::DEALLOCATE_NULLABLE as POOL_FREE,
+    standalone::{ATOI, ATOL},
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -64,7 +61,7 @@ use crate::{
 
 /// `_Tree::find(result, key)` (`0x004031b1`). It answers its output pointer in `EAX`, which every vanilla caller reads and
 /// the `void` `generated.rs` entry does not say.
-pub(crate) const TREE_FIND_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const u32) -> *mut u32> = FunctionDef::new(0x0040_31b1);
+pub(crate) use openzt_detour::generated::msvc_std_tree::FIND_0X4031B1;
 
 /// `list<uint>::insert(position, value)`: links a node holding `*value` before `position`, writes it to `*result` and
 /// returns `result`.
@@ -232,7 +229,7 @@ mod detours {
     }
 
     #[detour(STRING_FREE_BUFFER)]
-    unsafe extern "thiscall" fn string_free_buffer_detour(this: *const c_void) {
+    unsafe extern "thiscall" fn string_free_buffer_detour(this: *const u32) {
         vanilla_string::free_buffer(this as u32);
     }
 
@@ -257,7 +254,7 @@ mod detours {
     }
 
     #[detour(STRING_COPY_CTOR)]
-    unsafe extern "thiscall" fn string_copy_ctor_detour(this: *const u32, source: i32) -> *const u32 {
+    unsafe extern "thiscall" fn string_copy_ctor_detour(this: *const c_void, source: i32) -> *const u32 {
         vanilla_string::construct_copy(this as u32, source as u32) as *const u32
     }
 
@@ -378,9 +375,9 @@ mod detours {
         this
     }
 
-    #[detour(TREE_FIND_WITH_RESULT)]
-    unsafe extern "thiscall" fn tree_find_detour(this: *const u32, result: *mut u32, key: *const u32) -> *mut u32 {
-        tree_find(this as u32, result as u32, key as u32) as *mut u32
+    #[detour(FIND_0X4031B1)]
+    unsafe extern "thiscall" fn tree_find_detour(this: *const u32, result: *const i32, key: *const u32) -> *const i32 {
+        tree_find(this as u32, result as u32, key as u32) as *const i32
     }
 
     #[detour(PAIR_CTOR)]

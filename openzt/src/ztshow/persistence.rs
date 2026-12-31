@@ -5,14 +5,13 @@ use openzt_detour::generated::{
     standalone::OPERATOR_DELETE,
     ztshow::{DESTRUCTOR_1, INIT, LOAD, OPERATOR_ASSIGN, SAVE},
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
     globals::globals,
     save_trailer,
-    util::{get_from_memory, save_to_memory, virtual_method},
+    util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_rbtree::rb_tree_clear,
 };
 
@@ -25,7 +24,7 @@ use super::{
 
 /// `ZTShow::clear` (`0x00612c8c`) with its return value: `generated.rs` declares none, but it tail-jumps into `init`,
 /// which leaves its result in `EAX`.
-pub(crate) const CLEAR_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef::new(0x0061_2c8c);
+pub(crate) use openzt_detour::generated::ztshow::CLEAR;
 
 const SHOW_SLOT_INIT: u32 = 0x4;
 const SHOW_STATE_OFFSET: u32 = 0x18;
@@ -48,9 +47,9 @@ pub fn init_show(this: u32) -> bool {
 }
 
 /// `ZTShow::clear` (`0x00612c8c`): the `init` of the object's own class.
-pub fn clear_show(this: u32) -> u32 {
+pub fn clear_show(this: u32) -> bool {
     let init = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(this, SHOW_SLOT_INIT) };
-    unsafe { init(this) }
+    low_byte_bool(unsafe { init(this) })
 }
 
 /// The scalar deleting destructor (`0x00604d36`): [`destruct_show`], then `operator delete` when `flags & 1`.
@@ -142,12 +141,12 @@ mod detours {
     use super::*;
 
     #[detour(INIT)]
-    unsafe extern "thiscall" fn init_detour(this: *const u32) -> u32 {
-        init_show(this as u32).into()
+    unsafe extern "thiscall" fn init_detour(this: *const u32) -> bool {
+        init_show(this as u32)
     }
 
-    #[detour(CLEAR_WITH_RESULT)]
-    unsafe extern "thiscall" fn clear_detour(this: *const u32) -> u32 {
+    #[detour(CLEAR)]
+    unsafe extern "thiscall" fn clear_detour(this: *const u32) -> bool {
         clear_show(this as u32)
     }
 
@@ -158,7 +157,7 @@ mod detours {
     }
 
     #[detour(OPERATOR_ASSIGN)]
-    unsafe extern "thiscall" fn assign_detour(this: *const u32, source: i32) -> *const u32 {
+    unsafe extern "thiscall" fn assign_detour(this: *const u32, source: *const u32) -> *const u32 {
         assign_show(this as u32, source as u32) as *const u32
     }
 

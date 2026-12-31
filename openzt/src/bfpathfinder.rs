@@ -140,7 +140,7 @@ pub(crate) fn pathfinder_info_get() -> u32 {
     if flag & 1 == 0 {
         save_to_memory(flag_addr, flag | 1);
         pathfinder_info_init(info_addr);
-        unsafe { ATEXIT.original()(base() + PATHFINDER_INFO_DTOR_RVA) };
+        unsafe { ATEXIT.original()((base() + PATHFINDER_INFO_DTOR_RVA) as i32) };
     }
     info_addr
 }

@@ -30,7 +30,8 @@ use std::{ffi::c_void, mem};
 use openzt_detour::generated::{
     bfinternat::SET_MONEY_TEXT_1,
     bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
-    standalone::{DEALLOCATE, TIME, WRITE_BYTES_TO_FILE},
+    msvc_crt::FREAD,
+    standalone::{TIME, WRITE_BYTES_TO_FILE},
 };
 use glam::i32::IVec3;
 
@@ -897,7 +898,7 @@ fn read_bytes<T>(value: &mut T, file: *const u32) -> bool {
 /// `self` is `&self` (see the module's `!Freeze`/`LiveMemory` discipline), so a field there is reached
 /// via `addr_of!(self.field).cast_mut()`, never a `&mut` reference.
 fn read_bytes_at<T>(ptr: *mut T, file: *const u32) -> bool {
-    unsafe { DEALLOCATE.hooked()(ptr as *const u32, mem::size_of::<T>() as u32, 1, file as *const u8) == 1 }
+    unsafe { FREAD.hooked()(ptr as *const u32, mem::size_of::<T>() as u32, 1, file as *const u8) == 1 }
 }
 
 impl ZooStatus {
@@ -2771,7 +2772,7 @@ impl ZooStatus {
         }
 
         ok &= unsafe {
-            DEALLOCATE.hooked()(::core::ptr::addr_of!(self.last_animal_escape_timestamp_low).cast_mut() as *const u32, 8, 1, file as *const u8) == 1
+            FREAD.hooked()(::core::ptr::addr_of!(self.last_animal_escape_timestamp_low).cast_mut() as *const u32, 8, 1, file as *const u8) == 1
         };
 
         ok as u32

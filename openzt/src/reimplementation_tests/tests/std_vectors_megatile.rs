@@ -19,7 +19,7 @@ use openzt_detour::generated::{
 
 use super::std_containers::{compare_poles, compare_poles_sizes, head_address, prime, Allocator, Pole, Rng};
 use crate::globals::globals;
-use crate::std_vectors::{self, BitIterator, BOOL_BEGIN_WITH_RESULT, MEGATILE_COLUMN_SIZE, MEGATILE_MAP, MEGATILE_SIZE, MEGATILE_STINK, WORD_SIZE};
+use crate::std_vectors::{self, BitIterator, BOOL_BEGIN, MEGATILE_COLUMN_SIZE, MEGATILE_MAP, MEGATILE_SIZE, MEGATILE_STINK, WORD_SIZE};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_pool;
 use crate::vanilla_rbtree::{rb_erase_subtree, rb_int_map_find_or_insert, rb_map_copy_subtree, rb_tree_clear, walk_nodes, MAP_NODE_SIZE};
@@ -245,12 +245,12 @@ fn check_bool_erase_and_begin(failures: &mut Vec<String>) -> usize {
                         let finish = BitIterator::read(vector + 8);
                         let mut begin = [0u32; 2];
                         let returned = match pole {
-                            Pole::Vanilla => unsafe { BOOL_BEGIN_WITH_RESULT.vanilla()(vector as *const u32, begin.as_mut_ptr()) },
+                            Pole::Vanilla => unsafe { BOOL_BEGIN.vanilla()(vector as *const bool, begin.as_mut_ptr()) },
                             Pole::Port => {
                                 BitIterator::read(vector).write(begin.as_mut_ptr() as u32);
                                 begin.as_mut_ptr()
                             }
-                            Pole::Hooked => unsafe { BOOL_BEGIN_WITH_RESULT.hooked()(vector as *const u32, begin.as_mut_ptr()) },
+                            Pole::Hooked => unsafe { BOOL_BEGIN.hooked()(vector as *const bool, begin.as_mut_ptr()) },
                         };
                         vec![
                             vec![out[0].wrapping_sub(base), out[1], finish.word.wrapping_sub(base), finish.bit],

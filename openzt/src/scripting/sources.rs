@@ -8,7 +8,6 @@ use openzt_detour::generated::{
     ztmapview::{PLACE_ENTITY_ON_MAP, UNDO_LAST_ACTION_0},
     standalone::{CHANGE_ANIMAL_NAME, CHANGE_GUEST_NAME, CHANGE_HABITAT_NAME, CHANGE_NCBUILDING_NAME},
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -37,10 +36,10 @@ const ZOO_STATUS: u32 = 0x10;
 const PANEL_HABITAT_RVA: u32 = 0x0023_915c;
 
 /// Unnamed in `generated.rs`: the name boxes of the staff, helicopter, commerce building and tank filter panels.
-const CHANGE_STAFF_NAME: FunctionDef<unsafe extern "cdecl" fn()> = FunctionDef::new(0x0061_847c);
-const CHANGE_HELI_NAME: FunctionDef<unsafe extern "cdecl" fn()> = FunctionDef::new(0x0061_615a);
-const CHANGE_CBUILDING_NAME: FunctionDef<unsafe extern "cdecl" fn()> = FunctionDef::new(0x0061_750f);
-const CHANGE_FILTER_NAME: FunctionDef<unsafe extern "cdecl" fn()> = FunctionDef::new(0x0061_6076);
+use openzt_detour::generated::standalone::CHANGE_STAFF_NAME;
+use openzt_detour::generated::standalone::CHANGE_HELI_NAME;
+use openzt_detour::generated::standalone::CHANGE_CBUILDING_NAME;
+use openzt_detour::generated::standalone::CHANGE_FILTER_NAME;
 
 /// What the map view is doing while money is spent on it.
 #[derive(Debug, Clone, Copy, Default)]
@@ -483,22 +482,22 @@ mod detours {
     }
 
     #[detour(CHANGE_STAFF_NAME)]
-    unsafe extern "cdecl" fn change_staff_name() {
+    unsafe extern "stdcall" fn change_staff_name() {
         renaming_selected(|| unsafe { CHANGE_STAFF_NAME_DETOUR.call() });
     }
 
     #[detour(CHANGE_HELI_NAME)]
-    unsafe extern "cdecl" fn change_heli_name() {
+    unsafe extern "stdcall" fn change_heli_name() {
         renaming_selected(|| unsafe { CHANGE_HELI_NAME_DETOUR.call() });
     }
 
     #[detour(CHANGE_CBUILDING_NAME)]
-    unsafe extern "cdecl" fn change_cbuilding_name() {
+    unsafe extern "stdcall" fn change_cbuilding_name() {
         renaming_selected(|| unsafe { CHANGE_CBUILDING_NAME_DETOUR.call() });
     }
 
     #[detour(CHANGE_FILTER_NAME)]
-    unsafe extern "cdecl" fn change_filter_name() {
+    unsafe extern "stdcall" fn change_filter_name() {
         renaming_selected(|| unsafe { CHANGE_FILTER_NAME_DETOUR.call() });
     }
 }

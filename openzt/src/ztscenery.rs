@@ -27,7 +27,6 @@ use crate::game_rand::next as game_rand;
 use std::ffi::c_void;
 
 use openzt_detour::{
-    FunctionDef,
     generated::{
         bfapp::LOAD_STRING,
         bfentitytype::{FIND_ANIM as TYPE_FIND_ANIM, GET_BASE_ANIM},
@@ -889,24 +888,23 @@ unsafe fn type_answer(this: u32, offset: u32) -> u32 {
 }
 
 /// `ZTScenery::getOnlySwims` (`0x4f84b0`).
-pub(crate) unsafe fn get_only_swims(this: u32) -> u32 {
-    unsafe { type_answer(this, TYPE_VTABLE_GET_ONLY_SWIMS) }
+pub(crate) unsafe fn get_only_swims(this: u32) -> bool {
+    low_byte_bool(unsafe { type_answer(this, TYPE_VTABLE_GET_ONLY_SWIMS) })
 }
 
 /// `ZTScenery::getSwims` (`0x4f84c2`).
-pub(crate) unsafe fn get_swims(this: u32) -> u32 {
-    unsafe { type_answer(this, TYPE_VTABLE_GET_SWIMS) }
+pub(crate) unsafe fn get_swims(this: u32) -> bool {
+    low_byte_bool(unsafe { type_answer(this, TYPE_VTABLE_GET_SWIMS) })
 }
 
-/// `ZTScenery::getOnlySwims` and `getSwims` forward a `bool` that `generated.rs` omits.
-pub(crate) const GET_ONLY_SWIMS: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef::new(0x004f_84b0);
-pub(crate) const GET_SWIMS: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef::new(0x004f_84c2);
+pub(crate) use openzt_detour::generated::ztscenery::GET_ONLY_SWIMS;
+pub(crate) use openzt_detour::generated::ztscenery::GET_SWIMS;
 
 #[detour_mod]
 mod detours {
     use super::*;
     // The generated table files this entity virtual under the type class.
-    use openzt_detour::generated::ztscenerytype::INIT_STATUS_VARS;
+    use openzt_detour::generated::ztscenery::INIT_STATUS_VARS;
 
     /// `ZTScenery::initStatusVars` (`0x412972`): a jump to `BFEntity`'s. `BFUnit`'s vtable holds it too.
     #[detour(INIT_STATUS_VARS)]
@@ -920,12 +918,12 @@ mod detours {
     }
 
     #[detour(GET_ONLY_SWIMS)]
-    unsafe extern "thiscall" fn get_only_swims_detour(this: *const u32) -> u32 {
+    unsafe extern "thiscall" fn get_only_swims_detour(this: *const c_void) -> bool {
         unsafe { get_only_swims(this as u32) }
     }
 
     #[detour(GET_SWIMS)]
-    unsafe extern "thiscall" fn get_swims_detour(this: *const u32) -> u32 {
+    unsafe extern "thiscall" fn get_swims_detour(this: *const c_void) -> bool {
         unsafe { get_swims(this as u32) }
     }
 

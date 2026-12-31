@@ -16,20 +16,20 @@ use std::ffi::c_void;
 use std::io::Write;
 
 use openzt_detour::generated::{
-    msvc_std_basic_string::{BASIC_STRING_0, BASIC_STRING_1},
-    msvc_std_list24::LIST24_CTOR,
     msvc_std_list_ivec3::INSERT_IVEC3,
     msvc_std_list_ztbuildingupgrade::LIST_ZTBUILDING_UPGRADE,
+    msvc_std_list24::LIST24_CTOR,
     msvc_std_listuint::{ERASE, INSERT, INSERT_RANGE, LIST, LIST_UINT_CTOR},
     msvc_std_pairint_float::PAIR,
-    poolalloc::REFILL,
+    msvc_std_vector_plain::RELEASE_BUFFER,
+    poolalloc::{DEALLOCATE_NULLABLE, REFILL},
     standalone::OPERATOR_NEW,
 };
 use tracing::error;
 
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
-use crate::std_containers::{self, live_support, TREE_FIND_WITH_RESULT};
+use crate::std_containers::{self, live_support, FIND_0X4031B1};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_list::{self, LIST24_NODE_SIZE, PATH_STEP_NODE_SIZE, UPGRADE_NODE_SIZE, WORD_NODE_SIZE};
 use crate::vanilla_pool;
@@ -296,17 +296,17 @@ fn upgrade_list_ctor(pole: Pole, slot: u32) {
 
 fn pool_free(pole: Pole, block: u32, size: u32) {
     match pole {
-        Pole::Vanilla => unsafe { BASIC_STRING_1.vanilla()(block as *const u32, size) },
+        Pole::Vanilla => unsafe { DEALLOCATE_NULLABLE.vanilla()(block as *const u32, size) },
         Pole::Port => vanilla_pool::free(block, size),
-        Pole::Hooked => unsafe { BASIC_STRING_1.hooked()(block as *const u32, size) },
+        Pole::Hooked => unsafe { DEALLOCATE_NULLABLE.hooked()(block as *const u32, size) },
     }
 }
 
 fn string_free_buffer(pole: Pole, string: u32) {
     match pole {
-        Pole::Vanilla => unsafe { BASIC_STRING_0.vanilla()(string as *const c_void) },
+        Pole::Vanilla => unsafe { RELEASE_BUFFER.vanilla()(string as *const u32) },
         Pole::Port => vanilla_string::free_buffer(string),
-        Pole::Hooked => unsafe { BASIC_STRING_0.hooked()(string as *const c_void) },
+        Pole::Hooked => unsafe { RELEASE_BUFFER.hooked()(string as *const u32) },
     }
 }
 
@@ -555,8 +555,8 @@ fn check_tree_find(failures: &mut Vec<String>) -> usize {
                 let slot = &mut result as *mut u32;
                 let returned = match pole {
                     Pole::Port => std_containers::tree_find(container, slot as u32, &key as *const u32 as u32) as *mut u32,
-                    Pole::Vanilla => unsafe { TREE_FIND_WITH_RESULT.vanilla()(container as *const u32, slot, &key) },
-                    Pole::Hooked => unsafe { TREE_FIND_WITH_RESULT.hooked()(container as *const u32, slot, &key) },
+                    Pole::Vanilla => unsafe { FIND_0X4031B1.vanilla()(container as *const u32, slot.cast(), &key).cast_mut().cast() },
+                    Pole::Hooked => unsafe { FIND_0X4031B1.hooked()(container as *const u32, slot.cast(), &key).cast_mut().cast() },
                 };
                 (result, returned == slot)
             };
@@ -727,7 +727,7 @@ pub(crate) fn run_std_containers_live_test(failure_log: &mut Option<std::fs::Fil
 pub(crate) fn run_std_containers_upgrade_list_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use openzt_detour::generated::{
         msvc_std_list_ztbuildingupgrade::{ERASE_ZTBUILDING_UPGRADE, INSERT_ZTBUILDING_UPGRADE},
-        msvc_std_listbasic_string::DESTRUCTOR_0X5B0E55,
+        msvc_std_listztbuildingupgrade::DESTRUCTOR_0X5B0E55,
     };
     use crate::reimplementation_tests::harness::with_ports_off;
     use crate::vanilla_string::VanillaString;
@@ -940,9 +940,9 @@ pub(crate) fn run_std_containers_copy_bytes_live_test(failure_log: &mut Option<s
     finish_test(test_name, failures, failure_log)
 }
 
-/// Live real-vs-port test for `msvc_std::basic_string<>::basic_string<>` (`0x00404d91`, `BASIC_STRING_5`).
+/// Live real-vs-port test for `msvc_std::basic_string<>::basic_string<>` (`0x00404d91`, `BASIC_STRING_3`).
 pub(crate) fn run_std_containers_basic_string_5_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use openzt_detour::generated::msvc_std_basic_string::BASIC_STRING_5;
+    use openzt_detour::generated::msvc_std_basic_string::BASIC_STRING_3;
 
     let test_name = "STD_CONTAINERS_BASIC_STRING_5_LIVE";
     let mut failures = Vec::new();
@@ -968,13 +968,13 @@ pub(crate) fn run_std_containers_basic_string_5_live_test(failure_log: &mut Opti
             let last = first.wrapping_add(bytes.len() as u32);
             match pole {
                 Pole::Vanilla => unsafe {
-                    BASIC_STRING_5.vanilla()(this as *const c_void, first as *const u8, last as i32, 0);
+                    BASIC_STRING_3.vanilla()(this as *const c_void, first as *const u8, last as i32, 0);
                 },
                 Pole::Port => {
                     crate::vanilla_string::construct_range(this, first, last);
                 }
                 Pole::Hooked => unsafe {
-                    BASIC_STRING_5.hooked()(this as *const c_void, first as *const u8, last as i32, 0);
+                    BASIC_STRING_3.hooked()(this as *const c_void, first as *const u8, last as i32, 0);
                 },
             }
             let begin: u32 = get_from_memory(this);

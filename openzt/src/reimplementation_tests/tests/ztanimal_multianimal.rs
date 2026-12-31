@@ -5,13 +5,11 @@
 
 use std::ffi::c_void;
 
-use openzt_detour::FunctionDef;
 use openzt_detour::generated::{
-    ai_cls_0x404fd6::{TREE_ERASE_RANGE_0X4FE4AF, TREE_INSERT_UNIQUE_0X453BCC, TREE_LOWER_BOUND_0X4FE4F5},
     bfentity::GET_TILE,
     msvc_std_listuint::INSERT as LIST_UINT_INSERT,
+    msvc_std_setztanimal::{ERASE_RANGE_0X4FE4AF, INSERT_UNIQUE_0X453BCC, LOWER_BOUND_0X4FE4F5, UPPER_BOUND_0X4FE532 as UPPER_BOUND},
     ztanimal::{ADD_TO_MAP, IS_ON_GRASS, REMOVE_FROM_MAP, SET_DYING, SET_NAME},
-    ai_cls_0x404fd6::TREE_UPPER_BOUND_0X4FE532 as UPPER_BOUND,
 };
 
 use super::std_containers::{compare_poles, prime, Allocator, Pole};
@@ -21,7 +19,7 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_string::VanillaString,
     vanilla_rbtree::{rb_erase_range, rb_set_insert, rb_tree_destroy, rb_validate, walk_nodes, SET_NODE_SIZE},
-    ztanimal::{animal_set_insert, animal_set_lower_bound, animal_set_upper_bound, live_support::real, ZTAnimal, SET_LOWER_BOUND_WITH_RESULT, SET_UPPER_BOUND_WITH_RESULT},
+    ztanimal::{animal_set_insert, animal_set_lower_bound, animal_set_upper_bound, live_support::real, ZTAnimal},
 };
 
 const SET_RVA: u32 = 0x0023_9460;
@@ -54,7 +52,7 @@ fn set_len() -> u32 {
 fn insert(animal: ZTAnimal) {
     let mut result = [0u32; 2];
     let key = animal.0;
-    unsafe { TREE_INSERT_UNIQUE_0X453BCC.vanilla()(set_object() as *const u32, result.as_mut_ptr() as *const i8, &key as *const u32 as *const c_void) };
+    unsafe { INSERT_UNIQUE_0X453BCC.vanilla()(set_object() as *const u32, result.as_mut_ptr() as *const i8, &key as *const u32 as *const c_void) };
 }
 
 fn erase(animal: ZTAnimal) {
@@ -62,8 +60,8 @@ fn erase(animal: ZTAnimal) {
     let key = animal.0;
     unsafe {
         UPPER_BOUND.vanilla()(set_object() as *const u32, &mut upper as *mut u32 as *const i32, &key as *const u32 as *const c_void);
-        TREE_LOWER_BOUND_0X4FE4F5.vanilla()(set_object() as *const u32, &mut lower as *mut u32 as *const i32, &key as *const u32);
-        TREE_ERASE_RANGE_0X4FE4AF.vanilla()(set_object() as *const u32, lower as i32, upper as i32);
+        LOWER_BOUND_0X4FE4F5.vanilla()(set_object() as *const u32, &mut lower as *mut u32 as *const i32, &key as *const u32);
+        ERASE_RANGE_0X4FE4AF.vanilla()(set_object() as *const u32, lower as i32, upper as i32);
     }
 }
 
@@ -302,14 +300,21 @@ pub(crate) fn run_ztanimal_set_bounds_live_test(failure_log: &mut Option<std::fs
             members.iter().for_each(|&animal| insert(animal));
         }
         for animal in &animals {
-            let hooked = |function: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const u32) -> *mut u32>| {
+            let hooked = |upper: bool| {
                 let (mut out, key) = (0u32, animal.0);
                 let slot = &mut out as *mut u32;
-                let returned = unsafe { function.hooked()(set_object() as *const u32, slot, &key) };
-                (out, returned == slot)
+                let set = set_object() as *const u32;
+                let returned = unsafe {
+                    if upper {
+                        crate::ztanimal::UPPER_BOUND_0X4FE532.hooked()(set, slot.cast(), (&raw const key).cast())
+                    } else {
+                        crate::ztanimal::LOWER_BOUND_0X4FE4F5.hooked()(set, slot.cast(), &key)
+                    }
+                };
+                (out, returned == slot.cast())
             };
-            let lower = (real::set_lower_bound(set_object(), animal.0), animal_set_lower_bound(set_object(), animal.0), hooked(SET_LOWER_BOUND_WITH_RESULT));
-            let upper = (real::set_upper_bound(set_object(), animal.0), animal_set_upper_bound(set_object(), animal.0), hooked(SET_UPPER_BOUND_WITH_RESULT));
+            let lower = (real::set_lower_bound(set_object(), animal.0), animal_set_lower_bound(set_object(), animal.0), hooked(false));
+            let upper = (real::set_upper_bound(set_object(), animal.0), animal_set_upper_bound(set_object(), animal.0), hooked(true));
             for (which, (from_real, port, through_hook)) in [("lower_bound", lower), ("upper_bound", upper)] {
                 if from_real != (port, true) || through_hook != (port, true) {
                     failures.push(format!("{which} of {:#x} (filled {filled}): real {from_real:x?} port {port:#x} hooked {through_hook:x?}", animal.0));
@@ -437,7 +442,7 @@ pub(crate) fn run_ztanimal_set_insert_live_test(failure_log: &mut Option<std::fs
                     }
                     _ => {
                         let mut out = [0u32; 2];
-                        unsafe { TREE_INSERT_UNIQUE_0X453BCC.hooked()(set_address as *const u32, out.as_mut_ptr() as *const i8, &key as *const u32 as *const c_void) };
+                        unsafe { INSERT_UNIQUE_0X453BCC.hooked()(set_address as *const u32, out.as_mut_ptr() as *const i8, &key as *const u32 as *const c_void) };
                         (out[0], out[1] & 0xff != 0)
                     }
                 };
@@ -498,7 +503,7 @@ pub(crate) fn run_ztanimal_set_erase_range_live_test(failure_log: &mut Option<st
                     match pole {
                         Pole::Vanilla => real::set_erase_range(set_address, from, to),
                         Pole::Port => rb_erase_range(set_address, from, to, SET_NODE_SIZE),
-                        Pole::Hooked => unsafe { TREE_ERASE_RANGE_0X4FE4AF.hooked()(set_address as *const u32, from as i32, to as i32) },
+                        Pole::Hooked => unsafe { ERASE_RANGE_0X4FE4AF.hooked()(set_address as *const u32, from as i32, to as i32) },
                     }
                     if let Err(error) = rb_validate(set_address) {
                         *invalid.borrow_mut() = Some(error);

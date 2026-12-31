@@ -22,15 +22,14 @@ use std::sync::Mutex;
 use openzt_detour::generated::{
     msvc_std::{FINAL_INSERTION_SORT_0X4112DF, SORT_LOOP_0X49D9C2},
     msvc_std_basic_string::{
-        APPEND_RANGE, APPEND_RANGE_0X4055F1, APPEND_RANGE_0X405CC0, ASSIGN_0X4AB456, ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F, ASSIGN_RANGE_0X406C55, BASIC_STRING_2,
-        BASIC_STRING_3, BASIC_STRING_4, BASIC_STRING_RANGE, CONSTRUCT_CSTR_0X40505A, DEFAULT_CONSTRUCT_0X404D5E, ERASE_RANGE, RESIZE_0X44F13A,
+        APPEND_RANGE, APPEND_RANGE_0X405C1F, APPEND_RANGE_0X405CC0, APPEND_RANGE_0X4055F1, ASSIGN_0X4AB456, ASSIGN_RANGE, ASSIGN_RANGE_0X406C55, BASIC_STRING_0,
+        BASIC_STRING_1, BASIC_STRING_2, BASIC_STRING_RANGE, CONSTRUCT_CSTR_0X40505A, COPY_CTOR_0X40495E, DEFAULT_CONSTRUCT_0X404D5E, ERASE_RANGE, RESIZE_0X44F13A,
     },
     msvc_std_vectorambientanim::{CONSTRUCT_ELEMENT, INSERT_N as AMBIENT_INSERT_N},
     msvc_std_vectorbasic_string::INSERT_0X406DE7,
     msvc_std_vectorbyte::VECTORBYTE,
     msvc_std_vectorint::VECTORINT_1,
     standalone::{ATOI, ATOL},
-    uitext::SET_TEXT_0,
 };
 use tracing::error;
 
@@ -91,19 +90,19 @@ fn construct_range(pole: Pole, which: u32, string: u32, first: u32, last: u32) {
             vanilla_string::construct_range(string, first, last);
         }
         (Pole::Vanilla, 0) => unsafe { BASIC_STRING_RANGE.vanilla()(this, first as *const u32, last as i32) },
-        (Pole::Vanilla, 1) => unsafe { BASIC_STRING_2.vanilla()(this, first as *const u32, last as i32, 0) },
-        (Pole::Vanilla, _) => unsafe { BASIC_STRING_3.vanilla()(this, first as *const u8, last as i32) },
+        (Pole::Vanilla, 1) => unsafe { BASIC_STRING_0.vanilla()(this, first as *const u32, last as i32, 0) },
+        (Pole::Vanilla, _) => unsafe { BASIC_STRING_1.vanilla()(this, first as *const u8, last as i32) },
         (Pole::Hooked, 0) => unsafe { BASIC_STRING_RANGE.hooked()(this, first as *const u32, last as i32) },
-        (Pole::Hooked, 1) => unsafe { BASIC_STRING_2.hooked()(this, first as *const u32, last as i32, 0) },
-        (Pole::Hooked, _) => unsafe { BASIC_STRING_3.hooked()(this, first as *const u8, last as i32) },
+        (Pole::Hooked, 1) => unsafe { BASIC_STRING_0.hooked()(this, first as *const u32, last as i32, 0) },
+        (Pole::Hooked, _) => unsafe { BASIC_STRING_1.hooked()(this, first as *const u8, last as i32) },
     }
 }
 
 fn construct_copy(pole: Pole, string: u32, source: u32) -> u32 {
     let returned = match pole {
         Pole::Port => vanilla_string::construct_copy(string, source),
-        Pole::Vanilla => unsafe { SET_TEXT_0.vanilla()(string as *const u32, source as i32) as u32 },
-        Pole::Hooked => unsafe { SET_TEXT_0.hooked()(string as *const u32, source as i32) as u32 },
+        Pole::Vanilla => unsafe { COPY_CTOR_0X40495E.vanilla()(string as *const std::ffi::c_void, source as i32) as u32 },
+        Pole::Hooked => unsafe { COPY_CTOR_0X40495E.hooked()(string as *const std::ffi::c_void, source as i32) as u32 },
     };
     if returned == string {
         0
@@ -125,12 +124,12 @@ fn construct_reserved(pole: Pole, which: u32, string: u32, size: u32) -> u32 {
             unsafe { VECTORBYTE.vanilla()(string as *const u8, count) };
             string
         }
-        (Pole::Vanilla, _) => unsafe { BASIC_STRING_4.vanilla()(string as *const c_void, 0, count) as u32 },
+        (Pole::Vanilla, _) => unsafe { BASIC_STRING_2.vanilla()(string as *const c_void, 0, count) as u32 },
         (Pole::Hooked, 0) => {
             unsafe { VECTORBYTE.hooked()(string as *const u8, count) };
             string
         }
-        (Pole::Hooked, _) => unsafe { BASIC_STRING_4.hooked()(string as *const c_void, 0, count) as u32 },
+        (Pole::Hooked, _) => unsafe { BASIC_STRING_2.hooked()(string as *const c_void, 0, count) as u32 },
     };
     save_to_memory(get_from_memory::<u32>(string + 4), 0u8);
     if returned == string {
@@ -176,11 +175,11 @@ fn append(pole: Pole, which: u32, string: u32, first: u32, last: u32) -> u32 {
         (Pole::Port, _) => vanilla_string::append_range(string, first, last),
         (Pole::Vanilla, 0) => unsafe { APPEND_RANGE.vanilla()(this, from, to, 0) as u32 },
         (Pole::Vanilla, 1) => unsafe { APPEND_RANGE_0X4055F1.vanilla()(this, from, to, 0) as u32 },
-        (Pole::Vanilla, 2) => unsafe { ASSIGN_RANGE_0X405C1F.vanilla()(this, from, to, 0) as u32 },
+        (Pole::Vanilla, 2) => unsafe { APPEND_RANGE_0X405C1F.vanilla()(this, from, to, 0) as u32 },
         (Pole::Vanilla, _) => unsafe { APPEND_RANGE_0X405CC0.vanilla()(this, first as *const u8, last as *const u8, 0) as u32 },
         (Pole::Hooked, 0) => unsafe { APPEND_RANGE.hooked()(this, from, to, 0) as u32 },
         (Pole::Hooked, 1) => unsafe { APPEND_RANGE_0X4055F1.hooked()(this, from, to, 0) as u32 },
-        (Pole::Hooked, 2) => unsafe { ASSIGN_RANGE_0X405C1F.hooked()(this, from, to, 0) as u32 },
+        (Pole::Hooked, 2) => unsafe { APPEND_RANGE_0X405C1F.hooked()(this, from, to, 0) as u32 },
         (Pole::Hooked, _) => unsafe { APPEND_RANGE_0X405CC0.hooked()(this, first as *const u8, last as *const u8, 0) as u32 },
     };
     if returned == string {

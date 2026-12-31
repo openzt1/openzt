@@ -73,19 +73,18 @@ use std::{
 };
 
 use openzt_detour::generated::{
-    bfconfigfile::UNRESOLVED_CTOR_0X4D3CAB as WORD_VECTOR_ASSIGN,
-    cls_0x40dce2::FREE_BUFFER_0X40DCE2 as FREE_20,
-    gxmixer::SET_BASE_1 as MIXER_LINKS_INSERT_N,
     gxmixerlink::COPY_0X40DDD5 as MIXER_LINK_COPY,
     msvc_std::{COPY_UINT_0X404A04 as WORDS_COPY, COPY_ZTMEGATILE as MEGATILES_COPY, STORE4 as STORE_WORD},
     msvc_std_mapint_float::{CLEAR_0 as MAP_CLEAR, COPY as MAP_COPY, ERASE as MAP_ERASE, MAPIF_COPY_DD33A as MAP_COPY_CTOR},
     msvc_std_vector_bool::{ERASE as BOOL_ERASE, INSERT_N as BOOL_INSERT_N},
     msvc_std_vector_bool_iterator::OPERATOR_PLUS_EQUAL as BIT_ITERATOR_ADD,
-    msvc_std_vectorvectorztmegatile::{ERASE_0X47CEA0 as MEGATILE_COLUMNS_ERASE, INSERT_N_0X58E9A0 as MEGATILE_COLUMNS_INSERT_N},
-    msvc_std_vector_pod::{ERASE as WORD_ERASE, INIT as VECTOR_POD_INIT_GEN, INSERT_N as WORD_INSERT_N},
-    msvc_std_vector_t_12::VECTOR_N_0X4162F6 as RESERVE_12,
-    msvc_std_vector_t_28::VECTOR_T_28 as FREE_28,
+    msvc_std_vector_pod::{ERASE as WORD_ERASE, INSERT_N as WORD_INSERT_N},
+    msvc_std_vector_slottype::{INSERT_N as SLOT_TYPE_INSERT_N, RESIZE as SLOT_TYPE_RESIZE},
     msvc_std_vector_t_4::{DESTROY_FLAG_0X4F255F as DESTROY_4, VECTOR_T_4 as FREE_4},
+    msvc_std_vector_t_12::VECTOR_N_0X4162F6 as RESERVE_12,
+    msvc_std_vector_t_20::FREE_BUFFER_0X40DCE2 as FREE_20,
+    msvc_std_vector_t_28::VECTOR_T_28 as FREE_28,
+    msvc_std_vector_ztbuilding_slot::INSERT_N as SLOT_INSERT_N,
     msvc_std_vectorambientanim::{CONSTRUCT_ELEMENT as AMBIENT_CONSTRUCT, INSERT_N as AMBIENT_INSERT_N},
     msvc_std_vectorbasic_string::{DESTRUCTOR_0X402466 as STRINGS_DESTROY, INSERT_0X406DE7 as STRINGS_INSERT_N},
     msvc_std_vectorbfevent::ALLOCATE_AND_COPY as EVENTS_COPY,
@@ -94,16 +93,15 @@ use openzt_detour::generated::{
         FREE_BUFFER_0X402970 as FREE_12, PUSH_BACK_0X40DFE1 as MIXER_LINKS_PUSH_BACK,
     },
     msvc_std_vectorgxrgb::SCALAR_DELETING_DESTRUCTOR_0X4F25A5 as DESTROY_3,
-    msvc_std_vector_slottype::{INSERT_N as SLOT_TYPE_INSERT_N, RESIZE as SLOT_TYPE_RESIZE},
-    msvc_std_vector_ztbuilding_slot::INSERT_N as SLOT_INSERT_N,
     msvc_std_vectorint::{
-        BUY as RESERVE_4, BUY_40190A as WORD_COPY_CTOR_40190A, INSERT_N as INT_INSERT_N, VECTORINT_0 as WORD_COPY_CTOR,
-        VECTORINT_1 as WORD_COPY_CTOR_4AB1AE,
+        BUY as RESERVE_4, BUY_40190A as WORD_COPY_CTOR_40190A, INSERT_N as INT_INSERT_N, OPERATOR_ASSIGN_0X4D3CAB as WORD_VECTOR_ASSIGN,
+        VECTORINT_0 as WORD_COPY_CTOR, VECTORINT_1 as WORD_COPY_CTOR_4AB1AE,
     },
     msvc_std_vectoruchar::INSERT_N as BYTE_INSERT_FILL,
-    msvc_std_vectoruint::INSERT_N as WORD_INSERT_FILL,
-    msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A as FREE_40, RESIZE_0X4C85DA as CELLS_RESIZE},
+    msvc_std_vectoruint::INSERT_N_0 as WORD_INSERT_FILL,
     msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA as CELL_COLUMNS_RESIZE,
+    msvc_std_vectorvectorztmegatile::{ERASE_0X47CEA0 as MEGATILE_COLUMNS_ERASE, INSERT_N_0X58E9A0 as MEGATILE_COLUMNS_INSERT_N},
+    msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A as FREE_40, RESIZE_0X4C85DA as CELLS_RESIZE},
     msvc_std_vectorztmegatile::INSERT_N_0X4C8489 as MEGATILE_INSERT_N,
     msvc_std_vectorzttankwalldrawrecord::{FREE_BUFFER as FREE_16, PUSH_BACK as RECORD_PUSH_BACK},
     standalone::{COPY4_MEMMOVE, ELEM20_DESTROY_FLAG_0X500EB1, OPERATOR_DELETE, OPERATOR_NEW},
@@ -113,7 +111,6 @@ use openzt_detour::generated::{
     ztmegatile::DESTRUCTOR as MEGATILE_DESTRUCT,
     zttankwalldrawrecord::COPY as RECORD_COPY,
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -127,24 +124,25 @@ use crate::{
 };
 
 /// `vector<byte[3]>::_Insert_n(this, position, value, count)`, which only ever reallocates. No `generated.rs` entry.
-pub(crate) const BYTE3_INSERT_N: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u8, *const u8, u32)> = FunctionDef::new(0x004c_1ed6);
+pub(crate) use openzt_detour::generated::msvc_std_vectoruchar3::INSERT_N as BYTE3_INSERT_N;
+/// `vector<GXMixerLink>::_Insert_n`. No `generated.rs` entry.
+pub(crate) use openzt_detour::generated::msvc_std_vectorgxmixerlink::INSERT_N as MIXER_LINKS_INSERT_N;
 /// The second instantiation of `vector<uint>::insert(position, n, value)`. No `generated.rs` entry.
-pub(crate) const WORD_INSERT_N_4BBEA9: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32, *const u32)> = FunctionDef::new(0x004b_bea9);
+pub(crate) use openzt_detour::generated::msvc_std_vectoruint::INSERT_N_1;
 /// `vector<int>::resize(n, value)`. No `generated.rs` entry.
-pub(crate) const WORD_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, *const u32)> = FunctionDef::new(0x004b_b471);
+pub(crate) use openzt_detour::generated::msvc_std_vectorint::RESIZE_0X4BB471;
 /// `vector<uchar>::resize(n, value)`. No `generated.rs` entry.
-pub(crate) const BYTE_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, *const u8)> = FunctionDef::new(0x004c_200c);
+pub(crate) use openzt_detour::generated::msvc_std_vectoruchar::RESIZE_0X4C200C;
 /// `vector<int[3]>::resize(n, value)`. No `generated.rs` entry.
-pub(crate) const INT3_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, *const u32)> = FunctionDef::new(0x004c_16bb);
+pub(crate) use openzt_detour::generated::msvc_std_vectorint3::RESIZE_0X4C16BB;
 /// `vector<vector<byte[3]>>::resize(n, value)`. No `generated.rs` entry.
-pub(crate) const BYTE3_COLUMNS_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, *const u32)> = FunctionDef::new(0x004c_1d0c);
+pub(crate) use openzt_detour::generated::msvc_std_vectorvectoruchar3::RESIZE_0X4C1D0C;
 /// `vector<bool>::begin(out)`. It answers `out` in `EAX`, which both vanilla callers dereference and the `void`
 /// `generated.rs` entry does not say.
-pub(crate) const BOOL_BEGIN_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32) -> *mut u32> = FunctionDef::new(0x004c_5acf);
+pub(crate) use openzt_detour::generated::msvc_std_vector_bool::BEGIN as BOOL_BEGIN;
 /// `msvc_std::copy4_unchecked(first, last, destination)` (`0x00404a81`). It answers the destination end in `EAX`,
 /// which callers store and the `void` `generated.rs` entry does not say.
-pub(crate) const COPY4_UNCHECKED: FunctionDef<unsafe extern "cdecl" fn(*const u32, *const u32, *mut u32) -> *mut u32> =
-    FunctionDef::new(0x0040_4a81);
+pub(crate) use openzt_detour::generated::msvc_std::COPY4_UNCHECKED;
 
 pub(crate) const BYTE3_SIZE: u32 = 3;
 /// A `vector` of 3-byte elements as an element of another vector.
@@ -1289,8 +1287,7 @@ pub(crate) fn megatile_columns_erase(vector: u32, first: u32, last: u32) -> u32 
 
 /// `msvc_std::vector_pod<>::init` (`0x00401070`): zeroes `{begin, end, capacity}` and returns `this` in `EAX`
 /// (`generated.rs` declares `void`; retyped in Ghidra to `void *`).
-pub(crate) const VECTOR_POD_INIT: FunctionDef<unsafe extern "thiscall" fn(*const c_void, u32) -> *const c_void> =
-    FunctionDef::new(VECTOR_POD_INIT_GEN.address);
+pub(crate) use openzt_detour::generated::msvc_std_vector_pod::INIT as VECTOR_POD_INIT;
 
 /// `msvc_std::vector_pod<>::init` (`0x00401070`): zeroes `{begin, end, capacity}`.
 pub(crate) fn vector_pod_init(vector: u32) {
@@ -1321,8 +1318,8 @@ mod detours {
         first.write(out as u32);
     }
 
-    #[detour(BOOL_BEGIN_WITH_RESULT)]
-    unsafe extern "thiscall" fn bool_begin_detour(this: *const u32, out: *mut u32) -> *mut u32 {
+    #[detour(BOOL_BEGIN)]
+    unsafe extern "thiscall" fn bool_begin_detour(this: *const bool, out: *const u32) -> *const u32 {
         BitIterator::read(this as u32).write(out as u32);
         out
     }
@@ -1464,7 +1461,7 @@ mod detours {
 
     /// The count arrives in a pointer-typed argument.
     #[detour(MIXER_LINKS_INSERT_N)]
-    unsafe extern "thiscall" fn mixer_links_insert_n_detour(this: *const u32, position: *const i32, value: *const i32, count: *const i32) {
+    unsafe extern "thiscall" fn mixer_links_insert_n_detour(this: *const u32, position: *const c_void, value: *const c_void, count: u32) {
         mixer_links_insert_n(this as u32, position as u32, value as u32, count as u32);
     }
 
@@ -1491,7 +1488,7 @@ mod detours {
     }
 
     #[detour(COPY4_UNCHECKED)]
-    unsafe extern "cdecl" fn copy4_unchecked_detour(first: *const u32, last: *const u32, destination: *mut u32) -> *mut u32 {
+    unsafe extern "cdecl" fn copy4_unchecked_detour(first: i32, last: i32, destination: *const u32) -> *const u32 {
         copy_words(first as u32, last as u32, destination as u32) as *mut u32
     }
 
@@ -1501,9 +1498,9 @@ mod detours {
     }
 
     #[detour(WORD_VECTOR_ASSIGN)]
-    unsafe extern "thiscall" fn word_vector_assign_detour(this: *const u32, source: *const i32) -> *const u32 {
+    unsafe extern "thiscall" fn word_vector_assign_detour(this: *const i32, source: *const i32) -> *const u32 {
         word_column_assign(this as u32, source as u32);
-        this
+        this as *const u32
     }
 
     #[detour(STORE_WORD)]
@@ -1528,28 +1525,28 @@ mod detours {
     }
 
     #[detour(BYTE3_INSERT_N)]
-    unsafe extern "thiscall" fn byte3_insert_n_detour(this: *const u32, position: *const u8, value: *const u8, count: u32) {
-        byte3_insert_n(this as u32, position as u32, value as u32, count);
+    unsafe extern "thiscall" fn byte3_insert_n_detour(this: *const u8, position: *const u16, value: *const u16, count: *const u32) {
+        byte3_insert_n(this as u32, position as u32, value as u32, count as u32);
     }
 
-    #[detour(BYTE_RESIZE)]
-    unsafe extern "thiscall" fn byte_resize_detour(this: *const u32, count: u32, value: *const u8) {
-        byte_resize(this as u32, count, value as u32);
+    #[detour(RESIZE_0X4C200C)]
+    unsafe extern "thiscall" fn byte_resize_detour(this: *const u8, count: *const u32, value: *const u8) {
+        byte_resize(this as u32, count as u32, value as u32);
     }
 
-    #[detour(INT3_RESIZE)]
-    unsafe extern "thiscall" fn int3_resize_detour(this: *const u32, count: u32, value: *const u32) {
+    #[detour(RESIZE_0X4C16BB)]
+    unsafe extern "thiscall" fn int3_resize_detour(this: *const i32, count: u32, value: *const u32) {
         int3_resize(this as u32, count, value as u32);
     }
 
-    #[detour(WORD_INSERT_N_4BBEA9)]
+    #[detour(INSERT_N_1)]
     unsafe extern "thiscall" fn word_insert_n_4bbea9_detour(this: *const u32, position: *const u32, count: u32, value: *const u32) {
         word_insert_fill(this as u32, position as u32, value as u32, count);
     }
 
-    #[detour(WORD_RESIZE)]
-    unsafe extern "thiscall" fn word_resize_detour(this: *const u32, count: u32, value: *const u32) {
-        word_resize(this as u32, count, value as u32);
+    #[detour(RESIZE_0X4BB471)]
+    unsafe extern "thiscall" fn word_resize_detour(this: *const i32, count: *const i32, value: *const i32) {
+        word_resize(this as u32, count as u32, value as u32);
     }
 
     #[detour(RECORD_COPY)]
@@ -1599,8 +1596,8 @@ mod detours {
         cell_columns_resize(this as u32, count, value as u32);
     }
 
-    #[detour(BYTE3_COLUMNS_RESIZE)]
-    unsafe extern "thiscall" fn byte3_columns_resize_detour(this: *const u32, count: u32, value: *const u32) {
+    #[detour(RESIZE_0X4C1D0C)]
+    unsafe extern "thiscall" fn byte3_columns_resize_detour(this: *const u8, count: u32, value: *const i32) {
         byte3_columns_resize(this as u32, count, value as u32);
     }
 

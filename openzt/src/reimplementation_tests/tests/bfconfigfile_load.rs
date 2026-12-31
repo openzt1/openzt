@@ -3,7 +3,7 @@
 //! Rust function, and the address through `.hooked()`. All poles use the same object, path and text, as the constructors
 //! keep a byte of one of them.
 
-use openzt_detour::generated::bfconfigfile::{ACQUIRE, ATTEMPT_0, ATTEMPT_1, CONSTRUCTOR_0, CONSTRUCTOR_1, CONSTRUCTOR_2, CONSTRUCTOR_3};
+use openzt_detour::generated::bfconfigfile::{ACQUIRE_0, ATTEMPT_0, ATTEMPT_1, CONSTRUCTOR_0, CONSTRUCTOR_1, CONSTRUCTOR_2, CONSTRUCTOR_3};
 
 use crate::{
     bfconfigfile,
@@ -75,7 +75,7 @@ fn run(pole: Pole, load: Load, config: u32, source: &Source) -> Option<bool> {
             Load::AttemptPath => Some(ATTEMPT_0.vanilla()(this, path as *const i8)),
             Load::AttemptData => Some(ATTEMPT_1.vanilla()(this, data as *const i8, size)),
             Load::Acquire => {
-                ACQUIRE.vanilla()(this, path as *const u8);
+                ACQUIRE_0.vanilla()(this, path as *const u8);
                 None
             }
         }
@@ -115,7 +115,7 @@ fn run(pole: Pole, load: Load, config: u32, source: &Source) -> Option<bool> {
                 Load::AttemptPath => Some(ATTEMPT_0.hooked()(this, path as *const i8)),
                 Load::AttemptData => Some(ATTEMPT_1.hooked()(this, data as *const i8, size)),
                 Load::Acquire => {
-                    ACQUIRE.hooked()(this, path as *const u8);
+                    ACQUIRE_0.hooked()(this, path as *const u8);
                     None
                 }
             }

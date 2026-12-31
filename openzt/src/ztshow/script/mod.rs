@@ -109,7 +109,7 @@ mod ztshowscript_detours {
         }
 
         #[detour(SHOW_MGR_GET_SHOW_SCRIPT_ITEMS)]
-        unsafe extern "thiscall" fn show_mgr_get_show_script_items(_this: *const u32, out: *const u32, type_id: u32) {
+        unsafe extern "stdcall" fn show_mgr_get_show_script_items(out: *const u32, type_id: u32) {
             super::super::item::show_script_items(out as u32, type_id);
         }
 

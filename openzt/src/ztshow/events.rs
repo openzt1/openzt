@@ -276,8 +276,8 @@ mod detours {
     }
 
     #[detour(ABORT_CURRENT_ITEM)]
-    unsafe extern "thiscall" fn abort_current_item_detour(this: *const u32, unit_id: u32, reason: u32) -> u32 {
-        abort_current_item(this as u32, unit_id, reason).into()
+    unsafe extern "thiscall" fn abort_current_item_detour(this: *const u32, unit_id: u32, reason: u32) -> bool {
+        abort_current_item(this as u32, unit_id, reason)
     }
 
     #[detour(ABOUT_TO_START)]

@@ -15092,7 +15092,7 @@ fn restore_manager_fields(mgr_ptr: u32, fields: [u32; 5]) {
 fn destroy_loaded_records_from(first: u32, base: u32) {
     use crate::zthabitat::mgr::load::LOADED_HABITAT_RECORD_SIZE;
     use crate::zthabitat::support::{RVA_LOADED_HABITAT_RECORDS_BEGIN, RVA_LOADED_HABITAT_RECORDS_END};
-    use openzt_detour::generated::{msvc_std_basic_string::BASIC_STRING_0 as STRING_DTOR, ztshowinfo::DESTRUCTOR_0 as SHOWINFO_DTOR};
+    use openzt_detour::generated::{msvc_std_vector_plain::RELEASE_BUFFER as STRING_DTOR, ztshowinfo::DESTRUCTOR_0 as SHOWINFO_DTOR};
 
     let begin: u32 = get_from_memory(base + RVA_LOADED_HABITAT_RECORDS_BEGIN);
     let end: u32 = get_from_memory(base + RVA_LOADED_HABITAT_RECORDS_END);
@@ -15101,7 +15101,7 @@ fn destroy_loaded_records_from(first: u32, base: u32) {
     while record < end {
         unsafe {
             SHOWINFO_DTOR.vanilla()((record + 0x60) as *const u32);
-            STRING_DTOR.vanilla()((record + 0x8) as *const std::ffi::c_void);
+            STRING_DTOR.vanilla()((record + 0x8) as *const u32);
         }
         record += LOADED_HABITAT_RECORD_SIZE;
     }

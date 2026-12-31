@@ -19,10 +19,7 @@
 //! A group's `load` returns whatever the last child's `load` leaves in `AL`, and nothing reads it: the manager discards
 //! it. The port returns the same for the path that reads children and `false` for the path that resets them.
 
-use openzt_detour::generated::{
-    standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, WRITE_BYTES_TO_FILE},
-    ztscenariosimplegoal::{EVAL, TRIGGER},
-};
+use openzt_detour::generated::{msvc_crt::FREAD as READ_BYTES_FROM_FILE, standalone::WRITE_BYTES_TO_FILE, ztscenariosimplegoal::{EVAL, TRIGGER}};
 
 use super::{
     eval::{elapsed_months, scenario_mgr},

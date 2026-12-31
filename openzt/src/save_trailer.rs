@@ -25,7 +25,7 @@ use std::{
     sync::Mutex,
 };
 
-use openzt_detour::generated::standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, FSEEK, FTELL};
+use openzt_detour::generated::{msvc_crt::FREAD as READ_BYTES_FROM_FILE, standalone::{FSEEK, FTELL}};
 use openzt_detour_macro::detour_mod;
 use tracing::{error, info, warn};
 

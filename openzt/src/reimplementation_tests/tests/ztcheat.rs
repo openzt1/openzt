@@ -20,7 +20,6 @@ use openzt_detour::{
         },
         ztcheat::{ENTITY_REMOVED, LOAD, RENAME_ENTITY, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
     },
-    FunctionDef,
 };
 
 use super::ztunittype::{start_recording_trick_list_updates, stop_recording_trick_list_updates, take_trick_list_updates};
@@ -34,13 +33,13 @@ use crate::{
     type_setters, util::{get_from_memory, save_to_memory},
     vanilla_rbtree::{rb_string_set_clear, rb_string_set_insert, rb_validate, walk_nodes, STRING_SET_NODE_SIZE},
     vanilla_string::{object_bytes, VanillaString},
-    ztcheat::{self, live_support, PERMANENT_FLYING_OBJECT},
+    ztcheat::{self, live_support, PERMANENTFLYINGOBJECT},
     ztworldmgr::mgr::stores::{building_map, object_lists},
 };
 
 const MAX_FAILURES: usize = 20;
-const SET_ALL_GUEST_COLORS: FunctionDef<unsafe extern "cdecl" fn(u32, u32, u32)> = FunctionDef::new(0x0060_739a);
-const SET_ALL_BUILDING_COLORS: FunctionDef<unsafe extern "cdecl" fn(u32, u32)> = FunctionDef::new(0x0060_72e4);
+use openzt_detour::generated::standalone::SET_ALL_GUEST_COLORS;
+use openzt_detour::generated::standalone::SET_ALL_BUILDING_COLORS;
 
 /// Set by vanilla's characteristic changes to have the staff panel redrawn.
 const UI_UPDATE_FLAG_RVA: u32 = 0x0023_885c;
@@ -168,9 +167,9 @@ fn load(pole: Pole, stream: &[u8], version: u32) -> (bool, usize) {
     let file = fake_file() as *const u8;
     io_redirect::begin_replay_for(stream.to_vec(), file as usize);
     let answer = match pole {
-        Pole::Vanilla => unsafe { LOAD.vanilla()(file, version) & 0xff != 0 },
+        Pole::Vanilla => unsafe { LOAD.vanilla()(file.cast(), version) },
         Pole::Port => ztcheat::load(file, version),
-        Pole::Hooked => unsafe { LOAD.hooked()(file, version) & 0xff != 0 },
+        Pole::Hooked => unsafe { LOAD.hooked()(file.cast(), version) },
     };
     let consumed = io_redirect::replay_position();
     io_redirect::end_replay();
@@ -465,17 +464,17 @@ fn check_animal_setters(failures: &mut Vec<String>, types: &LiveTypes, coverage:
             for genus in genera.iter().copied().chain([-7]) {
                 let label = format!("setGenusCharacteristic({genus}, {characteristic}, {value}, {mode})");
                 coverage[1] += u32::from(check_setter(failures, types, &label, |pole| match pole {
-                    Pole::Vanilla => unsafe { SET_GENUS_CHARACTERISTIC.vanilla()(genus, characteristic, value, mode as i8) },
+                    Pole::Vanilla => unsafe { SET_GENUS_CHARACTERISTIC.vanilla()(genus, characteristic, value, i32::from(mode as i8)) },
                     Pole::Port => type_setters::set_genus_characteristic(genus, characteristic, value, mode),
-                    Pole::Hooked => unsafe { SET_GENUS_CHARACTERISTIC.hooked()(genus, characteristic, value, mode as i8) },
+                    Pole::Hooked => unsafe { SET_GENUS_CHARACTERISTIC.hooked()(genus, characteristic, value, i32::from(mode as i8)) },
                 }));
             }
             for family in wide.iter().chain(&narrow).copied().chain([99, 100, -1]) {
                 let label = format!("setFamilyCharacteristic({family}, {characteristic}, {value}, {mode})");
                 coverage[2] += u32::from(check_setter(failures, types, &label, |pole| match pole {
-                    Pole::Vanilla => unsafe { SET_FAMILY_CHARACTERISTIC.vanilla()(family, characteristic, value, mode as i8) },
+                    Pole::Vanilla => unsafe { SET_FAMILY_CHARACTERISTIC.vanilla()(family, characteristic, value, i32::from(mode as i8)) },
                     Pole::Port => type_setters::set_family_characteristic(family, characteristic, value, mode),
-                    Pole::Hooked => unsafe { SET_FAMILY_CHARACTERISTIC.hooked()(family, characteristic, value, mode as i8) },
+                    Pole::Hooked => unsafe { SET_FAMILY_CHARACTERISTIC.hooked()(family, characteristic, value, i32::from(mode as i8)) },
                 }));
             }
         }
@@ -488,9 +487,9 @@ fn check_food_and_entity_setters(failures: &mut Vec<String>, types: &LiveTypes, 
         for family in families.iter().copied().chain([-1, 99, 100, 1000]) {
             let label = format!("setFoodCharacteristic({family}, 0, {value}, {mode})");
             coverage[3] += u32::from(check_setter(failures, types, &label, |pole| match pole {
-                Pole::Vanilla => unsafe { SET_FOOD_CHARACTERISTIC.vanilla()(family, 0, value, mode as u32) },
+                Pole::Vanilla => unsafe { SET_FOOD_CHARACTERISTIC.vanilla()(family, 0, value, mode as i32) },
                 Pole::Port => type_setters::set_food_characteristic(family, 0, value, mode),
-                Pole::Hooked => unsafe { SET_FOOD_CHARACTERISTIC.hooked()(family, 0, value, mode as u32) },
+                Pole::Hooked => unsafe { SET_FOOD_CHARACTERISTIC.hooked()(family, 0, value, mode as i32) },
             }));
         }
     }
@@ -505,9 +504,9 @@ fn check_food_and_entity_setters(failures: &mut Vec<String>, types: &LiveTypes, 
             for (value, mode) in CHANGES {
                 let label = format!("setEntityCharacteristic({id:#x}, {characteristic}, {value}, {mode})");
                 coverage[4] += u32::from(check_setter(failures, types, &label, |pole| match pole {
-                    Pole::Vanilla => unsafe { SET_ENTITY_CHARACTERISTIC.vanilla()(id, characteristic, value, mode as u8) },
+                    Pole::Vanilla => unsafe { SET_ENTITY_CHARACTERISTIC.vanilla()(id, characteristic, value, i32::from(mode as u8)) },
                     Pole::Port => type_setters::set_entity_characteristic(id, characteristic, value, mode),
-                    Pole::Hooked => unsafe { SET_ENTITY_CHARACTERISTIC.hooked()(id, characteristic, value, mode as u8) },
+                    Pole::Hooked => unsafe { SET_ENTITY_CHARACTERISTIC.hooked()(id, characteristic, value, i32::from(mode as u8)) },
                 }));
             }
         }
@@ -886,9 +885,9 @@ fn check_permanent_flying_object(failures: &mut Vec<String>, types: &LiveTypes) 
         let (pairs, changes) = compare_poles(failures, &format!("permanentflyingobject({id:#x})"), |pole| {
             let length = word(vector + 4) - word(vector);
             match pole {
-                Pole::Vanilla => unsafe { PERMANENT_FLYING_OBJECT.vanilla()(id, 0x1234) },
+                Pole::Vanilla => unsafe { PERMANENTFLYINGOBJECT.vanilla()(id, 0x1234) },
                 Pole::Port => ztcheat::permanent_flying_object(id, 0x1234),
-                Pole::Hooked => unsafe { PERMANENT_FLYING_OBJECT.hooked()(id, 0x1234) },
+                Pole::Hooked => unsafe { PERMANENTFLYINGOBJECT.hooked()(id, 0x1234) },
             }
             let pairs: Vec<u32> = (word(vector) + length..word(vector + 4)).step_by(4).map(word).collect();
             save_to_memory(vector + 4, word(vector) + length);

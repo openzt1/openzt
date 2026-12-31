@@ -1,7 +1,7 @@
 use crate::util::function_at;
 use std::mem;
 
-use openzt_detour::generated::standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE};
+use openzt_detour::generated::{msvc_crt::FREAD, standalone::WRITE_BYTES_TO_FILE};
 
 use crate::{
     globals::{get_module_base, globals},
@@ -242,6 +242,6 @@ pub fn write_dword(file: *const u32, value: u32) -> bool {
 /// (`.hooked()`). `None` on a short/failed read.
 pub fn read_dword(file: *const u32) -> Option<u32> {
     let mut buf = 0u32;
-    let ok = unsafe { DEALLOCATE.hooked()(&mut buf as *mut u32 as *const u32, 4, 1, file as *const u8) };
+    let ok = unsafe { FREAD.hooked()(&mut buf as *mut u32 as *const u32, 4, 1, file as *const u8) };
     (ok == 1).then_some(buf)
 }

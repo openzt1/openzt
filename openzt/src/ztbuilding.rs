@@ -482,8 +482,8 @@ mod building_detours {
     }
 
     #[detour(USE_UPGRADE)]
-    unsafe extern "thiscall" fn use_upgrade(this: *const c_void, index: u32) -> u32 {
-        u32::from(ZTBuilding(this as u32).use_upgrade(index))
+    unsafe extern "thiscall" fn use_upgrade(this: *const c_void, index: u32) -> bool {
+        ZTBuilding(this as u32).use_upgrade(index)
     }
 
     #[detour(GET_UPKEEP)]
@@ -568,7 +568,7 @@ mod building_detours {
         }
 
         pub(crate) fn use_upgrade(this: u32, index: u32) -> bool {
-            unsafe { super::USE_UPGRADE_DETOUR.call(this as *const c_void, index) & 0xff != 0 }
+            unsafe { super::USE_UPGRADE_DETOUR.call(this as *const c_void, index) }
         }
 
         pub(crate) fn upkeep(this: u32) -> f32 {

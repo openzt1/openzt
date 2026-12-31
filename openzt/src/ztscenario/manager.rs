@@ -28,12 +28,7 @@
 //! state word (the shipped manager overrides all three). They answer `(old state & ~0xff) | 1` or 0 like vanilla,
 //! and `endScenario` answers `(tree head & ~0xff) | 1`, which is garbage above the low byte by design.
 
-use openzt_detour::{
-    generated::{
-        poolalloc::DEALLOCATE_N_4,
-        standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, WRITE_BYTES_TO_FILE},
-    },
-};
+use openzt_detour::generated::{poolalloc::DEALLOCATE_N_4, msvc_crt::FREAD as READ_BYTES_FROM_FILE, standalone::WRITE_BYTES_TO_FILE};
 
 use std::ffi::c_void;
 

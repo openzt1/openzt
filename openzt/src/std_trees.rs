@@ -39,12 +39,12 @@ use openzt_detour::generated::{
     bftile_bfmap_tree::BFMAP_TREE,
     msvc_std::{DISTANCE_TREE_ITER_0X4018F7, DISTANCE_TREE_ITER_THUNK_0X42790D},
     msvc_std_map_string_word::INSERT_0X40ACB3 as MAP_STRING_WORD_INSERT,
-    msvc_std_mapint_float::{MAPIF_ASSIGN as TREE80_CTOR, OPERATOR_INDEX as INT_MAP_INDEX, TREE as INT_FLOAT_MAP_CTOR},
-    msvc_std_mapint_int::TREE_CTOR as TREE24_DEFAULT_CTOR,
+    msvc_std_mapbasic_string_bfscenarioinfo::MAP as TREE80_CTOR,
+    msvc_std_mapint_float::{OPERATOR_INDEX as INT_MAP_INDEX, TREE as INT_FLOAT_MAP_CTOR},
     msvc_std_mapint_habitatsuitability::{
-        OPERATOR_ASSIGN as SUITABILITY_MAP_ASSIGN, OPERATOR_INDEX as SUITABILITY_MAP_INDEX, TREE as SUITABILITY_MAP_CTOR,
-        TREE_DTOR as SUITABILITY_MAP_DTOR,
+        OPERATOR_ASSIGN as SUITABILITY_MAP_ASSIGN, OPERATOR_INDEX as SUITABILITY_MAP_INDEX, TREE as SUITABILITY_MAP_CTOR, TREE_DTOR as SUITABILITY_MAP_DTOR,
     },
+    msvc_std_mapint_int::TREE_CTOR as TREE24_DEFAULT_CTOR,
     msvc_std_setptr::INSERT_0X5B355E as SET_PTR_INSERT,
     msvc_std_tree20::{CLEAR_1 as TREE20_CLEAR, DESTROY as TREE20_DESTROY},
     msvc_std_tree24::{CLEAR_0X4024C3 as TREE24_CLEAR, TREE24_CTOR as TREE24_BASE_CTOR},
@@ -57,7 +57,6 @@ use openzt_detour::generated::{
         SPECIES_SUITABILITY_CACHE_DTOR as SUITABILITY_CACHE_DTOR,
     },
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -81,46 +80,37 @@ pub(crate) const TREE48_NODE_SIZE: u32 = 0x30;
 pub(crate) const TREE80_NODE_SIZE: u32 = 0x50;
 pub(crate) const SUITABILITY_NODE_SIZE: u32 = 0x84;
 
-/// `map<int, T>::insert(hint, pair)`. It answers its result pointer in `EAX`, which callers dereference and the `void`
-/// `generated.rs` entry does not say.
-pub(crate) const INT_MAP_INSERT: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *const u32, *const i8, *const i32) -> *const u32> =
-    FunctionDef::new(0x0040_a01d);
+/// `map<int, T>::insert(hint, pair)`. It answers its result pointer in `EAX`, which callers dereference.
+pub(crate) use openzt_detour::generated::msvc_std_mapint_float::INSERT as INT_MAP_INSERT;
 
 /// `map<string, T>::find(key)` (`0x00401b9f`). It writes the matching node (or `head` when absent) into `out` and
 /// returns `out` in `EAX`, which the `void` `generated.rs` entry does not say.
-pub(crate) const STRING_MAP_FIND: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *mut u32, *const u8) -> *mut u32> =
-    FunctionDef::new(0x0040_1b9f);
+pub(crate) use openzt_detour::generated::standalone::FIND_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD722_TREE_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q33STD380MAP_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q23STD73LESS_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING13VALUE_COMPARE_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_FRCQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q33STD722_TREE_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q33STD380MAP_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q23STD73LESS_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING13VALUE_COMPARE_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING21_GENERIC_ITERATOR0;
 
 /// `map<string, T>::lower_bound(key)` (`0x00407216`). It writes the first node with key `>= key` (or `head` when
 /// every key is smaller) into `out` and returns `out` in `EAX`, which the `void` `generated.rs` entry does not say.
-pub(crate) const STRING_MAP_LOWER_BOUND: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *mut u32, *const u8) -> *mut u32> =
-    FunctionDef::new(0x0040_7216);
+pub(crate) use openzt_detour::generated::ai_cls_0x404fd6::TREE_LOWER_BOUND_0X407216;
 
 /// `map<string, u32>::insert(hint, pair)` (`0x004527c8`). It writes the resulting node pointer into `out` and returns
 /// `out` in `EAX`, which callers dereference and the `void` `generated.rs` entry does not say.
-pub(crate) const STRING_WORD_MAP_INSERT_HINT: FunctionDef<
-    unsafe extern "thiscall" fn(*const c_void, *mut u32, *const i8, *const u8) -> *mut u32,
-> = FunctionDef::new(0x0045_27c8);
+pub(crate) use openzt_detour::generated::ai_cls_0x404fd6::TREE_INSERT_HINT_0X4527C8;
 
 /// `set<string>::insert(key)` (`0x00607ab7`). Writes `{node, inserted_byte}` into `out` and returns `out` in `EAX`,
 /// which the `void` `generated.rs` entry does not say.
-pub(crate) const STRING_SET_INSERT: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *mut u32, *const u8) -> *mut u32> =
-    FunctionDef::new(0x0060_7ab7);
+pub(crate) use openzt_detour::generated::msvc_std_setstring::INSERT_0X607AB7;
 
 /// `tree::end()` / `list::end()` / `iterator_assign` (`0x00401000`): copies `*this` into `*out` and returns `out` in
 /// `EAX`, which callers dereference and the `void` `generated.rs` entry does not say.
-pub(crate) const TREE_ITERATOR_ASSIGN: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32) -> *mut u32> =
-    FunctionDef::new(0x0040_1000);
+pub(crate) use openzt_detour::generated::msvc_std_tree::ITERATOR_ASSIGN;
 
 /// `list::begin()` / `iterator_deref` (`0x004017d8`): copies `**this` into `*out` and returns `out` in `EAX`, which
 /// callers dereference and the `void` `generated.rs` entry does not say.
-pub(crate) const TREE_ITERATOR_DEREF: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32) -> *mut u32> =
-    FunctionDef::new(0x0040_17d8);
+pub(crate) use openzt_detour::generated::msvc_std_tree::ITERATOR_DEREF;
 
 /// `tree::begin()` (`0x00404a67`, named `msvc_std_listuint::BEGIN` in `generated.rs`): copies `*(*this + 8)`
 /// (`head->left`) into `*out` and returns `out` in `EAX`, which callers dereference and the `void` `generated.rs`
 /// entry does not say.
-pub(crate) const TREE_BEGIN: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *mut u32) -> *mut u32> = FunctionDef::new(0x0040_4a67);
+pub(crate) use openzt_detour::generated::msvc_std_listuint::BEGIN as TREE_BEGIN;
 
 /// `msvc_std::tree24::tree24_ctor` (`0x00404fd6`): `_Rb_tree_base` constructor allocating only the
 /// 24-byte sentinel node from `PoolAlloc` and storing it at `*container`. Returns `container`.
@@ -405,14 +395,14 @@ mod detours {
         this
     }
 
-    #[detour(STRING_MAP_FIND)]
-    unsafe extern "thiscall" fn string_map_find_detour(this: *const c_void, result: *mut u32, key: *const u8) -> *mut u32 {
+    #[detour(FIND_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD722_TREE_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q33STD380MAP_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q23STD73LESS_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING13VALUE_COMPARE_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_FRCQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q33STD722_TREE_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q33STD380MAP_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q23STD73LESS_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING13VALUE_COMPARE_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING21_GENERIC_ITERATOR0)]
+    unsafe extern "thiscall" fn string_map_find_detour(this: *const c_void, result: *const i32, key: *const u8) -> *const i32 {
         save_to_memory(result as u32, string_map_find(this as u32, key as u32));
         result
     }
 
-    #[detour(STRING_MAP_LOWER_BOUND)]
-    unsafe extern "thiscall" fn string_map_lower_bound_detour(this: *const c_void, result: *mut u32, key: *const u8) -> *mut u32 {
+    #[detour(TREE_LOWER_BOUND_0X407216)]
+    unsafe extern "thiscall" fn string_map_lower_bound_detour(this: *const u32, result: *const u32, key: *const c_void) -> *const u32 {
         save_to_memory(result as u32, string_map_lower_bound(this as u32, key as u32));
         result
     }
@@ -422,19 +412,14 @@ mod detours {
         string_word_map_insert(this as u32, out as u32, pair as u32) as *const u32
     }
 
-    #[detour(STRING_WORD_MAP_INSERT_HINT)]
-    unsafe extern "thiscall" fn string_word_map_insert_hint_detour(
-        this: *const c_void,
-        result: *mut u32,
-        _hint: *const i8,
-        pair: *const u8,
-    ) -> *mut u32 {
+    #[detour(TREE_INSERT_HINT_0X4527C8)]
+    unsafe extern "thiscall" fn string_word_map_insert_hint_detour(this: *const u32, result: *const u32, _hint: *const i8, pair: *const c_void) -> *const u32 {
         save_to_memory(result as u32, string_word_map_insert_hint(this as u32, pair as u32));
         result
     }
 
-    #[detour(STRING_SET_INSERT)]
-    unsafe extern "thiscall" fn string_set_insert_detour(this: *const c_void, out: *mut u32, key: *const u8) -> *mut u32 {
+    #[detour(INSERT_0X607AB7)]
+    unsafe extern "thiscall" fn string_set_insert_detour(this: *const u32, out: *const u32, key: *const c_void) -> *const u32 {
         string_set_insert(this as u32, out as u32, key as u32) as *mut u32
     }
 
@@ -443,18 +428,18 @@ mod detours {
         ptr_set_insert(this as u32, out as u32, get_from_memory(key as u32)) as *const i8
     }
 
-    #[detour(TREE_ITERATOR_ASSIGN)]
-    unsafe extern "thiscall" fn tree_iterator_assign_detour(this: *const u32, out: *mut u32) -> *mut u32 {
+    #[detour(ITERATOR_ASSIGN)]
+    unsafe extern "thiscall" fn tree_iterator_assign_detour(this: *const u32, out: *const u32) -> *const u32 {
         tree_iterator_assign(this as u32, out as u32) as *mut u32
     }
 
-    #[detour(TREE_ITERATOR_DEREF)]
-    unsafe extern "thiscall" fn tree_iterator_deref_detour(this: *const u32, out: *mut u32) -> *mut u32 {
+    #[detour(ITERATOR_DEREF)]
+    unsafe extern "thiscall" fn tree_iterator_deref_detour(this: *const u32, out: *const u32) -> *const u32 {
         tree_iterator_deref(this as u32, out as u32) as *mut u32
     }
 
     #[detour(TREE_BEGIN)]
-    unsafe extern "thiscall" fn tree_begin_detour(this: *const c_void, out: *mut u32) -> *mut u32 {
+    unsafe extern "thiscall" fn tree_begin_detour(this: *const c_void, out: *const u32) -> *const u32 {
         tree_begin(this as u32, out as u32) as *mut u32
     }
 
@@ -555,9 +540,9 @@ mod detours {
     }
 
     #[detour(TREE80_CTOR)]
-    unsafe extern "thiscall" fn tree80_ctor_detour(this: *const c_void, comparator: *const u8, _allocator: u32) -> *const u32 {
+    unsafe extern "thiscall" fn tree80_ctor_detour(this: *const u32, comparator: *const u8, _allocator: u32) -> *const u32 {
         construct_tree80(this as u32, get_from_memory(comparator as u32));
-        this as *const u32
+        this
     }
 }
 

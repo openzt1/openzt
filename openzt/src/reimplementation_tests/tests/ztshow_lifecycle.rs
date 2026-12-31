@@ -697,13 +697,13 @@ pub(crate) fn run_ztshow_init_clear_real_vs_port_test(failure_log: &mut Option<s
             }
             let result = match (pole, use_clear) {
                 (Pole::Vanilla, false) => unsafe { SHOW_INIT.vanilla()(this as *const u32) },
-                (Pole::Port, false) => ztshow::init_show(this).into(),
+                (Pole::Port, false) => ztshow::init_show(this),
                 (Pole::Hooked, false) => unsafe { SHOW_INIT.hooked()(this as *const u32) },
-                (Pole::Vanilla, true) => unsafe { ztshow::CLEAR_WITH_RESULT.vanilla()(this as *const u32) },
+                (Pole::Vanilla, true) => unsafe { ztshow::CLEAR.vanilla()(this as *const u32) },
                 (Pole::Port, true) => ztshow::clear_show(this),
-                (Pole::Hooked, true) => unsafe { ztshow::CLEAR_WITH_RESULT.hooked()(this as *const u32) },
+                (Pole::Hooked, true) => unsafe { ztshow::CLEAR.hooked()(this as *const u32) },
             };
-            let out = (result & 0xff, show_words(this), dump_state_map(this));
+            let out = (u32::from(result), show_words(this), dump_state_map(this));
             ztshow::destruct_show(this);
             out
         });
@@ -716,9 +716,9 @@ pub(crate) fn run_ztshow_init_clear_real_vs_port_test(failure_log: &mut Option<s
         save_to_memory(this, vtable.as_ptr() as u32);
         INIT_CALLS.lock().unwrap().clear();
         let result = match pole {
-            Pole::Vanilla => unsafe { ztshow::CLEAR_WITH_RESULT.vanilla()(this as *const u32) },
+            Pole::Vanilla => unsafe { ztshow::CLEAR.vanilla()(this as *const u32) },
             Pole::Port => ztshow::clear_show(this),
-            Pole::Hooked => unsafe { ztshow::CLEAR_WITH_RESULT.hooked()(this as *const u32) },
+            Pole::Hooked => unsafe { ztshow::CLEAR.hooked()(this as *const u32) },
         };
         (result, INIT_CALLS.lock().unwrap().iter().map(|&called| called == this).collect::<Vec<_>>())
     });
@@ -778,9 +778,9 @@ pub(crate) fn run_ztshow_delete_assign_real_vs_port_test(failure_log: &mut Optio
             ztshow::construct_show(this);
             build_state_map(this, dest_keys);
             let returned = match pole {
-                Pole::Vanilla => unsafe { SHOW_ASSIGN.vanilla()(this as *const u32, from as i32) as u32 },
+                Pole::Vanilla => unsafe { SHOW_ASSIGN.vanilla()(this as *const u32, from as *const u32) as u32 },
                 Pole::Port => ztshow::assign_show(this, from),
-                Pole::Hooked => unsafe { SHOW_ASSIGN.hooked()(this as *const u32, from as i32) as u32 },
+                Pole::Hooked => unsafe { SHOW_ASSIGN.hooked()(this as *const u32, from as *const u32) as u32 },
             };
             let out = (returned == this, show_words(this), dump_state_map(this), dump_state_map(from));
             ztshow::destruct_show(this);
@@ -795,13 +795,13 @@ pub(crate) fn run_ztshow_delete_assign_real_vs_port_test(failure_log: &mut Optio
         build_state_map(this, DEEP);
         match pole {
             Pole::Vanilla => unsafe {
-                SHOW_ASSIGN.vanilla()(this as *const u32, this as i32);
+                SHOW_ASSIGN.vanilla()(this as *const u32, this as *const u32);
             },
             Pole::Port => {
                 ztshow::assign_show(this, this);
             }
             Pole::Hooked => unsafe {
-                SHOW_ASSIGN.hooked()(this as *const u32, this as i32);
+                SHOW_ASSIGN.hooked()(this as *const u32, this as *const u32);
             },
         }
         let out = (show_words(this), dump_state_map(this));

@@ -249,7 +249,7 @@ mod tests {
 
 #[cfg(not(feature = "vanilla-research-save"))]
 mod stream_io {
-    use openzt_detour::generated::standalone::DEALLOCATE;
+    use openzt_detour::generated::msvc_crt::FREAD;
 
     use crate::util::get_from_memory;
 
@@ -259,13 +259,13 @@ mod stream_io {
 
     pub(super) fn read_i32(file: *const u32) -> Option<i32> {
         let mut buf = 0i32;
-        let ok = unsafe { DEALLOCATE.hooked()(&mut buf as *mut i32 as *const u32, 4, 1, file as *const u8) };
+        let ok = unsafe { FREAD.hooked()(&mut buf as *mut i32 as *const u32, 4, 1, file as *const u8) };
         (ok == 1).then_some(buf)
     }
 
     pub(super) fn read_u8(file: *const u32) -> Option<u8> {
         let mut buf = 0u8;
-        let ok = unsafe { DEALLOCATE.hooked()(&mut buf as *mut u8 as *const u32, 1, 1, file as *const u8) };
+        let ok = unsafe { FREAD.hooked()(&mut buf as *mut u8 as *const u32, 1, 1, file as *const u8) };
         (ok == 1).then_some(buf)
     }
 }

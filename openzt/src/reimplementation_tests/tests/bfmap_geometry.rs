@@ -117,7 +117,7 @@ impl Xorshift {
     }
 }
 
-fn check_tile_pair(failures: &mut Vec<String>, map: u32, a: u32, b: u32) {
+fn check_tile_pair(failures: &mut Vec<String>, a: u32, b: u32) {
     let label = |name: &str| format!("{name}({a:#x}, {b:#x})");
     compare(
         failures,
@@ -129,30 +129,30 @@ fn check_tile_pair(failures: &mut Vec<String>, map: u32, a: u32, b: u32) {
     compare(
         failures,
         &label("getNearestDirection"),
-        unsafe { GET_NEAREST_DIRECTION_0.vanilla()(map, 0, a as i32, b as i32) },
+        unsafe { GET_NEAREST_DIRECTION_0.vanilla()(a as *const u32, b as *const u32) },
         bfmap::nearest_tile_direction(a, b),
-        unsafe { GET_NEAREST_DIRECTION_0.hooked()(map, 0, a as i32, b as i32) },
+        unsafe { GET_NEAREST_DIRECTION_0.hooked()(a as *const u32, b as *const u32) },
     );
     compare(
         failures,
         &label("distanceCartesian"),
-        unsafe { DISTANCE_CARTESIAN.vanilla()(map, 0, a as *const i32, b as *const i32) },
+        unsafe { DISTANCE_CARTESIAN.vanilla()(a as *const u32, b as *const u32) },
         bfmap::distance_cartesian(a, b),
-        unsafe { DISTANCE_CARTESIAN.hooked()(map, 0, a as *const i32, b as *const i32) },
+        unsafe { DISTANCE_CARTESIAN.hooked()(a as *const u32, b as *const u32) },
     );
     compare(
         failures,
         &label("distanceCartesianSquared"),
-        unsafe { DISTANCE_CARTESIAN_SQUARED.vanilla()(map as *const u32, a as *const u32, b as *const u32) },
+        unsafe { DISTANCE_CARTESIAN_SQUARED.vanilla()(a as *const u32, b as *const u32) },
         bfmap::distance_cartesian_squared(a, b),
-        unsafe { DISTANCE_CARTESIAN_SQUARED.hooked()(map as *const u32, a as *const u32, b as *const u32) },
+        unsafe { DISTANCE_CARTESIAN_SQUARED.hooked()(a as *const u32, b as *const u32) },
     );
     compare(
         failures,
         &label("areNeighbors"),
-        unsafe { ARE_NEIGHBORS.vanilla()(map as *const u32, a as *const u32, b as *const u32) },
+        unsafe { ARE_NEIGHBORS.vanilla()(a as *const u32, b as *const u32) },
         bfmap::are_neighbors(a, b),
-        unsafe { ARE_NEIGHBORS.hooked()(map as *const u32, a as *const u32, b as *const u32) },
+        unsafe { ARE_NEIGHBORS.hooked()(a as *const u32, b as *const u32) },
     );
 }
 
@@ -191,9 +191,9 @@ fn check_offset(failures: &mut Vec<String>, x: i32, y: i32, z: i32) {
     compare(
         failures,
         &format!("getNearestDirection(offset {x}, {y})"),
-        unsafe { GET_NEAREST_DIRECTION_1.vanilla()(0, 0, words.as_ptr()) },
+        unsafe { GET_NEAREST_DIRECTION_1.vanilla()(words.as_ptr()) },
         bfmap::nearest_direction_of_offset(x, y),
-        unsafe { GET_NEAREST_DIRECTION_1.hooked()(0, 0, words.as_ptr()) },
+        unsafe { GET_NEAREST_DIRECTION_1.hooked()(words.as_ptr()) },
     );
 }
 
@@ -238,7 +238,7 @@ pub(crate) fn run_bfmap_geometry_fixture_test(failure_log: &mut Option<std::fs::
 
     for &a in &tiles {
         for &b in &tiles {
-            check_tile_pair(&mut failures, map, a, b);
+            check_tile_pair(&mut failures, a, b);
         }
         check_tile_queries(&mut failures, map, a, &DIRECTIONS);
     }
@@ -347,7 +347,7 @@ pub(crate) fn run_bfmap_geometry_live_test(failure_log: &mut Option<std::fs::Fil
                 check_tile_queries(&mut failures, map, tile, &DIRECTIONS);
                 for (other_x, other_y) in [(x + 1, y), (x, y + 1), (x - 1, y - 1), (width / 2, height / 2), (width - 1 - x, height - 1 - y)] {
                     let other = bfmap::get_tile_at(map, other_x, other_y);
-                    check_tile_pair(&mut failures, map, tile, other);
+                    check_tile_pair(&mut failures, tile, other);
                 }
                 tile_cases += 1;
             }

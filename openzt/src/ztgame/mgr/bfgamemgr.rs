@@ -1,10 +1,7 @@
 //! `BFGameMgr`, `ZTGameMgr`'s base class: its own state is the elapsed simulation ticks at `+0x8`. `ZTGameMgr` overrides
 //! its virtuals (vtable `0x006350d0`) and calls these from its own.
 
-use openzt_detour::generated::{
-    bfgamemgr::{LOAD, SAVE, SET_NEW_GAME_DEFAULTS, UPDATE_SIM},
-    standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, WRITE_BYTES_TO_FILE},
-};
+use openzt_detour::generated::{bfgamemgr::{LOAD, SAVE, SET_NEW_GAME_DEFAULTS, UPDATE_SIM}, msvc_crt::FREAD as READ_BYTES_FROM_FILE, standalone::WRITE_BYTES_TO_FILE};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 

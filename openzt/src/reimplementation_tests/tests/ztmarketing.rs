@@ -19,7 +19,7 @@ use tracing::{error, info};
 
 use crate::detour_toggles;
 use crate::globals::globals;
-use crate::reimplementation_tests::battery::detour_zoo_main::CAPTURED_MARKETING_PATH;
+use crate::ztmarketing::live_support::CAPTURED_MARKETING_PATH;
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::reimplementation_tests::io_redirect;
 use crate::reimplementation_tests::NoopFailurePersistence;

@@ -389,11 +389,11 @@ fn check_lookups(failures: &mut Vec<String>) -> usize {
             let key_slot = section_address;
             let mut out = 0u32;
             let (out_address, key_address) = (&raw mut out, &raw const key_slot);
-            let search = bfconfigfile::SEARCH_CONFIG_METHOD_WITH_RESULT;
+            let search = bfconfigfile::SEARCH_CONFIG_METHOD;
             let returned = match pole {
-                Pole::Vanilla => unsafe { search.vanilla()(this as *const u32, out_address, key_address) as u32 },
+                Pole::Vanilla => unsafe { search.vanilla()(this as *const std::ffi::c_void, out_address, key_address.cast()) as u32 },
                 Pole::Port => bfconfigfile::search(this, out_address as u32, key_address as u32),
-                Pole::Hooked => unsafe { search.hooked()(this as *const u32, out_address, key_address) as u32 },
+                Pole::Hooked => unsafe { search.hooked()(this as *const std::ffi::c_void, out_address, key_address.cast()) as u32 },
             };
             (returned == out_address as u32, unsafe { out_address.read_volatile() })
         });
@@ -892,7 +892,7 @@ openztRelease = x
 /// the same order for vanilla's body, the port and the hooked address, and leave the same head. The subtree erase is
 /// also run on its own over the root.
 pub(crate) fn run_bfconfigfile_clear_sections_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use openzt_detour::generated::{ai_cls_0x404fd6::TREE_CLEAR_0X401E85, msvc_std_tree32::ERASE_SUBTREE_0X40A959};
+    use openzt_detour::generated::{msvc_std_mapbfconfigsection::CLEAR_0X401E85, msvc_std_tree32::ERASE_SUBTREE_0X40A959};
 
     let test_name = "BFCONFIGFILE_CLEAR_SECTIONS";
     let mut failures: Vec<String> = Vec::new();
@@ -918,9 +918,9 @@ pub(crate) fn run_bfconfigfile_clear_sections_test(failure_log: &mut Option<std:
                 if teardown == Teardown::Destroy {
                     blocks.push((head, bfconfigfile::TREE_NODE_SIZE));
                     match pole {
-                        Pole::Vanilla => unsafe { bfconfigfile::SECTION_MAP_DESTRUCTOR.vanilla()(this as *const u32) },
+                        Pole::Vanilla => unsafe { bfconfigfile::DESTRUCTOR_0X4AB2F7.vanilla()(this as *const std::ffi::c_void) },
                         Pole::Port => bfconfigfile::destroy_sections(this),
-                        Pole::Hooked => unsafe { bfconfigfile::SECTION_MAP_DESTRUCTOR.hooked()(this as *const u32) },
+                        Pole::Hooked => unsafe { bfconfigfile::DESTRUCTOR_0X4AB2F7.hooked()(this as *const std::ffi::c_void) },
                     }
                 } else if teardown == Teardown::EraseSubtree {
                     let root: u32 = get_from_memory(head + 4);
@@ -935,9 +935,9 @@ pub(crate) fn run_bfconfigfile_clear_sections_test(failure_log: &mut Option<std:
                     save_to_memory(this + 4, 0u32);
                 } else {
                     match pole {
-                        Pole::Vanilla => unsafe { TREE_CLEAR_0X401E85.vanilla()(this as *const u32) },
+                        Pole::Vanilla => unsafe { CLEAR_0X401E85.vanilla()(this as *const u32) },
                         Pole::Port => bfconfigfile::clear_sections(this),
-                        Pole::Hooked => unsafe { TREE_CLEAR_0X401E85.hooked()(this as *const u32) },
+                        Pole::Hooked => unsafe { CLEAR_0X401E85.hooked()(this as *const u32) },
                     }
                 }
                 let emptied = [get_from_memory::<u32>(head + 4) == 0, get_from_memory::<u32>(head + 8) == head, get_from_memory::<u32>(head + 0xc) == head];

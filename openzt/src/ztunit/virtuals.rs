@@ -12,7 +12,6 @@ use openzt_detour::generated::{
     ztmapview::VF_RETURN0 as RETURN_ZERO_TWO_ARGUMENTS,
     ztunit::{GET_RETURN_BUILDING_STRING, GET_TERRAIN_COST, INVALIDATE_TARGET, IS_NEED_SATISFIER, PICK_DEST, SHOW_GOAL_INFO},
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -25,7 +24,7 @@ use crate::{
 };
 
 /// `ZTUnit::fencesOK` (`0x612edb`), which forwards an `AL` result that `generated.rs` omits.
-pub(crate) const FENCES_OK: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32, *const bool, *const bool) -> u32> = FunctionDef::new(0x0061_2edb);
+pub(crate) use openzt_detour::generated::ztunit::FENCES_OK;
 
 /// The `std::string` `getReturnBuildingString` answers with: a lazily built copy of `""`.
 pub(crate) const RETURN_BUILDING_STRING: LazySymbol = LazySymbol { guard_rva: 0x0025_5a0c, string_rva: 0x0025_5a10, text_rva: 0x0023_8084, destructor: 0x0060_ca6f };
@@ -150,8 +149,8 @@ mod detours {
     }
 
     #[detour(FENCES_OK)]
-    unsafe extern "thiscall" fn fences_ok_detour(this: *const u32, tile: *const u32, direction: u32, penalty: *const bool, slowed: *const bool) -> u32 {
-        u32::from(unsafe { BFUnit(this as u32).fences_ok(tile as u32, direction, penalty as *mut u8, slowed as *mut u8) })
+    unsafe extern "thiscall" fn fences_ok_detour(this: *const u32, tile: *const u32, direction: u32, penalty: *const bool, slowed: *const bool) -> bool {
+        unsafe { BFUnit(this as u32).fences_ok(tile as u32, direction, penalty as *mut u8, slowed as *mut u8) }
     }
 
     #[detour(GET_TERRAIN_COST)]

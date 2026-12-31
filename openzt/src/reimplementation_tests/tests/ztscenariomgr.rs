@@ -18,7 +18,7 @@ use std::{collections::HashSet, ffi::CString, sync::Mutex};
 
 use openzt_detour::generated::{
     bfconfigfile::ATTEMPT_0,
-    bfscenariomgr::{CONSTRUCTOR, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME, LOAD_SCENARIO_0},
+    bfscenariomgr::{CONSTRUCTOR, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME_1, LOAD_SCENARIO_0},
     bfuimgr::GET_ELEMENT_0,
     standalone::{FCLOSE, FOPEN, OPERATOR_NEW},
     ztmarketingmgr::LOAD_CONFIGURATIONS,
@@ -34,12 +34,13 @@ use super::{
     ztscenariogoals::LoadedConfig,
 };
 use crate::{
+    ztmarketing::live_support::CAPTURED_MARKETING_PATH,
     detour_toggles,
     globals::globals,
     owned_strings,
     reimplementation_tests::{
         alert_recorder,
-        battery::detour_zoo_main::{run_load_live_zoo, CAPTURED_MARKETING_PATH},
+        battery::detour_zoo_main::run_load_live_zoo,
         display_message_recorder,
         harness::finish_test,
         scenario_dialog_recorder,
@@ -194,7 +195,7 @@ pub(crate) fn run_ztscenariomgr_config_getters_test(failure_log: &mut Option<std
             }
             outcomes.push(with_zt(port, || unsafe {
                 (
-                    GET_NAME.hooked()(mgr as *const u32),
+                    GET_NAME_1.hooked()(mgr as *const u32),
                     GET_EXPANSION_LOCKED.hooked()(mgr as *const u32),
                     GET_DEFAULT_EXPANSION_ID.hooked()(mgr as *const u32),
                 )

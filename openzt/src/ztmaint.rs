@@ -31,7 +31,6 @@ use openzt_detour::generated::{
     },
     ztmainttaskpool::{CLEAR, GET_EVENTS, LISTEN},
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -51,7 +50,7 @@ use crate::{
 };
 
 /// `ZTMaint::getTerrainCost` (`0x00439c73`), which returns a cost that `generated.rs` omits.
-pub(crate) const GET_TERRAIN_COST: FunctionDef<unsafe extern "thiscall" fn(*const i32, *const u32) -> i32> = FunctionDef::new(0x0043_9c73);
+pub(crate) use openzt_detour::generated::ztmaint::GET_TERRAIN_COST;
 
 /// `ZTMaintType::createEntity` allocates this many bytes.
 pub const MAINT_SIZE: u32 = 0x2c4;

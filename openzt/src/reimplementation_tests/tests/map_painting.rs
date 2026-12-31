@@ -38,8 +38,8 @@ fn can_paint(pole: Pole, tile: u32, info: u32) -> u32 {
     let this = tile as *const u32;
     match pole {
         Pole::Port => u32::from(painting::can_paint(tile, info)),
-        Pole::Vanilla => real_painting(|| unsafe { CAN_PAINT.vanilla()(this, info as i32) }),
-        Pole::Hooked => unsafe { CAN_PAINT.hooked()(this, info as i32) },
+        Pole::Vanilla => u32::from(real_painting(|| unsafe { CAN_PAINT.vanilla()(this, info as *const i32) })),
+        Pole::Hooked => u32::from(unsafe { CAN_PAINT.hooked()(this, info as *const i32) }),
     }
 }
 
@@ -57,8 +57,8 @@ fn paint_cell(pole: Pole, map: u32, info: u32) -> u32 {
     match pole {
         Pole::Port => u32::from(painting::paint_cell(map, info)),
         // Only `AL` is set.
-        Pole::Vanilla => real_painting(|| unsafe { PAINT_CELL.vanilla()(this, info as i32, true) } & 0xff),
-        Pole::Hooked => unsafe { PAINT_CELL.hooked()(this, info as i32, true) & 0xff },
+        Pole::Vanilla => u32::from(real_painting(|| unsafe { PAINT_CELL.vanilla()(this, info as *const i32, true) })),
+        Pole::Hooked => u32::from(unsafe { PAINT_CELL.hooked()(this, info as *const i32, true) }),
     }
 }
 
@@ -224,10 +224,10 @@ pub(crate) fn run_map_painting_fixture_test(failure_log: &mut Option<std::fs::Fi
 /// `canPaint` of every terrain type on every live tile.
 fn live_can_paint(checks: &mut Checks, tiles: &[u32], infos: &[u32]) {
     let pairs = || tiles.iter().flat_map(|&tile| infos.iter().map(move |&info| (tile, info)));
-    let vanilla: Vec<u32> = real_painting(|| pairs().map(|(tile, info)| unsafe { CAN_PAINT.vanilla()(tile as *const u32, info as i32) }).collect());
+    let vanilla: Vec<u32> = real_painting(|| pairs().map(|(tile, info)| u32::from(unsafe { CAN_PAINT.vanilla()(tile as *const u32, info as *const i32) })).collect());
     for ((tile, info), vanilla) in pairs().zip(vanilla) {
         let port = u32::from(painting::can_paint(tile, info));
-        let hooked = unsafe { CAN_PAINT.hooked()(tile as *const u32, info as i32) };
+        let hooked = u32::from(unsafe { CAN_PAINT.hooked()(tile as *const u32, info as *const i32) });
         checks.compare(|| format!("canPaint(live tile {tile:#x}, info {info:#x})"), vanilla, port, hooked);
     }
 }

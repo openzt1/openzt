@@ -17,16 +17,13 @@ use glam::IVec3;
 use openzt_detour::{
     generated::{
         bflog::LOG_MESSAGE,
-        bfsndmgr::{ACQUIRE, ATTEMPT_0, GET_SCREEN_CENTER},
-        sndsound::{
-            ATTEMPT, DESTRUCTOR_1, IS_PLAYING, PLAY_LOOPED_1, RELEASE, SET_BASE_ATTENUATION, SET_FADE_ATTENUATION, SET_VOLUME, STOP,
-            VALID,
-        },
+        bfsndmgr::GET_SCREEN_CENTER,
+        dx8sndmgr::ATTEMPT as MANAGER_ATTEMPT,
+        sndsound::{ATTEMPT, DESTRUCTOR_1, IS_PLAYING, PLAY_LOOPED_1, RELEASE, SET_BASE_ATTENUATION, SET_FADE_ATTENUATION, SET_VOLUME, STOP, VALID},
         sndutil::COMPUTE_VOLUME_AND_PAN,
         soundgroup::PLAY,
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -93,9 +90,8 @@ const SOUND_GROUP_SOURCE_RVA: u32 = 0x0065_3454 - 0x40_0000;
 const SOUND_NOT_FOUND_RVA: u32 = 0x0065_3474 - 0x40_0000;
 const DELTA_LOG_RVA: u32 = 0x0063_8054 - 0x40_0000;
 
-/// `BFSndMgr::acquire` answers what `attempt` answers; the `generated.rs` entry is `void`.
-pub(crate) const ACQUIRE_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const i8) -> u32> =
-    FunctionDef::new(ACQUIRE.address);
+/// `BFSndMgr::acquire`, which answers what `attempt` answers.
+pub(crate) use openzt_detour::generated::bfsndmgr::ACQUIRE;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -290,8 +286,8 @@ fn names_a_wave(name: &[u8]) -> bool {
 }
 
 /// `BFSndMgr::acquire` (`0x005fed6a`): `attempt` through the manager's vtable.
-pub(crate) fn base_manager_acquire(manager: u32, sound: u32, name: *const i8) -> u32 {
-    call_2(manager, manager_slots::ATTEMPT, sound, name as u32)
+pub(crate) fn base_manager_acquire(manager: u32, sound: u32, name: *const i8) -> bool {
+    low_byte_bool(call_2(manager, manager_slots::ATTEMPT, sound, name as u32))
 }
 
 /// `DX8SndMgr::attempt` (`0x004070b0`): loads `name` into `sound`, unless there is no DirectSound device.
@@ -447,12 +443,12 @@ mod detours {
         sndsound::set_fade_attenuation(this as u32, attenuation);
     }
 
-    #[detour(ACQUIRE_WITH_RESULT)]
-    unsafe extern "thiscall" fn acquire_detour(this: *const u32, sound: *const u32, name: *const i8) -> u32 {
+    #[detour(ACQUIRE)]
+    unsafe extern "thiscall" fn acquire_detour(this: *const u32, sound: *const u32, name: *const i8) -> bool {
         base_manager_acquire(this as u32, sound as u32, name)
     }
 
-    #[detour(ATTEMPT_0)]
+    #[detour(MANAGER_ATTEMPT)]
     unsafe extern "thiscall" fn manager_attempt_detour(this: *const u32, sound: *const u32, name: *const i8) -> bool {
         dx8_manager_attempt(this as u32, sound as u32, name)
     }

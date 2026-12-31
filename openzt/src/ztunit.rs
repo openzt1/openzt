@@ -1559,7 +1559,7 @@ impl ZTUnit {
 }
 
 /// Local `FunctionDef` for `ZTUnit::debugCheckHabitat_0x61315b` (`0x0061315b`, not yet in `generated.rs`).
-pub(crate) const DEBUG_CHECK_HABITAT: openzt_detour::FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = openzt_detour::FunctionDef::new(0x0061315b);
+pub(crate) use openzt_detour::generated::ztunit::DEBUG_CHECK_HABITAT_0X61315B;
 
 #[detour_mod]
 mod unit_detours {
@@ -1834,9 +1834,9 @@ mod unit_detours {
         ZTUnit(this as u32).validate_tank_position();
     }
 
-    #[detour(DEBUG_CHECK_HABITAT)]
-    unsafe extern "thiscall" fn debug_check_habitat(this: *const u32) -> bool {
-        ZTUnit(this as u32).debug_check_habitat()
+    #[detour(DEBUG_CHECK_HABITAT_0X61315B)]
+    unsafe extern "thiscall" fn debug_check_habitat(this: *const u32) -> u32 {
+        u32::from(ZTUnit(this as u32).debug_check_habitat())
     }
 
     /// Live-test access to the real vanilla bodies.

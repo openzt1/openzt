@@ -28,13 +28,13 @@
 //! `clear`/`nameLoadedHabitats` free them. Every allocation here goes through `PoolAlloc` as well.
 
 use openzt_detour::generated::{
+    msvc_crt::FREAD as READ_BYTES_FROM_FILE,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
-    standalone::DEALLOCATE as READ_BYTES_FROM_FILE,
-    zttankexhibit::{
-        DRAIN as ZTTANKEXHIBIT_DRAIN, FILL as ZTTANKEXHIBIT_FILL, SET_TANK_HEIGHT as ZTTANKEXHIBIT_SET_TANK_HEIGHT,
-        SET_WATER_LEVEL as ZTTANKEXHIBIT_SET_WATER_LEVEL, SET_WATER_PURITY as ZTTANKEXHIBIT_SET_WATER_PURITY,
-    },
     ztshowmgr::GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO,
+    zttankexhibit::{
+        DRAIN as ZTTANKEXHIBIT_DRAIN, FILL as ZTTANKEXHIBIT_FILL, SET_TANK_HEIGHT as ZTTANKEXHIBIT_SET_TANK_HEIGHT, SET_WATER_LEVEL as ZTTANKEXHIBIT_SET_WATER_LEVEL,
+        SET_WATER_PURITY as ZTTANKEXHIBIT_SET_WATER_PURITY,
+    },
 };
 
 use super::zthabitatmgr::ZTHabitatMgr;

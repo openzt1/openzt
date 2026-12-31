@@ -78,15 +78,19 @@ fn is_available(entity_type: u32) -> bool {
 }
 
 /// The place in `zoo.types('scenery')` of a type which a load leaves locked, unlike those which the zoo's research or the
-/// player's rewards unlock.
+/// player's rewards unlock. The type is left available, for a script to lock. Earlier loads in the process have already
+/// locked every such type, so it cannot be picked from those available now.
 fn type_a_load_leaves_locked(failures: &mut Vec<String>) -> Option<usize> {
     let types = types_of_class("scenery");
     let available: Vec<bool> = types.iter().map(|&entity_type| is_available(entity_type)).collect();
     types.iter().for_each(|&entity_type| set_available(entity_type, false));
     let locked: Vec<bool> = types.iter().map(|&entity_type| !is_available(entity_type)).collect();
     load(failures, 1);
-    let found = (0..types.len()).find(|&index| available[index] && locked[index] && !is_available(types[index]));
+    let found = (0..types.len()).find(|&index| locked[index] && !is_available(types[index]));
     types.iter().zip(available).for_each(|(&entity_type, was)| set_available(entity_type, was));
+    if let Some(index) = found {
+        set_available(types[index], true);
+    }
     found.map(|index| index + 1)
 }
 

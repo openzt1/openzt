@@ -470,7 +470,7 @@ pub(crate) fn run_gxlleanim_uninitialized_copy_live_test(failure_log: &mut Optio
 /// `msvc_std_vector_deleter::VECTOR_DELETER`) across `.vanilla()`, `gxlleanim::destruct_anim_deleting`, and
 /// `.hooked()` for both `flags = 0` (in-place) and `flags = 1` (heap-allocated via `operator new`).
 pub(crate) fn run_gxlleanim_deleting_dtor_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use openzt_detour::generated::{msvc_std_vector_deleter::VECTOR_DELETER, standalone::OPERATOR_NEW};
+    use openzt_detour::generated::{gxlleanim::SCALAR_DELETING_DESTRUCTOR_0X60E4F5, standalone::OPERATOR_NEW};
     use crate::reimplementation_tests::{delete_recorder, harness::with_ports_off};
 
     let mut failures = Vec::new();
@@ -499,10 +499,10 @@ pub(crate) fn run_gxlleanim_deleting_dtor_live_test(failure_log: &mut Option<std
                     let buffer = build_anim(anim, capacity, frames, is_held.then_some(&resource));
                     let captured = delete_recorder::capture(|| match pole {
                         Pole::Vanilla => with_ports_off(&["gxlleanim", "std_vectors"], || unsafe {
-                            VECTOR_DELETER.vanilla()(anim as *const c_void, flags) as u32
+                            SCALAR_DELETING_DESTRUCTOR_0X60E4F5.vanilla()(anim as *const u32, flags) as u32
                         }),
                         Pole::Port => gxlleanim::destruct_anim_deleting(anim, flags),
-                        Pole::Hooked => unsafe { VECTOR_DELETER.hooked()(anim as *const c_void, flags) as u32 },
+                        Pole::Hooked => unsafe { SCALAR_DELETING_DESTRUCTOR_0X60E4F5.hooked()(anim as *const u32, flags) as u32 },
                     });
                     let words = if flags == 0 { Some(anim_words(anim, buffer)) } else { None };
                     match captured {

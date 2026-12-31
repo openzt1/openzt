@@ -15,8 +15,8 @@ use openzt_detour::generated::{
 
 use super::map_writers::{check, filled_vector, stock_freelist, Checks, Map, Pole, TILE_WORDS};
 use crate::bfentity::{geometry::world_map, APP, APP_GUARD, APP_GUARD_INIT};
-use crate::bfmap::{self, GET_ALL_POSITION_NEIGHBORS, VIRTUAL_TO_WORLD_WITH_RESULT};
-use crate::bftile::{self, CAN_CHANGE_ELEVATION_WITH_RESULT};
+use crate::bfmap::{self, GET_ALL_NEIGHBORS_0X420E06, VIRTUAL_TO_WORLD};
+use crate::bftile::{self, CAN_CHANGE_ELEVATION};
 use crate::globals::globals;
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::finish_test;
@@ -120,16 +120,16 @@ fn has_unit(pole: Pole, tile: u32, rect: [i32; 4]) -> bool {
 fn can_change_elevation(pole: Pole, tile: u32) -> bool {
     match pole {
         Pole::Port => bftile::can_change_elevation(tile),
-        Pole::Vanilla => unsafe { CAN_CHANGE_ELEVATION_WITH_RESULT.vanilla()(tile as *const u32) },
-        Pole::Hooked => unsafe { CAN_CHANGE_ELEVATION_WITH_RESULT.hooked()(tile as *const u32) },
+        Pole::Vanilla => unsafe { CAN_CHANGE_ELEVATION.vanilla()(tile as *const std::ffi::c_void) },
+        Pole::Hooked => unsafe { CAN_CHANGE_ELEVATION.hooked()(tile as *const std::ffi::c_void) },
     }
 }
 
 fn can_change_shape(pole: Pole, tile: u32) -> u32 {
     match pole {
         Pole::Port => u32::from(bftile::can_change_shape(tile)),
-        Pole::Vanilla => unsafe { CAN_CHANGE_SHAPE.vanilla()(tile as *const u32) & 0xff },
-        Pole::Hooked => unsafe { CAN_CHANGE_SHAPE.hooked()(tile as *const u32) & 0xff },
+        Pole::Vanilla => u32::from(unsafe { CAN_CHANGE_SHAPE.vanilla()(tile as *const u32) }),
+        Pole::Hooked => u32::from(unsafe { CAN_CHANGE_SHAPE.hooked()(tile as *const u32) }),
     }
 }
 
@@ -155,8 +155,8 @@ fn selection_for_drawing(pole: Pole, map: u32) -> (i32, i32, i32) {
 fn tile_in_selection(pole: Pole, map: u32, tile: u32) -> i32 {
     match pole {
         Pole::Port => i32::from(bfmap::tile_in_selection(map, tile)),
-        Pole::Vanilla => unsafe { TILE_IN_SELECTION.vanilla()(map as *const u32, tile as *const u32) & 0xff },
-        Pole::Hooked => unsafe { TILE_IN_SELECTION.hooked()(map as *const u32, tile as *const u32) & 0xff },
+        Pole::Vanilla => i32::from(unsafe { TILE_IN_SELECTION.vanilla()(map as *const u32, tile as *const u32) }),
+        Pole::Hooked => i32::from(unsafe { TILE_IN_SELECTION.hooked()(map as *const u32, tile as *const u32) }),
     }
 }
 
@@ -204,12 +204,12 @@ fn virtual_to_world(pole: Pole, map: u32, screen: [i32; 3]) -> ([i32; 3], bool) 
     match pole {
         Pole::Port => (bfmap::virtual_to_world(map, screen), true),
         Pole::Vanilla => {
-            let returned = unsafe { VIRTUAL_TO_WORLD_WITH_RESULT.vanilla()(map as *const u32, out.as_mut_ptr(), screen.as_ptr()) };
-            (out, std::ptr::eq(returned, out.as_ptr()))
+            let returned = unsafe { VIRTUAL_TO_WORLD.vanilla()(map as *const u32, out.as_mut_ptr().cast(), screen.as_ptr().cast()) };
+            (out, std::ptr::eq(returned, out.as_ptr().cast()))
         }
         Pole::Hooked => {
-            let returned = unsafe { VIRTUAL_TO_WORLD_WITH_RESULT.hooked()(map as *const u32, out.as_mut_ptr(), screen.as_ptr()) };
-            (out, std::ptr::eq(returned, out.as_ptr()))
+            let returned = unsafe { VIRTUAL_TO_WORLD.hooked()(map as *const u32, out.as_mut_ptr().cast(), screen.as_ptr().cast()) };
+            (out, std::ptr::eq(returned, out.as_ptr().cast()))
         }
     }
 }
@@ -220,8 +220,8 @@ fn check_all_position_neighbors(checks: &mut Checks, map: u32, position: [i32; 3
         let out = out as *mut u32;
         match pole {
             Pole::Port => bfmap::write_all_position_neighbors(out as u32, position, dz),
-            Pole::Vanilla => assert_eq!(unsafe { GET_ALL_POSITION_NEIGHBORS.vanilla()(map_pointer, out, position.as_ptr(), dz) }, out),
-            Pole::Hooked => assert_eq!(unsafe { GET_ALL_POSITION_NEIGHBORS.hooked()(map_pointer, out, position.as_ptr(), dz) }, out),
+            Pole::Vanilla => assert_eq!(unsafe { GET_ALL_NEIGHBORS_0X420E06.vanilla()(map_pointer, out.cast(), position.as_ptr().cast(), dz) }, out.cast()),
+            Pole::Hooked => assert_eq!(unsafe { GET_ALL_NEIGHBORS_0X420E06.hooked()(map_pointer, out.cast(), position.as_ptr().cast(), dz) }, out.cast()),
         }
     }));
 }

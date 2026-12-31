@@ -20,25 +20,23 @@
 
 use std::ffi::{CStr, c_void};
 
-use openzt_detour::{
-    generated::{
-        bfscenariomgr::{ADD_GOAL, CLEAR_GOALS, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME},
-        bfuimgr::CONFIRM_DIALOG_0,
-        bfworldmgr::{INIT_UNLOCKED_ENTITIES, UNLOCK_ENTITY},
-        standalone::{FCLOSE, FOPEN, OPERATOR_DELETE, OPERATOR_NEW},
-        uicontrol::SET_ANIMATION,
-        zoostatus::RESET_FINANCE_INFO,
-        ztgamemgr::{ADD_CASH as GAME_MGR_ADD_CASH, OVERRIDE_NEW_GAME_DEFAULTS},
-        ztmarketingmgr::{CLEAR_CONFIGURATIONS, LOAD_CONFIGURATIONS},
-        ztresearchmgr::{CLEAR_BRANCHES, LOAD_BRANCHES},
-        ztscenariogoal::CREATE as CREATE_GOAL,
-        ztscenariotimer::CONSTRUCTOR as TIMER_CONSTRUCTOR,
-        ztui_expansionselect::{SET_EXPANSION_ID},
-        ztscenariomgr::COMMON_SETUP,
-        ztui_gameopts::{LOAD_FILE, STOP_GAME},
-        ztui_general::HIDE_ALL_LAYOUTS,
-        ztworldmgr::{ADD_AMBIENT_EFFECT, GUESTICIDE, HEAL_ALL_FENCES, RESET_ANIMAL_COUNTS, RESET_GUESTS_WITHOUT_REMOVING, RESET_SCENERY},
-    },
+use openzt_detour::generated::{
+    bfscenariomgr::{ADD_GOAL, CLEAR_GOALS, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME_1},
+    bfuimgr::CONFIRM_DIALOG_0,
+    bfworldmgr::{INIT_UNLOCKED_ENTITIES, UNLOCK_ENTITY},
+    standalone::{FCLOSE, FOPEN, OPERATOR_DELETE, OPERATOR_NEW},
+    uicontrol::SET_ANIMATION,
+    zoostatus::RESET_FINANCE_INFO,
+    ztgamemgr::{ADD_CASH as GAME_MGR_ADD_CASH, OVERRIDE_NEW_GAME_DEFAULTS},
+    ztmarketingmgr::{CLEAR_CONFIGURATIONS, LOAD_CONFIGURATIONS},
+    ztresearchmgr::{CLEAR_BRANCHES, LOAD_BRANCHES},
+    ztscenariogoal::CREATE as CREATE_GOAL,
+    ztscenariomgr::COMMON_SETUP,
+    ztscenariotimer::CONSTRUCTOR as TIMER_CONSTRUCTOR,
+    ztui_expansionselect::SET_EXPANSION_ID,
+    ztui_gameopts::{LOAD_FILE, STOP_GAME},
+    ztui_general::HIDE_ALL_LAYOUTS,
+    ztworldmgr::{ADD_AMBIENT_EFFECT, GUESTICIDE, HEAL_ALL_FENCES, RESET_ANIMAL_COUNTS, RESET_GUESTS_WITHOUT_REMOVING, RESET_SCENERY},
 };
 
 use super::display::{multi_trigger, restore_ui, set_icons};
@@ -532,7 +530,7 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
         enable_all_expansions();
     }
 
-    let name = unsafe { GET_NAME.hooked()(this as *const u32) };
+    let name = unsafe { GET_NAME_1.hooked()(this as *const u32) };
     let disable_from = |keep: Option<u32>| unsafe {
         let (_, count) = expansion_entries();
         for index in 2..count {
@@ -793,7 +791,7 @@ mod ztscenariomgr_detours {
             unsafe { common_setup(this as u32, section as u32, key as u32) }
         }
 
-        #[detour(GET_NAME)]
+        #[detour(GET_NAME_1)]
         unsafe extern "thiscall" fn get_name_detour(this: *const u32) -> i32 {
             unsafe { scenario_name(this as u32) }
         }

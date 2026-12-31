@@ -197,9 +197,9 @@ fn check_within_ava(failures: &mut Vec<String>, tile: u32, habitat: u32) {
     compare(
         failures,
         &format!("tileWithinAVA({tile:#x}, {habitat:#x})"),
-        low_byte_bool(unsafe { TILE_WITHIN_AVA.vanilla()(tile as i32, habitat as i32) }),
+        unsafe { TILE_WITHIN_AVA.vanilla()(tile as i32, habitat as i32) },
         leaf_queries::tile_within_ava(tile, habitat),
-        low_byte_bool(unsafe { TILE_WITHIN_AVA.hooked()(tile as i32, habitat as i32) }),
+        unsafe { TILE_WITHIN_AVA.hooked()(tile as i32, habitat as i32) },
     );
 }
 

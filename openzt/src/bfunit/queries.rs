@@ -456,8 +456,8 @@ mod detours {
     }
 
     #[detour(FENCES_OK)]
-    unsafe extern "thiscall" fn fences_ok(this: *const u32, tile: *const u32, direction: u32, penalty: *const bool, slowed: *const bool) -> u32 {
-        u32::from(unsafe { BFUnit(this as u32).fences_ok(tile as u32, direction, penalty as *mut u8, slowed as *mut u8) })
+    unsafe extern "thiscall" fn fences_ok(this: *const u32, tile: *const u32, direction: u32, penalty: *const bool, slowed: *const bool) -> bool {
+        unsafe { BFUnit(this as u32).fences_ok(tile as u32, direction, penalty as *mut u8, slowed as *mut u8) }
     }
 
     #[detour(GET_COST)]
@@ -524,7 +524,7 @@ mod detours {
             unsafe { super::CAN_IGNORE_BLOCKING_DETOUR.call(this as *const u32, tile) }
         }
         pub(crate) fn fences_ok(this: u32, tile: u32, direction: u32, penalty: &mut u8, slowed: &mut u8) -> u32 {
-            unsafe { super::FENCES_OK_DETOUR.call(this as *const u32, tile as *const u32, direction, penalty as *mut u8 as *const bool, slowed as *mut u8 as *const bool) }
+            unsafe { super::FENCES_OK_DETOUR.call(this as *const u32, tile as *const u32, direction, penalty as *mut u8 as *const bool, slowed as *mut u8 as *const bool) as u32 }
         }
         pub(crate) fn get_cost(this: u32, tile: u32) -> i32 {
             unsafe { super::GET_COST_DETOUR.call(this as *const u32, tile as *const u32) as i32 }

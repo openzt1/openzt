@@ -25,7 +25,6 @@ use openzt_detour::generated::{
     gxmixer::{DRAW as MIXER_DRAW, GET_LLE},
     gxpalettemap::SET_PIXEL_FORMAT_0,
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 use windows::Win32::System::SystemInformation::GetTickCount;
@@ -99,11 +98,11 @@ const SELECTION_LARGE_RVA: u32 = 0x0024_31c0;
 const SELECTION_CLOCK_RVA: u32 = 0x0023_b9b8;
 
 /// `GXLLE::draw`, which `generated.rs` lacks.
-const LLE_DRAW: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32, i32, i32, u32, i32, u32) -> u32> = FunctionDef::new(0x0043_2710);
+use openzt_detour::generated::gxlle::DRAW as LLE_DRAW;
 /// `GXMixer::drawBlended`, which `generated.rs` lacks.
-const MIXER_DRAW_BLENDED: FunctionDef<unsafe extern "thiscall" fn(u32, u32, i32, i32, i32, f32)> = FunctionDef::new(0x0061_cf06);
+use openzt_detour::generated::gxmixer::DRAW_BLENDED as MIXER_DRAW_BLENDED;
 /// `GXPaletteMap::createNewColors`, which `generated.rs` lacks.
-const CREATE_NEW_COLORS: FunctionDef<unsafe extern "thiscall" fn(u32, u32)> = FunctionDef::new(0x004e_bcbf);
+use openzt_detour::generated::gxpalettemap::CREATE_NEW_COLORS;
 
 /// A field of sprite frame data, which starts at any byte offset.
 fn unaligned<T: Copy>(address: u32) -> T {
@@ -206,7 +205,7 @@ pub(crate) unsafe fn draw_blended(this: u32, canvas: u32, x: i32, y: i32, zoom: 
     if byte(this + VISIBLE) != 0 {
         unsafe { call_replace_colors(this) };
         if (0.0..=1.0).contains(&alpha) {
-            unsafe { MIXER_DRAW_BLENDED.original()(this + MIXER, canvas, x, y, zoom, alpha) };
+            unsafe { MIXER_DRAW_BLENDED.original()((this + MIXER) as *const u32, canvas as *const u32, x, y, zoom, alpha) };
         }
     }
     unsafe { draw_ai_info_if_on(this, canvas, x, y, zoom) };
@@ -295,7 +294,7 @@ unsafe fn black_shadow_palette(mixer: u32) -> u32 {
         unsafe {
             let source = graphics_palette(word(gxmixer::get_anim(mixer) + ANIM_PALETTE));
             SET_PIXEL_FORMAT_0.original()(palette as *const _, (source + 4) as *const u8);
-            CREATE_NEW_COLORS.original()(palette, word(source + PALETTE_COLOR_COUNT));
+            CREATE_NEW_COLORS.original()(palette as *const std::ffi::c_void, word(source + PALETTE_COLOR_COUNT) as i32);
             for color in 0..word(source + PALETTE_COLOR_COUNT) {
                 save_to_memory(word(palette + PALETTE_COLORS) + color * 4, 0u32);
             }
@@ -406,7 +405,7 @@ pub(crate) unsafe fn draw_underwater_section(this: u32, canvas: u32, zoom: i32, 
     let y = screen[1].wrapping_sub(get_from_memory(map + VIEW_Y));
     let palette = graphics_palette(word(anim + ANIM_PALETTE));
     if word(image) != 0 {
-        unsafe { LLE_DRAW.original()(image, canvas, palette, x, y, byte(mixer + MIXER_FLIP) as u32, zoom, tint) };
+        unsafe { LLE_DRAW.original()(image as *const u32, canvas as *const u32, palette as *const std::ffi::c_void, x, y, byte(mixer + MIXER_FLIP) != 0, zoom as i32, tint as *const u8) };
     }
 }
 

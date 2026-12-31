@@ -5,7 +5,7 @@
 //! operations, detoured in [`crate::std_containers`]. [`VanillaString`] is a temporary one owned by Rust.
 //! Buffers always come from and return to vanilla's allocator ([`crate::vanilla_pool`]).
 
-use openzt_detour::generated::standalone::EXIT_APPLICATION_GRACEFULLY;
+use openzt_detour::generated::msvc_crt::ABORT;
 
 use crate::{
     std_vectors,
@@ -15,7 +15,7 @@ use crate::{
 
 /// What vanilla's string and vector growth paths do on a length error: its runtime's `abort`.
 fn length_error() -> ! {
-    unsafe { EXIT_APPLICATION_GRACEFULLY.original()() };
+    unsafe { ABORT.original()() };
     std::process::abort()
 }
 

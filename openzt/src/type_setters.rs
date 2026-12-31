@@ -5,7 +5,6 @@
 //! The changes themselves stay virtual calls into the type: `setAvailable` (`+0x3c`) and `changeCharacteristic`
 //! (`+0x4c`), which takes `(characteristic, value, mode)`.
 
-use std::ffi::c_void;
 
 use openzt_detour::generated::{
     standalone::{
@@ -277,23 +276,23 @@ mod detours {
     }
 
     #[detour(SET_GENUS_CHARACTERISTIC)]
-    unsafe extern "cdecl" fn set_genus_characteristic_detour(genus: i32, characteristic: i32, value: i32, mode: i8) -> bool {
-        set_genus_characteristic(genus, characteristic, value, i32::from(mode))
+    unsafe extern "cdecl" fn set_genus_characteristic_detour(genus: i32, characteristic: i32, value: i32, mode: i32) -> bool {
+        set_genus_characteristic(genus, characteristic, value, i32::from(mode as i8))
     }
 
     #[detour(SET_FAMILY_CHARACTERISTIC)]
-    unsafe extern "cdecl" fn set_family_characteristic_detour(family: i32, characteristic: i32, value: i32, mode: i8) -> bool {
-        set_family_characteristic(family, characteristic, value, i32::from(mode))
+    unsafe extern "cdecl" fn set_family_characteristic_detour(family: i32, characteristic: i32, value: i32, mode: i32) -> bool {
+        set_family_characteristic(family, characteristic, value, i32::from(mode as i8))
     }
 
     #[detour(SET_FOOD_CHARACTERISTIC)]
-    unsafe extern "cdecl" fn set_food_characteristic_detour(family: i32, characteristic: i32, value: i32, mode: u32) -> bool {
-        set_food_characteristic(family, characteristic, value, mode as i32)
+    unsafe extern "cdecl" fn set_food_characteristic_detour(family: i32, characteristic: i32, value: i32, mode: i32) -> bool {
+        set_food_characteristic(family, characteristic, value, mode)
     }
 
     #[detour(SET_ENTITY_CHARACTERISTIC)]
-    unsafe extern "cdecl" fn set_entity_characteristic_detour(id: i32, characteristic: i32, value: i32, mode: u8) -> bool {
-        set_entity_characteristic(id, characteristic, value, i32::from(mode))
+    unsafe extern "cdecl" fn set_entity_characteristic_detour(id: i32, characteristic: i32, value: i32, mode: i32) -> bool {
+        set_entity_characteristic(id, characteristic, value, i32::from(mode as u8))
     }
 
     #[detour(SET_EFFECT_DISCOUNT)]
@@ -303,8 +302,8 @@ mod detours {
 
     // Only `AL` of the return value is meaningful; the entry types it as a pointer.
     #[detour(MGR_SET_EFFECT_DISCOUNT)]
-    unsafe extern "thiscall" fn mgr_set_effect_discount_detour(this: *const u32, effect_kind: i32, discount_percent: i32) -> *const i16 {
-        set_program_discount(this as *const ZTResearchMgr, effect_kind, discount_percent) as usize as *const c_void as *const i16
+    unsafe extern "thiscall" fn mgr_set_effect_discount_detour(this: *const u32, effect_kind: i32, discount_percent: i32) -> bool {
+        set_program_discount(this as *const ZTResearchMgr, effect_kind, discount_percent)
     }
 }
 

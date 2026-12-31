@@ -643,8 +643,8 @@ mod detours {
     use super::*;
 
     #[detour(ADJUST_CELL)]
-    unsafe extern "thiscall" fn adjust_cell_detour(this: *const u32, level: i32, stepwise: bool) -> u32 {
-        u32::from(adjust_cell(this as u32, level, stepwise))
+    unsafe extern "thiscall" fn adjust_cell_detour(this: *const u32, level: i32, stepwise: bool) -> bool {
+        adjust_cell(this as u32, level, stepwise)
     }
 
     #[detour(ADJUST_CELL_HEIGHT)]
@@ -673,13 +673,13 @@ mod detours {
     }
 
     #[detour(ADJUST_CORNER)]
-    unsafe extern "thiscall" fn adjust_corner_detour(this: *const u32, corner: u32, level: i32, map: *const u32, mode: u32) -> u32 {
-        u32::from(adjust_corner(this as u32, corner as i32, level, map as u32, mode))
+    unsafe extern "thiscall" fn adjust_corner_detour(this: *const u32, corner: i32, level: i32, map: *const u32, mode: i32) -> bool {
+        adjust_corner(this as u32, corner, level, map as u32, mode as u32)
     }
 
     #[detour(SET_CORNER_ELEVATION)]
-    unsafe extern "thiscall" fn set_corner_elevation_detour(this: *const u32, corner: u32, level: i32, map: *const u32, mode: u32) -> u32 {
-        u32::from(set_corner_elevation(this as u32, corner as i32, level, map as u32, mode))
+    unsafe extern "thiscall" fn set_corner_elevation_detour(this: *const u32, corner: i32, level: i32, map: *const u32, mode: i32) -> bool {
+        set_corner_elevation(this as u32, corner, level, map as u32, mode as u32)
     }
 
     #[detour(RAISE)]

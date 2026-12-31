@@ -20,10 +20,9 @@ use std::{
 
 use glam::IVec3;
 use openzt_detour::generated::{
-    bfsndmgr::{ATTEMPT_0, GET_SCREEN_CENTER},
-    sndsound::{
-        ATTEMPT, DESTRUCTOR_1, IS_PLAYING, PLAY_LOOPED_1, RELEASE, SET_BASE_ATTENUATION, SET_FADE_ATTENUATION, SET_VOLUME, STOP, VALID,
-    },
+    bfsndmgr::GET_SCREEN_CENTER,
+    dx8sndmgr::ATTEMPT as MANAGER_ATTEMPT,
+    sndsound::{ATTEMPT, DESTRUCTOR_1, IS_PLAYING, PLAY_LOOPED_1, RELEASE, SET_BASE_ATTENUATION, SET_FADE_ATTENUATION, SET_VOLUME, STOP, VALID},
     sndutil::COMPUTE_VOLUME_AND_PAN,
     soundgroup::PLAY,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
@@ -36,7 +35,7 @@ use crate::{
         fake_object::{class, FakeObject},
         harness::finish_test,
     },
-    sound::{self, live_support, sndsound, Sound, ACQUIRE_WITH_RESULT},
+    sound::{self, live_support, sndsound, Sound, ACQUIRE},
     util::{function_at, get_from_memory, low_byte_bool, save_to_memory},
 };
 
@@ -364,9 +363,9 @@ fn check_managers(failures: &mut Vec<String>) {
             take_calls();
             let (this, target) = (manager.addr() as *const u32, sound.addr() as *const u32);
             let result = match pole {
-                Pole::Vanilla => unsafe { ACQUIRE_WITH_RESULT.vanilla()(this, target, name) },
+                Pole::Vanilla => unsafe { ACQUIRE.vanilla()(this, target, name) },
                 Pole::Port => sound::base_manager_acquire(manager.addr(), sound.addr(), name),
-                Pole::Hooked => unsafe { ACQUIRE_WITH_RESULT.hooked()(this, target, name) },
+                Pole::Hooked => unsafe { ACQUIRE.hooked()(this, target, name) },
             };
             (result, take_calls())
         });
@@ -377,9 +376,9 @@ fn check_managers(failures: &mut Vec<String>) {
                 take_calls();
                 let (this, target) = (manager.addr() as *const u32, sound.addr() as *const u32);
                 let result = match pole {
-                    Pole::Vanilla => unsafe { ATTEMPT_0.vanilla()(this, target, name) },
+                    Pole::Vanilla => unsafe { MANAGER_ATTEMPT.vanilla()(this, target, name) },
                     Pole::Port => sound::dx8_manager_attempt(manager.addr(), sound.addr(), name),
-                    Pole::Hooked => unsafe { ATTEMPT_0.hooked()(this, target, name) },
+                    Pole::Hooked => unsafe { MANAGER_ATTEMPT.hooked()(this, target, name) },
                 };
                 (result, take_calls())
             });
@@ -539,9 +538,9 @@ fn check_real_sound(failures: &mut Vec<String>, manager: u32) {
             let attempted = if through_manager {
                 let (this, target) = (manager as *const u32, sound as *const u32);
                 match pole {
-                    Pole::Vanilla => unsafe { ATTEMPT_0.vanilla()(this, target, name) },
+                    Pole::Vanilla => unsafe { MANAGER_ATTEMPT.vanilla()(this, target, name) },
                     Pole::Port => sound::dx8_manager_attempt(manager, sound, name),
-                    Pole::Hooked => unsafe { ATTEMPT_0.hooked()(this, target, name) },
+                    Pole::Hooked => unsafe { MANAGER_ATTEMPT.hooked()(this, target, name) },
                 }
             } else {
                 attempt(pole, sound, manager, name)

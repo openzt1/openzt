@@ -287,8 +287,8 @@ mod detours {
     use super::*;
 
     #[detour(ADD_UNIT)]
-    unsafe extern "thiscall" fn add_unit_detour(this: *const u32, unit: *const u32) -> u32 {
-        u32::from(add_unit(this as u32, unit as u32))
+    unsafe extern "thiscall" fn add_unit_detour(this: *const u32, unit: *const u32) -> bool {
+        add_unit(this as u32, unit as u32)
     }
 
     #[detour(REMOVE_UNIT)]

@@ -2,7 +2,7 @@
 //! against the live singleton. See each test's doc comment for why these deliberately do *not*
 //! also diff against the real `START`/`UPDATE.original()`.
 
-use openzt_detour::{generated::ztadvterrainmgr::SET_AUX_IMAGE, FunctionDef};
+use openzt_detour::{generated::ztadvterrainmgr::SET_AUX_IMAGE};
 use proptest::prelude::*;
 use std::ffi::c_void;
 use std::io::Write;
@@ -16,8 +16,8 @@ use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_pool;
 use crate::ztadvterrainmgr::live_support;
 
-const VECTOR_ERASE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, u32) -> u32> = FunctionDef::new(0x004a_ee25);
-const VECTOR_PUSH_BACK: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32)> = FunctionDef::new(0x004a_f7af);
+use openzt_detour::generated::msvc_std_vectorimagewithoffset::ERASE_0X4AEE25;
+use openzt_detour::generated::msvc_std_vectorimagewithoffset::PUSH_BACK_0X4AF7AF;
 
 const PIECE_SIZE: u32 = 0xc;
 const IMAGE_WORDS: usize = 12;
@@ -200,15 +200,15 @@ pub(crate) fn run_ztadvterrainmgr_piece_vector_test(failure_log: &mut Option<std
             let last = first + xorshift(&mut state) % (size - first + 1);
             let vanilla_begin: u32 = get_from_memory(vanilla.address());
             let (vanilla_first, vanilla_last) = (vanilla_begin + first * PIECE_SIZE, vanilla_begin + last * PIECE_SIZE);
-            let returned = unsafe { VECTOR_ERASE.vanilla()(vanilla.address() as *const u32, vanilla_first, vanilla_last) };
+            let returned = unsafe { ERASE_0X4AEE25.vanilla()(vanilla.address() as *const u32, vanilla_first as *const u32, vanilla_last as i32) };
             let ported = std_vectors::int3_erase(port.address(), begin + first * PIECE_SIZE, begin + last * PIECE_SIZE);
-            if returned != vanilla_first || ported != begin + first * PIECE_SIZE {
-                failures.push(format!("case {case}: erase returned {returned:#x} and {ported:#x}"));
+            if returned != vanilla_first as *const u32 || ported != begin + first * PIECE_SIZE {
+                failures.push(format!("case {case}: erase returned {:#x} and {ported:#x}", returned as u32));
             }
             format!("erase {first}..{last} of {size}")
         } else {
             let piece = [xorshift(&mut state), xorshift(&mut state), xorshift(&mut state)];
-            unsafe { VECTOR_PUSH_BACK.vanilla()(vanilla.address() as *const u32, piece.as_ptr()) };
+            unsafe { PUSH_BACK_0X4AF7AF.vanilla()(vanilla.address() as *const u32, piece.as_ptr()) };
             std_vectors::int3_push_back(port.address(), piece.as_ptr() as u32);
             format!("push_back onto {size}")
         };

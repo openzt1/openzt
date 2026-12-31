@@ -11,12 +11,12 @@ pub(crate) mod layout;
 use openzt_detour::{
     generated::{
         bftile::{
-            ADD_EDGE, ADD_UNIT, CAN_CHANGE_SHAPE, CLEAR, CONSTRUCTOR, GET_MAX_ELEVATION, GET_MIN_ELEVATION, HAS_UNIT, IS_CLEAR_FOR_WALK, IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO, LOAD,
-            REMOVE_ALL_EDGES, REMOVE_EDGE, REMOVE_UNIT, SAVE, SET_TERRAIN_TYPE, VALIDATE_POSITIONS,
+            ADD_EDGE, ADD_UNIT, CAN_CHANGE_SHAPE, CLEAR, CONSTRUCTOR, GET_MAX_ELEVATION, GET_MIN_ELEVATION, HAS_UNIT, IS_CLEAR_FOR_WALK, IS_CLEAR_FOR_WALK_BY,
+            IS_IN_ZOO, LOAD, REMOVE_ALL_EDGES, REMOVE_EDGE, REMOVE_UNIT, SAVE, SET_TERRAIN_TYPE, VALIDATE_POSITIONS,
         },
-        standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, EXPAND_RECT, SCALE_RECT, WRITE_BYTES_TO_FILE},
+        msvc_crt::FREAD as READ_BYTES_FROM_FILE,
+        standalone::{EXPAND_RECT, SCALE_RECT, WRITE_BYTES_TO_FILE},
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -65,7 +65,7 @@ const IMAGE_CURRENT_FRAME: u32 = 0x58;
 
 /// `BFTile::snapToEdge` (`0x0049336d`). It answers its output pointer in `EAX`, which every vanilla caller reads and the
 /// `void` `generated.rs` entry does not say.
-pub(crate) const SNAP_TO_EDGE_WITH_RESULT: FunctionDef<unsafe extern "cdecl" fn(*mut i32, u32) -> *mut i32> = FunctionDef::new(0x0049_336d);
+pub(crate) use openzt_detour::generated::bftile::SNAP_TO_EDGE;
 
 /// `BFTile::isInZoo` (`0x0040fb8d`): the tile's in-zoo bit, or developer mode when `allow_dev_mode` is set.
 pub(crate) fn is_in_zoo(tile: u32, allow_dev_mode: bool) -> bool {
@@ -86,10 +86,10 @@ pub(crate) fn is_in_zoo(tile: u32, allow_dev_mode: bool) -> bool {
 
 /// `BFTile::canChangeElevation` (`0x0045d92d`). It answers `isInZoo`'s `AL`, which every vanilla caller reads and the
 /// `void` `generated.rs` entry does not say.
-pub(crate) const CAN_CHANGE_ELEVATION_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef::new(0x0045_d92d);
+pub(crate) use openzt_detour::generated::bftile::CAN_CHANGE_ELEVATION;
 
 /// `BFTile::hasSharedEntity` (`0x004e04ee`, missing from `generated.rs`).
-pub(crate) const HAS_SHARED_ENTITY: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> bool> = FunctionDef::new(0x004e_04ee);
+pub(crate) use openzt_detour::generated::bftile::HAS_SHARED_ENTITY;
 
 /// `BFTile::hasSharedEntity` (`0x004e04ee`): whether any non-null occupant in this tile's 2x2 occupant slots
 /// (`+0x04..+0x14`) also appears in `other`'s 2x2 occupant slots.
@@ -605,14 +605,14 @@ mod detours {
         has_unit(this as u32, [left, top, right, bottom])
     }
 
-    #[detour(CAN_CHANGE_ELEVATION_WITH_RESULT)]
-    unsafe extern "thiscall" fn can_change_elevation_detour(this: *const u32) -> bool {
+    #[detour(CAN_CHANGE_ELEVATION)]
+    unsafe extern "fastcall" fn can_change_elevation_detour(this: *const std::ffi::c_void) -> bool {
         can_change_elevation(this as u32)
     }
 
     #[detour(CAN_CHANGE_SHAPE)]
-    unsafe extern "thiscall" fn can_change_shape_detour(this: *const u32) -> u32 {
-        u32::from(can_change_shape(this as u32))
+    unsafe extern "thiscall" fn can_change_shape_detour(this: *const u32) -> bool {
+        can_change_shape(this as u32)
     }
 
     #[detour(GET_MAX_ELEVATION)]
@@ -631,13 +631,13 @@ mod detours {
     }
 
     #[detour(REMOVE_EDGE)]
-    unsafe extern "thiscall" fn remove_edge_detour(this: *const u32, direction: *const u32) -> u32 {
-        u32::from(remove_edge(this as u32, direction as i32))
+    unsafe extern "thiscall" fn remove_edge_detour(this: *const u32, direction: i32) -> bool {
+        remove_edge(this as u32, direction)
     }
 
     #[detour(ADD_EDGE)]
-    unsafe extern "thiscall" fn add_edge_detour(this: *const u32, fence: *const u32, direction: u32) -> u32 {
-        u32::from(add_edge(this as u32, fence as u32, direction as i32))
+    unsafe extern "thiscall" fn add_edge_detour(this: *const u32, fence: *const u32, direction: u32) -> bool {
+        add_edge(this as u32, fence as u32, direction as i32)
     }
 
     #[detour(ADD_UNIT)]
@@ -650,8 +650,8 @@ mod detours {
         remove_unit(this as u32, unit as u32);
     }
 
-    #[detour(SNAP_TO_EDGE_WITH_RESULT)]
-    unsafe extern "cdecl" fn snap_to_edge_detour(out: *mut i32, direction: u32) -> *mut i32 {
+    #[detour(SNAP_TO_EDGE)]
+    unsafe extern "cdecl" fn snap_to_edge_detour(out: *const i32, direction: u32) -> *const i32 {
         save_to_memory(out as u32, snap_to_edge(direction));
         out
     }

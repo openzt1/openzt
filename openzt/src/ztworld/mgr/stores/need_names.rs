@@ -152,12 +152,8 @@ pub(crate) fn replace_vanilla_vector(items: &[Vec<u8>]) {
 
 #[cfg(feature = "reimplementation-tests")]
 mod vanilla {
-    use std::ffi::c_void;
 
-    use openzt_detour::generated::{
-        msvc_std_basic_string::BASIC_STRING_0,
-        poolalloc::DEALLOCATE as POOL_DEALLOCATE,
-    };
+    use openzt_detour::generated::{msvc_std_vector_plain::RELEASE_BUFFER, poolalloc::DEALLOCATE as POOL_DEALLOCATE};
 
     use crate::util::{get_from_memory, save_to_memory};
     use crate::vanilla_string::{object_bytes, VanillaString};
@@ -232,7 +228,7 @@ mod vanilla {
         if start != 0 {
             let mut cur = start;
             while cur < end {
-                unsafe { BASIC_STRING_0.vanilla()(cur as *const c_void) };
+                unsafe { RELEASE_BUFFER.vanilla()(cur as *const u32) };
                 cur = cur.wrapping_add(0xc);
             }
             if cap > start {

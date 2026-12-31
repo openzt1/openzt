@@ -8,7 +8,6 @@ use openzt_detour::{
         bfregistry::{GET as REGISTRY_GET, PTR_GET as REGISTRY_PTR_GET},
         standalone::OPERATOR_DELETE,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -22,7 +21,7 @@ const VTABLE_RVA: u32 = 0x0063_55c0 - 0x40_0000;
 
 /// `BFMgr::lookup(name, flag)` (`0x004bdd7a`). `generated.rs` omits the second parameter (`bool`), which the
 /// disassembly forwards from `[ESP + 0x8]` to `BFRegistry::ptrGet`.
-pub(crate) const LOOKUP_FULL: FunctionDef<unsafe extern "cdecl" fn(*const i8, u32) -> u32> = FunctionDef::new(0x004b_dd7a);
+pub(crate) use openzt_detour::generated::bfmgr::LOOKUP;
 
 /// Stores `BFMgr`'s vtable, the last step of every manager's destructor.
 pub(crate) fn destruct(this: u32) {
@@ -73,9 +72,9 @@ mod detours {
         this
     }
 
-    #[detour(LOOKUP_FULL)]
-    unsafe extern "cdecl" fn lookup_detour(name: *const i8, flag: u32) -> u32 {
-        lookup(name as u32, (flag & 0xff) != 0)
+    #[detour(LOOKUP)]
+    unsafe extern "cdecl" fn lookup_detour(name: *const i8, flag: bool) -> u32 {
+        lookup(name as u32, flag)
     }
 
     #[detour(CREATE_MANAGER)]

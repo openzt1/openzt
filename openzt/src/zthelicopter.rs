@@ -23,7 +23,6 @@ use openzt_detour::generated::{
     zttankexhibit::GET_TANK_HEIGHT,
     ztunit::VALIDATE_POSITION as ZTUNIT_VALIDATE_POSITION,
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -177,7 +176,7 @@ pub(crate) const FLY_SYMBOL: LazySymbol =
     LazySymbol { guard_rva: 0x0065_4d24 - 0x40_0000, string_rva: 0x0065_4d28 - 0x40_0000, text_rva: 0x0065_2564 - 0x40_0000, destructor: 0x0061_a36e };
 
 /// The C runtime's `atexit`, which has no `generated.rs` entry.
-pub(crate) const ATEXIT: FunctionDef<unsafe extern "cdecl" fn(u32) -> i32> = FunctionDef::new(0x0040_d299);
+pub(crate) use openzt_detour::generated::msvc_crt::ATEXIT;
 
 /// The address of the symbol's string, building it on the first call.
 pub(crate) fn lazy_symbol(symbol: LazySymbol) -> u32 {
@@ -189,7 +188,7 @@ pub(crate) fn lazy_symbol(symbol: LazySymbol) -> u32 {
         let text = base + symbol.text_rva;
         let length = crate::vanilla_string::c_string_bytes(text).len() as u32;
         crate::vanilla_string::construct_range(string, text, text + length);
-        unsafe { ATEXIT.original()(symbol.destructor) };
+        unsafe { ATEXIT.original()(symbol.destructor as i32) };
     }
     string
 }

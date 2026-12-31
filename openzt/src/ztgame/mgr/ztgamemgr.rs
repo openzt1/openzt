@@ -56,7 +56,8 @@
 use std::{ffi::c_void, mem::offset_of};
 
 use openzt_detour::generated::{
-    standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE},
+    msvc_crt::FREAD,
+    standalone::{OPERATOR_DELETE, WRITE_BYTES_TO_FILE},
     ztui_main::{
         SET_ANIMAL_RATING as ZTUI_MAIN_SET_ANIMAL_RATING, SET_DATE_TEXT as ZTUI_MAIN_SET_DATE_TEXT, SET_GUEST_RATING as ZTUI_MAIN_SET_GUEST_RATING,
         SET_ZOO_RATING as ZTUI_MAIN_SET_ZOO_RATING,
@@ -234,7 +235,7 @@ impl ZTGameMgr {
     }
 
     /// Raw address of one of `self`'s own fields at `offset` (use `offset_of!`), for a vanilla call
-    /// that wants a pointer to write through rather than a value ([`DEALLOCATE`]'s `hooked()` load path).
+    /// that wants a pointer to write through rather than a value ([`FREAD`]'s `hooked()` load path).
     fn field_addr(&self, offset: usize) -> u32 {
         self as *const Self as u32 + offset as u32
     }
@@ -548,7 +549,7 @@ impl ZTGameMgr {
     /// read-in-place would leave it).
     pub fn load(&self, file: *const u32, version: u32) -> bool {
         let mut marker: u32 = 0;
-        let marker_ok = unsafe { DEALLOCATE.hooked()(&mut marker as *mut u32 as *const u32, 4, 1, file as *const u8) } == 1;
+        let marker_ok = unsafe { FREAD.hooked()(&mut marker as *mut u32 as *const u32, 4, 1, file as *const u8) } == 1;
         if !marker_ok {
             return false;
         }
@@ -559,9 +560,9 @@ impl ZTGameMgr {
             return false;
         }
 
-        let date_ok = unsafe { DEALLOCATE.hooked()(self.field_addr(offset_of!(Self, date)) as *const u32, 0x10, 1, file as *const u8) } == 1;
+        let date_ok = unsafe { FREAD.hooked()(self.field_addr(offset_of!(Self, date)) as *const u32, 0x10, 1, file as *const u8) } == 1;
         let mut cash: f32 = 0.0;
-        let cash_ok = unsafe { DEALLOCATE.hooked()(&mut cash as *mut f32 as *const u32, 4, 1, file as *const u8) } == 1;
+        let cash_ok = unsafe { FREAD.hooked()(&mut cash as *mut f32 as *const u32, 4, 1, file as *const u8) } == 1;
 
         if !(date_ok && cash_ok) {
             return false;

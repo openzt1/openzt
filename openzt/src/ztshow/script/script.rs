@@ -1,4 +1,4 @@
-use openzt_detour::generated::standalone::DEALLOCATE;
+use openzt_detour::generated::msvc_crt::FREAD;
 
 use crate::encoding_utils::{decode_game_text, encode_to_ansi};
 use crate::save_trailer;
@@ -108,7 +108,7 @@ pub(crate) fn encode_script(id: u16, script: &ShowScriptData) -> Vec<u8> {
 }
 
 pub(crate) fn read_bytes(file: *const u32, buf: &mut [u8]) -> bool {
-    unsafe { DEALLOCATE.hooked()(buf.as_mut_ptr() as *const u32, buf.len() as u32, 1, file as *const u8) == 1 }
+    unsafe { FREAD.hooked()(buf.as_mut_ptr() as *const u32, buf.len() as u32, 1, file as *const u8) == 1 }
 }
 
 pub(crate) fn read_u8(file: *const u32) -> Option<u8> {

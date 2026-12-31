@@ -1384,13 +1384,13 @@ fn call_string_map_find(pole: Pole, container: u32, key_bytes: &[u8]) -> (u32, b
     let out_ptr = &mut out as *mut u32;
     match pole {
         Pole::Vanilla => {
-            let ret = unsafe { std_trees::STRING_MAP_FIND.vanilla()(container as *const c_void, out_ptr, key.as_ptr() as *const u8) };
-            (out, ret == out_ptr)
+            let ret = unsafe { std_trees::FIND_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD722_TREE_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q33STD380MAP_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q23STD73LESS_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING13VALUE_COMPARE_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_FRCQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q33STD722_TREE_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q33STD380MAP_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q23STD73LESS_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING13VALUE_COMPARE_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING21_GENERIC_ITERATOR0.vanilla()(container as *const c_void, out_ptr.cast(), key.as_ptr() as *const u8) };
+            (out, ret == out_ptr.cast())
         }
         Pole::Port => (std_trees::string_map_find(container, key.as_ptr() as u32), true),
         Pole::Hooked => {
-            let ret = unsafe { std_trees::STRING_MAP_FIND.hooked()(container as *const c_void, out_ptr, key.as_ptr() as *const u8) };
-            (out, ret == out_ptr)
+            let ret = unsafe { std_trees::FIND_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD722_TREE_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q33STD380MAP_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q23STD73LESS_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING13VALUE_COMPARE_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_FRCQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q33STD722_TREE_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q33STD380MAP_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING_Q23STD73LESS_Q23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING13VALUE_COMPARE_Q23STD155ALLOCATOR_Q23STD135PAIR_CQ23STD59BASIC_STRINGC_Q23STD14CHAR_TRAITSC_Q23STD12ALLOCATORC_Q23STD52LIST_P10ZTBUILDING_Q23STD24ALLOCATOR_P10ZTBUILDING21_GENERIC_ITERATOR0.hooked()(container as *const c_void, out_ptr.cast(), key.as_ptr() as *const u8) };
+            (out, ret == out_ptr.cast())
         }
     }
 }
@@ -1482,12 +1482,12 @@ fn call_string_map_lower_bound(pole: Pole, container: u32, key_bytes: &[u8]) -> 
     let out_ptr = &mut out as *mut u32;
     match pole {
         Pole::Vanilla => {
-            let ret = unsafe { std_trees::STRING_MAP_LOWER_BOUND.vanilla()(container as *const c_void, out_ptr, key.as_ptr() as *const u8) };
+            let ret = unsafe { std_trees::TREE_LOWER_BOUND_0X407216.vanilla()(container as *const u32, out_ptr, key.as_ptr().cast()) };
             (out, ret == out_ptr)
         }
         Pole::Port => (std_trees::string_map_lower_bound(container, key.as_ptr() as u32), true),
         Pole::Hooked => {
-            let ret = unsafe { std_trees::STRING_MAP_LOWER_BOUND.hooked()(container as *const c_void, out_ptr, key.as_ptr() as *const u8) };
+            let ret = unsafe { std_trees::TREE_LOWER_BOUND_0X407216.hooked()(container as *const u32, out_ptr, key.as_ptr().cast()) };
             (out, ret == out_ptr)
         }
     }
@@ -1811,11 +1811,11 @@ pub(crate) fn run_std_trees_string_word_map_insert_hint_live_test(failure_log: &
             let node = match pole {
                 Pole::Vanilla => {
                     let ret = with_ports_off(&["std_trees", "std_containers"], || unsafe {
-                        std_trees::STRING_WORD_MAP_INSERT_HINT.vanilla()(
-                            container as *const c_void,
+                        std_trees::TREE_INSERT_HINT_0X4527C8.vanilla()(
+                            container as *const u32,
                             &raw mut out,
                             hint as *const i8,
-                            pair.as_ptr() as *const u8,
+                            pair.as_ptr().cast(),
                         ) as u32
                     });
                     if ret != &raw mut out as u32 {
@@ -1826,11 +1826,11 @@ pub(crate) fn run_std_trees_string_word_map_insert_hint_live_test(failure_log: &
                 Pole::Port => std_trees::string_word_map_insert_hint(container, pair.as_ptr() as u32),
                 Pole::Hooked => {
                     let ret = unsafe {
-                        std_trees::STRING_WORD_MAP_INSERT_HINT.hooked()(
-                            container as *const c_void,
+                        std_trees::TREE_INSERT_HINT_0X4527C8.hooked()(
+                            container as *const u32,
                             &raw mut out,
                             hint as *const i8,
-                            pair.as_ptr() as *const u8,
+                            pair.as_ptr().cast(),
                         ) as u32
                     };
                     if ret != &raw mut out as u32 {
@@ -1942,11 +1942,11 @@ pub(crate) fn run_std_trees_string_set_insert_live_test(failure_log: &mut Option
             let mut out = [0u32; 2];
             let ret = match pole {
                 Pole::Vanilla => with_ports_off(&["std_trees", "std_containers"], || unsafe {
-                    std_trees::STRING_SET_INSERT.vanilla()(container as *const c_void, out.as_mut_ptr(), words.as_ptr() as *const u8) as u32
+                    std_trees::INSERT_0X607AB7.vanilla()(container as *const u32, out.as_mut_ptr(), words.as_ptr().cast()) as u32
                 }),
                 Pole::Port => std_trees::string_set_insert(container, out.as_mut_ptr() as u32, words.as_ptr() as u32),
                 Pole::Hooked => unsafe {
-                    std_trees::STRING_SET_INSERT.hooked()(container as *const c_void, out.as_mut_ptr(), words.as_ptr() as *const u8) as u32
+                    std_trees::INSERT_0X607AB7.hooked()(container as *const u32, out.as_mut_ptr(), words.as_ptr().cast()) as u32
                 },
             };
             if ret != out.as_mut_ptr() as u32 {
@@ -2080,12 +2080,12 @@ pub(crate) fn run_std_trees_iterator_helpers_live_test(failure_log: &mut Option<
         for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
             let mut out = 0xdead_beefu32;
             let ret = match (which, pole) {
-                (0, Pole::Vanilla) => unsafe { std_trees::TREE_ITERATOR_ASSIGN.vanilla()(container.as_ptr(), &raw mut out) as u32 },
+                (0, Pole::Vanilla) => unsafe { std_trees::ITERATOR_ASSIGN.vanilla()(container.as_ptr(), &raw mut out) as u32 },
                 (0, Pole::Port) => std_trees::tree_iterator_assign(container.as_ptr() as u32, &raw mut out as u32),
-                (0, Pole::Hooked) => unsafe { std_trees::TREE_ITERATOR_ASSIGN.hooked()(container.as_ptr(), &raw mut out) as u32 },
-                (1, Pole::Vanilla) => unsafe { std_trees::TREE_ITERATOR_DEREF.vanilla()(container.as_ptr(), &raw mut out) as u32 },
+                (0, Pole::Hooked) => unsafe { std_trees::ITERATOR_ASSIGN.hooked()(container.as_ptr(), &raw mut out) as u32 },
+                (1, Pole::Vanilla) => unsafe { std_trees::ITERATOR_DEREF.vanilla()(container.as_ptr(), &raw mut out) as u32 },
                 (1, Pole::Port) => std_trees::tree_iterator_deref(container.as_ptr() as u32, &raw mut out as u32),
-                (1, Pole::Hooked) => unsafe { std_trees::TREE_ITERATOR_DEREF.hooked()(container.as_ptr(), &raw mut out) as u32 },
+                (1, Pole::Hooked) => unsafe { std_trees::ITERATOR_DEREF.hooked()(container.as_ptr(), &raw mut out) as u32 },
                 (2, Pole::Vanilla) => unsafe { std_trees::TREE_BEGIN.vanilla()(container.as_ptr() as *const c_void, &raw mut out) as u32 },
                 (2, Pole::Port) => std_trees::tree_begin(container.as_ptr() as u32, &raw mut out as u32),
                 (2, Pole::Hooked) => unsafe { std_trees::TREE_BEGIN.hooked()(container.as_ptr() as *const c_void, &raw mut out) as u32 },
@@ -2180,7 +2180,7 @@ pub(crate) fn run_std_trees_bfmap_tree_ctor_live_test(failure_log: &mut Option<s
 /// across `.vanilla()`, the Rust port, and `.hooked()`.
 pub(crate) fn run_std_trees_stage26_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use openzt_detour::generated::{
-        msvc_std_mapint_float::MAPIF_ASSIGN as TREE80_CTOR,
+        msvc_std_mapbasic_string_bfscenarioinfo::MAP as TREE80_CTOR,
         msvc_std_mapint_int::TREE_CTOR as TREE24_DEFAULT_CTOR,
         msvc_std_tree24::{CLEAR_0X4024C3 as TREE24_CLEAR, TREE24_CTOR as TREE24_BASE_CTOR},
     };
@@ -2274,12 +2274,12 @@ pub(crate) fn run_std_trees_stage26_live_test(failure_log: &mut Option<std::fs::
             let mut slot = Box::new([0xdead_beefu32; 3]);
             let container = slot.as_mut_ptr() as u32;
             let ret = match pole {
-                Pole::Vanilla => unsafe { TREE80_CTOR.vanilla()(slot.as_ptr() as *const c_void, &comparator as *const u8, 0) as u32 },
+                Pole::Vanilla => unsafe { TREE80_CTOR.vanilla()(slot.as_ptr() as *const u32, &comparator as *const u8, 0) as u32 },
                 Pole::Port => {
                     std_trees::construct_tree80(container, comparator);
                     container
                 }
-                Pole::Hooked => unsafe { TREE80_CTOR.hooked()(slot.as_ptr() as *const c_void, &comparator as *const u8, 0) as u32 },
+                Pole::Hooked => unsafe { TREE80_CTOR.hooked()(slot.as_ptr() as *const u32, &comparator as *const u8, 0) as u32 },
             };
             let head: u32 = get_from_memory(container);
             let size: u32 = get_from_memory(container + 4);

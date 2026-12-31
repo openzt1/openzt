@@ -8,7 +8,6 @@ use openzt_detour::{
         zthabitat::{GET_GATE, GET_GATE_TILE_IN},
         ztshow::{PREPARE_CURRENT_ITEM, RUN, STOP_1, UPDATE},
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -39,10 +38,8 @@ use super::{
     },
 };
 
-/// `ZTShow::runCurrentItem` (`0x005a24be`) with its return value: `generated.rs` declares none, but `run` reads the
-/// status left in `EAX`.
-pub(crate) const RUN_CURRENT_ITEM_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32) -> i32> =
-    FunctionDef::new(0x005a_24be);
+/// `ZTShow::runCurrentItem` (`0x005a24be`). `run` reads the status it returns.
+pub(crate) use openzt_detour::generated::ztshow::RUN_CURRENT_ITEM;
 
 const SHOW_SCRIPT_ID: u32 = 0x4;
 const SHOW_ID: u32 = 0x6;
@@ -464,7 +461,7 @@ mod detours {
         prepare_current_item(this as u32, unit_id, perform as u32)
     }
 
-    #[detour(RUN_CURRENT_ITEM_WITH_RESULT)]
+    #[detour(RUN_CURRENT_ITEM)]
     unsafe extern "thiscall" fn run_current_item_detour(this: *const u32, unit_id: u32) -> i32 {
         run_current_item(this as u32, unit_id)
     }
@@ -480,8 +477,8 @@ mod detours {
     }
 
     #[detour(UPDATE)]
-    unsafe extern "thiscall" fn update_detour(this: *const u32) -> *const u32 {
-        update_show(this as u32) as *const u32
+    unsafe extern "thiscall" fn update_detour(this: *const u32) -> i32 {
+        update_show(this as u32) as i32
     }
 }
 

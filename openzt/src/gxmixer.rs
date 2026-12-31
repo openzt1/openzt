@@ -33,7 +33,7 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     gxlleanim::ACQUIRE as GXLLEANIM_ACQUIRE,
     gxmixer::{
-        ADVANCE_SET, CLEAR_ALL, CONSTRUCTOR, GET_ANIM, GET_ANIM_SET, GET_CURRENT_FRAME, GET_TOTAL_TIME, SET_BASE_0, SET_PLAYING, SET_SET, SET_TIME, TOTAL_CLEAR, UPDATE,
+        ADVANCE_SET, CLEAR_ALL, CONSTRUCTOR, GET_ANIM, GET_ANIM_SET, GET_CURRENT_FRAME, GET_TOTAL_TIME, SET_BASE, SET_PLAYING, SET_SET, SET_TIME, TOTAL_CLEAR, UPDATE,
     },
     gxmixerlink::{CONSTRUCTOR as LINK_CONSTRUCTOR, DESTRUCTOR as LINK_DESTRUCTOR, DURATION as LINK_DURATION},
 };
@@ -551,7 +551,7 @@ mod detours {
         construct(this as u32) as *const u32
     }
 
-    #[detour(SET_BASE_0)]
+    #[detour(SET_BASE)]
     unsafe extern "thiscall" fn set_base_detour(this: *const u32, links: *const i32, play_now: i8) {
         set_base(this as u32, links as u32, play_now != 0)
     }

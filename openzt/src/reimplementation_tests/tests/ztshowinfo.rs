@@ -1476,6 +1476,84 @@ pub(crate) fn run_ztshowinfo_save_load_roundtrip_test(failure_log: &mut Option<s
     finish_test(test_name, failures, failure_log)
 }
 
+/// `ZTSHOWINFO_LOAD_OLD_VERSION_REAL_VS_PORT`: both loads read the same version `0x62` stream, which holds only
+/// each species record's id and current script id, and the records they build must match.
+pub(crate) fn run_ztshowinfo_load_old_version_real_vs_port_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSHOWINFO_LOAD_OLD_VERSION_REAL_VS_PORT";
+    let mut failures: Vec<String> = Vec::new();
+    const OLD_VERSION: u32 = 0x62;
+    const SPECIES: u32 = 777;
+    const GAME_DATE_OFFSET: u32 = 0x1194;
+
+    let mut bytes: Vec<u8> = Vec::new();
+    // Frequency, schedule slot, no species ids, no legacy entries.
+    for word in [30u32, 0, 0, 0] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    // One species record: id and current script id.
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&SPECIES.to_le_bytes());
+    bytes.extend_from_slice(&42u16.to_le_bytes());
+    // No events, next show time, show info id 0.
+    bytes.extend_from_slice(&[0; 4 + 4 + 2]);
+    // `ZTShow`: script id, show info id, species, keeper type, `+0x14`.
+    bytes.extend_from_slice(&[0; 2 + 2 + 4 + 4 + 4]);
+    // `ZTShowState`: header scalars and no script states.
+    bytes.extend_from_slice(&[0; 2 + 3 + 4 * 4 + 4]);
+
+    let dummy_file: u32 = 0;
+    let load = |vanilla: bool| {
+        let target = ztshow_live_support::build_standalone_show_info();
+        install_empty_show_state_tree_header(target);
+        io_redirect::begin_replay(bytes.clone());
+        let ok = unsafe {
+            if vanilla {
+                LOAD.vanilla()(target as *const u32, &dummy_file as *const u32, OLD_VERSION)
+            } else {
+                LOAD.hooked()(target as *const u32, &dummy_file as *const u32, OLD_VERSION)
+            }
+        };
+        let consumed = io_redirect::replay_position();
+        io_redirect::end_replay();
+        (target, ok, consumed)
+    };
+    // Both loads date the records with the game date, which is not a valid date outside a running game.
+    let date_addr = globals().ztgamemgr_ptr() as u32 + GAME_DATE_OFFSET;
+    let saved_date = get_from_memory::<[u16; 8]>(date_addr);
+    // A `SYSTEMTIME`: 1 January 2001.
+    save_to_memory(date_addr, [2001u16, 1, 1, 1, 0, 0, 0, 0]);
+    let (real, real_ok, real_consumed) = load(true);
+    let (port, port_ok, port_consumed) = load(false);
+    save_to_memory(date_addr, saved_date);
+
+    if !real_ok || !port_ok {
+        failures.push(format!("load results: real={real_ok}, port={port_ok}"));
+    }
+    if real_consumed != bytes.len() || port_consumed != bytes.len() {
+        failures.push(format!("bytes read: real={real_consumed}, port={port_consumed}, stream={}", bytes.len()));
+    }
+
+    let (real_node, real_inserted) = find_or_insert_pending_script_node(real, SPECIES);
+    let (port_node, port_inserted) = find_or_insert_pending_script_node(port, SPECIES);
+    if real_inserted || port_inserted {
+        failures.push(format!("species record missing after load: real={real_inserted}, port={port_inserted}"));
+    }
+    for offset in [0x1cu32, 0x1e] {
+        let (r, p) = (get_from_memory::<u16>(real_node + offset), get_from_memory::<u16>(port_node + offset));
+        if r != p {
+            failures.push(format!("record {offset:#x}: real={r:#x}, port={p:#x}"));
+        }
+    }
+    for offset in (0x24u32..=0x44).step_by(4) {
+        let (r, p) = (get_from_memory::<u32>(real_node + offset), get_from_memory::<u32>(port_node + offset));
+        if r != p {
+            failures.push(format!("record {offset:#x}: real={r:#x}, port={p:#x}"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
 /// `ZTSHOWINFO_STANDALONE_ROUNDTRIP` - Stage 12 (closing stage): both constructor overloads and the real
 /// destructor, run end-to-end against real vanilla `ZTShowInfo` allocations. See `ztshowinfo.rs`'s own
 /// module doc comment's Stage 12 section for why none of the four addresses involved

@@ -1,9 +1,5 @@
 use crate::util::function_at;
-use openzt_detour::generated::{
-    poolalloc::ALLOCATE as ALLOCATE_UNIT_ARRAY,
-    standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE},
-    ztworldmgr::GET_GRANDSTANDS_UPKEEP,
-};
+use openzt_detour::generated::{poolalloc::ALLOCATE as ALLOCATE_UNIT_ARRAY, msvc_crt::FREAD, standalone::WRITE_BYTES_TO_FILE, ztworldmgr::GET_GRANDSTANDS_UPKEEP};
 use windows::Win32::Foundation::FILETIME;
 
 use crate::{
@@ -216,7 +212,7 @@ fn write_field(addr: u32, size: u32, file: *const i8) -> bool {
 }
 
 fn read_field(addr: u32, size: u32, file: *const u32) -> bool {
-    unsafe { DEALLOCATE.hooked()(addr as *const u32, size, 1, file as *const u8) == 1 }
+    unsafe { FREAD.hooked()(addr as *const u32, size, 1, file as *const u8) == 1 }
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
@@ -306,7 +302,7 @@ impl PendingScriptRecord {
     pub fn defaulted(current: u16, filetime_low: u32, filetime_high: u32) -> Self {
         PendingScriptRecord {
             current,
-            pending: 0,
+            pending: 0xffff,
             field_0x24: 0,
             receipts_current: 0,
             field_0x2c: 0,

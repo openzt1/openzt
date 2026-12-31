@@ -24,10 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-use openzt_detour::generated::{
-    bfentitytype::{FIND_ANIM, FIND_SOUND, GET_ANIM_ROOT, GET_SOUND_ROOT, GET_UNIT_COUNT},
-    msvc_std_basic_string::BASIC_STRING_0,
-};
+use openzt_detour::generated::{bfentitytype::{FIND_ANIM, FIND_SOUND, GET_ANIM_ROOT, GET_SOUND_ROOT, GET_UNIT_COUNT}, msvc_std_vector_plain::RELEASE_BUFFER};
 
 use crate::bfentitytype::live_support::real_lookup;
 use crate::globals::{get_module_base, globals};
@@ -255,7 +252,7 @@ impl OutString {
 impl Drop for OutString {
     fn drop(&mut self) {
         if unsafe { self.0.as_ptr().read_volatile() } != 0 {
-            unsafe { BASIC_STRING_0.vanilla()(self.0.as_ptr() as *const std::ffi::c_void) };
+            unsafe { RELEASE_BUFFER.vanilla()(self.0.as_ptr() as *const u32) };
         }
     }
 }

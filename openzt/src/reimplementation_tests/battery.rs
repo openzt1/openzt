@@ -16,12 +16,12 @@ pub(super) mod detour_zoo_main {
     use std::{
         backtrace::Backtrace,
         cell::Cell,
-        ffi::{CStr, CString},
+        ffi::CString,
         fs::OpenOptions,
         io::Write,
         sync::{
             atomic::{AtomicBool, Ordering},
-            Once, OnceLock,
+            Once,
         },
     };
 
@@ -33,7 +33,6 @@ pub(super) mod detour_zoo_main {
     use openzt_detour::generated::bfapp::LOAD_LANG_DLLS;
     use openzt_detour::generated::standalone;
     use openzt_detour::generated::ztapp::UPDATE_SIM;
-    use openzt_detour::generated::ztmarketingmgr::LOAD_CONFIGURATIONS;
     use openzt_detour::generated::ztui_gameopts::LOAD_FILE as ZTUI_GAMEOPTS_LOAD_FILE;
     use tracing::{error, info};
 
@@ -517,6 +516,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSHOWINFO_REMOVE_UNIT_LIVE", run: tests::ztshowinfo::run_ztshowinfo_remove_unit_live_test },
             RegisteredTest { name: "ZTSHOWINFO_SET_SHOW_INFO_ID_LIVE", run: tests::ztshowinfo::run_ztshowinfo_set_show_info_id_live_test },
             RegisteredTest { name: "ZTSHOWINFO_SAVE_LOAD_ROUNDTRIP", run: tests::ztshowinfo::run_ztshowinfo_save_load_roundtrip_test },
+            RegisteredTest { name: "ZTSHOWINFO_LOAD_OLD_VERSION_REAL_VS_PORT", run: tests::ztshowinfo::run_ztshowinfo_load_old_version_real_vs_port_test },
             RegisteredTest { name: "ZTSHOWINFO_UPDATE_FROM_LOAD_LIVE", run: tests::ztshowinfo::run_ztshowinfo_update_from_load_live_test },
             RegisteredTest { name: "ZTSHOWINFO_STANDALONE_ROUNDTRIP", run: tests::ztshowinfo::run_ztshowinfo_standalone_roundtrip_test },
             RegisteredTest { name: "ZTSOUNDSCAPE_FADE_CONSTANTS", run: tests::ztsoundscape::run_ztsoundscape_fade_constants_test },
@@ -2353,21 +2353,6 @@ pub(super) mod detour_zoo_main {
 
     static EARLY_TESTS_FAILED: AtomicBool = AtomicBool::new(false);
     static RAN_UPDATE_SIM_TESTS: Once = Once::new();
-
-    /// The resource-relative path vanilla's own boot-time `ZTMarketingMgr::loadConfigurations` call
-    /// passes (e.g. `"mktg.cfg"`) - captured below so `run_marketingmgr_load_configurations_test` can
-    /// reuse the real path. Only the first call's path is kept.
-    pub(crate) static CAPTURED_MARKETING_PATH: OnceLock<String> = OnceLock::new();
-
-    /// Transparent path-capture detour on `ZTMarketingMgr::loadConfigurations` - always calls through
-    /// to the original and never alters its return value or behavior, just records the path into
-    /// `CAPTURED_MARKETING_PATH`.
-    #[detour(LOAD_CONFIGURATIONS)]
-    unsafe extern "thiscall" fn detour_capture_marketing_load_configurations_path(this: *const u32, path: *const i8) -> bool {
-        let path_str = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
-        let _ = CAPTURED_MARKETING_PATH.set(path_str);
-        unsafe { LOAD_CONFIGURATIONS_DETOUR.call(this, path) }
-    }
 
     #[detour(UPDATE_SIM)]
     unsafe extern "thiscall" fn detour_update_sim(this_ptr: *const u32, param_2: u32) {
