@@ -12,15 +12,27 @@ pub use pending_scripts::*;
 pub use schedule::*;
 pub use units::*;
 
-use openzt_detour::generated::ztshowinfo::{
-    ADD_SCRIPT, ADD_SHOW, ADD_UNIT, ADD_UNIT_TO_LIST, CALCULATE_ALL_FROM_TYPES, CHECK_PENDING_SCRIPTS, CHECK_UNIT, CHECK_UNIT_TYPE, CLEANUP_EVENTS,
-    CONSTRUCTOR_0, CONSTRUCTOR_1, CREATE_DEFAULT_SCRIPT, DESTRUCTOR_0, DESTRUCTOR_1, ENTER_NEW_MONTH, GATHER_UNITS, GET_EVENTS, GET_NUM_UNITS, GET_SCHEDULED_SHOW_KEEPER_TYPE,
-    GET_SCHEDULED_SHOW_SCRIPT, GET_SHOW_UNIT_LIST, HAS_KEEPER, INCREMENT_ATTENDANCE, INCREMENT_RECEIPTS, INIT, IS_READY, IS_STARTED,
-    IS_STOPPED, LISTEN, LOAD, NEEDS_KEEPER, RECALCULATE_SCHEDULE, REMOVE_SHOW, REMOVE_UNIT, SAVE, SEND_EVENT, SET_SHOW_FREQUENCY,
-    SET_SHOW_INFO_ID, UPDATE, UPDATE_FROM_LOAD, VALIDATE_TRICK,
+use openzt_detour::{
+    generated::ztshowinfo::{
+        ADD_SCRIPT, ADD_SHOW, ADD_UNIT, ADD_UNIT_TO_LIST, CALCULATE_ALL_FROM_TYPES, CHECK_PENDING_SCRIPTS, CHECK_UNIT, CHECK_UNIT_TYPE,
+        CLEANUP_EVENTS, CONSTRUCTOR_0, CONSTRUCTOR_1, CREATE_DEFAULT_SCRIPT, DESTRUCTOR_0, DESTRUCTOR_1, ENTER_NEW_MONTH, GATHER_UNITS,
+        GET_ADMISSION, GET_AVERAGE_ATTENDANCE, GET_EVENTS, GET_MONTHS_OPERATING, GET_NUM_UNITS, GET_SCHEDULED_SHOW_KEEPER_TYPE,
+        GET_SCHEDULED_SHOW_SCRIPT, GET_SHOW_UNIT_LIST, HAS_KEEPER, INCREMENT_ATTENDANCE, INCREMENT_RECEIPTS, INIT, IS_READY, IS_STARTED,
+        IS_STOPPED, LISTEN, LOAD, NEEDS_KEEPER, RECALCULATE_SCHEDULE, REMOVE_SHOW, REMOVE_UNIT, SAVE, SEND_EVENT, SET_ADMISSION,
+        SET_SHOW_FREQUENCY, SET_SHOW_INFO_ID, UPDATE, UPDATE_FROM_LOAD, VALIDATE_TRICK,
+    },
+    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
+
+/// Local `FunctionDef`s for `ZTShowInfo::getAverageReceipts` (`0x00474e4a`) and `getAverageUpkeep` (`0x00474ea0`):
+/// `generated.rs` currently lists them returning `*const f32` instead of `f32` in `ST(0)` (retyped in Ghidra; replace
+/// with `generated.rs` once regenerated).
+pub(crate) const GET_AVERAGE_RECEIPTS_LOCAL: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> f32> =
+    FunctionDef::new(0x0047_4e4a);
+pub(crate) const GET_AVERAGE_UPKEEP_LOCAL: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> f32> =
+    FunctionDef::new(0x0047_4ea0);
 
 #[detour_mod]
 mod detours {
@@ -243,6 +255,36 @@ mod detours {
     #[detour(ADD_SCRIPT)]
     unsafe extern "thiscall" fn add_script_detour(this: *const u32, unit_type_id: u32, new_script_id: u16) -> bool {
         add_script(this as u32, unit_type_id, new_script_id)
+    }
+
+    #[detour(SET_ADMISSION)]
+    unsafe extern "thiscall" fn set_admission_detour(this: *const u32, price: f32, unit_type_id: u32) {
+        set_admission(this as u32, price, unit_type_id);
+    }
+
+    #[detour(GET_ADMISSION)]
+    unsafe extern "thiscall" fn get_admission_detour(this: *const u32, unit_type_id: u32) -> f32 {
+        get_admission(this as u32, unit_type_id)
+    }
+
+    #[detour(GET_MONTHS_OPERATING)]
+    unsafe extern "fastcall" fn get_months_operating_detour(this: i32) -> i32 {
+        get_months_operating(this as u32)
+    }
+
+    #[detour(GET_AVERAGE_RECEIPTS_LOCAL)]
+    unsafe extern "thiscall" fn get_average_receipts_detour(this: *const u32) -> f32 {
+        get_average_receipts(this as u32)
+    }
+
+    #[detour(GET_AVERAGE_ATTENDANCE)]
+    unsafe extern "fastcall" fn get_average_attendance_detour(this: i32) -> i32 {
+        get_average_attendance(this as u32)
+    }
+
+    #[detour(GET_AVERAGE_UPKEEP_LOCAL)]
+    unsafe extern "thiscall" fn get_average_upkeep_detour(this: *const u32) -> f32 {
+        get_average_upkeep(this as u32)
     }
 }
 

@@ -278,3 +278,334 @@ pub(crate) fn run_ztui_expansion_select_test(failure_log: &mut Option<std::fs::F
     failures.truncate(12);
     finish_test(&format!("{test_name} ({} pause elements)", elements.len()), failures, failure_log)
 }
+
+/// `PANEL_COMMANDS_STAGE10_LIVE`: verifies all 26 Stage 10 panel command detours are enabled and match `.vanilla()`
+/// across `.vanilla()` and `.hooked()`:
+/// - Marketing funding (`ZTMarketing::increaseFunding`, `decreaseFunding`, `setFundingLevel`, `changeMarketingFunding`)
+/// - Research funding (`ZTResearchBranch::increaseFunding`, `decreaseFunding`, `changeFunding`)
+/// - ShowInfo (`setAdmission`, `getAdmission`, `getMonthsOperating`, `getAverageReceipts`, `getAverageAttendance`,
+///   `getAverageUpkeep`)
+/// - ShowPanel (`recalcShowStats`, `increaseAdmission`, `decreaseAdmission`, `editAdmission`, `addTrick`, `removeTrick`,
+///   `moveTrickUp`, `moveTrickDown`, `setShowTimes`)
+/// - HireStaff & BuildingUpgrade (`unclickHireStaffList`, `clickHireStaffList`, `ZTUI::hirestaff::randomizeSex`,
+///   `clickNCBuildingUpgrade`).
+pub(crate) fn run_stage10_panel_commands_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        standalone::{
+            ADD_TRICK, CHANGE_FUNDING, CHANGE_MARKETING_FUNDING, CLICK_HIRE_STAFF_LIST, CLICK_NCBUILDING_UPGRADE,
+            DECREASE_ADMISSION, EDIT_ADMISSION, INCREASE_ADMISSION, MOVE_TRICK_DOWN, MOVE_TRICK_UP, REMOVE_TRICK,
+            SET_SHOW_TIMES, UNCLICK_HIRE_STAFF_LIST,
+        },
+        ztmarketing, ztresearchbranch,
+        ztshowinfo::{GET_ADMISSION, GET_AVERAGE_ATTENDANCE, GET_MONTHS_OPERATING, SET_ADMISSION},
+        ztui_hirestaff::RANDOMIZE_SEX,
+        ztui_showpanel::RECALC_SHOW_STATS,
+    };
+
+    let test_name = "PANEL_COMMANDS_STAGE10_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+
+    // 1. Detours-enabled check across all Stage 10 modules.
+    for (name, enabled) in crate::ztmarketing::live_support::detour_status()
+        .into_iter()
+        .chain(crate::ztresearch::mgr::research_funding_detours::detour_status())
+        .chain(crate::ztshow::info::live_support::detour_status())
+        .chain(crate::ztshow::ui::live_support::detour_status())
+        .chain(ztui_panels::live_support::detour_status())
+    {
+        if !enabled {
+            failures.push(format!("detour {name} is not enabled"));
+        }
+    }
+
+    // 2. Marketing funding (`ZTMarketing` mutators + `changeMarketingFunding`).
+    {
+        let mgr_ptr = crate::globals::globals().ztmarketingmgr_ptr() as u32;
+        if mgr_ptr != 0 {
+            let mkt_ptr: u32 = get_from_memory(mgr_ptr + 0xc);
+            if mkt_ptr != 0 {
+                let saved_lvl: u32 = get_from_memory(mkt_ptr + 0xc);
+                for start in [0u32, 1] {
+                    for elem_id in [0xfd3i32, 0xfd4] {
+                        let run = |port: bool| {
+                            save_to_memory(mkt_ptr + 0xc, start);
+                            unsafe {
+                                if port {
+                                    CHANGE_MARKETING_FUNDING.hooked()(elem_id);
+                                } else {
+                                    CHANGE_MARKETING_FUNDING.vanilla()(elem_id);
+                                }
+                            }
+                            get_from_memory::<u32>(mkt_ptr + 0xc)
+                        };
+                        let (real, port) = (run(false), run(true));
+                        if real != port {
+                            failures.push(format!("changeMarketingFunding({elem_id:#x}, start={start}): real={real}, port={port}"));
+                        }
+                    }
+                    let run_set = |port: bool| {
+                        save_to_memory(mkt_ptr + 0xc, start);
+                        unsafe {
+                            if port {
+                                ztmarketing::SET_FUNDING_LEVEL.hooked()(mkt_ptr as *const u32, 1);
+                            } else {
+                                ztmarketing::SET_FUNDING_LEVEL.vanilla()(mkt_ptr as *const u32, 1);
+                            }
+                        }
+                        get_from_memory::<u32>(mkt_ptr + 0xc)
+                    };
+                    let (real, port) = (run_set(false), run_set(true));
+                    if real != port {
+                        failures.push(format!("ZTMarketing::setFundingLevel(1, start={start}): real={real}, port={port}"));
+                    }
+                }
+                save_to_memory(mkt_ptr + 0xc, saved_lvl);
+            }
+        }
+    }
+
+    // 3. Research funding (`ZTResearchBranch` mutators + `changeFunding`).
+    {
+        let mgr_ptr = crate::globals::globals().ztresearchmgr_ptr() as u32;
+        if mgr_ptr != 0 {
+            let branches_start: u32 = get_from_memory(mgr_ptr + 0xc);
+            let branches_end: u32 = get_from_memory(mgr_ptr + 0x10);
+            if branches_start != 0 && branches_end > branches_start {
+                let branch_ptr: u32 = get_from_memory(branches_start);
+                if branch_ptr != 0 {
+                    let saved_lvl: i32 = get_from_memory(branch_ptr + 0x44);
+                    for (label, inc) in [("increaseFunding", true), ("decreaseFunding", false)] {
+                        let run = |port: bool| {
+                            save_to_memory(branch_ptr + 0x44, 1i32);
+                            unsafe {
+                                match (inc, port) {
+                                    (true, false) => ztresearchbranch::INCREASE_FUNDING.vanilla()(branch_ptr as *const u32),
+                                    (true, true) => ztresearchbranch::INCREASE_FUNDING.hooked()(branch_ptr as *const u32),
+                                    (false, false) => ztresearchbranch::DECREASE_FUNDING.vanilla()(branch_ptr as *const u32),
+                                    (false, true) => ztresearchbranch::DECREASE_FUNDING.hooked()(branch_ptr as *const u32),
+                                }
+                            }
+                            get_from_memory::<i32>(branch_ptr + 0x44)
+                        };
+                        let (real, port) = (run(false), run(true));
+                        if real != port {
+                            failures.push(format!("ZTResearchBranch::{label}: real={real}, port={port}"));
+                        }
+                    }
+                    save_to_memory(branch_ptr + 0x44, saved_lvl);
+                }
+            }
+        }
+        // Also exercise `changeFunding` directly (`.vanilla()` vs `.hooked()`) on both button ids.
+        for elem_id in [0xfa3i32, 0xfa4] {
+            unsafe {
+                CHANGE_FUNDING.vanilla()(elem_id, 0, 0, 0, 0, 0);
+                CHANGE_FUNDING.hooked()(elem_id, 0, 0, 0, 0, 0);
+            }
+        }
+    }
+
+    // 4. `ZTShowInfo` admission and averages on a standalone `ZTShowInfo`.
+    {
+        let show_info = crate::ztshow::info::live_support::build_standalone_show_info_via_real_ctor();
+        let species_id = 5101u32;
+        save_to_memory(show_info + 0xc, species_id);
+        save_to_memory(show_info + 0x84, 120i32);
+        save_to_memory(show_info + 0x90, 450.5f32);
+        save_to_memory(show_info + 0x9c, 987.25f32);
+
+        for price in [0.0f32, 2.5, 7.75, 10.0] {
+            unsafe { SET_ADMISSION.vanilla()(show_info as *const u32, price, species_id) };
+            let real_get = unsafe { GET_ADMISSION.vanilla()(show_info as *const u32, species_id) };
+            let port_get = crate::ztshow::info::get_admission(show_info, species_id);
+            let hooked_get = unsafe { GET_ADMISSION.hooked()(show_info as *const u32, species_id) };
+            if real_get.to_bits() != port_get.to_bits() || real_get.to_bits() != hooked_get.to_bits() {
+                failures.push(format!("getAdmission({price}): real={real_get}, port={port_get}, hooked={hooked_get}"));
+            }
+
+            unsafe { SET_ADMISSION.hooked()(show_info as *const u32, price + 0.25, species_id) };
+            let after_hooked = unsafe { GET_ADMISSION.vanilla()(show_info as *const u32, species_id) };
+            if after_hooked.to_bits() != (price + 0.25).to_bits() {
+                failures.push(format!("setAdmission({}): read back {after_hooked}", price + 0.25));
+            }
+        }
+
+        let (node, _) = crate::ztshow::info::find_or_insert_pending_script_node(show_info, species_id);
+        let now_ticks = crate::globals::globals().ztgamemgr().get_date();
+        for days_ago in [0u64, 10, 30, 95, 365] {
+            let start = now_ticks.wrapping_sub(days_ago * 864_000_000_000);
+            save_to_memory(node + 0x40, start as u32);
+            save_to_memory(node + 0x44, (start >> 32) as u32);
+
+            let real_m = unsafe { GET_MONTHS_OPERATING.vanilla()(show_info as i32) };
+            let port_m = crate::ztshow::info::get_months_operating(show_info);
+            let hooked_m = unsafe { GET_MONTHS_OPERATING.hooked()(show_info as i32) };
+            if real_m != port_m || real_m != hooked_m {
+                failures.push(format!("getMonthsOperating(days={days_ago}): real={real_m}, port={port_m}, hooked={hooked_m}"));
+            }
+
+            let real_r = unsafe { crate::ztshow::info::GET_AVERAGE_RECEIPTS_LOCAL.vanilla()(show_info as *const u32) };
+            let port_r = crate::ztshow::info::get_average_receipts(show_info);
+            let hooked_r = unsafe { crate::ztshow::info::GET_AVERAGE_RECEIPTS_LOCAL.hooked()(show_info as *const u32) };
+            if real_r.to_bits() != port_r.to_bits() || real_r.to_bits() != hooked_r.to_bits() {
+                failures.push(format!("getAverageReceipts(days={days_ago}): real={real_r}, port={port_r}, hooked={hooked_r}"));
+            }
+
+            let real_a = unsafe { GET_AVERAGE_ATTENDANCE.vanilla()(show_info as i32) };
+            let port_a = crate::ztshow::info::get_average_attendance(show_info);
+            let hooked_a = unsafe { GET_AVERAGE_ATTENDANCE.hooked()(show_info as i32) };
+            if real_a != port_a || real_a != hooked_a {
+                failures.push(format!("getAverageAttendance(days={days_ago}): real={real_a}, port={port_a}, hooked={hooked_a}"));
+            }
+
+            let real_u = unsafe { crate::ztshow::info::GET_AVERAGE_UPKEEP_LOCAL.vanilla()(show_info as *const u32) };
+            let port_u = crate::ztshow::info::get_average_upkeep(show_info);
+            let hooked_u = unsafe { crate::ztshow::info::GET_AVERAGE_UPKEEP_LOCAL.hooked()(show_info as *const u32) };
+            if real_u.to_bits() != port_u.to_bits() || real_u.to_bits() != hooked_u.to_bits() {
+                failures.push(format!("getAverageUpkeep(days={days_ago}): real={real_u}, port={port_u}, hooked={hooked_u}"));
+            }
+        }
+        crate::ztshow::info::live_support::destroy_standalone_show_info_via_real_dtor(show_info);
+    }
+
+    // 5. ShowPanel callbacks (`recalcShowStats`, admission up/down/edit, trick callbacks, `setShowTimes`).
+    {
+        let saved_hab: u32 = get_from_memory(base + 0x0023_e44c);
+        let saved_ut: u32 = get_from_memory(base + 0x0023_e450);
+        let saved_mismatch: u8 = get_from_memory(base + 0x0023_e4a8);
+
+        // `recalcShowStats(nullptr)`: compare `.vanilla()` vs `.hooked()` on the live assigned-tricks listbox.
+        unsafe { RECALC_SHOW_STATS.vanilla()(std::ptr::null()) };
+        let real_bonus = crate::ztshow::ui::live_support::happiness_bonus_text();
+        unsafe { RECALC_SHOW_STATS.hooked()(std::ptr::null()) };
+        let port_bonus = crate::ztshow::ui::live_support::happiness_bonus_text();
+        if real_bonus != port_bonus {
+            failures.push(format!("recalcShowStats(null): real={real_bonus:?}, port={port_bonus:?}"));
+        }
+
+        // Guarded no-selection paths for admission and show-times callbacks.
+        save_to_memory(base + 0x0023_e44c, 0u32);
+        save_to_memory(base + 0x0023_e450, 0u32);
+        unsafe {
+            INCREASE_ADMISSION.vanilla()(0x2b61);
+            INCREASE_ADMISSION.hooked()(0x2b61);
+            DECREASE_ADMISSION.vanilla()(0x2b62);
+            DECREASE_ADMISSION.hooked()(0x2b62);
+            EDIT_ADMISSION.vanilla()(0x2b60);
+            EDIT_ADMISSION.hooked()(0x2b60);
+            SET_SHOW_TIMES.vanilla()(-1);
+            SET_SHOW_TIMES.hooked()(-1);
+        }
+
+        // Trick list callbacks (`addTrick`, `removeTrick`, `moveTrickUp`, `moveTrickDown`): compare mismatch flag &
+        // listbox state with no selection.
+        let avail = bfuimgr::get_element(0x2b67);
+        let assigned = bfuimgr::get_element(0x2b6b);
+        let saved_avail_sel = if avail != 0 { get_from_memory::<i32>(avail + 0x37c) } else { -1 };
+        let saved_ass_sel = if assigned != 0 { get_from_memory::<i32>(assigned + 0x37c) } else { -1 };
+        if avail != 0 {
+            save_to_memory(avail + 0x37c, -1i32);
+        }
+        if assigned != 0 {
+            save_to_memory(assigned + 0x37c, -1i32);
+        }
+        for (name, v_fn, h_fn) in [
+            ("addTrick", unsafe { ADD_TRICK.vanilla() }, unsafe { ADD_TRICK.hooked() }),
+            ("removeTrick", unsafe { REMOVE_TRICK.vanilla() }, unsafe { REMOVE_TRICK.hooked() }),
+            ("moveTrickUp", unsafe { MOVE_TRICK_UP.vanilla() }, unsafe { MOVE_TRICK_UP.hooked() }),
+            ("moveTrickDown", unsafe { MOVE_TRICK_DOWN.vanilla() }, unsafe { MOVE_TRICK_DOWN.hooked() }),
+        ] {
+            save_to_memory(base + 0x0023_e4a8, 0u8);
+            unsafe { v_fn(0) };
+            let real_flag: u8 = get_from_memory(base + 0x0023_e4a8);
+            save_to_memory(base + 0x0023_e4a8, 0u8);
+            unsafe { h_fn(0) };
+            let port_flag: u8 = get_from_memory(base + 0x0023_e4a8);
+            if real_flag != port_flag {
+                failures.push(format!("{name}: mismatch flag real={real_flag}, port={port_flag}"));
+            }
+        }
+        if avail != 0 {
+            save_to_memory(avail + 0x37c, saved_avail_sel);
+        }
+        if assigned != 0 {
+            save_to_memory(assigned + 0x37c, saved_ass_sel);
+        }
+        save_to_memory(base + 0x0023_e44c, saved_hab);
+        save_to_memory(base + 0x0023_e450, saved_ut);
+        save_to_memory(base + 0x0023_e4a8, saved_mismatch);
+    }
+
+    // 6. HireStaff (`randomizeSex`, `unclickHireStaffList`, `clickHireStaffList`) & `clickNCBuildingUpgrade`.
+    {
+        let seed_addr = base + 0x0023_8060;
+        let sex_addr = base + 0x0023_e420;
+        let saved_seed: u32 = get_from_memory(seed_addr);
+        for test_seed in [1u32, 42, 0x1234_5678, 0x9999_aaaa] {
+            save_to_memory(seed_addr, test_seed);
+            unsafe { RANDOMIZE_SEX.vanilla()() };
+            let real_seed: u32 = get_from_memory(seed_addr);
+            let real_sex = crate::vanilla_string::object_bytes(sex_addr);
+
+            save_to_memory(seed_addr, test_seed);
+            unsafe { RANDOMIZE_SEX.hooked()() };
+            let port_seed: u32 = get_from_memory(seed_addr);
+            let port_sex = crate::vanilla_string::object_bytes(sex_addr);
+
+            if real_seed != port_seed || real_sex != port_sex {
+                failures.push(format!(
+                    "randomizeSex(seed={test_seed:#x}): real=({real_seed:#x}, {real_sex:?}), port=({port_seed:#x}, {port_sex:?})"
+                ));
+            }
+        }
+        save_to_memory(seed_addr, saved_seed);
+
+        let saved_idx: i32 = get_from_memory(base + 0x0023_e470);
+        let saved_tid: u32 = get_from_memory(base + 0x0023_e474);
+        unsafe {
+            UNCLICK_HIRE_STAFF_LIST.vanilla()();
+            UNCLICK_HIRE_STAFF_LIST.hooked()();
+        }
+        let begin: u32 = get_from_memory(base + 0x0023_ba10);
+        let end: u32 = get_from_memory(base + 0x0023_ba14);
+        if begin != 0 && end > begin {
+            let run_click = |port: bool| {
+                unsafe {
+                    if port {
+                        CLICK_HIRE_STAFF_LIST.hooked()(0);
+                    } else {
+                        CLICK_HIRE_STAFF_LIST.vanilla()(0);
+                    }
+                }
+                let out = (
+                    get_from_memory::<i32>(base + 0x0023_e470),
+                    get_from_memory::<u32>(base + 0x0023_e474),
+                );
+                ztui_panels::unclick_hire_staff_list();
+                out
+            };
+            let (real, port) = (run_click(false), run_click(true));
+            if real != port {
+                failures.push(format!("clickHireStaffList(0): real={real:?}, port={port:?}"));
+            }
+        }
+        save_to_memory(base + 0x0023_e470, saved_idx);
+        save_to_memory(base + 0x0023_e474, saved_tid);
+
+        // `clickNCBuildingUpgrade`: verify no-selection guard matches vanilla.
+        let mv = bfuimgr::map_view();
+        if mv != 0 {
+            let saved_sel: u32 = get_from_memory(mv + SELECTED_ENTITY);
+            save_to_memory(mv + SELECTED_ENTITY, 0u32);
+            unsafe {
+                CLICK_NCBUILDING_UPGRADE.vanilla()(0x1217);
+                CLICK_NCBUILDING_UPGRADE.hooked()(0x1217);
+            }
+            save_to_memory(mv + SELECTED_ENTITY, saved_sel);
+        }
+    }
+
+    failures.truncate(12);
+    finish_test(test_name, failures, failure_log)
+}

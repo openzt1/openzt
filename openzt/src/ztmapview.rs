@@ -4376,7 +4376,6 @@ pub(crate) mod map_clicks {
                 HANDLE_LEFT_BUTTON_DOWN, HANDLE_LEFT_BUTTON_UP, HANDLE_MOUSE_MOVE, HANDLE_RIGHT_BUTTON_UP,
                 PLACE_ENTITY_ON_MAP, UNDO_LAST_ACTION_0, USE_CURSOR,
             },
-            ztui_hirestaff::RANDOMIZE_SEX,
         },
     };
     use openzt_detour_macro::detour_mod;
@@ -5143,7 +5142,7 @@ pub(crate) mod map_clicks {
                 }
 
                 if hired_staff {
-                    unsafe { RANDOMIZE_SEX.original()() };
+                    crate::ztui_panels::randomize_sex();
                 }
             } else {
                 unsafe { PLAY_SOUND.original()(bfuimgr_ptr(), 6) };

@@ -56,7 +56,7 @@ pub(crate) fn run_marketing_increase_funding_test(failure_log: &mut Option<std::
 
     match runner.run(&(0u32..6, 0usize..5), |(current_funding_level, level_count)| {
         let real_ptr = marketing_live_support::build_standalone_marketing(current_funding_level, level_count);
-        let real_ret = unsafe { ztmarketing::INCREASE_FUNDING.original()(real_ptr as *const u32) };
+        let real_ret = unsafe { ztmarketing::INCREASE_FUNDING.vanilla()(real_ptr as *const u32) };
         let real_index = unsafe { &*real_ptr }.current_funding_level();
         marketing_live_support::destroy_standalone_marketing(real_ptr);
 
@@ -111,7 +111,7 @@ pub(crate) fn run_marketing_decrease_funding_test(failure_log: &mut Option<std::
 
     match runner.run(&(0u32..6, 0usize..5), |(current_funding_level, level_count)| {
         let real_ptr = marketing_live_support::build_standalone_marketing(current_funding_level, level_count);
-        let real_ret = unsafe { ztmarketing::DECREASE_FUNDING.original()(real_ptr as *const u32) };
+        let real_ret = unsafe { ztmarketing::DECREASE_FUNDING.vanilla()(real_ptr as *const u32) };
         let real_index = unsafe { &*real_ptr }.current_funding_level();
         marketing_live_support::destroy_standalone_marketing(real_ptr);
 

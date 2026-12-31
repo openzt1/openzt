@@ -24,6 +24,7 @@ use crate::{
     provenance::{self, Source},
     reimplementation_tests::{
         battery::detour_zoo_main::run_load_live_zoo, harness::finish_test, scenario_dialog_recorder, sim_script, synthetic_config::SyntheticConfig,
+        vanilla_sizes::ZT_SCENARIO_MGR,
     },
     save_trailer::{self, Trailer},
     string_registry::GLOBAL_BFAPP,
@@ -78,7 +79,7 @@ fn write_with_content(saved: &[u8], content: &BTreeMap<Vec<u8>, Source>, path: &
     std::fs::write(path, file).map_err(|e| e.to_string())
 }
 
-fn running_game() -> Result<(Vec<u8>, [u32; 24]), String> {
+fn running_game() -> Result<(Vec<u8>, [u32; ZT_SCENARIO_MGR / 4]), String> {
     let scenario_mgr: u32 = get_from_memory(base() + SCENARIO_MGR_RVA);
     Ok((capture_world_save()?.0, get_from_memory(scenario_mgr)))
 }

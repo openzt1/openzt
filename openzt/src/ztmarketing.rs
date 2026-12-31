@@ -971,6 +971,67 @@ mod marketing_lifecycle_detours {
     }
 }
 
+/// `ZTMarketing` funding mutators (`increaseFunding` `0x00589a66`, `decreaseFunding` `0x0061a668`,
+/// `setFundingLevel` `0x00594f4f`) and the marketing panel callback `changeMarketingFunding` (`0x00589a3e`).
+pub fn change_marketing_funding(element_id: i32) {
+    let mgr_ptr = crate::globals::globals().ztmarketingmgr_ptr();
+    if mgr_ptr.is_null() {
+        return;
+    }
+    let Some(marketing) = unsafe { ref_from_memory::<ZTMarketingMgr>(mgr_ptr as *const u32) }.marketing() else {
+        return;
+    };
+    if element_id == 0xfd4 {
+        marketing.decrease_funding();
+    } else {
+        marketing.increase_funding();
+    }
+    unsafe { openzt_detour::generated::standalone::UPDATE_MARKETING_INFO.original()() };
+}
+
+mod marketing_funding_detours {
+    use openzt_detour::generated::{
+        standalone::CHANGE_MARKETING_FUNDING,
+        ztmarketing::{DECREASE_FUNDING, INCREASE_FUNDING, SET_FUNDING_LEVEL},
+    };
+    use openzt_detour_macro::detour_mod;
+    use tracing::error;
+
+    use super::{change_marketing_funding, ZTMarketing};
+    use crate::util::ref_from_memory;
+
+    #[detour_mod]
+    pub(super) mod detours {
+        use super::*;
+
+        #[detour(INCREASE_FUNDING)]
+        unsafe extern "thiscall" fn increase_funding(this: *const u32) -> u32 {
+            u32::from(unsafe { ref_from_memory::<ZTMarketing>(this) }.increase_funding())
+        }
+
+        #[detour(DECREASE_FUNDING)]
+        unsafe extern "thiscall" fn decrease_funding(this: *const u32) -> u32 {
+            u32::from(unsafe { ref_from_memory::<ZTMarketing>(this) }.decrease_funding())
+        }
+
+        #[detour(SET_FUNDING_LEVEL)]
+        unsafe extern "thiscall" fn set_funding_level(this: *const u32, level: u32) {
+            unsafe { ref_from_memory::<ZTMarketing>(this) }.set_funding_level(level);
+        }
+
+        #[detour(CHANGE_MARKETING_FUNDING)]
+        unsafe extern "cdecl" fn change_marketing_funding_detour(element_id: i32) {
+            change_marketing_funding(element_id);
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise ztmarketing funding detours: {e:?}");
+        }
+    }
+}
+
 /// registers the marketing module's live detours
 pub fn init() {
     marketing_lifecycle_detours::init();
@@ -978,6 +1039,7 @@ pub fn init() {
     marketing_config_reimplementation::init();
     marketing_update_reimplementation::init();
     marketing_allocator_detours::init();
+    marketing_funding_detours::init();
 }
 
 /// Synthetic `ZTMarketing` construction/teardown for the live `reimplementation_tests` comparison
@@ -997,6 +1059,7 @@ pub(crate) mod live_support {
         status.extend(super::marketing_update_reimplementation::detours::status());
         status.extend(super::marketing_allocator_detours::detours::status());
         status.extend(super::marketing_lifecycle_detours::detours::status());
+        status.extend(super::marketing_funding_detours::detours::status());
         status
     }
 

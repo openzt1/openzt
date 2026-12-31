@@ -67,19 +67,31 @@
 //!   [`AVAILABLE_TRICK_IDS_BEGIN_RVA`]'s own doc comment for the mechanism and the live crash on "Add"
 //!   this fixed.
 
-use std::{cmp::Ordering, ffi::CString};
+use std::{cmp::Ordering, collections::HashMap, ffi::CString};
 
-use openzt_detour::generated::{
-    bfapp::LOAD_STRING,
-    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    uicontrol::USE_ANIMATION,
-    uilistbox::{ADD_STRING_2},
-    ztshowinfo::CREATE_DEFAULT_SCRIPT,
-    ztshowmgr::GET_SHOW_INFO,
-    ztui_showpanel::{FILL_TRICK_LISTS, RECALC_SHOW_STATS},
+use openzt_detour::{
+    generated::{
+        bfapp::LOAD_STRING,
+        bfuimgr::{DISPLAY_MESSAGE_0, FOCUS_CONTROL},
+        standalone::{
+            ADD_TRICK, COPY_LIST_TO_SCRIPT, DECREASE_ADMISSION, DISABLE_EVERYTHING, EDIT_ADMISSION, ENABLE_EVERYTHING,
+            INCREASE_ADMISSION, MOVE_TRICK_DOWN, MOVE_TRICK_UP, OPERATOR_DELETE, OPERATOR_NEW, REMOVE_TRICK, SET_SHOW_TIMES,
+            SHOW_LIST_SELECT, UPDATE_ADMISSION,
+        },
+        uicontrol::USE_ANIMATION,
+        uilistbox::{ADD_STRING_2, MOVE_SELECTION_DOWN, MOVE_SELECTION_UP, REMOVE_STRING, SET_SELECTED},
+        ztshowinfo::CREATE_DEFAULT_SCRIPT,
+        ztshowmgr::GET_SHOW_INFO,
+        ztui_showpanel::{FILL_TRICK_LISTS, RECALC_SHOW_STATS},
+    },
+    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
+
+/// Local `FunctionDef` for CRT `atof` (`0x004b40ae`): `generated.rs` currently lists it as a 3-arg `thiscall`
+/// returning `*const f32` instead of `cdecl fn(*const i8) -> f64`.
+const ATOF_LOCAL: FunctionDef<unsafe extern "cdecl" fn(*const i8) -> f64> = FunctionDef::new(0x004b_40ae);
 
 use crate::{
     globals::{get_module_base, globals},
@@ -99,6 +111,20 @@ const HAPPINESS_BONUS_ICON_ELEMENT_ID: i32 = 0x2b71;
 const TRICKS_IN_SHOW_BUTTON_ELEMENT_ID: i32 = 0x2b64;
 const ELEMENT_VT_ENABLE: u32 = 0x68;
 const ELEMENT_VT_DISABLE: u32 = 0x6c;
+const ELEMENT_VT_SET_TEXT_ID: u32 = 0xc8;
+const ELEMENT_VT_GET_TEXT: u32 = 0xcc;
+const LIST_BOX_SELECTION_OFFSET: u32 = 0x37c;
+const LIST_BOX_ITEMS_OFFSET: u32 = 0x3c0;
+
+/// Show-panel configuration globals in `.data` (loaded/overridden by `shows.cfg`).
+const MAX_SHOW_TIMES_INDEX_RVA: u32 = 0x0024_2c4c;
+const SHOW_TIMES_STRING_IDS_RVA: u32 = 0x0024_2c50;
+const SHOW_TIMES_FREQUENCIES_RVA: u32 = 0x0024_2c58;
+const MAX_ADMISSION_RVA: u32 = 0x0024_2c68;
+const MIN_ADMISSION_RVA: u32 = 0x0024_2c6c;
+const ADMISSION_STEP_RVA: u32 = 0x0024_2c70;
+const MAX_SHOW_TRICKS_RVA: u32 = 0x0024_2c74;
+const CURRENCY_FORMAT_RVA: u32 = 0x0023_b3a8;
 
 /// The sentinel "trick" id (`ZTShowScriptItem::id == 0x2c23`) both `fillTrickLists` and
 /// `_copyListToScript` special-case (never shown/matched as a normal trick, but appended to a script
@@ -317,10 +343,354 @@ fn add_available_trick(list_element: u32, item_ptr: u32, valid: bool) {
 }
 
 /// Vanilla `ZTUI::showpanel::recalcShowStats(nullptr)`: rates the "assigned tricks" listbox and shows the happiness
-/// bonus. Its other form takes a `ZTShowScript` and walks its item list, which a stored script does not have, so
-/// [`recalc_script_stats`] ports that one.
+/// bonus.
 fn recalc_listbox_stats() {
-    unsafe { RECALC_SHOW_STATS.original()(std::ptr::null()) };
+    recalc_show_stats(0);
+}
+
+/// `ZTUI::showpanel::recalcShowStats` (`0x00474826`): rates either the "assigned tricks" listbox (`script_ptr == 0`)
+/// or a `ZTShowScript` (`script_ptr != 0`), updating each item's `current_satisfaction` (`+0x54`) and displaying the
+/// happiness bonus and icon.
+pub fn recalc_show_stats(script_ptr: u32) {
+    if script_ptr != 0 {
+        let script_id = get_from_memory::<u16>(script_ptr + 0x4);
+        if crate::ztshowscriptmgr::script_exists_by_id(script_id) {
+            let unit_type_ptr = get_from_memory::<u32>(dat(SELECTED_UNIT_TYPE_PTR_RVA));
+            if unit_type_ptr != 0 {
+                recalc_script_stats(script_id, unit_type_ptr);
+                return;
+            }
+        }
+    }
+
+    let unit_type_ptr = get_from_memory::<u32>(dat(SELECTED_UNIT_TYPE_PTR_RVA));
+    let budget = get_from_memory::<i32>(dat(COMPLEXITY_BUDGET_RVA));
+    let mut seen: HashMap<u16, u32> = HashMap::new();
+    let mut prev_id: u16 = 0;
+    let mut complexity_accum: i32 = 0;
+    let mut total_satisfaction: i32 = 0;
+
+    let (listbox, count) = if script_ptr == 0 {
+        let lb = crate::bfuimgr::get_element(ASSIGNED_TRICKS_LIST_ELEMENT_ID);
+        let c = if lb != 0 {
+            crate::vanilla_list::nodes(get_from_memory::<u32>(lb + LIST_BOX_ITEMS_OFFSET)).count()
+        } else {
+            0
+        };
+        (lb, c)
+    } else {
+        let sentinel = get_from_memory::<u32>(script_ptr + 0x10);
+        let c = if sentinel != 0 {
+            crate::vanilla_list::nodes(sentinel).count()
+        } else {
+            0
+        };
+        (0, c)
+    };
+
+    for idx in 0..count {
+        let item_ptr = if script_ptr == 0 {
+            let list_item = ui_leaves::list_box_item(listbox, idx as i32);
+            if list_item == 0 || unit_type_ptr == 0 {
+                continue;
+            }
+            let trick_id = get_from_memory::<u32>(list_item + 0x1c) as u16;
+            match find_trick_by_id(unit_type_ptr, trick_id) {
+                Some(p) => p,
+                None => continue,
+            }
+        } else {
+            let sentinel = get_from_memory::<u32>(script_ptr + 0x10);
+            match crate::vanilla_list::nodes(sentinel).nth(idx) {
+                Some(node) => node + 8,
+                None => continue,
+            }
+        };
+
+        let trick_id = get_from_memory::<u16>(item_ptr + 0x6);
+        match seen.get_mut(&trick_id) {
+            None => {
+                seen.insert(trick_id, 1);
+                let base_sat = get_from_memory::<i32>(item_ptr + 0x4c);
+                save_to_memory(item_ptr + 0x54, base_sat);
+            }
+            Some(times) => {
+                *times = times.wrapping_add(1);
+                if *times % 3 == 0 || prev_id == trick_id {
+                    let cur = get_from_memory::<i32>(item_ptr + 0x54);
+                    let decay = get_from_memory::<i32>(item_ptr + 0x50);
+                    save_to_memory(item_ptr + 0x54, cur.wrapping_sub(decay));
+                }
+            }
+        }
+        prev_id = trick_id;
+        complexity_accum = complexity_accum.wrapping_add(get_from_memory::<i32>(item_ptr + 0x44));
+        total_satisfaction = total_satisfaction.wrapping_add(get_from_memory::<i32>(item_ptr + 0x54));
+
+        if complexity_accum >= budget {
+            if unit_type_ptr != 0 {
+                if let Some(keeper_ptr) = find_trick_by_id(unit_type_ptr, SENTINEL_TRICK_ID) {
+                    match seen.get_mut(&SENTINEL_TRICK_ID) {
+                        None => {
+                            seen.insert(SENTINEL_TRICK_ID, 1);
+                            let base_sat = get_from_memory::<i32>(keeper_ptr + 0x4c);
+                            save_to_memory(keeper_ptr + 0x54, base_sat);
+                        }
+                        Some(times) => {
+                            *times = times.wrapping_add(1);
+                            if *times % 3 == 0 {
+                                let cur = get_from_memory::<i32>(keeper_ptr + 0x54);
+                                let decay = get_from_memory::<i32>(keeper_ptr + 0x50);
+                                save_to_memory(keeper_ptr + 0x54, cur.wrapping_sub(decay));
+                            }
+                        }
+                    }
+                    total_satisfaction = total_satisfaction.wrapping_add(get_from_memory::<i32>(keeper_ptr + 0x54));
+                }
+            }
+            complexity_accum = 0;
+        }
+    }
+
+    show_happiness_bonus(total_satisfaction, count);
+}
+
+fn read_cstr_ptr(slot_addr: u32) -> Vec<u8> {
+    let ptr = get_from_memory::<u32>(slot_addr) as *const u8;
+    if ptr.is_null() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    loop {
+        let b = unsafe { *ptr.add(i) };
+        if b == 0 {
+            break;
+        }
+        out.push(b);
+        i += 1;
+    }
+    out
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// `increaseAdmission` (`0x004758aa`): increments the selected show species' admission by `DAT_00642c70`, clamped to
+/// `DAT_00642c68`, and refreshes the UI via `updateAdmission`.
+pub fn increase_admission(element_id: i32) {
+    let Some((habitat_ptr, unit_type_ptr)) = selected_habitat_and_unit_type() else { return };
+    let _ = crate::bfuimgr::get_element(element_id);
+    let show_info = show_info_for_habitat(habitat_ptr);
+    let unit_type_id = unsafe { call_entity_vtable_u32_noargs(unit_type_ptr, 0x20) };
+    let current = crate::ztshow::info::get_admission(show_info, unit_type_id);
+    let step = get_from_memory::<f32>(dat(ADMISSION_STEP_RVA));
+    let max_admission = get_from_memory::<f32>(dat(MAX_ADMISSION_RVA));
+    let next = current + step;
+    let clamped = if next >= max_admission { max_admission } else { next };
+    let unit_type_id = unsafe { call_entity_vtable_u32_noargs(unit_type_ptr, 0x20) };
+    crate::ztshow::info::set_admission(show_info, clamped, unit_type_id);
+    unsafe { UPDATE_ADMISSION.original()() };
+}
+
+/// `decreaseAdmission` (`0x00615576`): decrements the selected show species' admission by `DAT_00642c70`, clamped to
+/// `DAT_00642c6c`, and refreshes the UI via `updateAdmission`.
+pub fn decrease_admission(element_id: i32) {
+    let Some((habitat_ptr, unit_type_ptr)) = selected_habitat_and_unit_type() else { return };
+    let _ = crate::bfuimgr::get_element(element_id);
+    let show_info = show_info_for_habitat(habitat_ptr);
+    let unit_type_id = unsafe { call_entity_vtable_u32_noargs(unit_type_ptr, 0x20) };
+    let current = crate::ztshow::info::get_admission(show_info, unit_type_id);
+    let step = get_from_memory::<f32>(dat(ADMISSION_STEP_RVA));
+    let min_admission = get_from_memory::<f32>(dat(MIN_ADMISSION_RVA));
+    let next = current - step;
+    let clamped = if next <= min_admission { min_admission } else { next };
+    let unit_type_id = unsafe { call_entity_vtable_u32_noargs(unit_type_ptr, 0x20) };
+    crate::ztshow::info::set_admission(show_info, clamped, unit_type_id);
+    unsafe { UPDATE_ADMISSION.original()() };
+}
+
+/// `editAdmission` (`0x0061536b`): reads the admission text box, strips the currency symbol and thousands separators,
+/// parses with `atof`, clamps to `[DAT_00642c6c, DAT_00642c68]`, saves it via `ZTShowInfo::setAdmission`, and calls
+/// `updateAdmission`.
+pub fn edit_admission(element_id: i32) {
+    let Some((habitat_ptr, unit_type_ptr)) = selected_habitat_and_unit_type() else { return };
+    let element = crate::bfuimgr::get_element(element_id);
+    if element == 0 {
+        return;
+    }
+    let text = VanillaString::new("");
+    let get_text: unsafe extern "thiscall" fn(u32, u32) -> bool = unsafe { virtual_method(element, ELEMENT_VT_GET_TEXT) };
+    let got = unsafe { get_text(element, text.as_ptr() as u32) };
+    let mut bytes = text.bytes();
+    if got {
+        let currency_sym = read_cstr_ptr(dat(CURRENCY_FORMAT_RVA + 0x1c));
+        if !currency_sym.is_empty() {
+            if let Some(pos) = find_subslice(&bytes, &currency_sym) {
+                bytes.remove(pos);
+            }
+        }
+        let sep_sym = read_cstr_ptr(dat(CURRENCY_FORMAT_RVA + 0x10));
+        if !sep_sym.is_empty() {
+            while let Some(pos) = find_subslice(&bytes, &sep_sym) {
+                bytes.remove(pos);
+            }
+        }
+    }
+    bytes.push(0);
+    let parsed = unsafe { ATOF_LOCAL.original()(bytes.as_ptr() as *const i8) } as f32;
+    let max_admission = get_from_memory::<f32>(dat(MAX_ADMISSION_RVA));
+    let min_admission = get_from_memory::<f32>(dat(MIN_ADMISSION_RVA));
+    let clamped = if parsed < max_admission {
+        if parsed <= min_admission { min_admission } else { parsed }
+    } else {
+        max_admission
+    };
+    let show_info = show_info_for_habitat(habitat_ptr);
+    let unit_type_id = unsafe { call_entity_vtable_u32_noargs(unit_type_ptr, 0x20) };
+    crate::ztshow::info::set_admission(show_info, clamped, unit_type_id);
+    unsafe { UPDATE_ADMISSION.original()() };
+}
+
+/// `addTrick` (`0x0047594f`): appends the selected trick from the "available tricks" listbox (`0x2b67`) to the
+/// "assigned tricks" listbox (`0x2b6b`), validating against `ZTShowInfo::validateTrick` and `DAT_00642c74`.
+pub fn add_trick() {
+    let available = crate::bfuimgr::get_element(AVAILABLE_TRICKS_LIST_ELEMENT_ID);
+    if available == 0 {
+        return;
+    }
+    let assigned = crate::bfuimgr::get_element(ASSIGNED_TRICKS_LIST_ELEMENT_ID);
+    if assigned == 0 {
+        return;
+    }
+    let sel = get_from_memory::<i32>(available + LIST_BOX_SELECTION_OFFSET);
+    if sel == -1 {
+        return;
+    }
+    let max_tricks = get_from_memory::<i32>(dat(MAX_SHOW_TRICKS_RVA));
+    if max_tricks > 0 {
+        let current_count = crate::vanilla_list::nodes(get_from_memory::<u32>(assigned + LIST_BOX_ITEMS_OFFSET)).count();
+        if current_count as i32 == max_tricks {
+            unsafe {
+                DISPLAY_MESSAGE_0.hooked()(global_bfuimgr(), 0x2ce5, 3, std::ptr::null(), std::ptr::null(), true, false);
+            }
+            return;
+        }
+    }
+    let ids_begin = get_from_memory::<u32>(dat(AVAILABLE_TRICK_IDS_BEGIN_RVA));
+    let trick_id = get_from_memory::<u32>(ids_begin + (sel as u32) * 4) as u16;
+    let unit_type_ptr = get_from_memory::<u32>(dat(SELECTED_UNIT_TYPE_PTR_RVA));
+    let Some(item_ptr) = find_trick_by_id(unit_type_ptr, trick_id) else { return };
+    let habitat_ptr = get_from_memory::<u32>(dat(SELECTED_HABITAT_PTR_RVA));
+    let show_info = show_info_for_habitat(habitat_ptr);
+    if !validate_trick(show_info, item_ptr) {
+        return;
+    }
+    let buffer = load_display_string(trick_id);
+    let normal_icon = get_from_memory::<u32>(item_ptr + 0x64) as *const i8;
+    let grayed_icon = get_from_memory::<u32>(item_ptr + 0x70) as i32;
+    let normal_help_id = get_from_memory::<u32>(item_ptr + 0x5c);
+    let list_item = unsafe {
+        ADD_STRING_2.original()(
+            assigned as *const u32,
+            buffer.as_ptr() as *const i8,
+            normal_icon,
+            0,
+            grayed_icon,
+            -1,
+            0,
+            1,
+            0x00ff_00ff,
+            normal_help_id as i32,
+        )
+    };
+    save_to_memory(list_item + 0x1c, trick_id as u32);
+    let new_count = crate::vanilla_list::nodes(get_from_memory::<u32>(assigned + LIST_BOX_ITEMS_OFFSET)).count() as i32;
+    unsafe {
+        SET_SELECTED.original()(assigned as *const u32, new_count - 1, 1);
+        SHOW_LIST_SELECT.original()(new_count - 1);
+    }
+    recalc_show_stats(0);
+    save_to_memory(dat(MISMATCH_FLAG_RVA), 1u8);
+}
+
+/// `removeTrick` (`0x00615609`): removes the selected trick from the "assigned tricks" listbox (`0x2b6b`).
+pub fn remove_trick() {
+    let assigned = crate::bfuimgr::get_element(ASSIGNED_TRICKS_LIST_ELEMENT_ID);
+    if assigned == 0 {
+        return;
+    }
+    let sel = get_from_memory::<i32>(assigned + LIST_BOX_SELECTION_OFFSET);
+    if sel == -1 {
+        return;
+    }
+    unsafe { REMOVE_STRING.original()(assigned as *const u32, sel) };
+    if sel > 0 {
+        unsafe { SET_SELECTED.original()(assigned as *const u32, sel - 1, 1) };
+    }
+    let new_sel = get_from_memory::<i32>(assigned + LIST_BOX_SELECTION_OFFSET);
+    unsafe { SHOW_LIST_SELECT.original()(new_sel) };
+    recalc_show_stats(0);
+    save_to_memory(dat(MISMATCH_FLAG_RVA), 1u8);
+}
+
+/// `moveTrickUp` (`0x00615662`): moves the selected trick up in the "assigned tricks" listbox (`0x2b6b`).
+pub fn move_trick_up() {
+    let assigned = crate::bfuimgr::get_element(ASSIGNED_TRICKS_LIST_ELEMENT_ID);
+    if assigned == 0 {
+        return;
+    }
+    unsafe { MOVE_SELECTION_UP.original()(assigned as *const u32) };
+    let new_sel = get_from_memory::<i32>(assigned + LIST_BOX_SELECTION_OFFSET);
+    unsafe { SHOW_LIST_SELECT.original()(new_sel) };
+    recalc_show_stats(0);
+    save_to_memory(dat(MISMATCH_FLAG_RVA), 1u8);
+}
+
+/// `moveTrickDown` (`0x0061569e`): moves the selected trick down in the "assigned tricks" listbox (`0x2b6b`).
+pub fn move_trick_down() {
+    let assigned = crate::bfuimgr::get_element(ASSIGNED_TRICKS_LIST_ELEMENT_ID);
+    if assigned == 0 {
+        return;
+    }
+    unsafe { MOVE_SELECTION_DOWN.original()(assigned as *const u32) };
+    let new_sel = get_from_memory::<i32>(assigned + LIST_BOX_SELECTION_OFFSET);
+    unsafe { SHOW_LIST_SELECT.original()(new_sel) };
+    recalc_show_stats(0);
+    save_to_memory(dat(MISMATCH_FLAG_RVA), 1u8);
+}
+
+/// `setShowTimes` (`0x006156da`): updates the selected show's frequency from `DAT_00642c58[index]`, updates the
+/// show-times button text (`0x2b64`) via vtable `+0xc8`, toggles panel controls, and clears UI focus.
+pub fn set_show_times(index: i32) {
+    let max_idx = get_from_memory::<i32>(dat(MAX_SHOW_TIMES_INDEX_RVA));
+    let habitat_ptr = get_from_memory::<u32>(dat(SELECTED_HABITAT_PTR_RVA));
+    if index >= 0 && index <= max_idx && habitat_ptr != 0 {
+        let show_info = show_info_for_habitat(habitat_ptr);
+        if show_info != 0 {
+            let freq = get_from_memory::<i32>(dat(SHOW_TIMES_FREQUENCIES_RVA) + (index as u32) * 4);
+            if get_from_memory::<i32>(show_info + 0x68) != freq {
+                let button = crate::bfuimgr::get_element(TRICKS_IN_SHOW_BUTTON_ELEMENT_ID);
+                if button != 0 {
+                    let str_id = get_from_memory::<u16>(dat(SHOW_TIMES_STRING_IDS_RVA) + (index as u32) * 2) as u32;
+                    let set_text_id: unsafe extern "thiscall" fn(u32, u32, u8) =
+                        unsafe { virtual_method(button, ELEMENT_VT_SET_TEXT_ID) };
+                    unsafe { set_text_id(button, str_id, 0) };
+                }
+                crate::ztshow::info::set_show_frequency(show_info, freq);
+                if freq == -1 {
+                    unsafe { DISABLE_EVERYTHING.original()() };
+                } else {
+                    unsafe { ENABLE_EVERYTHING.original()() };
+                }
+            }
+        }
+    }
+    unsafe { FOCUS_CONTROL.original()(global_bfuimgr(), std::ptr::null()) };
 }
 
 /// `recalcShowStats(script)`: updates the current satisfaction of script `script_id`'s items and shows their total.
@@ -574,6 +944,51 @@ mod detours {
     unsafe extern "stdcall" fn fill_trick_lists_detour() {
         fill_trick_lists();
     }
+
+    #[detour(RECALC_SHOW_STATS)]
+    unsafe extern "cdecl" fn recalc_show_stats_detour(script: *const u32) {
+        recalc_show_stats(script as u32);
+    }
+
+    #[detour(INCREASE_ADMISSION)]
+    unsafe extern "cdecl" fn increase_admission_detour(element_id: i32) {
+        increase_admission(element_id);
+    }
+
+    #[detour(DECREASE_ADMISSION)]
+    unsafe extern "cdecl" fn decrease_admission_detour(element_id: i32) {
+        decrease_admission(element_id);
+    }
+
+    #[detour(EDIT_ADMISSION)]
+    unsafe extern "cdecl" fn edit_admission_detour(element_id: i32) {
+        edit_admission(element_id);
+    }
+
+    #[detour(ADD_TRICK)]
+    unsafe extern "cdecl" fn add_trick_detour(_unused: u8) {
+        add_trick();
+    }
+
+    #[detour(REMOVE_TRICK)]
+    unsafe extern "cdecl" fn remove_trick_detour(_unused: u8) {
+        remove_trick();
+    }
+
+    #[detour(MOVE_TRICK_UP)]
+    unsafe extern "cdecl" fn move_trick_up_detour(_unused: u8) {
+        move_trick_up();
+    }
+
+    #[detour(MOVE_TRICK_DOWN)]
+    unsafe extern "cdecl" fn move_trick_down_detour(_unused: u8) {
+        move_trick_down();
+    }
+
+    #[detour(SET_SHOW_TIMES)]
+    unsafe extern "cdecl" fn set_show_times_detour(index: i32) {
+        set_show_times(index);
+    }
 }
 
 /// `_copyListToScript`'s own `generated.rs` entry lives under `standalone` (a free function, per
@@ -583,14 +998,14 @@ mod detours {
 /// detour submodules) is one block per logically-grouped import set rather than forcing every detour in
 /// a file through a single mixed-module block.
 mod copy_list_to_script_detour {
-    use openzt_detour::generated::standalone::COPY_LIST_TO_SCRIPT;
+    use super::COPY_LIST_TO_SCRIPT;
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
     use super::copy_list_to_script;
 
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use super::*;
 
         #[detour(COPY_LIST_TO_SCRIPT)]
@@ -618,6 +1033,12 @@ pub fn init() {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     use super::*;
+
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        let mut status = super::detours::status();
+        status.extend(super::copy_list_to_script_detour::detours::status());
+        status
+    }
 
     /// Writes the show-editor's own selection globals directly - the same globals real `ZTUI::showpanel::
     /// setExhibit`/`setSpecies` write in response to a real click, letting a live test drive

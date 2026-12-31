@@ -1,6 +1,56 @@
-use crate::util::{get_from_memory, save_to_memory};
+use crate::{
+    globals::globals,
+    util::{ftol_low32, get_from_memory, save_to_memory},
+};
 
 use super::pending_scripts::{collect_pending_script_nodes, find_or_insert_pending_script_node};
+
+const FILETIME_TICKS_PER_DAY: u64 = 864_000_000_000;
+
+/// `ZTShowInfo::setAdmission` (`0x0046ec56`): sets the per-species admission price at `node+0x24`.
+pub fn set_admission(this: u32, price: f32, unit_type_id: u32) {
+    let (node, _was_inserted) = find_or_insert_pending_script_node(this, unit_type_id);
+    save_to_memory(node + 0x24, price);
+}
+
+/// `ZTShowInfo::getAdmission` (`0x00474f67`): returns the per-species admission price at `node+0x24`.
+pub fn get_admission(this: u32, unit_type_id: u32) -> f32 {
+    let (node, _was_inserted) = find_or_insert_pending_script_node(this, unit_type_id);
+    get_from_memory::<f32>(node + 0x24)
+}
+
+/// `ZTShowInfo::getMonthsOperating` (`0x00474d1f`): months elapsed since the current species' `ZTShowUnitTypeInfo`
+/// start date (`node+0x40..0x48`), computed as `((int)((float)(int)((now - start) / 864_000_000_000) + 29.9f32)) / 30`
+/// clamped to at least `1`.
+pub fn get_months_operating(this: u32) -> i32 {
+    let now_ticks = globals().ztgamemgr().get_date();
+    let unit_type_id = get_from_memory::<u32>(this + 0xc);
+    let (node, _was_inserted) = find_or_insert_pending_script_node(this, unit_type_id);
+    let start_lo = get_from_memory::<u32>(node + 0x40);
+    let start_hi = get_from_memory::<u32>(node + 0x44);
+    let start_ticks = ((start_hi as u64) << 32) | (start_lo as u64);
+    let days = (now_ticks.wrapping_sub(start_ticks) / FILETIME_TICKS_PER_DAY) as u32 as i32;
+    let total_days = ftol_low32((days as f32) + 29.9f32);
+    (total_days / 30).max(1)
+}
+
+/// `ZTShowInfo::getAverageReceipts` (`0x00474e4a`): total receipts (`this+0x9c`) divided by months operating.
+pub fn get_average_receipts(this: u32) -> f32 {
+    let months = get_months_operating(this);
+    get_from_memory::<f32>(this + 0x9c) / (months as f32)
+}
+
+/// `ZTShowInfo::getAverageAttendance` (`0x00474e76`): total attendance (`this+0x84`) divided by months operating.
+pub fn get_average_attendance(this: u32) -> i32 {
+    let months = get_months_operating(this);
+    get_from_memory::<i32>(this + 0x84) / months
+}
+
+/// `ZTShowInfo::getAverageUpkeep` (`0x00474ea0`): total upkeep (`this+0x90`) divided by months operating.
+pub fn get_average_upkeep(this: u32) -> f32 {
+    let months = get_months_operating(this);
+    get_from_memory::<f32>(this + 0x90) / (months as f32)
+}
 
 pub fn increment_attendance(this: u32, amount: i32) {
     let (node, _was_inserted) = find_or_insert_pending_script_node(this, get_from_memory::<u32>(this + 0xc));

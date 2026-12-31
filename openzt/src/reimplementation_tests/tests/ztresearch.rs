@@ -518,9 +518,9 @@ pub(crate) fn run_research_branch_funding_test(failure_log: &mut Option<std::fs:
 
         let real_branch_ptr = live_support::build_standalone_funding_branch(current_funding_level, &levels);
         if increase {
-            unsafe { ztresearchbranch::INCREASE_FUNDING.original()(real_branch_ptr as *const u32) };
+            unsafe { ztresearchbranch::INCREASE_FUNDING.vanilla()(real_branch_ptr as *const u32) };
         } else {
-            unsafe { ztresearchbranch::DECREASE_FUNDING.original()(real_branch_ptr as *const u32) };
+            unsafe { ztresearchbranch::DECREASE_FUNDING.vanilla()(real_branch_ptr as *const u32) };
         }
         let real_level = unsafe { &*real_branch_ptr }.current_funding_level();
         live_support::destroy_standalone_funding_branch(real_branch_ptr);

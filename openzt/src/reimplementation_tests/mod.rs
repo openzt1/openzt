@@ -224,6 +224,7 @@ pub fn init() {
         // Installs the research `SAVE`/`LOAD` detours so the corresponding comparison tests'
         // `mgr.save()`/`mgr.load()` calls exercise the actual promoted live path.
         crate::ztresearch::research_save_reimplementation::init();
+        crate::ztresearch::mgr::research_funding_detours::init();
         // Before boot, so the marketing and thought managers are built by their ported `Create` functions.
         crate::ztmarketing::init();
         crate::ztthoughtmgr::init();

@@ -17,18 +17,25 @@
 
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
+    bfinternat::SET_MONEY_TEXT_1,
     bflog::FORMAT_LOG_MESSAGE,
-    ztui_general::{DESELECT_BULLDOZER, FORMAT_DOUBLE_ARG, HIDE_MISC_PANELS, HIDE_MULTI_PANELS, HIDE_OBJECT_PANELS, HIDE_PLAQUES, SET_TEMP_ENTITY_ROTATION},
-    ztui_infoplaque::HIDE as INFO_PLAQUE_HIDE,
-    ztui_keeperinfo::HIDE as KEEPER_INFO_HIDE,
+    standalone::{
+        AVAIL_LIST_SELECT, CHECK_NAME, CLICK_HIRE_STAFF_LIST, CLICK_NCBUILDING_UPGRADE, DEPOPULATE_OBJ_LIST_4,
+        HIDE_ROTATE_BUTTONS_1, REPOPULATE_OBJ_LIST_4, SHOW_INFO_2, SHOW_INFO_LABELS_1, SHOW_ROTATE_BUTTONS,
+        UNCLICK_HIRE_STAFF_LIST, UPDATE_INFO_8,
+    },
+    ztshowmgr::GET_SHOW_INFO,
     ztui_animalinfo::{SET_ANIMAL_ESCAPED, SET_ANIMAL_VISIBLE, SET_CAN_SELL},
     ztui_expansionselect::{DISABLE_EXPANSION_ID, ENABLE_EXPANSION_ID, GET_ANY_EXPANSIONS_DISABLED, IS_EXPANSION_DISABLED},
+    ztui_general::{DESELECT_BULLDOZER, FORMAT_DOUBLE_ARG, HIDE_MISC_PANELS, HIDE_MULTI_PANELS, HIDE_OBJECT_PANELS, HIDE_PLAQUES, SET_TEMP_ENTITY_ROTATION},
     ztui_guestinfo::SET_GUEST_VISIBLE,
-    standalone::{AVAIL_LIST_SELECT, CHECK_NAME, UPDATE_INFO_8},
-    ztshowmgr::GET_SHOW_INFO,
-    ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST,
     ztui_habitatinfo::REMOVE_ALL_HABITATS,
+    ztui_hirestaff::{HIDE_INFO, HIDE_INFO_LABELS, RANDOMIZE_SEX},
+    ztui_infoplaque::HIDE as INFO_PLAQUE_HIDE,
+    ztui_keeperinfo::HIDE as KEEPER_INFO_HIDE,
     ztui_main::{SET_MONEY_TEXT, UNPAUSE_GAME},
+    ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST,
+    ztui_staffplaque::SET_STAFF,
 };
 use openzt_detour::FunctionDef;
 use std::ffi::c_void;
@@ -89,6 +96,23 @@ const APP_SIM_HELD: u32 = 0x440;
 /// The sound manager pointer variable and its resume slot.
 const SOUND_MGR_RVA: u32 = 0x0023_80a8;
 const SOUND_MGR_VT_RESUME: u32 = 0x38;
+
+/// `UIElement` hide/setText(string_id) vtable slots.
+const ELEMENT_VT_HIDE: u32 = 0x48;
+const ELEMENT_VT_SET_TEXT_ID: u32 = 0xc8;
+
+/// Hire-staff list globals in `.data`.
+const HIRE_STAFF_LIST_BEGIN_RVA: u32 = 0x0023_ba10;
+const HIRE_STAFF_LIST_END_RVA: u32 = 0x0023_ba14;
+const HIRE_STAFF_SELECTED_INDEX_RVA: u32 = 0x0023_e470;
+const HIRE_STAFF_SELECTED_TYPE_ID_RVA: u32 = 0x0023_e474;
+const HIRE_STAFF_CREATE_ARG_RVA: u32 = 0x0023_51a4;
+const HIRE_STAFF_ROTATION_RVA: u32 = 0x0023_e46c;
+const HIRE_STAFF_SEX_STRING_RVA: u32 = 0x0023_e420;
+const CRT_RAND_SEED_RVA: u32 = 0x0023_8060;
+const CAST_ZTSTAFF_RVA: u32 = 0x0023_8710;
+const CAST_ZTBUILDING_RVA: u32 = 0x0023_8680;
+const STAFF_PLAQUE_ELEMENT: i32 = 0xe73;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -519,6 +543,150 @@ pub(crate) fn set_money_text() {
     bfinternat::set_money_text(MONEY_ELEMENT, cash, true);
 }
 
+/// `unclickHireStaffList` (`0x004e6711`): hides the hire-staff info/labels/rotate buttons and clears the map view's
+/// temporary placement entity.
+pub fn unclick_hire_staff_list() {
+    unsafe {
+        HIDE_INFO.original()();
+        HIDE_INFO_LABELS.original()();
+        HIDE_ROTATE_BUTTONS_1.original()();
+    }
+    let mv = map_view();
+    if mv != 0 {
+        crate::ztmapview::placement_preview::set_temp_entity(mv, 0, 0, false, true, true);
+    }
+}
+
+/// `clickHireStaffList` (`0x004e69b8`): selects the staff type at `index`, creates a temporary preview entity on the
+/// map view, updates rotation/info/plaque UI, and handles the `0x1f5f` -> `0x254e` type lookup for helibase/guide.
+pub fn click_hire_staff_list(index: i32) {
+    let begin = get_from_memory::<u32>(base() + HIRE_STAFF_LIST_BEGIN_RVA);
+    let end = get_from_memory::<u32>(base() + HIRE_STAFF_LIST_END_RVA);
+    if begin == end {
+        save_to_memory(base() + HIRE_STAFF_SELECTED_INDEX_RVA, 0i32);
+        save_to_memory(base() + HIRE_STAFF_SELECTED_TYPE_ID_RVA, 0u32);
+        return;
+    }
+    let mut entity_type = get_from_memory::<u32>(begin + (index as u32) * 4);
+    save_to_memory(base() + HIRE_STAFF_SELECTED_INDEX_RVA, index);
+    let get_id: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(entity_type, 0x20) };
+    let type_id = unsafe { get_id(entity_type) };
+    save_to_memory(base() + HIRE_STAFF_SELECTED_TYPE_ID_RVA, type_id);
+
+    let mv = map_view();
+    if mv == 0 {
+        return;
+    }
+    let create_arg = get_from_memory::<u8>(base() + HIRE_STAFF_CREATE_ARG_RVA);
+    let create_entity: unsafe extern "thiscall" fn(u32, u8) -> u32 = unsafe { virtual_method(entity_type, 0x24) };
+    let entity = unsafe { create_entity(entity_type, create_arg) };
+    let type_id2 = unsafe { get_id(entity_type) };
+    if type_id2 == 0x1f5f {
+        let world_mgr = crate::globals::globals().ztworldmgr_ptr() as u32;
+        let get_type: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(world_mgr, 0xc) };
+        entity_type = unsafe { get_type(world_mgr, 0x254e) };
+        unsafe { SHOW_ROTATE_BUTTONS.original()() };
+    } else {
+        unsafe { HIDE_ROTATE_BUTTONS_1.original()() };
+    }
+    if entity_type != 0 {
+        let is_cast: unsafe extern "thiscall" fn(u32, u32) -> bool = unsafe { virtual_method(entity_type, 0x1c) };
+        if !unsafe { is_cast(entity_type, base() + CAST_ZTSTAFF_RVA) } {
+            entity_type = 0;
+        }
+    }
+    if entity != 0 && entity_type != 0 {
+        unsafe {
+            SHOW_INFO_2.original()(entity_type as *const i32);
+            SHOW_INFO_LABELS_1.original()();
+        }
+        crate::ztmapview::placement_preview::set_temp_entity(mv, entity, 0, false, true, true);
+        set_temp_entity_rotation(get_from_memory::<u32>(base() + HIRE_STAFF_ROTATION_RVA));
+        let plaque = get_element(STAFF_PLAQUE_ELEMENT);
+        if plaque != 0 && ((get_from_memory::<u32>(plaque + ELEMENT_FLAGS) >> 3) & 1) != 0 {
+            unsafe { SET_STAFF.original()(entity_type as i32) };
+        }
+    }
+}
+
+/// `ZTUI::hirestaff::randomizeSex` (`0x004e770d`): depopulates the staff list, advances the vanilla CRT `rand` seed
+/// at `DAT_00638060` to pick `"f"` or `"m"`, writes it into `DAT_0063e420`, and repopulates the list.
+pub fn randomize_sex() {
+    unsafe { DEPOPULATE_OBJ_LIST_4.original()() };
+    let seed = get_from_memory::<u32>(base() + CRT_RAND_SEED_RVA)
+        .wrapping_mul(0x343fd)
+        .wrapping_add(0x269ec3);
+    save_to_memory(base() + CRT_RAND_SEED_RVA, seed);
+    let r = ((seed >> 16) & 0x7fff) as i32;
+    let sex = if (r & 1) == 0 { "f" } else { "m" };
+    let tmp = vanilla_string::VanillaString::new(sex);
+    vanilla_string::assign(base() + HIRE_STAFF_SEX_STRING_RVA, tmp.as_ptr() as u32);
+    unsafe { REPOPULATE_OBJ_LIST_4.original()() };
+}
+
+fn update_upgrade_change_elements(val_id: i32, icon_id: i32, extra_id: i32, change: i32) {
+    let val_elem = get_element(val_id);
+    if val_elem == 0 {
+        return;
+    }
+    if change == -1 {
+        for elem in [val_elem, get_element(icon_id), get_element(extra_id)] {
+            if elem != 0 {
+                let hide: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(elem, ELEMENT_VT_HIDE) };
+                unsafe { hide(elem) };
+                ui_leaves::set_element_flag(elem, 0x10, 1);
+            }
+        }
+    } else {
+        let show: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(val_elem, ELEMENT_VT_SHOW) };
+        unsafe { show(val_elem) };
+        ui_leaves::set_element_flag(val_elem, 0x10, 0);
+        let text = vanilla_string::VanillaString::new(&format!("+{change}"));
+        set_label_text(val_elem, text.as_ptr() as u32);
+        for id in [icon_id, extra_id] {
+            let elem = get_element(id);
+            if elem != 0 {
+                let show_other: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(elem, ELEMENT_VT_SHOW) };
+                unsafe { show_other(elem) };
+                ui_leaves::set_element_flag(elem, 0x10, 0);
+            }
+        }
+    }
+}
+
+/// `clickNCBuildingUpgrade` (`0x00617ff2`): applies the selected upgrade (`element_id - 0x1217`) to the selected
+/// `ZTBuilding` and updates its upkeep, description, and adult/child change labels.
+pub fn click_ncbuilding_upgrade(element_id: i32) {
+    let upgrade_index = element_id.wrapping_sub(0x1217) as u32;
+    let entity = selected_entity();
+    if entity == 0 {
+        return;
+    }
+    let entity_type = get_from_memory::<u32>(entity + 0x128);
+    let is_cast: unsafe extern "thiscall" fn(u32, u32) -> bool = unsafe { virtual_method(entity_type, 0x1c) };
+    if !unsafe { is_cast(entity_type, base() + CAST_ZTBUILDING_RVA) } {
+        return;
+    }
+    let building = crate::ztbuilding::ZTBuilding(entity);
+    building.use_upgrade(upgrade_index);
+    let upkeep1 = building.upkeep();
+    unsafe { SET_MONEY_TEXT_1.original()(0x1222, upkeep1.to_bits(), 0) };
+    let upkeep2 = building.upkeep();
+    unsafe { SET_MONEY_TEXT_1.original()(0x1258, upkeep2.to_bits(), 0) };
+
+    let desc_elem = get_element(0x1220);
+    if desc_elem != 0 {
+        let upgrade_ptr = building.current_upgrade();
+        if upgrade_ptr != 0 {
+            let str_id = get_from_memory::<u32>(upgrade_ptr + 0xc);
+            let set_text_id: unsafe extern "thiscall" fn(u32, u32, u8) = unsafe { virtual_method(desc_elem, ELEMENT_VT_SET_TEXT_ID) };
+            unsafe { set_text_id(desc_elem, str_id, 0) };
+        }
+    }
+    update_upgrade_change_elements(0x1224, 0x1223, 0x1227, building.adult_change());
+    update_upgrade_change_elements(0x1226, 0x1225, 0x1228, building.child_change());
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -641,6 +809,26 @@ mod detours {
     #[detour(UNPAUSE_GAME)]
     unsafe extern "stdcall" fn unpause_game_detour() {
         unpause_game();
+    }
+
+    #[detour(UNCLICK_HIRE_STAFF_LIST)]
+    unsafe extern "stdcall" fn unclick_hire_staff_list_detour() {
+        unclick_hire_staff_list();
+    }
+
+    #[detour(CLICK_HIRE_STAFF_LIST)]
+    unsafe extern "cdecl" fn click_hire_staff_list_detour(index: i32) {
+        click_hire_staff_list(index);
+    }
+
+    #[detour(RANDOMIZE_SEX)]
+    unsafe extern "stdcall" fn randomize_sex_detour() {
+        randomize_sex();
+    }
+
+    #[detour(CLICK_NCBUILDING_UPGRADE)]
+    unsafe extern "cdecl" fn click_ncbuilding_upgrade_detour(element_id: i32) {
+        click_ncbuilding_upgrade(element_id);
     }
 }
 

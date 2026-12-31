@@ -488,11 +488,72 @@ mod research_allocator_detours {
     }
 }
 
+/// `changeFunding` (`0x0046c2b9`): research panel callback for increasing (`!= 0xfa3`) or decreasing (`0xfa3`)
+/// the currently selected research branch's funding level, then refreshing the panel via `updateInfo` (`0x004eae69`).
+pub fn change_research_funding(element_id: i32) {
+    let branch_ptr = unsafe { openzt_detour::generated::standalone::GET_BRANCH.original()() } as *const u32;
+    if !branch_ptr.is_null() {
+        let branch = unsafe { crate::util::ref_from_memory::<ZTResearchBranch>(branch_ptr) };
+        if element_id == 0xfa3 {
+            branch.decrease_funding();
+        } else {
+            branch.increase_funding();
+        }
+    }
+    unsafe { openzt_detour::generated::standalone::UPDATE_INFO_7.original()() };
+}
+
+/// Detours `ZTResearchBranch::increaseFunding` (`0x0046c2e0`), `ZTResearchBranch::decreaseFunding` (`0x0061a547`),
+/// and `changeFunding` (`0x0046c2b9`).
+pub(crate) mod research_funding_detours {
+    use openzt_detour::generated::{
+        standalone::CHANGE_FUNDING,
+        ztresearchbranch::{DECREASE_FUNDING, INCREASE_FUNDING},
+    };
+    use openzt_detour_macro::detour_mod;
+    use tracing::error;
+
+    use super::{change_research_funding, ZTResearchBranch};
+    use crate::util::ref_from_memory;
+
+    #[detour_mod]
+    pub(super) mod detours {
+        use super::*;
+
+        #[detour(INCREASE_FUNDING)]
+        unsafe extern "thiscall" fn increase_funding(this: *const u32) {
+            unsafe { ref_from_memory::<ZTResearchBranch>(this) }.increase_funding();
+        }
+
+        #[detour(DECREASE_FUNDING)]
+        unsafe extern "thiscall" fn decrease_funding(this: *const u32) {
+            unsafe { ref_from_memory::<ZTResearchBranch>(this) }.decrease_funding();
+        }
+
+        #[detour(CHANGE_FUNDING)]
+        unsafe extern "cdecl" fn change_funding(element_id: i32, _p2: u8, _p3: u32, _p4: u32, _p5: u32, _p6: u32) {
+            change_research_funding(element_id);
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise research-funding detours: {e:?}");
+        }
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
+}
+
 pub fn init() {
     register_lua_commands();
     #[cfg(not(feature = "vanilla-research-config"))]
     research_allocator_detours::init();
     research_branch_detours::init();
+    research_funding_detours::init();
     save::init();
     research_force_research_reimplementation::init();
     research_cheat_reimplementation::init();
