@@ -65,8 +65,7 @@ use crate::{
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
     ztgoalmaint::{
         base, construct_maint_goal, destruct_maint_goal, entity_casts_to, goal_offsets as maint_goal_offsets,
-        type_casts_to, unit_set_goal_tile, ENTITY_TYPE_128, MAINT_TARGET_TILE_234, MAINT_TASK_2C0,
-        MAINT_TASK_FAILED_2A4, RVA_GLOBAL_ZTWORLDMGR, TASK_ASSIGNED_UNIT_8, WORLDMGR_MAP_OFFSET,
+        type_casts_to, unit_set_goal_tile, ENTITY_TYPE_128, MAINT_TARGET_TILE_234, RVA_GLOBAL_ZTWORLDMGR, TASK_ASSIGNED_UNIT_8, WORLDMGR_MAP_OFFSET,
     },
     util::{get_from_memory, ref_from_memory, save_to_memory, virtual_method},
     vanilla_string::VanillaString,
@@ -174,10 +173,10 @@ fn destruct_keeper_goal(this: u32, flags: u8) -> u32 {
 }
 
 fn release_task(maint: u32) {
-    let task = get_from_memory::<u32>(maint + MAINT_TASK_2C0);
+    let task = get_from_memory::<u32>(maint + crate::ztmaint::CURRENT_TASK_OFFSET);
     if task != 0 {
         save_to_memory(task + TASK_ASSIGNED_UNIT_8, 0u32);
-        save_to_memory(maint + MAINT_TASK_2C0, 0u32);
+        save_to_memory(maint + crate::ztmaint::CURRENT_TASK_OFFSET, 0u32);
     }
 }
 
@@ -453,7 +452,7 @@ impl GoToFilterGoal {
             if destination == 0 {
                 ZTStaff(maint).add_invalid_tile(filter_tile);
             }
-            let task = get_from_memory::<u32>(maint + MAINT_TASK_2C0);
+            let task = get_from_memory::<u32>(maint + crate::ztmaint::CURRENT_TASK_OFFSET);
             let urgent = if task != 0 { get_from_memory::<u8>(task + 0xc) } else { 0 };
             if destination != 0
                 && unsafe { BFUNIT_GO_TO_DEST_SUB.hooked()(maint as *const u32, u32::from(urgent)) }
@@ -466,7 +465,7 @@ impl GoToFilterGoal {
         }
 
         unit_set_goal_tile(maint, 0, 1);
-        save_to_memory(maint + MAINT_TASK_FAILED_2A4, 1u8);
+        save_to_memory(maint + crate::ztmaint::TASK_FAILED_OFFSET, 1u8);
         self.as_bf_goal().virtual_clear();
         release_task(maint);
     }

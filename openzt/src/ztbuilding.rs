@@ -48,7 +48,7 @@ pub mod users;
 /// What `ZTBuildingType::createEntity` allocates.
 pub const BUILDING_SIZE: u32 = 0x1d0;
 /// Where the tail starts: the end of the `ZTScenery` base.
-const TAIL_START: u32 = 0x158;
+const TAIL_START: u32 = std::mem::size_of::<crate::ztscenery::ZTSceneryLayout>() as u32;
 /// The `BFEntity` word holding the entity type.
 const ENTITY_TYPE: u32 = 0x128;
 /// The `BFEntity` entity id.
@@ -119,6 +119,16 @@ pub struct ZTBuildingSlot {
     /// `vector<BFUnit*>`, one entry (possibly null) per draw slot.
     pub draw_users: [u32; 3],
 }
+
+/// The vanilla layout of a `ZTBuilding`: a `ZTScenery`, then [`ZTBuildingTail`].
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct ZTBuildingLayout {
+    scenery: crate::ztscenery::ZTSceneryLayout,
+    tail: ZTBuildingTail,
+}
+
+const _: () = assert!(std::mem::size_of::<ZTBuildingLayout>() == 0x1d0);
 
 /// Offsets from the start of a building.
 pub mod building_offsets {

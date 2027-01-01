@@ -37,8 +37,6 @@ const TYPE_HEIGHT: u32 = 0x64;
 const TYPE_BLOCKS_SIGHT: u32 = 0x13b;
 /// `ZTFenceType`'s see-through flag.
 const TYPE_SEE_THROUGH: u32 = 0x194;
-/// A tank wall's own height, used in place of its type's when not `0`.
-const TANK_WALL_HEIGHT: u32 = 0x454;
 const HABITAT_SLOT_IS_TANK: u32 = 0x20;
 
 fn word(address: u32) -> u32 {
@@ -89,7 +87,7 @@ fn edge_blocks_view(tile: u32, direction: i32, base_height: i32) -> bool {
     }
     let rise = int(tile + TILE_HEIGHT).wrapping_sub(base_height);
     let height = match tank_wall() {
-        true if int(fence + TANK_WALL_HEIGHT) != 0 => int(fence + TANK_WALL_HEIGHT),
+        true if int(fence + crate::zttankwall::WALL_HEIGHT) != 0 => int(fence + crate::zttankwall::WALL_HEIGHT),
         _ => int(fence_type + TYPE_HEIGHT),
     };
     height.wrapping_add(rise) > 1

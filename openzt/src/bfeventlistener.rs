@@ -13,7 +13,6 @@ use tracing::error;
 
 use crate::{globals::globals, util::virtual_method};
 
-const AIMGR_LISTENER: u32 = 0x8;
 const SLOT_SEND_EVENT: u32 = 0x0;
 const SLOT_SEND_EVENT_TO: u32 = 0x4;
 const SLOT_GET_EVENTS: u32 = 0xc;
@@ -25,7 +24,7 @@ type GetEvents = unsafe extern "thiscall" fn(u32, u32, u32, u8);
 /// The event listener embedded in the `ZTAIMgr`, or `None` without a manager.
 fn manager_listener() -> Option<u32> {
     let manager = globals().ztaimgr_ptr() as u32;
-    (manager != 0).then(|| manager + AIMGR_LISTENER)
+    (manager != 0).then(|| manager + crate::ztaimgr::manager::aimgr_offsets::LISTENER)
 }
 
 /// `sendEvent` (`0x0059da9f`): the object's own slot `+0x0`.

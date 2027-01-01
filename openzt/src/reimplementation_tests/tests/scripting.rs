@@ -858,10 +858,10 @@ pub(crate) fn run_scripting_units_live_test(failure_log: &mut Option<std::fs::Fi
                 raises('thirst', 'is for guest') raises('monthly_wage', 'is for keeper') raises('price', 'is for building') raises('is_broken', 'is for fence')",
                 unit = unit_checks(animal),
                 sick = byte(animal_offsets::SICK),
-                escaped = byte(animal_offsets::CAPTURE_FLAG),
+                escaped = byte(animal_offsets::ESCAPED),
                 boxed = byte(animal_offsets::BOXED),
                 egg = byte(animal_offsets::EGG),
-                dying = byte(animal_offsets::NOT_SELECTABLE),
+                dying = byte(animal_offsets::DYING),
             ),
         );
     }
@@ -969,10 +969,10 @@ pub(crate) fn run_scripting_units_live_test(failure_log: &mut Option<std::fs::Fi
     // What the zoo as saved may not show: each value set, read back and put back.
     for (offset, predicate) in [
         (animal_offsets::SICK, "is_sick"),
-        (animal_offsets::CAPTURE_FLAG, "is_escaped"),
+        (animal_offsets::ESCAPED, "is_escaped"),
         (animal_offsets::BOXED, "is_boxed"),
         (animal_offsets::EGG, "is_egg"),
-        (animal_offsets::NOT_SELECTABLE, "is_dying"),
+        (animal_offsets::DYING, "is_dying"),
     ] {
         for value in [1u8, 0] {
             with_value(animal + offset, value, || {
@@ -994,7 +994,7 @@ pub(crate) fn run_scripting_units_live_test(failure_log: &mut Option<std::fs::Fi
     with_value(animal + animal_offsets::MATE_ID, building_id, || {
         check_entity(&mut failures, "a building as mate of", animal_id, "assert(e:mate() == nil)");
     });
-    with_value(animal + animal_offsets::PREY_ID, guest_id, || {
+    with_value(animal + animal_offsets::TARGET_UNIT_ID, guest_id, || {
         check_entity(&mut failures, "prey of", animal_id, &format!("assert(e:prey() == zoo.entity({guest_id}))"));
     });
     // The goal's target, then the sub-goal's over it.
@@ -1038,11 +1038,11 @@ pub(crate) fn run_scripting_units_live_test(failure_log: &mut Option<std::fs::Fi
     } else {
         failures.push(format!("no item to give: slots {slots:#x}, item {item}"));
     }
-    with_value(guest + guest_offsets::FLAG_0X339, 0u8, || {
+    with_value(guest + guest_offsets::LEAVING_ZOO, 0u8, || {
         with_value(guest + 0x170, 1u32, || check_entity(&mut failures, "staying", guest_id, "assert(not e:is_leaving())"));
         with_value(guest + 0x170, 0x71u32, || check_entity(&mut failures, "on the leave goal", guest_id, "assert(e:is_leaving())"));
     });
-    with_value(guest + guest_offsets::FLAG_0X339, 1u8, || check_entity(&mut failures, "decided to leave", guest_id, "assert(e:is_leaving())"));
+    with_value(guest + guest_offsets::LEAVING_ZOO, 1u8, || check_entity(&mut failures, "decided to leave", guest_id, "assert(e:is_leaving())"));
 
     for (offset, method) in [
         (building_offsets::TOTAL_USERS, "total_user_count"),

@@ -41,7 +41,7 @@
 //! 3. **`msvc_std::map<uint,ZTShowUnitTypeInfo>::operator_index_0x5a997f`** (called by both `fillTrickLists` and `_copyListToScript` to
 //!    resolve a unit type's pending-scripts map entry) is `map::operator[]` on the map at `ZTShowInfo+0x44`: the
 //!    pointer it returns is `node+0x18`, so its `+4`/`+6` fields are the node's `+0x1c` (`current`)/`+0x1e`
-//!    (`pending`). This module calls [`crate::ztshow::find_or_insert_pending_script_node`], its port.
+//!    (`pending`). This module calls [`crate::ztshow::find_or_insert_species_node`], its port.
 //!
 //! ## Deliberately not ported
 //!
@@ -67,6 +67,7 @@
 //!   [`AVAILABLE_TRICK_IDS_BEGIN_RVA`]'s own doc comment for the mechanism and the live crash on "Add"
 //!   this fixed.
 
+use crate::ztshow::layout::info_offsets;
 use std::{cmp::Ordering, collections::HashMap, ffi::CString};
 
 use openzt_detour::{
@@ -99,7 +100,7 @@ use crate::{
     ui_leaves,
     util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_string::VanillaString,
-    ztshow::{call_entity_vtable_u32_noargs, find_or_insert_pending_script_node, validate_trick},
+    ztshow::{call_entity_vtable_u32_noargs, find_or_insert_species_node, validate_trick},
     ztshowscriptmgr::ZTShowScriptItemRaw,
 };
 
@@ -253,8 +254,8 @@ pub(crate) fn find_trick_by_id(unit_type_ptr: u32, target_id: u16) -> Option<u32
     let dummy_head = get_from_memory::<u32>(unit_type_ptr + 0x1ac);
     let mut node = get_from_memory::<u32>(dummy_head);
     while node != dummy_head {
-        let item_ptr = node + 8;
-        if get_from_memory::<u16>(item_ptr + 0x6) == target_id {
+        let item_ptr = node + crate::ztshow::script::item::ITEM_NODE_ITEM;
+        if get_from_memory::<u16>(item_ptr + crate::ztshow::script::item::item_offsets::ID) == target_id {
             return Some(item_ptr);
         }
         node = get_from_memory::<u32>(node);
@@ -270,7 +271,7 @@ pub(crate) fn walk_trick_list(unit_type_ptr: u32) -> Vec<u32> {
     let mut items = Vec::new();
     let mut node = get_from_memory::<u32>(dummy_head);
     while node != dummy_head {
-        items.push(node + 8);
+        items.push(node + crate::ztshow::script::item::ITEM_NODE_ITEM);
         node = get_from_memory::<u32>(node);
     }
     items
@@ -302,7 +303,7 @@ fn selected_habitat_and_unit_type() -> Option<(u32, u32)> {
 /// vanilla's tree instead.
 fn show_info_for_habitat(habitat_ptr: u32) -> u32 {
     let zt_show_info_ptr = get_from_memory::<u32>(habitat_ptr + 0x4);
-    let show_info_id = if zt_show_info_ptr == 0 { 0u16 } else { get_from_memory::<u16>(zt_show_info_ptr + 0x70) };
+    let show_info_id = if zt_show_info_ptr == 0 { 0u16 } else { get_from_memory::<u16>(zt_show_info_ptr + info_offsets::ID) };
     unsafe { GET_SHOW_INFO.hooked()(globals().ztshowmgr_ptr() as *const u32, show_info_id) as u32 }
 }
 
@@ -312,10 +313,10 @@ fn show_info_for_habitat(habitat_ptr: u32) -> u32 {
 /// `normalIcon`/`grayedIcon` string pointers are real, live vanilla memory - forwarded directly to
 /// `UIListBox::addString` for the duration of this call, never copied/owned by this module.
 fn add_available_trick(list_element: u32, item_ptr: u32, valid: bool) {
-    let id = get_from_memory::<u16>(item_ptr + 0x6);
-    let normal_icon = get_from_memory::<u32>(item_ptr + 0x64) as *const i8;
-    let grayed_icon = get_from_memory::<u32>(item_ptr + 0x70) as i32;
-    let normal_help_id = get_from_memory::<u32>(item_ptr + 0x5c);
+    let id = get_from_memory::<u16>(item_ptr + crate::ztshow::script::item::item_offsets::ID);
+    let normal_icon = get_from_memory::<u32>(item_ptr + crate::ztshow::script::item::item_offsets::NORMAL_ICON) as *const i8;
+    let grayed_icon = get_from_memory::<u32>(item_ptr + crate::ztshow::script::item::item_offsets::GRAYED_ICON) as i32;
+    let normal_help_id = get_from_memory::<u32>(item_ptr + crate::ztshow::script::item::item_offsets::NORMAL_HELP_ID);
     let buffer = load_display_string(id);
     let list_item = unsafe {
         ADD_STRING_2.original()(
@@ -337,7 +338,7 @@ fn add_available_trick(list_element: u32, item_ptr: u32, valid: bool) {
     save_to_memory(list_item + 0x1c, id as u32);
     if !valid {
         ui_leaves::disable_list_box_item(list_item, true);
-        let grayed_help_id = get_from_memory::<u32>(item_ptr + 0x60);
+        let grayed_help_id = get_from_memory::<u32>(item_ptr + crate::ztshow::script::item::item_offsets::GRAYED_HELP_ID);
         save_to_memory(list_item + 0x14, grayed_help_id);
     }
 }
@@ -353,7 +354,7 @@ fn recalc_listbox_stats() {
 /// happiness bonus and icon.
 pub fn recalc_show_stats(script_ptr: u32) {
     if script_ptr != 0 {
-        let script_id = get_from_memory::<u16>(script_ptr + 0x4);
+        let script_id = get_from_memory::<u16>(script_ptr + crate::ztshow::script::mgr::script_offsets::ID);
         if crate::ztshowscriptmgr::script_exists_by_id(script_id) {
             let unit_type_ptr = get_from_memory::<u32>(dat(SELECTED_UNIT_TYPE_PTR_RVA));
             if unit_type_ptr != 0 {
@@ -379,7 +380,7 @@ pub fn recalc_show_stats(script_ptr: u32) {
         };
         (lb, c)
     } else {
-        let sentinel = get_from_memory::<u32>(script_ptr + 0x10);
+        let sentinel = get_from_memory::<u32>(script_ptr + crate::ztshow::script::mgr::script_offsets::ITEMS);
         let c = if sentinel != 0 {
             crate::vanilla_list::nodes(sentinel).count()
         } else {
@@ -400,32 +401,32 @@ pub fn recalc_show_stats(script_ptr: u32) {
                 None => continue,
             }
         } else {
-            let sentinel = get_from_memory::<u32>(script_ptr + 0x10);
+            let sentinel = get_from_memory::<u32>(script_ptr + crate::ztshow::script::mgr::script_offsets::ITEMS);
             match crate::vanilla_list::nodes(sentinel).nth(idx) {
-                Some(node) => node + 8,
+                Some(node) => node + crate::ztshow::script::item::ITEM_NODE_ITEM,
                 None => continue,
             }
         };
 
-        let trick_id = get_from_memory::<u16>(item_ptr + 0x6);
+        let trick_id = get_from_memory::<u16>(item_ptr + crate::ztshow::script::item::item_offsets::ID);
         match seen.get_mut(&trick_id) {
             None => {
                 seen.insert(trick_id, 1);
-                let base_sat = get_from_memory::<i32>(item_ptr + 0x4c);
-                save_to_memory(item_ptr + 0x54, base_sat);
+                let base_sat = get_from_memory::<i32>(item_ptr + crate::ztshow::script::item::item_offsets::SATISFACTION);
+                save_to_memory(item_ptr + crate::ztshow::script::item::item_offsets::CURRENT_SATISFACTION, base_sat);
             }
             Some(times) => {
                 *times = times.wrapping_add(1);
                 if *times % 3 == 0 || prev_id == trick_id {
-                    let cur = get_from_memory::<i32>(item_ptr + 0x54);
-                    let decay = get_from_memory::<i32>(item_ptr + 0x50);
-                    save_to_memory(item_ptr + 0x54, cur.wrapping_sub(decay));
+                    let cur = get_from_memory::<i32>(item_ptr + crate::ztshow::script::item::item_offsets::CURRENT_SATISFACTION);
+                    let decay = get_from_memory::<i32>(item_ptr + crate::ztshow::script::item::item_offsets::SATISFACTION_DELTA);
+                    save_to_memory(item_ptr + crate::ztshow::script::item::item_offsets::CURRENT_SATISFACTION, cur.wrapping_sub(decay));
                 }
             }
         }
         prev_id = trick_id;
-        complexity_accum = complexity_accum.wrapping_add(get_from_memory::<i32>(item_ptr + 0x44));
-        total_satisfaction = total_satisfaction.wrapping_add(get_from_memory::<i32>(item_ptr + 0x54));
+        complexity_accum = complexity_accum.wrapping_add(get_from_memory::<i32>(item_ptr + crate::ztshow::script::item::item_offsets::COMPLEXITY));
+        total_satisfaction = total_satisfaction.wrapping_add(get_from_memory::<i32>(item_ptr + crate::ztshow::script::item::item_offsets::CURRENT_SATISFACTION));
 
         if complexity_accum >= budget {
             if unit_type_ptr != 0 {
@@ -486,7 +487,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// pricing updated even when `updateAdmission`'s UI display work is stubbed in a headless build.
 fn sync_show_grandstand_price(habitat_ptr: u32, price: f32) {
     let show_info_ptr: u32 = get_from_memory(habitat_ptr + 4);
-    let show_id: i16 = if show_info_ptr == 0 { 0 } else { get_from_memory(show_info_ptr + 0x70) };
+    let show_id: i16 = if show_info_ptr == 0 { 0 } else { get_from_memory(show_info_ptr + info_offsets::ID) };
     unsafe { crate::ztworld::mgr::registries_and_shows::set_grandstand_price(show_id, price) };
 }
 
@@ -604,9 +605,9 @@ pub fn add_trick() {
         return;
     }
     let buffer = load_display_string(trick_id);
-    let normal_icon = get_from_memory::<u32>(item_ptr + 0x64) as *const i8;
-    let grayed_icon = get_from_memory::<u32>(item_ptr + 0x70) as i32;
-    let normal_help_id = get_from_memory::<u32>(item_ptr + 0x5c);
+    let normal_icon = get_from_memory::<u32>(item_ptr + crate::ztshow::script::item::item_offsets::NORMAL_ICON) as *const i8;
+    let grayed_icon = get_from_memory::<u32>(item_ptr + crate::ztshow::script::item::item_offsets::GRAYED_ICON) as i32;
+    let normal_help_id = get_from_memory::<u32>(item_ptr + crate::ztshow::script::item::item_offsets::NORMAL_HELP_ID);
     let list_item = unsafe {
         ADD_STRING_2.original()(
             assigned as *const u32,
@@ -686,7 +687,7 @@ pub fn set_show_times(index: i32) {
         let show_info = show_info_for_habitat(habitat_ptr);
         if show_info != 0 {
             let freq = get_from_memory::<i32>(dat(SHOW_TIMES_FREQUENCIES_RVA) + (index as u32) * 4);
-            if get_from_memory::<i32>(show_info + 0x68) != freq {
+            if get_from_memory::<i32>(show_info + info_offsets::FREQUENCY) != freq {
                 let button = crate::bfuimgr::get_element(TRICKS_IN_SHOW_BUTTON_ELEMENT_ID);
                 if button != 0 {
                     let str_id = get_from_memory::<u16>(dat(SHOW_TIMES_STRING_IDS_RVA) + (index as u32) * 2) as u32;
@@ -745,7 +746,7 @@ fn show_happiness_bonus(total: i32, count: usize) {
 ///    ([`walk_trick_list`]), validating each non-sentinel item with [`validate_trick`] - the pointer handed to it is
 ///    always real vanilla memory (never this crate's store). Never touches the independent store.
 /// 2. **Assigned tricks** (`0x2b6b`): resolves the unit type's currently-effective script id (`pending`
-///    if set, else `current`, via [`find_or_insert_pending_script_node`] - see the module doc comment's
+///    if set, else `current`, via [`find_or_insert_species_node`] - see the module doc comment's
 ///    point 3), falling back to `ZTShowInfo::createDefaultScript` (real, un-detoured, Stage-3-confirmed
 ///    safe to call through) if no non-empty script is assigned yet and the pending-node's own
 ///    `+0x20` flag says one should be auto-created. For each *visible* item in the resolved script
@@ -769,7 +770,7 @@ pub fn fill_trick_lists() {
         crate::ui_leaves::clear_list_box(available_list as *const u32 as u32);
         let mut available_id_order: Vec<u16> = Vec::new();
         for &item_ptr in &all_tricks {
-            let id = get_from_memory::<u16>(item_ptr + 0x6);
+            let id = get_from_memory::<u16>(item_ptr + crate::ztshow::script::item::item_offsets::ID);
             if id == SENTINEL_TRICK_ID {
                 continue;
             }
@@ -792,25 +793,25 @@ pub fn fill_trick_lists() {
         return;
     }
 
-    let (node, _) = find_or_insert_pending_script_node(show_info, unit_type_id);
-    let pending = get_from_memory::<u16>(node + 0x1e);
-    let current = get_from_memory::<u16>(node + 0x1c);
+    let (node, _) = find_or_insert_species_node(show_info, unit_type_id);
+    let pending = get_from_memory::<u16>(node + crate::ztshow::layout::species_offsets::PENDING_SCRIPT_ID);
+    let current = get_from_memory::<u16>(node + crate::ztshow::layout::species_offsets::CURRENT_SCRIPT_ID);
     let mut script_id = if pending != 0 && pending != 0xffff { pending } else { current };
     let mut script_exists = crate::ztshowscriptmgr::script_exists_by_id(script_id);
     let mut item_count = if script_exists { crate::ztshowscriptmgr::script_item_count_by_id(script_id) } else { 0 };
 
     if !script_exists || item_count == 0 {
-        let flag = get_from_memory::<u8>(node + 0x20);
+        let flag = get_from_memory::<u8>(node + crate::ztshow::layout::species_offsets::NEEDS_DEFAULT_SCRIPT);
         if flag != 0 {
             let new_script_ptr = unsafe { CREATE_DEFAULT_SCRIPT.hooked()(show_info as *const u32, unit_type_id as i32) } as u32;
             if new_script_ptr == 0 {
                 recalc_listbox_stats();
                 return;
             }
-            let new_id = get_from_memory::<u16>(new_script_ptr + 0x4);
+            let new_id = get_from_memory::<u16>(new_script_ptr + crate::ztshow::script::mgr::script_offsets::ID);
             let size = crate::ztshowscriptmgr::script_item_count_by_id(new_id);
             if size > 0 {
-                save_to_memory(node + 0x20, 0u8);
+                save_to_memory(node + crate::ztshow::layout::species_offsets::NEEDS_DEFAULT_SCRIPT, 0u8);
             }
             crate::ztshow::add_script(show_info, unit_type_id, new_id);
             script_id = new_id;
@@ -893,8 +894,8 @@ pub fn copy_list_to_script() -> u32 {
     let show_info = show_info_for_habitat(habitat_ptr);
     let unit_type_id = unsafe { call_entity_vtable_u32_noargs(unit_type_ptr, 0x20) };
 
-    let (node, _) = find_or_insert_pending_script_node(show_info, unit_type_id);
-    let pending_id = get_from_memory::<u16>(node + 0x1e);
+    let (node, _) = find_or_insert_species_node(show_info, unit_type_id);
+    let pending_id = get_from_memory::<u16>(node + crate::ztshow::layout::species_offsets::PENDING_SCRIPT_ID);
 
     let mut script_id = pending_id;
     let mut script_handle = crate::ztshowscriptmgr::get_script(script_id);
@@ -908,7 +909,7 @@ pub fn copy_list_to_script() -> u32 {
             return 0;
         }
         script_handle = ctor_ptr;
-        script_id = get_from_memory::<u16>(ctor_ptr + 0x4);
+        script_id = get_from_memory::<u16>(ctor_ptr + crate::ztshow::script::mgr::script_offsets::ID);
     }
     crate::ztshowscriptmgr::clear_all(script_handle);
 
@@ -932,7 +933,7 @@ pub fn copy_list_to_script() -> u32 {
         let raw = unsafe { &*(item_ptr as *const ZTShowScriptItemRaw) };
         crate::ztshowscriptmgr::add_item(script_handle, raw);
 
-        let complexity = get_from_memory::<u32>(item_ptr + 0x44);
+        let complexity = get_from_memory::<u32>(item_ptr + crate::ztshow::script::item::item_offsets::COMPLEXITY);
         complexity_accum += complexity as i64;
         let budget = get_from_memory::<i32>(dat(COMPLEXITY_BUDGET_RVA));
         if complexity_accum >= budget as i64 {
@@ -1091,8 +1092,8 @@ pub(crate) mod live_support {
     pub(crate) fn selected_script_id() -> u16 {
         let Some((habitat_ptr, unit_type_ptr)) = selected_habitat_and_unit_type() else { return 0 };
         let unit_type_id = unsafe { call_entity_vtable_u32_noargs(unit_type_ptr, 0x20) };
-        let (node, _) = find_or_insert_pending_script_node(show_info_for_habitat(habitat_ptr), unit_type_id);
-        get_from_memory::<u16>(node + 0x1e)
+        let (node, _) = find_or_insert_species_node(show_info_for_habitat(habitat_ptr), unit_type_id);
+        get_from_memory::<u16>(node + crate::ztshow::layout::species_offsets::PENDING_SCRIPT_ID)
     }
 
     /// The text of the show editor's happiness bonus label (`UIText`'s string at `+0xb8`).
@@ -1121,7 +1122,7 @@ pub(crate) mod live_support {
     pub(crate) fn non_sentinel_trick_count(unit_type_ptr: u32) -> usize {
         walk_trick_list(unit_type_ptr)
             .into_iter()
-            .filter(|&item_ptr| get_from_memory::<u16>(item_ptr + 0x6) != SENTINEL_TRICK_ID)
+            .filter(|&item_ptr| get_from_memory::<u16>(item_ptr + crate::ztshow::script::item::item_offsets::ID) != SENTINEL_TRICK_ID)
             .count()
     }
 

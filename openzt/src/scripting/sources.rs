@@ -19,15 +19,8 @@ use crate::zthabitatmgr::ZTHabitat;
 use crate::ztunit::unit_offsets;
 
 const ENTITY_NAME: u32 = 0x108;
-const ANIMAL_DYING: u32 = 0x3a6;
-const ANIMAL_HOME_GATE_TILE: u32 = 0x3b4;
-const ANIMAL_MATE_ID: u32 = 0x2e8;
 const TILE_POSITION: u32 = 0x34;
 const HABITAT_NAME: u32 = std::mem::offset_of!(ZTHabitat, exhibit_name) as u32;
-const SHOW_OF_SHOW_INFO: u32 = 0x4;
-const SHOW_INFO_OF_SHOW: u32 = 0x10;
-const SHOW_INFO_HABITAT: u32 = 0xa0;
-const SHOW_STARTED: u32 = 0x1f;
 const ZOO_STATUS: u32 = 0x10;
 /// The habitat whose information panel is open.
 const PANEL_HABITAT_RVA: u32 = 0x0023_915c;
@@ -243,7 +236,7 @@ pub(crate) fn undoing() -> Restore<Spending> {
 /// `baby` has been born of `father` and the mate the game records for it, or laid as an egg.
 pub(crate) fn animal_born(baby: u32, father: u32, egg: bool) {
     let Some(id) = live_id(baby) else { return };
-    let mother = handles::find_entity(get_from_memory(father + ANIMAL_MATE_ID));
+    let mother = handles::find_entity(get_from_memory(father + crate::ztanimal::animal_offsets::MATE_ID));
     let parent = live_id(mother).or_else(|| live_id(father)).map(|parent| ("parent", Field::Entity(parent)));
     let name = if egg { events::EGG_LAID } else { events::ANIMAL_BORN };
     events::push(Event::new(name, [("animal", Field::Entity(id))].into_iter().chain(parent)));
@@ -270,7 +263,7 @@ pub(crate) fn animal_recaptured(animal: u32) {
 pub(crate) fn animal_dying(animal: u32) {
     if live_id(animal).is_some()
         && class_of_entity(animal) == Some("animal")
-        && get_from_memory::<u8>(animal + ANIMAL_DYING) == 0
+        && get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::DYING) == 0
         && !is_removed(animal)
     {
         record_entity(events::ANIMAL_DIED, "animal", animal);
@@ -280,7 +273,7 @@ pub(crate) fn animal_dying(animal: u32) {
 /// The exhibit it escaped from is the one inside its home gate.
 pub(crate) fn animal_escaped(animal: u32) {
     let Some(id) = live_id(animal) else { return };
-    let gate: u32 = get_from_memory(animal + ANIMAL_HOME_GATE_TILE);
+    let gate: u32 = get_from_memory(animal + crate::ztanimal::animal_offsets::HOME_GATE_TILE);
     let home = (gate != 0 && !globals().zthabitatmgr_ptr().is_null())
         .then(|| {
             let [x, y]: [i32; 2] = get_from_memory(gate + TILE_POSITION);
@@ -336,9 +329,9 @@ pub(crate) fn fence_broke(fence: u32) {
 }
 
 fn show_habitat(show: u32) -> u32 {
-    match get_from_memory::<u32>(show + SHOW_INFO_OF_SHOW) {
+    match get_from_memory::<u32>(show + crate::ztshow::layout::show_offsets::SHOW_INFO) {
         0 => 0,
-        info => get_from_memory(info + SHOW_INFO_HABITAT),
+        info => get_from_memory(info + crate::ztshow::layout::info_offsets::HABITAT),
     }
 }
 
@@ -362,7 +355,7 @@ pub(crate) fn completing_show(show: u32) -> Restore<u32> {
 /// Called before `show` is reset, which ends it if it is running.
 pub(crate) fn show_resetting(show: u32) {
     if recording()
-        && get_from_memory::<u8>(show + SHOW_STARTED) != 0
+        && get_from_memory::<u8>(show + (crate::ztshow::layout::show_offsets::STATE + crate::ztshow::layout::state_offsets::STARTED)) != 0
         && let Some(exhibit) = live_exhibit(show_habitat(show))
     {
         record_show_end(exhibit, COMPLETING.get() != show);
@@ -377,7 +370,7 @@ pub(crate) fn show_discarded(habitat: u32) {
     }
     // SAFETY: the address is a live habitat's.
     let info = unsafe { ref_from_memory::<ZTHabitat>(habitat) }.zt_show_info_ptr;
-    if info != 0 && get_from_memory::<u8>(info + SHOW_OF_SHOW_INFO + SHOW_STARTED) != 0 {
+    if info != 0 && get_from_memory::<u8>(info + crate::ztshow::layout::info_offsets::SHOW + (crate::ztshow::layout::show_offsets::STATE + crate::ztshow::layout::state_offsets::STARTED)) != 0 {
         record_show_end(exhibits::handle_of(habitat).identity, true);
     }
 }

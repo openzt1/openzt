@@ -1,5 +1,5 @@
-pub mod item;
-pub mod mgr;
+pub(crate) mod item;
+pub(crate) mod mgr;
 #[allow(clippy::module_inception)]
 pub mod script;
 
@@ -242,7 +242,7 @@ pub(crate) mod live_support {
 
     /// `(trick id, current satisfaction)` of each item of script `id`.
     pub(crate) fn item_satisfaction(id: u16) -> Vec<(u16, u32)> {
-        STATE.lock().unwrap().scripts.get(&id).map_or_else(Vec::new, |script| script.items.iter().map(|item| (item.id, item.satisfaction_mirror)).collect())
+        STATE.lock().unwrap().scripts.get(&id).map_or_else(Vec::new, |script| script.items.iter().map(|item| (item.id, item.current_satisfaction)).collect())
     }
 
     pub(crate) fn snapshot_script(id: u16) -> Option<super::script::ShowScriptData> {
@@ -275,8 +275,8 @@ pub(crate) mod live_support {
             default_available: 0,
             visible: 1,
             id: trick_id,
-            item_type,
-            sentinel: 0xffff_ffff,
+            species_type_id: item_type,
+            trick_type: 0xffff_ffff,
             name: crate::util::ZTBufferString::from_raw_parts(0, 0, 0),
             anim: crate::util::ZTBufferString::from_raw_parts(0, 0, 0),
             keeper_pre_trick: crate::util::ZTBufferString::from_raw_parts(0, 0, 0),
@@ -287,7 +287,7 @@ pub(crate) mod live_support {
             _pad: [0; 3],
             satisfaction: 1,
             satisfaction_delta: 1,
-            satisfaction_mirror: 1,
+            current_satisfaction: 1,
             minimum_depth: 1,
             normal_help_id: 0,
             grayed_help_id: 0,
@@ -296,10 +296,10 @@ pub(crate) mod live_support {
         }
     }
 
-    pub(crate) fn raw_item_with_mirror(item_type: u32, trick_id: u16, satisfaction: u32, satisfaction_mirror: u32) -> ZTShowScriptItemRaw {
+    pub(crate) fn raw_item_with_mirror(item_type: u32, trick_id: u16, satisfaction: u32, current_satisfaction: u32) -> ZTShowScriptItemRaw {
         let mut item = raw_item_matching_type(item_type, trick_id);
         item.satisfaction = satisfaction;
-        item.satisfaction_mirror = satisfaction_mirror;
+        item.current_satisfaction = current_satisfaction;
         item
     }
 }
@@ -364,13 +364,13 @@ mod tests {
         assert_ne!(item_ptr, 0, "found item should return a real, non-null pointer, not a boolean sentinel");
         let raw = unsafe { &*(item_ptr as *const ZTShowScriptItemRaw) };
         assert_eq!(raw.id, 5);
-        assert_eq!(raw.item_type, 7);
+        assert_eq!(raw.species_type_id, 7);
         assert_eq!(get_item(0x2000, 1), 0, "out-of-range index should return 0");
         let found_ptr = get_item_by_trick_id(0x2000, 5);
         assert_ne!(found_ptr, 0, "found item should return a real, non-null pointer, not a boolean sentinel");
         let raw = unsafe { &*(found_ptr as *const ZTShowScriptItemRaw) };
         assert_eq!(raw.id, 5);
-        assert_eq!(raw.item_type, 7);
+        assert_eq!(raw.species_type_id, 7);
         assert_eq!(get_item_by_trick_id(0x2000, 6), 0, "not found should return 0, matching vanilla's real getItemByTrickID");
     }
 
@@ -393,15 +393,15 @@ mod tests {
     fn encode_decode_item_roundtrip_matches_wire_format() {
         let mut item = ShowScriptItem::default();
         item.id = 7;
-        item.item_type = 3;
+        item.species_type_id = 3;
         item.name = "trick".to_string();
         item.satisfaction = 99;
         let bytes = encode_item(&item);
         assert_eq!(bytes[0], item.default_available as u8);
         assert_eq!(bytes[1], item.visible as u8);
         assert_eq!(u16::from_le_bytes([bytes[2], bytes[3]]), item.id);
-        assert_eq!(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]), item.item_type);
-        assert_eq!(u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]), item.sentinel);
+        assert_eq!(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]), item.species_type_id);
+        assert_eq!(u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]), item.trick_type);
         let name_len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
         assert_eq!(name_len, item.name.len());
         assert_eq!(&bytes[16..16 + name_len], item.name.as_bytes());
@@ -410,8 +410,8 @@ mod tests {
     #[test]
     fn encode_mgr_orders_scripts_ascending_by_id() {
         let mut state = mgr::ShowScriptMgrState::default();
-        state.scripts.insert(5, ShowScriptData { sentinel: 0xffff_ffff, script_type: 1, items: Vec::new() });
-        state.scripts.insert(2, ShowScriptData { sentinel: 0xffff_ffff, script_type: 1, items: Vec::new() });
+        state.scripts.insert(5, ShowScriptData { unused_8: 0xffff_ffff, script_type: 1, items: Vec::new() });
+        state.scripts.insert(2, ShowScriptData { unused_8: 0xffff_ffff, script_type: 1, items: Vec::new() });
         state.next_id_counter = 5;
         let bytes = mgr::encode_mgr(&state);
         assert_eq!(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]), 2, "script count");
@@ -424,8 +424,8 @@ mod tests {
             default_available: 0,
             visible: 1,
             id: trick_id,
-            item_type,
-            sentinel: 0xffff_ffff,
+            species_type_id: item_type,
+            trick_type: 0xffff_ffff,
             name: crate::util::ZTBufferString::from_raw_parts(0, 0, 0),
             anim: crate::util::ZTBufferString::from_raw_parts(0, 0, 0),
             keeper_pre_trick: crate::util::ZTBufferString::from_raw_parts(0, 0, 0),
@@ -436,7 +436,7 @@ mod tests {
             _pad: [0; 3],
             satisfaction: 1,
             satisfaction_delta: 1,
-            satisfaction_mirror: 1,
+            current_satisfaction: 1,
             minimum_depth: 1,
             normal_help_id: 0,
             grayed_help_id: 0,

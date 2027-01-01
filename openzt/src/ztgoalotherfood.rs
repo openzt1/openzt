@@ -44,7 +44,6 @@ const RVA_TAG_ZTANIMAL: u32 = 0x0023_8690;
 const ENTITY_TYPE_128: u32 = 0x128;
 const ANIMAL_FOOD_TARGET_22C: u32 = 0x22c;
 const ANIMAL_DEFENSE_FLAG_24C: u32 = 0x24c;
-const ANIMAL_PREATTACK_FLAG_3A4: u32 = 0x3a4;
 
 /// Vtable slot offsets.
 const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;
@@ -101,7 +100,7 @@ impl OtherFoodGoal {
     /// `ZTGoalOtherFood::init()` (`0x004a0bbf`).
     pub fn init(self) -> bool {
         save_to_memory(self.animal() + ANIMAL_DEFENSE_FLAG_24C, 0u8);
-        save_to_memory(self.animal() + ANIMAL_PREATTACK_FLAG_3A4, 0u8);
+        save_to_memory(self.animal() + crate::ztanimal::animal_offsets::CHASING, 0u8);
         let animal = self.animal();
         let reset = unsafe {
             virtual_method::<unsafe extern "thiscall" fn(u32)>(animal, ANIMAL_SLOT_RESET_OTHER_FOOD_258)

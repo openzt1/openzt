@@ -235,7 +235,6 @@ const TILE_GUESTS_ARRIVE: u8 = 0x8;
 const TILE_CENTRE: i32 = 0x20;
 const TYPE_CREATE_SLOT: u32 = 0x24;
 const ENTITY_SCREEN_POSITION: u32 = 0xb4;
-const GUEST_IS_CHILD: u32 = 0x324;
 const GAME_MGR_ZOO_STATUS: u32 = 0x10;
 /// The float at `0x630d54`.
 const CHILD_PRICE_FACTOR: f32 = 0.5;
@@ -333,20 +332,20 @@ pub struct ZooStatus {
     /// `messageChecks`/`admissionMessage` both compare it against the literal `10`. Not part of `save`'s
     /// field list (derived, not persisted).
     pub(crate) guest_tile_count: i32, // 0x44
-    /// Saved/loaded (`save.c`'s `field_0x48`). `newguestChecks` also writes a `0`-`4` state-machine
+    /// Saved/loaded (`save.c`'s `admission_price_tier`). `newguestChecks` also writes a `0`-`4` state-machine
     /// value at this same offset; whether that's the persisted field itself or a distinct transient
     /// use of the same bytes is unresolved (the plan's own narrative flags this as a to-be-reconciled
     /// discrepancy) - not a Stage 1 blocker, but don't assume either reading without rechecking the
     /// `.asm` when `newguestChecks` itself is ported.
-    pub(crate) field_0x48: i32, // 0x48
+    pub(crate) admission_price_tier: i32, // 0x48
     /// Default `10000` (plain integer, same load as [`Self::rating_check_interval`]'s trio), unresolved
     /// role, not part of `save`'s field list.
-    pub(crate) field_0x4c: i32, // 0x4c
-    /// Saved/loaded (`save.c`'s `field_0x50`).
-    pub(crate) field_0x50: i32, // 0x50
-    /// Saved/loaded (`save.c`'s `field_0x54`). Distinct from [`Self::guest_tile_count`] -
+    pub(crate) zoo_value: i32, // 0x4c
+    /// Saved/loaded (`save.c`'s `unused_50`).
+    pub(crate) unused_50: i32, // 0x50
+    /// Saved/loaded (`save.c`'s `unused_54`). Distinct from [`Self::guest_tile_count`] -
     /// erratum in an earlier draft of the plan wrongly conflated the two.
-    pub(crate) field_0x54: i32, // 0x54
+    pub(crate) unused_54: i32, // 0x54
     /// Zeroed by both `init` and `calculateSums` alongside [`Self::non_blank_tile_fraction`], no
     /// further semantic resolved.
     pub(crate) field_0x58: i32, // 0x58
@@ -947,10 +946,10 @@ impl ZooStatus {
         write_live!(self, guest_condition_counter_1, 0);
         write_live!(self, guest_condition_counter_2, 0);
         write_live!(self, guest_tile_count, 0);
-        write_live!(self, field_0x48, 2);
-        write_live!(self, field_0x4c, 10000);
-        write_live!(self, field_0x50, 0);
-        write_live!(self, field_0x54, 0);
+        write_live!(self, admission_price_tier, 2);
+        write_live!(self, zoo_value, 10000);
+        write_live!(self, unused_50, 0);
+        write_live!(self, unused_54, 0);
         write_live!(self, field_0x58, 0);
         write_live!(self, animal_rating_metric, 0);
         write_live!(self, guest_rating_metric, 0);
@@ -1584,7 +1583,7 @@ impl ZooStatus {
     ///    currently-escaped animals ([`Self::count_escaped_animals`], shared with `rating_checks`).
     ///    Returns immediately if any animal is loose, or if no habitat has any animals at all - no new
     ///    guests arrive either way.
-    /// 3. Buckets [`Self::admission_price`] into one of five tiers ([`Self::field_0x48`], `0..=4`) against
+    /// 3. Buckets [`Self::admission_price`] into one of five tiers ([`Self::admission_price_tier`], `0..=4`) against
     ///    four boundary constants - unchanged from this plan's earlier analysis, already correctly derived
     ///    from the always-clean part of the old export.
     /// 4. Computes an attendance factor from [`Self::zoo_rating_current`] plus the live
@@ -1643,7 +1642,7 @@ impl ZooStatus {
         let boundary_2: f32 = get_from_memory(base + raw_globals::PRICE_TIER_BOUNDARY_2_RVA);
         let boundary_3: f32 = get_from_memory(base + raw_globals::PRICE_TIER_BOUNDARY_3_RVA);
 
-        write_live!(self, field_0x48, Self::price_tier(price, [boundary_0, boundary_1, boundary_2, boundary_3]));
+        write_live!(self, admission_price_tier, Self::price_tier(price, [boundary_0, boundary_1, boundary_2, boundary_3]));
 
         let mut attendance = self.zoo_rating_current;
         if let Some(marketing) = globals().ztmarketingmgr().marketing()
@@ -1661,7 +1660,7 @@ impl ZooStatus {
             attendance += 30;
         }
 
-        let Some((chance_param, show_message)) = Self::newguest_dispatch(attendance, self.field_0x48, self.guest_type_arrival_multiplier) else {
+        let Some((chance_param, show_message)) = Self::newguest_dispatch(attendance, self.admission_price_tier, self.guest_type_arrival_multiplier) else {
             return;
         };
 
@@ -1738,7 +1737,7 @@ impl ZooStatus {
 
         let game_mgr = globals().ztgamemgr();
         // Single-precision products in vanilla's order, as the game's x87 precision rounds them.
-        let price = if get_from_memory::<u32>(guest + GUEST_IS_CHILD) == 1 {
+        let price = if get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::CHILD) == 1 {
             self.admission_price * CHILD_PRICE_FACTOR
         } else {
             self.admission_price
@@ -1904,7 +1903,7 @@ impl ZooStatus {
     ///    reads.
     /// 2. Computes [`Self::zoo_rating_current`] from an animal-health fraction, a species-count bonus
     ///    (capped at [`Self::species_rating_cap`]), the animal/guest rating metrics, a clamped
-    ///    `field_0x4c`-derived bonus, and a research-completion-vs-map-coverage penalty/bonus term - see
+    ///    `zoo_value`-derived bonus, and a research-completion-vs-map-coverage penalty/bonus term - see
     ///    the inline comments for the exact formula, which was hand-verified against the `.asm`'s
     ///    `IDIV`/`IMUL`-by-magic-constant integer-division sequences (Rust's plain `/` on the same
     ///    integer types produces identical results; the `.asm`'s reciprocal-multiply tricks are just
@@ -1978,11 +1977,11 @@ impl ZooStatus {
         save_to_memory(base_ptr + 0x1114, self.zoo_rating_current as f32);
     }
 
-    /// `field_0x4c` clamped into `0..=30000` - `ratingChecks.asm`'s own pointer-swap clamp idiom (compare
+    /// `zoo_value` clamped into `0..=30000` - `ratingChecks.asm`'s own pointer-swap clamp idiom (compare
     /// against `30000`, then against `0`), pulled out as its own function purely for readability at the
     /// call site above.
     fn config_budget_0x0_4c_clamped(&self) -> i32 {
-        self.field_0x4c.clamp(0, 30000)
+        self.zoo_value.clamp(0, 30000)
     }
 
     /// Reimplementation of `ZooStatus::fGrantDonation` (`0x00613e4a`), Stage 4. Per
@@ -2164,7 +2163,7 @@ impl ZooStatus {
     ///    [`Self::guest_tile_count`], plus the current month's [`Self::monthly_history`] slot at row
     ///    offset `0x600` (a guest-tile-count history row, its own row - not shared with any of the
     ///    "simple accumulator" methods).
-    /// 2. Seeds [`Self::field_0x4c`] from `round(ZTGameMgr::cash())` (real, already-ported
+    /// 2. Seeds [`Self::zoo_value`] from `round(ZTGameMgr::cash())` (real, already-ported
     ///    [`crate::ztgamemgr::ZTGameMgr::cash`] - confirmed `ZTGameMgr+0xc`; `round()` implemented as
     ///    `as i32`, matching every other `FISTP`-with-truncating-control-word site in this file).
     /// 3. Zeroes [`Self::field_0x58`]/[`Self::non_blank_tile_fraction`].
@@ -2195,11 +2194,11 @@ impl ZooStatus {
     ///      animal's own `+0x3a7` byte flag is set, then calls the animal's own *type* object's vtable
     ///      slot `0xbc` (unresolved semantic role - `private/docs/vtables/ZTAnimalType.md`/
     ///      `ZTUnitType.md` both list this slot `unknown`) and adds `round()` of its float return into
-    ///      [`Self::field_0x4c`].
+    ///      [`Self::zoo_value`].
     ///    - [`raw_globals::BUILDING_TYPE_CHECK_RVA`] ("is this a building" - confirmed via
     ///      `ZTBuildingType.md`'s `+0x1c` override/`+0xa4` = `getPurchaseCost`, see that constant's own
     ///      doc comment): calls the building's own type object's vtable slot `0xa4` (`getPurchaseCost`)
-    ///      and adds `round()` of its float return into [`Self::field_0x4c`], then calls the building
+    ///      and adds `round()` of its float return into [`Self::zoo_value`], then calls the building
     ///      entity's **own** (not its type's) vtable slot `0x11c` four times, with category ids
     ///      `0x251f..=0x2522`, accumulating each `i32` result as a float into
     ///      [`Self::non_blank_tile_fraction`] (a running sum at this point - only divided into a true
@@ -2225,7 +2224,7 @@ impl ZooStatus {
     ///    vanilla's own `if (nonBlank != 0) field_0x64 /= nonBlank;` guard.
     /// 7. Refreshes [`Self::num_species`] via real vanilla [`GET_NUM_SPECIES`] against the live
     ///    `GLOBAL_ZTHabitatMgr` (already resolved elsewhere in this codebase), and writes
-    ///    [`Self::field_0x4c`] into [`Self::monthly_history`]/[`Self::yearly_history`]/
+    ///    [`Self::zoo_value`] into [`Self::monthly_history`]/[`Self::yearly_history`]/
     ///    [`Self::flat_totals`] at `0x420`/`0xbd4`/`0x1110`.
     /// 8. Computes [`Self::research_completion_percent`] as `completed * 100 / total` over every program
     ///    in every category in every branch of the live `GLOBAL_ZTResearchMgr` (already-modeled
@@ -2255,7 +2254,7 @@ impl ZooStatus {
         let year_offset = self.current_year_index as u32 * 4;
         save_to_memory(base_ptr + 0x600 + month_offset, 0.0f32);
 
-        write_live!(self, field_0x4c, crate::util::ftol_low32(globals().ztgamemgr().cash()));
+        write_live!(self, zoo_value, crate::util::ftol_low32(globals().ztgamemgr().cash()));
         write_live!(self, field_0x58, 0);
         write_live!(self, non_blank_tile_fraction, 0.0);
 
@@ -2321,14 +2320,14 @@ impl ZooStatus {
                 if type_ptr != 0 {
                     let vtable: u32 = get_from_memory(type_ptr);
                     let get_avg = unsafe { function_at::<extern "thiscall" fn(u32) -> f32>(get_from_memory::<u32>(vtable + 0xbc)) };
-                    write_live!(self, field_0x4c, self.field_0x4c + crate::util::ftol_low32(get_avg(type_ptr)));
+                    write_live!(self, zoo_value, self.zoo_value + crate::util::ftol_low32(get_avg(type_ptr)));
                 }
             } else if entity_type_matches(entity_ptr, raw_globals::BUILDING_TYPE_CHECK_RVA) {
                 let type_ptr: u32 = get_from_memory(entity_ptr + 0x128);
                 if type_ptr != 0 {
                     let vtable: u32 = get_from_memory(type_ptr);
                     let get_purchase_cost = unsafe { function_at::<extern "thiscall" fn(u32) -> f32>(get_from_memory::<u32>(vtable + 0xa4)) };
-                    write_live!(self, field_0x4c, self.field_0x4c + crate::util::ftol_low32(get_purchase_cost(type_ptr)));
+                    write_live!(self, zoo_value, self.zoo_value + crate::util::ftol_low32(get_purchase_cost(type_ptr)));
                 }
 
                 let entity_vtable: u32 = get_from_memory(entity_ptr);
@@ -2370,9 +2369,9 @@ impl ZooStatus {
         }
 
         write_live!(self, num_species, globals().zthabitatmgr().get_num_species() as u16);
-        save_to_memory(base_ptr + 0x420 + month_offset, self.field_0x4c as f32);
-        save_to_memory(base_ptr + 0xbd4 + year_offset, self.field_0x4c as f32);
-        save_to_memory(base_ptr + 0x1110, self.field_0x4c as f32);
+        save_to_memory(base_ptr + 0x420 + month_offset, self.zoo_value as f32);
+        save_to_memory(base_ptr + 0xbd4 + year_offset, self.zoo_value as f32);
+        save_to_memory(base_ptr + 0x1110, self.zoo_value as f32);
 
         let mut completed = 0i32;
         let mut total = 0i32;
@@ -2487,9 +2486,9 @@ impl ZooStatus {
         ok &= write_bytes_to_file(&self.newguest_check_elapsed, file);
         ok &= write_bytes_to_file(&self.finance_check_pending, file);
         ok &= write_bytes_to_file(&self.zoo_rating_current, file);
-        ok &= write_bytes_to_file(&self.field_0x48, file);
-        ok &= write_bytes_to_file(&self.field_0x50, file);
-        ok &= write_bytes_to_file(&self.field_0x54, file);
+        ok &= write_bytes_to_file(&self.admission_price_tier, file);
+        ok &= write_bytes_to_file(&self.unused_50, file);
+        ok &= write_bytes_to_file(&self.unused_54, file);
         ok &= write_bytes_to_file(&self.donation_count_this_period, file);
         ok &= write_bytes_to_file(&self.current_month_index, file);
         ok &= write_bytes_to_file(&self.current_year_index, file);
@@ -2589,9 +2588,9 @@ impl ZooStatus {
         }
 
         ok &= read_bytes_at(::core::ptr::addr_of!(self.zoo_rating_current).cast_mut(), file);
-        ok &= read_bytes_at(::core::ptr::addr_of!(self.field_0x48).cast_mut(), file);
-        ok &= read_bytes_at(::core::ptr::addr_of!(self.field_0x50).cast_mut(), file);
-        ok &= read_bytes_at(::core::ptr::addr_of!(self.field_0x54).cast_mut(), file);
+        ok &= read_bytes_at(::core::ptr::addr_of!(self.admission_price_tier).cast_mut(), file);
+        ok &= read_bytes_at(::core::ptr::addr_of!(self.unused_50).cast_mut(), file);
+        ok &= read_bytes_at(::core::ptr::addr_of!(self.unused_54).cast_mut(), file);
 
         if version < 0x18 {
             let mut discard: i32 = 0;

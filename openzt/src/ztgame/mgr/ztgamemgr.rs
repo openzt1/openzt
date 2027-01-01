@@ -134,7 +134,7 @@ pub struct ZTGameMgr {
     /// `.asm`'s `word ptr [ESI+0x1196]` compare - `w_month` at `+2`, not `w_day_of_week` at
     /// `+4` - differs before/after). Never cleared by `updateSim` itself; whatever consumes it
     /// is out of scope for this reimplementation.
-    day_changed_flag: bool,   // 0x28
+    month_changed: bool,   // 0x28
     pad2b: [u8; 0x30 - 0x29], // 0x29
     num_animals: u16,              // 0x30
     pad3: [u8; 0x38 - 0x32],       // 0x30
@@ -614,7 +614,7 @@ impl ZTGameMgr {
     ///    `SystemTimeToFileTime` failure is intentionally ignored here, matching the decompile's own
     ///    `GetLastError()`-then-continue error path, which has no further observable effect; a
     ///    `FileTimeToSystemTime` failure aborts the rest of the method, also matching), then sets
-    ///    `day_changed_flag` if the round-trip changed `date.w_month` (see that field's own doc comment -
+    ///    `month_changed` if the round-trip changed `date.w_month` (see that field's own doc comment -
     ///    **not** `w_day_of_week`).
     pub fn update_sim(&self, delta: u32) {
         bfgamemgr::update_sim(self as *const Self as u32, delta);
@@ -668,7 +668,7 @@ impl ZTGameMgr {
         write_live!(self, date, Systemtime::from_win32(new_sys_time));
 
         if self.date.w_month != previous_month {
-            write_live!(self, day_changed_flag, true);
+            write_live!(self, month_changed, true);
         }
         if self.calendar_date() != previous_date {
             crate::scripting::sources::day_started(self as *const Self as u32, self.calendar_date());
@@ -676,15 +676,15 @@ impl ZTGameMgr {
     }
 
     /// Test-only accessors for the `ZTGAMEMGR_UPDATE_SIM` live test, letting it seed/read
-    /// `day_changed_flag` without exposing it as public API.
+    /// `month_changed` without exposing it as public API.
     #[cfg(feature = "reimplementation-tests")]
-    pub(crate) fn set_day_changed_flag(&self, value: bool) {
-        write_live!(self, day_changed_flag, value);
+    pub(crate) fn set_month_changed(&self, value: bool) {
+        write_live!(self, month_changed, value);
     }
 
     #[cfg(feature = "reimplementation-tests")]
-    pub(crate) fn day_changed_flag(&self) -> bool {
-        self.day_changed_flag
+    pub(crate) fn month_changed(&self) -> bool {
+        self.month_changed
     }
 
     /// Test-only accessors for `ZTGAMEMGR_START_STOP_SMOKE`, letting it confirm `start`/`stop` toggled

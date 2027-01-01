@@ -82,10 +82,6 @@ const RVA_TAG_ZTSTAFF: u32 = 0x0023_8710;
 const ENTITY_BS_NAME_54: u32 = 0x54;
 const ENTITY_TYPE_128: u32 = 0x128;
 const ANIMAL_TYPE_TRANQ_DURATION_248: u32 = 0x248;
-const ANIMAL_TRANQ_TIMER_2C0: u32 = 0x2c0;
-const ANIMAL_TRANQ_ELAPSED_300: u32 = 0x300;
-const ANIMAL_IS_TRANQED_393: u32 = 0x393;
-const ANIMAL_FLAG_3A5: u32 = 0x3a5;
 
 /// Virtual table slot offsets.
 const ENTITY_TYPE_IS_CAST_CLASS_1C: u32 = 0x1c;
@@ -162,7 +158,7 @@ impl CaptureAnimalGoal {
         if target == 0 || !entity_casts_to(target, RVA_TAG_ZTANIMAL) {
             return false;
         }
-        let sub_id = if get_from_memory::<u8>(target + ANIMAL_IS_TRANQED_393) == 0 {
+        let sub_id = if get_from_memory::<u8>(target + crate::ztanimal::animal_offsets::TRANQUILLISED) == 0 {
             CHASE_ANIMAL_SUB_GOAL_TYPE
         } else {
             RETRIEVE_ANIMAL_GOAL_TYPE
@@ -257,8 +253,8 @@ impl TranqAnimalGoal {
             0
         };
 
-        let flag_3a5 = get_from_memory::<u8>(target + ANIMAL_FLAG_3A5);
-        save_to_memory::<u8>(target + ANIMAL_IS_TRANQED_393, 1);
+        let flag_3a5 = get_from_memory::<u8>(target + crate::ztanimal::animal_offsets::CAUGHT);
+        save_to_memory::<u8>(target + crate::ztanimal::animal_offsets::TRANQUILLISED, 1);
         if flag_3a5 == 0 {
             unsafe {
                 ZTANIMAL_STOP_CHASE.hooked()(target as *const u32, true);
@@ -271,8 +267,8 @@ impl TranqAnimalGoal {
         } else {
             0
         };
-        save_to_memory::<u32>(target + ANIMAL_TRANQ_ELAPSED_300, 0);
-        save_to_memory::<u32>(target + ANIMAL_TRANQ_TIMER_2C0, tranq_duration);
+        save_to_memory::<u32>(target + crate::ztanimal::animal_offsets::SLEEP_COUNTDOWN, 0);
+        save_to_memory::<u32>(target + crate::ztanimal::animal_offsets::TIREDNESS, tranq_duration);
 
         call_unit_slot_0(self.staff(), STAFF_POST_TRANQ_320);
 
@@ -331,7 +327,7 @@ impl RetrieveAnimalGoal {
             goal.virtual_clear();
             return;
         }
-        if get_from_memory::<u8>(target + ANIMAL_IS_TRANQED_393) == 0 {
+        if get_from_memory::<u8>(target + crate::ztanimal::animal_offsets::TRANQUILLISED) == 0 {
             let target_id = goal.virtual_get_goal_id();
             goal.virtual_reset_sub_target(CHASE_ANIMAL_SUB_GOAL_TYPE, target_id, 0);
             return;

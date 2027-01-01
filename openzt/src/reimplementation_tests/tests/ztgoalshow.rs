@@ -68,7 +68,6 @@ const HABITAT_IS_SHOW_04: u32 = 0x4;
 const HABITAT_TILES_HEAD_40: u32 = 0x40;
 const HABITAT_NAME_154: u32 = 0x154;
 const HABITAT_TANK_DEPTH_188: u32 = 0x188;
-const SHOW_INFO_TANK_A0: u32 = 0xa0;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -719,7 +718,7 @@ pub fn run_ztgoalgotoshow_live_test(failure_log: &mut Option<std::fs::File>) -> 
     env.set_habitat_at(2, 1, show_hab.addr());
 
     let mut show_info_buf = FakeObject::<class::ZtShowInfo>::new();
-    save_to_memory(show_info_buf.as_mut_ptr() as u32 + SHOW_INFO_TANK_A0, show_hab.addr());
+    save_to_memory(show_info_buf.as_mut_ptr() as u32 + crate::ztshow::layout::info_offsets::HABITAT, show_hab.addr());
     let show_info_addr = show_info_buf.as_ptr() as u32;
 
     let mut portal_buf = FakeObject::<class::ZtTankWall>::new();

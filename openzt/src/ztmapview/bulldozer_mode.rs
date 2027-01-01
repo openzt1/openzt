@@ -83,8 +83,6 @@ const ENTITY_TYPE: u32 = 0x128;
 const ENTITY_ROTATION: u32 = 0x12c;
 const SCENERY_TYPE_DELETABLE: u32 = 0x129;
 const SCENERY_TYPE_FOLIAGE_FLAG: u32 = 0x12a;
-const TANKWALL_FLAG_0X464: u32 = 0x464;
-const RUBBLE_GROUP_VEC_PTR: u32 = 0x158;
 const WORLD_MGR_BULLDOZE_FLAGS: u32 = 0x3e;
 const TF_IS_PAINTING: u32 = 0x14;
 const TF_TERRAIN_INDEX: u32 = 0x18;
@@ -151,7 +149,7 @@ fn highlight_map_inline(map_view: u32, enable: u8) {
 }
 
 fn is_in_rubble_group(rubble: u32, entity_id: i32) -> bool {
-    let vec_ptr: u32 = get_from_memory(rubble + RUBBLE_GROUP_VEC_PTR);
+    let vec_ptr: u32 = get_from_memory(rubble + crate::ztrubble::PIECES);
     if vec_ptr == 0 {
         return false;
     }
@@ -176,12 +174,12 @@ fn collect_fence_with_tank_merge(mode: u32, fence: u32, entities: &mut Vec<u32>)
     let mut merge_fence = check_tank_merge(mode, fence);
     if merge_fence == 0 || !is_cast_class(get_from_memory::<u32>(merge_fence + ENTITY_TYPE), TANKWALL_TAG_RVA) {
         merge_fence = 0;
-    } else if get_from_memory::<u8>(merge_fence + TANKWALL_FLAG_0X464) == 0 {
+    } else if get_from_memory::<u8>(merge_fence + crate::zttankwall::HAS_HEIGHT) == 0 {
         push_unique(entities, merge_fence);
     }
     push_unique(entities, fence);
     if merge_fence != 0 {
-        if get_from_memory::<u8>(merge_fence + TANKWALL_FLAG_0X464) != 0 {
+        if get_from_memory::<u8>(merge_fence + crate::zttankwall::HAS_HEIGHT) != 0 {
             push_unique(entities, merge_fence);
         }
         let fence_as_fence = if is_cast_class(get_from_memory::<u32>(fence + ENTITY_TYPE), FENCE_TAG_RVA) {
@@ -813,7 +811,7 @@ pub(crate) fn handle_left_button_up(mode: u32) -> u32 {
                     let merge_fence = check_tank_merge(mode, highlighted);
                     if merge_fence != 0
                         && is_cast_class(get_from_memory::<u32>(merge_fence + ENTITY_TYPE), TANKWALL_TAG_RVA)
-                        && get_from_memory::<u8>(merge_fence + TANKWALL_FLAG_0X464) == 0
+                        && get_from_memory::<u8>(merge_fence + crate::zttankwall::HAS_HEIGHT) == 0
                     {
                         removal::remove_entity(map_view, merge_fence, 0);
                         remove_highlighted_entity(map_view, 0);

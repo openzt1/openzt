@@ -441,7 +441,7 @@ fn describe_show_info(this: u32) -> ShowInfoState {
 /// Fills a constructed show info with `keys` script states and pending scripts, `units` unit types and `events` events.
 fn populate_show_info(info: u32, keys: &[u32], units: &[u32], events: u32) {
     for (index, &key) in keys.iter().enumerate() {
-        let (node, _) = ztshowinfo::find_or_insert_pending_script_node(info, key);
+        let (node, _) = ztshowinfo::find_or_insert_species_node(info, key);
         save_to_memory(node + 0x1c, [key as u16, key as u16 + 1]);
         save_to_memory(node + 0x20, index as u8);
         for (slot, offset) in (0x24..0x48).step_by(4).enumerate() {

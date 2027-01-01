@@ -54,17 +54,41 @@ pub const GUIDE_VTABLE_RVA: u32 = 0x0022_f714;
 /// Class tag (RVA) the entity type's `isCastClass` takes to test for a guide type (`CAST_ZTGuide`).
 pub const GUIDE_TYPE_TAG_RVA: u32 = 0x0023_8770;
 
+/// The vanilla layout of a `ZTGuide`.
+#[repr(C)]
+#[allow(dead_code)]
+pub struct ZTGuideLayout {
+    staff: crate::ztstaff::ZTStaffLayout,
+    /// The guests following the guide.
+    pub followers: u32,
+    /// Vanilla only writes 0.
+    pub habitat_selection_disabled: u32,
+    pub crowd_check_countdown: i32,
+    /// The followers have been told about the viewing area.
+    pub viewing_area_informed: u8,
+    _gap_2a1: [u8; 0x3],
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTGuideLayout>() == GUIDE_SIZE as usize);
+    assert!(std::mem::offset_of!(ZTGuideLayout, followers) == 0x294);
+    assert!(std::mem::offset_of!(ZTGuideLayout, habitat_selection_disabled) == 0x298);
+    assert!(std::mem::offset_of!(ZTGuideLayout, crowd_check_countdown) == 0x29c);
+    assert!(std::mem::offset_of!(ZTGuideLayout, viewing_area_informed) == 0x2a0);
+};
+
 /// Sentinel of the `list<uint>` of followers' entity ids. Nodes are `{next +0x0, previous +0x4, guest id +0x8}`.
-pub const FOLLOWERS_OFFSET: u32 = 0x294;
+pub const FOLLOWERS_OFFSET: u32 = std::mem::offset_of!(ZTGuideLayout, followers) as u32;
 /// Nothing but `initStatusVars` (zero) and `load` writes it; `getRandomAssignedHabitat` and `getNeediestVA` return
 /// null while it is non-zero. Its role is unknown.
-pub const FIELD_0X298_OFFSET: u32 = 0x298;
+pub const HABITAT_SELECTION_DISABLED_OFFSET: u32 = std::mem::offset_of!(ZTGuideLayout, habitat_selection_disabled) as u32;
 /// Crowd-check countdown. `doConditionals` counts it down and, when it was zero, reloads it from the type's
 /// `cCrowdCheck` minus one.
-pub const CROWD_CHECK_COUNTDOWN_OFFSET: u32 = 0x29c;
+pub const CROWD_CHECK_COUNTDOWN_OFFSET: u32 = std::mem::offset_of!(ZTGuideLayout, crowd_check_countdown) as u32;
 /// Set to `1` by `ZTGoalGuideVA::checkDone`, which also reads it (zero means guests not yet informed at this viewing
 /// area); cleared by `removeFromMap`, `clearGoal`, `initStatusVars` and `updateGoals`.
-pub const VIEWING_AREA_INFORMED_OFFSET: u32 = 0x2a0;
+pub const VIEWING_AREA_INFORMED_OFFSET: u32 = std::mem::offset_of!(ZTGuideLayout, viewing_area_informed) as u32;
 
 /// A `ZTUnit` byte `doConditionals` and `ZTGoalGuideVA::checkDone` test before informing guests on guide duties.
 const INFORM_ARMED_OFFSET: u32 = 0x20c;
@@ -150,7 +174,7 @@ const SLOT_GET_RANDOM_ASSIGNED_HABITAT: u32 = 0x328;
 /// Save versions that change what `load` reads.
 mod save_version {
     /// From here on `+0x298` is saved.
-    pub const FIELD_0X298: u32 = 0x10;
+    pub const HABITAT_SELECTION_DISABLED: u32 = 0x10;
     /// Version `0x10` alone saved two more bytes that `load` reads and discards, then went straight to `ZTStaff::load`.
     pub const LEGACY_BYTES: u32 = 0x10;
     /// From here on the countdown is saved.
@@ -273,7 +297,7 @@ impl ZTGuide {
                 while node != get_from_memory::<u32>(tile_address + tile_offsets::ENTITY_LIST) {
                     let guest: u32 = get_from_memory(node + 8);
                     if guest != 0 && unsafe { entity_type_matches(guest, globals_rva::GUEST_TAG) } {
-                        let state: u32 = get_from_memory(guest + guest_offsets::STATE);
+                        let state: u32 = get_from_memory(guest + guest_offsets::FEMALE);
                         match name {
                             Some(b'f') if state == 0 => chance = chance.wrapping_add(15),
                             Some(b'm') if state == 1 => chance = chance.wrapping_add(10),
@@ -399,7 +423,7 @@ impl ZTGuide {
         if self.guide_type() == 0 {
             return false;
         }
-        save_to_memory(self.0 + FIELD_0X298_OFFSET, 0u32);
+        save_to_memory(self.0 + HABITAT_SELECTION_DISABLED_OFFSET, 0u32);
         let period: i32 = get_from_memory(entity_type + type_offsets::CROWD_CHECK);
         let countdown = if period == 0 { -1 } else { (next_game_random() as i32).wrapping_rem(period) };
         self.set_crowd_check_countdown(countdown);
@@ -415,7 +439,7 @@ impl ZTGuide {
     /// byte, then the `ZTStaff` data. Every write and the `ZTStaff` save run even after a failure; the result is
     /// their conjunction.
     pub fn save(self, file: *const u32) -> bool {
-        let mut ok = write_field(self.0 + FIELD_0X298_OFFSET, 4, file);
+        let mut ok = write_field(self.0 + HABITAT_SELECTION_DISABLED_OFFSET, 4, file);
         ok &= write_field(self.0 + CROWD_CHECK_COUNTDOWN_OFFSET, 4, file);
         let count = self.follower_count();
         ok &= write_field(&count as *const i32 as u32, 4, file);
@@ -437,8 +461,8 @@ impl ZTGuide {
     /// value); from `0x42` the `+0x2a0` byte. Any failed read returns `false` without running `ZTStaff::load`.
     pub fn load(self, file: *const u32, version: u32) -> bool {
         let mut ok = true;
-        if version >= save_version::FIELD_0X298 {
-            ok = read_field(self.0 + FIELD_0X298_OFFSET, 4, file);
+        if version >= save_version::HABITAT_SELECTION_DISABLED {
+            ok = read_field(self.0 + HABITAT_SELECTION_DISABLED_OFFSET, 4, file);
             if version == save_version::LEGACY_BYTES {
                 let mut discarded: u8 = 0;
                 ok &= read_field(&mut discarded as *mut u8 as u32, 1, file);
@@ -517,7 +541,7 @@ impl ZTGuide {
     /// set). `0` when there is no habitat manager, `+0x298` is non-zero, or nothing qualifies. One shared-RNG draw, only
     /// when there is a choice. Vanilla builds the candidates in a pool-allocated temporary vector; here it is a `Vec`.
     pub fn get_random_assigned_habitat(self) -> u32 {
-        if !habitat_mgr_present() || get_from_memory::<u32>(self.0 + FIELD_0X298_OFFSET) != 0 {
+        if !habitat_mgr_present() || get_from_memory::<u32>(self.0 + HABITAT_SELECTION_DISABLED_OFFSET) != 0 {
             return 0;
         }
         let mut candidates = self.assigned_habitats();
@@ -539,7 +563,7 @@ impl ZTGuide {
     /// random viewing area (clear) or the one nearest the guide (set). `0` with no habitat manager (`*out` untouched),
     /// with `+0x298` non-zero (`*out` untouched), or with no habitat (`*out` set to `0`).
     pub fn get_neediest_va(self, out: u32) -> u32 {
-        if !habitat_mgr_present() || get_from_memory::<u32>(self.0 + FIELD_0X298_OFFSET) != 0 {
+        if !habitat_mgr_present() || get_from_memory::<u32>(self.0 + HABITAT_SELECTION_DISABLED_OFFSET) != 0 {
             return 0;
         }
         let habitat = call_slot_0(self.0, SLOT_GET_RANDOM_ASSIGNED_HABITAT);

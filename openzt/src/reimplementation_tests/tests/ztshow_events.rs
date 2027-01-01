@@ -26,7 +26,7 @@ use crate::reimplementation_tests::fake_object::{class, global, FakeObject, Glob
 use crate::reimplementation_tests::harness::finish_test;
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory};
 use crate::vanilla_list;
-use crate::ztshow::{self, find_or_insert_pending_script_node, live_support as show_live_support};
+use crate::ztshow::{self, find_or_insert_species_node, live_support as show_live_support};
 use crate::ztshowscriptmgr;
 use crate::ztshowscriptstate::ZTShowScriptState;
 use crate::ztshowstate;
@@ -290,7 +290,7 @@ impl Script {
     /// Appends an item of trick kind `kind` with its two scores.
     pub(super) fn add_scored_item(&self, kind: u32, satisfaction: u32, mirror: i32) {
         let mut item = ztshowscriptmgr::live_support::raw_item_with_mirror(UNIT_TYPE, 100, satisfaction, mirror as u32);
-        item.sentinel = kind;
+        item.trick_type = kind;
         ztshowscriptmgr::add_item(self.alloc, &item);
         vanilla_list::push_back(get_from_memory(self.alloc + 0x10), 0);
     }
@@ -396,7 +396,7 @@ pub(crate) fn run_ztshow_about_to_start_real_vs_port_test(failure_log: &mut Opti
     let unit_types = Box::new([UNIT_TYPE]);
     save_to_memory(info + 0x50, unit_types.as_ptr() as u32);
     save_to_memory(info + 0x54, unit_types.as_ptr() as u32 + 4);
-    let node = find_or_insert_pending_script_node(info, UNIT_TYPE).0;
+    let node = find_or_insert_species_node(info, UNIT_TYPE).0;
     let script = Script::new(1);
 
     let mut ai_mgr = FakeObject::<class::ZtAiMgr>::new();
@@ -485,7 +485,7 @@ pub(crate) fn run_ztshow_clear_unit_goals_real_vs_port_test(failure_log: &mut Op
 
     let mut units = [Unit::new(true, SHOW_ID), Unit::new(true, SHOW_ID + 1), Unit::new(false, SHOW_ID), Unit::new(true, SHOW_ID)];
     *UNITS.lock().unwrap() = units.iter().enumerate().map(|(index, unit)| (10 + index as u32, unit.object.addr())).collect();
-    let node = find_or_insert_pending_script_node(info, UNIT_TYPE).0;
+    let node = find_or_insert_species_node(info, UNIT_TYPE).0;
     let sentinel: u32 = get_from_memory(node + 0x18);
     // Id 14 resolves to no unit.
     for id in [10u32, 11, 12, 14, 13] {

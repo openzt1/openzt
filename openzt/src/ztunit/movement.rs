@@ -51,8 +51,6 @@ const PATH_STANDOFF_RVA: u32 = 0x0023_5820;
 /// their minimum extents.
 const AIMGR_WIDTH_SLOT: u32 = 0x20;
 const AIMGR_HEIGHT_SLOT: u32 = 0x24;
-const AIMGR_MIN_X: u32 = 0xd4;
-const AIMGR_MIN_Y: u32 = 0xd8;
 /// Unit slots: `canWalkTo(tile, flag)` and `setStopAtEnd(position)`.
 const CAN_WALK_TO_SLOT: u32 = 0x168;
 const SET_DESTINATION_SLOT: u32 = 0x1f8;
@@ -380,8 +378,8 @@ impl ZTUnit {
             if width == 0 || height == 0 {
                 return false;
             }
-            let reach_x = game_rand() % width + 1 + get_from_memory::<i32>(aimgr + AIMGR_MIN_X);
-            let reach_y = game_rand() % height + 1 + get_from_memory::<i32>(aimgr + AIMGR_MIN_Y);
+            let reach_x = game_rand() % width + 1 + get_from_memory::<i32>(aimgr + crate::ztaimgr::manager::aimgr_offsets::BASE_X);
+            let reach_y = game_rand() % height + 1 + get_from_memory::<i32>(aimgr + crate::ztaimgr::manager::aimgr_offsets::BASE_Y);
             let mut candidates: Vec<u32> = Vec::new();
             for dx in -reach_x..=reach_x {
                 for dy in -reach_y..=reach_y {

@@ -626,7 +626,7 @@ pub(crate) fn run_ztanimal_movement_prey_live_test(failure_log: &mut Option<std:
                 PREY_ACCEPT.store(accept, Ordering::SeqCst);
                 HABITAT.store(habitat_answer, Ordering::SeqCst);
                 stand_on(animal, source);
-                save_to_memory(animal.0 + animal_offsets::PREY_ID, held);
+                save_to_memory(animal.0 + animal_offsets::TARGET_UNIT_ID, held);
                 save_to_memory(animal.0 + 0x3b0, target_flag as u8);
             };
             poles(

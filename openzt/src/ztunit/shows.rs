@@ -69,11 +69,8 @@ const KIND_FOOD: u32 = 3;
 /// `ZTHabitat` fields: the owner whose `+0x70` is the show id, the "world habitat" byte and the level compared with an
 /// item's minimum.
 const HABITAT_OWNER: u32 = 0x4;
-const OWNER_SHOW_ID: u32 = 0x70;
 const HABITAT_WORLD_FLAG: u32 = 0x2c;
 const HABITAT_LEVEL: u32 = 0x188;
-/// `ZTShowInfo` field: the habitat the show is held in.
-const SHOW_INFO_HABITAT: u32 = 0xa0;
 /// The farthest a toy may be from the unit (squared tile distance, `DAT_0xb504`).
 const TOY_RANGE: i32 = 0xb504;
 
@@ -146,7 +143,7 @@ impl ZTUnit {
         if !low_byte_bool(call_slot_0(self.0, slots::IS_SHOW_UNIT)) {
             return false;
         }
-        if self.read::<u8>(unit_offsets::SHOW_FLAG_B) != 0 {
+        if self.read::<u8>(unit_offsets::DUE_BACK_FROM_SHOW) != 0 {
             return true;
         }
         let show: u16 = self.read(unit_offsets::SHOW_INFO_ID);
@@ -189,7 +186,7 @@ impl ZTUnit {
             return true;
         }
         let owner: u32 = get_from_memory(habitat + HABITAT_OWNER);
-        let show: u16 = if owner == 0 { 0 } else { get_from_memory(owner + OWNER_SHOW_ID) };
+        let show: u16 = if owner == 0 { 0 } else { get_from_memory(owner + crate::ztshow::layout::info_offsets::ID) };
         let info = show_info(show);
         info == 0 || unsafe { HAS_KEEPER.hooked()(info as *const u32) }
     }
@@ -239,8 +236,8 @@ impl ZTUnit {
             if get_from_memory::<u32>(record + EVENT_ENTITY) == id {
                 match u32::from(get_from_memory::<u16>(record + EVENT_KIND)) {
                     EVENT_SHOW_STARTED => {
-                        self.write(unit_offsets::SHOW_FLAG_B, 0u8);
-                        self.write(unit_offsets::SHOW_FLAG_A, 1u8);
+                        self.write(unit_offsets::DUE_BACK_FROM_SHOW, 0u8);
+                        self.write(unit_offsets::DUE_AT_SHOW, 1u8);
                     }
                     EVENT_SHOW_ITEM_DONE => {
                         call_slot_0(self.0, goal_slots::CLEAR_GOAL);
@@ -344,7 +341,7 @@ impl ZTUnit {
     fn toy_search_tile(self, show: u16) -> u32 {
         let info = show_info(show);
         if info != 0 {
-            let habitat: u32 = get_from_memory(info + SHOW_INFO_HABITAT);
+            let habitat: u32 = get_from_memory(info + crate::ztshow::layout::info_offsets::HABITAT);
             if habitat != 0 && get_from_memory::<u8>(habitat + HABITAT_WORLD_FLAG) == 0 {
                 let gate = unsafe { GET_GATE_TILE_IN.hooked()(habitat as *const u32) } as u32;
                 if gate != 0 {

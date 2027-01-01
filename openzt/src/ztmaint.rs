@@ -61,26 +61,62 @@ pub const MAINT_VTABLE_RVA: u32 = 0x0022_ea54;
 /// Class tag (RVA) the entity type's `isCastClass` takes to test for a maintenance-worker type (`CAST_ZTMaint`).
 pub const MAINT_TYPE_TAG_RVA: u32 = 0x0023_8780;
 
-/// Own fields. `0x294`/`0x298` are set to `2` by the constructor and saved; nothing decompiled reads them.
-pub const FIELD_0X294_OFFSET: u32 = 0x294;
-pub const FIELD_0X298_OFFSET: u32 = 0x298;
+/// The vanilla layout of a `ZTMaint`.
+#[repr(C)]
+#[allow(dead_code)]
+pub struct ZTMaintLayout {
+    staff: crate::ztstaff::ZTStaffLayout,
+    pub current_task_kind: u32,
+    /// Written, never read.
+    pub previous_task_kind: u32,
+    /// Countdown `update` subtracts the frame time from.
+    pub timer: i32,
+    /// Zeroed by `initStatusVars`.
+    pub unused_2a0: u32,
+    /// Set when the current task cannot be done.
+    pub task_failed: u8,
+    _gap_2a5: [u8; 0x3],
+    /// `vector<bool>` of available task kinds: begin word, begin bit, end word, end bit, end of storage.
+    pub task_bits: [u32; 5],
+    pub available_task_count: u16,
+    _gap_2be: [u8; 0x2],
+    pub current_task: u32,
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTMaintLayout>() == MAINT_SIZE as usize);
+    assert!(std::mem::offset_of!(ZTMaintLayout, current_task_kind) == 0x294);
+    assert!(std::mem::offset_of!(ZTMaintLayout, previous_task_kind) == 0x298);
+    assert!(std::mem::offset_of!(ZTMaintLayout, timer) == 0x29c);
+    assert!(std::mem::offset_of!(ZTMaintLayout, unused_2a0) == 0x2a0);
+    assert!(std::mem::offset_of!(ZTMaintLayout, task_failed) == 0x2a4);
+    assert!(std::mem::offset_of!(ZTMaintLayout, task_bits) == 0x2a8);
+    assert!(std::mem::offset_of!(ZTMaintLayout, available_task_count) == 0x2bc);
+    assert!(std::mem::offset_of!(ZTMaintLayout, current_task) == 0x2c0);
+};
+
+/// The current and previous task kinds, set to `2` by the constructor and saved. The current kind is read only to copy
+/// it into the previous one, which nothing reads.
+pub const CURRENT_TASK_KIND_OFFSET: u32 = std::mem::offset_of!(ZTMaintLayout, current_task_kind) as u32;
+pub const PREVIOUS_TASK_KIND_OFFSET: u32 = std::mem::offset_of!(ZTMaintLayout, previous_task_kind) as u32;
 /// Countdown the worker's `update` subtracts the frame time from; reloaded from the type's `+0x1fc`.
-pub const TIMER_OFFSET: u32 = 0x29c;
-/// Zeroed by `initStatusVars`; saved first.
-pub const FIELD_0X2A0_OFFSET: u32 = 0x2a0;
-/// Byte cleared by the constructor.
-pub const FIELD_0X2A4_OFFSET: u32 = 0x2a4;
+pub const TIMER_OFFSET: u32 = std::mem::offset_of!(ZTMaintLayout, timer) as u32;
+/// Unused: zeroed by `initStatusVars`; saved first.
+pub const UNUSED_2A0_OFFSET: u32 = std::mem::offset_of!(ZTMaintLayout, unused_2a0) as u32;
+/// Set when the current task cannot be done; the constructor clears it.
+pub const TASK_FAILED_OFFSET: u32 = std::mem::offset_of!(ZTMaintLayout, task_failed) as u32;
 /// `vector<bool>` of per-task-kind "available" bits: begin word pointer, begin bit offset, end word pointer, end bit
 /// offset, end-of-storage pointer. The constructor sizes it to 4 bits.
-pub const TASK_BITS_BEGIN_OFFSET: u32 = 0x2a8;
-pub const TASK_BITS_BEGIN_BIT_OFFSET: u32 = 0x2ac;
-pub const TASK_BITS_END_OFFSET: u32 = 0x2b0;
-pub const TASK_BITS_END_BIT_OFFSET: u32 = 0x2b4;
-pub const TASK_BITS_CAPACITY_OFFSET: u32 = 0x2b8;
+pub const TASK_BITS_BEGIN_OFFSET: u32 = std::mem::offset_of!(ZTMaintLayout, task_bits) as u32;
+pub const TASK_BITS_BEGIN_BIT_OFFSET: u32 = std::mem::offset_of!(ZTMaintLayout, task_bits) as u32 + 4;
+pub const TASK_BITS_END_OFFSET: u32 = std::mem::offset_of!(ZTMaintLayout, task_bits) as u32 + 8;
+pub const TASK_BITS_END_BIT_OFFSET: u32 = std::mem::offset_of!(ZTMaintLayout, task_bits) as u32 + 12;
+pub const TASK_BITS_CAPACITY_OFFSET: u32 = std::mem::offset_of!(ZTMaintLayout, task_bits) as u32 + 16;
 /// `u16`: number of available task kinds, counted by the constructor; saved.
-pub const AVAILABLE_TASK_COUNT_OFFSET: u32 = 0x2bc;
+pub const AVAILABLE_TASK_COUNT_OFFSET: u32 = std::mem::offset_of!(ZTMaintLayout, available_task_count) as u32;
 /// The worker's current task node (see [`task_offsets`]); null when idle.
-pub const CURRENT_TASK_OFFSET: u32 = 0x2c0;
+pub const CURRENT_TASK_OFFSET: u32 = std::mem::offset_of!(ZTMaintLayout, current_task) as u32;
 
 /// Task kinds a worker carries an availability bit for.
 const TASK_KIND_COUNT: u32 = 4;
@@ -183,8 +219,6 @@ const ENTITY_ROTATION_OFFSET: u32 = 0x12c;
 const FIND_CLOSEST_INITIAL_DIST_SQ: i32 = 0x9c_4000;
 /// Distance slack added to the minimum distance in Pass 3 of `ZTMaint::findClosestEntity` (`DAT_00636180` = `640.0`).
 const FIND_CLOSEST_DIST_SLACK: f64 = 640.0;
-/// A fence's wear value `findFenceToFixOnTile` minimises.
-const FENCE_WEAR_OFFSET: u32 = 0x15c;
 /// Save versions that change what `load` reads.
 mod save_version {
     pub const FIELD_0X2A0_AFTER: u32 = 0x22;
@@ -285,9 +319,9 @@ impl ZTMaint {
     /// target tile, then a bit per task kind, set for each kind the type allows. Returns `this`.
     pub fn construct(self, staff_type: u32) -> u32 {
         ZTStaff(self.0).construct(staff_type);
-        save_to_memory(self.0 + FIELD_0X294_OFFSET, 2u32);
-        save_to_memory(self.0 + FIELD_0X298_OFFSET, 2u32);
-        save_to_memory(self.0 + FIELD_0X2A4_OFFSET, 0u8);
+        save_to_memory(self.0 + CURRENT_TASK_KIND_OFFSET, 2u32);
+        save_to_memory(self.0 + PREVIOUS_TASK_KIND_OFFSET, 2u32);
+        save_to_memory(self.0 + TASK_FAILED_OFFSET, 0u8);
         for offset in (TASK_BITS_BEGIN_OFFSET..=TASK_BITS_CAPACITY_OFFSET).step_by(4) {
             save_to_memory(self.0 + offset, 0u32);
         }
@@ -309,7 +343,7 @@ impl ZTMaint {
     /// `ZTMaint::getGoalText` (`0x004725ea`): by the cog goal's state (`+0x174`), else by the no-habitat goal.
     pub fn get_goal_text(self, out: u32) -> u32 {
         let goal: u32 = get_from_memory(self.0 + unit_offsets::GOAL_ID);
-        let state: u32 = get_from_memory(self.0 + unit_offsets::COG_GOAL_STATE);
+        let state: u32 = get_from_memory(self.0 + unit_offsets::SUB_GOAL_ID);
         let id = match (state, goal) {
             (7..=0xc, _) => Some(0x2904 + state - 7),
             (0x10 | 0x11, _) => Some(0x290d + state - 0x10),
@@ -436,7 +470,7 @@ impl ZTMaint {
         if entity_type == 0 {
             return;
         }
-        save_to_memory(self.0 + FIELD_0X2A0_OFFSET, 0u32);
+        save_to_memory(self.0 + UNUSED_2A0_OFFSET, 0u32);
         save_to_memory(self.0 + unit_offsets::SELF_POINTER, self.0);
         let block = if get_from_memory::<u32>(entity_type + type_offsets::BLOCK_GATE) == 0 { 0 } else { entity_type + type_offsets::BLOCK };
         save_to_memory(self.0 + unit_offsets::TYPE_BLOCK_POINTER, block);
@@ -688,9 +722,9 @@ impl ZTMaint {
     /// per task bit, then the `ZTStaff` data. Every write and the `ZTStaff` save run even after a failure; the
     /// result is their conjunction.
     pub fn save(self, file: *const u32) -> bool {
-        let mut ok = write_field(self.0 + FIELD_0X2A0_OFFSET, 4, file);
-        ok &= write_field(self.0 + FIELD_0X298_OFFSET, 4, file);
-        ok &= write_field(self.0 + FIELD_0X294_OFFSET, 4, file);
+        let mut ok = write_field(self.0 + UNUSED_2A0_OFFSET, 4, file);
+        ok &= write_field(self.0 + PREVIOUS_TASK_KIND_OFFSET, 4, file);
+        ok &= write_field(self.0 + CURRENT_TASK_KIND_OFFSET, 4, file);
         ok &= write_field(self.0 + AVAILABLE_TASK_COUNT_OFFSET, 2, file);
         let bits = self.task_bits();
         let count = bits.len();
@@ -710,11 +744,11 @@ impl ZTMaint {
     pub fn load(self, file: *const u32, version: u32) -> bool {
         let mut ok = true;
         if version > save_version::FIELD_0X2A0_AFTER {
-            ok = read_field(self.0 + FIELD_0X2A0_OFFSET, 4, file);
+            ok = read_field(self.0 + UNUSED_2A0_OFFSET, 4, file);
         }
         if version > save_version::TASK_STATE_AFTER {
-            ok &= read_field(self.0 + FIELD_0X298_OFFSET, 4, file);
-            ok &= read_field(self.0 + FIELD_0X294_OFFSET, 4, file);
+            ok &= read_field(self.0 + PREVIOUS_TASK_KIND_OFFSET, 4, file);
+            ok &= read_field(self.0 + CURRENT_TASK_KIND_OFFSET, 4, file);
             ok &= read_field(self.0 + AVAILABLE_TASK_COUNT_OFFSET, 2, file);
             let mut stored: u32 = 0;
             ok &= read_field(&mut stored as *mut u32 as u32, 4, file);
@@ -875,7 +909,7 @@ pub fn find_fence_to_fix_on_tile(tile: u32, out_wear: u32) -> u32 {
         if !unsafe { ZTFENCE_IS_WORTH_FIXING.hooked()(fence as *const u32) } {
             return;
         }
-        let wear: i32 = get_from_memory(fence + FENCE_WEAR_OFFSET);
+        let wear: i32 = get_from_memory(fence + crate::ztfence::STRENGTH);
         if wear < best_wear {
             best_wear = wear;
             best_direction = direction;

@@ -43,7 +43,6 @@ const KEEPER_DIRT: u32 = 0x20c;
 const MAINT_TASKS: u32 = 0x200;
 const ANIMAL_STRINGS: [u32; 8] = [0x1b4, 0x1c0, 0x1cc, 0x3bc, 0x450, 0x45c, 0x468, 0x478];
 const ANIMAL_MAPS: [u32; 3] = [0x2c0, 0x2cc, 0x2d8];
-const ANIMAL_PREY: u32 = 0x2e4;
 const AMBIENT_SOUND_NAME: u32 = 0x114;
 /// The ambient scalar fields the port zeroes and vanilla leaves uninitialised.
 const AMBIENT_SCALARS: std::ops::Range<u32> = 0x100..0x111;
@@ -427,7 +426,7 @@ fn populate(class: Class, this: u32, members: Members) -> u32 {
             for string in ANIMAL_STRINGS {
                 replace_string(this + string, bytes);
             }
-            set_vector(this + ANIMAL_PREY, bytes);
+            set_vector(this + crate::ztanimal::animal_offsets::TARGET_UNIT_ID, bytes);
             for map in ANIMAL_MAPS {
                 for key in 0..if large { 11 } else { 2 } {
                     rb_int_map_insert(this + map, key, key as u32);

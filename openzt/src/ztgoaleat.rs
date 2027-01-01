@@ -154,15 +154,7 @@ const TILE_GRID_POS: u32 = 0x34;
 const TILE_WATER_FLAGS: u32 = 0x83;
 const UNIT_BUILDING_SUB_POS: u32 = 0x214;
 const UNIT_NEED_INDEX: u32 = 0x24e;
-const GUEST_FIELD_2AC: u32 = 0x2ac;
 const GUEST_TYPE_FIELD_2AC: u32 = 0x2ac;
-const GUEST_FLAG_33E: u32 = 0x33e;
-const GUEST_FLAG_33F: u32 = 0x33f;
-const ANIMAL_STATE_380: u32 = 0x380;
-const ANIMAL_DRINK_TILE_38C: u32 = 0x38c;
-const ANIMAL_FLAG_3A1: u32 = 0x3a1;
-const ANIMAL_FLAG_3A2: u32 = 0x3a2;
-const ANIMAL_FLAG_3A3: u32 = 0x3a3;
 
 /// Vtable slot offsets on `BFEntityType`, `BFUnit`/`ZTUnit`, `ZTGuest`, and `ZTAnimal`.
 const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;
@@ -318,7 +310,7 @@ impl EatGoal {
         if need_idx != -1 {
             save_to_memory(self.subject() + UNIT_NEED_INDEX, need_idx as u8);
         }
-        save_to_memory(self.subject() + GUEST_FLAG_33F, 1u8);
+        save_to_memory(self.subject() + crate::ztguest::guest_offsets::JUST_ATE, 1u8);
     }
 
     // ---- ZTGoalEatStanding (0x6c) -----------------------------------------------------------------------------------
@@ -363,8 +355,8 @@ impl EatGoal {
         let guest_type = if et != 0 && type_casts_to(et, RVA_TAG_ZTGUEST) { et } else { 0 };
         if guest_type != 0 {
             let delta: i32 = get_from_memory(guest_type + GUEST_TYPE_FIELD_2AC);
-            let cur: i32 = get_from_memory(guest + GUEST_FIELD_2AC);
-            save_to_memory(guest + GUEST_FIELD_2AC, cur.wrapping_add(delta));
+            let cur: i32 = get_from_memory(guest + crate::ztguest::guest_offsets::HAPPINESS_DELTA);
+            save_to_memory(guest + crate::ztguest::guest_offsets::HAPPINESS_DELTA, cur.wrapping_add(delta));
         }
 
         let owned = unsafe { new_owned_name(BS_EAT_STANDING) };
@@ -390,7 +382,7 @@ impl EatGoal {
 
     pub fn eating_standing_complete(self) {
         call_slot_0(self.subject(), UNIT_SLOT_CLEAR_GOAL);
-        save_to_memory(self.subject() + GUEST_FLAG_33E, 1u8);
+        save_to_memory(self.subject() + crate::ztguest::guest_offsets::STAND_DOWN, 1u8);
     }
 
     // ---- ZTGoalDrinkWater (0x7a) ------------------------------------------------------------------------------------
@@ -432,23 +424,23 @@ impl EatGoal {
                 };
                 if went {
                     let animal = self.subject();
-                    save_to_memory(animal + ANIMAL_DRINK_TILE_38C, water_tile);
+                    save_to_memory(animal + crate::ztanimal::animal_offsets::EAT_CONTEXT, water_tile);
                     // Skips vanilla's stripped debug string `"Going to drink water"`.
-                    save_to_memory(animal + ANIMAL_FLAG_3A1, 0u8);
+                    save_to_memory(animal + crate::ztanimal::animal_offsets::WANTS_WATER, 0u8);
                     return;
                 }
             }
         }
         self.as_goal().virtual_clear();
         // Skips vanilla's stripped debug string `"Stopped Going to drink water"`.
-        save_to_memory(self.subject() + ANIMAL_FLAG_3A1, 0u8);
+        save_to_memory(self.subject() + crate::ztanimal::animal_offsets::WANTS_WATER, 0u8);
     }
 
     pub fn drink_water_complete(self) {
         let tile = unsafe { BFENTITY_GET_TILE.hooked()(self.subject() as *const u32) } as u32;
         let animal = self.subject();
-        let flag_3a2: u8 = get_from_memory(animal + ANIMAL_FLAG_3A2);
-        let flag_3a3: u8 = get_from_memory(animal + ANIMAL_FLAG_3A3);
+        let flag_3a2: u8 = get_from_memory(animal + crate::ztanimal::animal_offsets::DRINKING);
+        let flag_3a3: u8 = get_from_memory(animal + crate::ztanimal::animal_offsets::ESCAPED);
         let tile_water_flags: u8 = get_from_memory(tile + TILE_WATER_FLAGS);
 
         if flag_3a2 == 0
@@ -474,19 +466,19 @@ impl EatGoal {
             }
             // Skips vanilla's stripped debug string `"Drinking Water"`.
             let animal = self.subject();
-            save_to_memory(animal + ANIMAL_FLAG_3A2, 1u8);
+            save_to_memory(animal + crate::ztanimal::animal_offsets::DRINKING, 1u8);
 
             if vanilla_string::object_bytes(animal + ENTITY_QUEUED_BS_NAME).as_slice() == BS_EAT {
                 return;
             }
-            if get_from_memory::<i32>(animal + ANIMAL_STATE_380) == 1 {
+            if get_from_memory::<i32>(animal + crate::ztanimal::animal_offsets::ACTIVITY_MODE) == 1 {
                 return;
             }
             let cur_tile = unsafe { BFENTITY_GET_TILE.hooked()(animal as *const u32) } as u32;
             if (get_from_memory::<u8>(cur_tile + TILE_WATER_FLAGS) & 3) != 0 {
                 return;
             }
-            if get_from_memory::<i32>(animal + ANIMAL_STATE_380) == 2 {
+            if get_from_memory::<i32>(animal + crate::ztanimal::animal_offsets::ACTIVITY_MODE) == 2 {
                 return;
             }
             if call_slot_0(animal, ANIMAL_SLOT_CHECK_2C8) != 0 {
@@ -507,12 +499,12 @@ impl EatGoal {
         }
 
         let animal = self.subject();
-        let flag_3a2: u8 = get_from_memory(animal + ANIMAL_FLAG_3A2);
+        let flag_3a2: u8 = get_from_memory(animal + crate::ztanimal::animal_offsets::DRINKING);
         let mut stop = false;
         if flag_3a2 != 0 && vanilla_string::object_bytes(animal + ENTITY_BS_NAME).as_slice() != BS_EAT {
             stop = true;
         }
-        if !stop && get_from_memory::<u8>(animal + ANIMAL_FLAG_3A3) == 0 && flag_3a2 != 0 {
+        if !stop && get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::ESCAPED) == 0 && flag_3a2 != 0 {
             return;
         }
         // Skips vanilla's stripped debug string `"Stopped Drinking"`.

@@ -127,7 +127,6 @@ const HABITAT_NAME_154: u32 = 0x154;
 const HABITAT_VISITED_168: u32 = 0x168;
 const HABITATMGR_EXHIBITS_BEGIN_1C: u32 = 0x1c;
 const HABITATMGR_EXHIBITS_END_20: u32 = 0x20;
-const AIMGR_CLOCK_EC: u32 = 0xec;
 const WORLDMGR_MAP_OFFSET: u32 = 0x8;
 const MAP_WIDTH: u32 = 0x2c;
 const MAP_HEIGHT: u32 = 0x30;
@@ -137,17 +136,6 @@ const TILE_SIZE: u32 = 0x8c;
 /// `ZTKeeper` fields.
 const KEEPER_NAME_108: u32 = 0x108;
 const KEEPER_TARGET_TILE_234: u32 = 0x234;
-const KEEPER_HABITAT_LIST_260: u32 = 0x260;
-const KEEPER_VISITED_BEGIN_270: u32 = 0x270;
-const KEEPER_VISITED_END_274: u32 = 0x274;
-const KEEPER_SECOND_BEGIN_27C: u32 = 0x27c;
-const KEEPER_SECOND_END_280: u32 = 0x280;
-const KEEPER_FOOD_TO_LEAVE_294: u32 = 0x294;
-const KEEPER_NUM_SICKLY_298: u32 = 0x298;
-const KEEPER_NUM_DIRT_29C: u32 = 0x29c;
-const KEEPER_LOCKED_2A0: u32 = 0x2a0;
-const KEEPER_FOOD_CATEGORY_2A4: u32 = 0x2a4;
-const KEEPER_PATH_RETRY_2A8: u32 = 0x2a8;
 
 /// Vtable slot offsets (entity types, habitats, units).
 const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;
@@ -248,10 +236,10 @@ fn construct_keeper_goal(this: u32, unit: u32, goal_id: i32, vtable_rva: u32) ->
 /// `vector::erase(begin, end)` over an already-empty copy range, as vanilla's inlined `clear()` of the keeper's two
 /// visited-habitat vectors compiles: each `end` pointer is set back to its `begin`.
 fn clear_keeper_vectors(keeper: u32) {
-    let begin = get_from_memory::<u32>(keeper + KEEPER_VISITED_BEGIN_270);
-    save_to_memory(keeper + KEEPER_VISITED_END_274, begin);
-    let begin = get_from_memory::<u32>(keeper + KEEPER_SECOND_BEGIN_27C);
-    save_to_memory(keeper + KEEPER_SECOND_END_280, begin);
+    let begin = get_from_memory::<u32>(keeper + crate::ztstaff::staff_offsets::SKIP_ENTITIES_BEGIN);
+    save_to_memory(keeper + crate::ztstaff::staff_offsets::SKIP_ENTITIES_END, begin);
+    let begin = get_from_memory::<u32>(keeper + crate::ztstaff::staff_offsets::SKIP_TILES_BEGIN);
+    save_to_memory(keeper + crate::ztstaff::staff_offsets::SKIP_TILES_END, begin);
 }
 
 fn clear_exhibit_visited_marks(mgr: u32) {
@@ -350,7 +338,7 @@ impl HabitatDutiesGoal {
         if habitat_is_tank(habitat) && get_from_memory::<u32>(habitat + HABITAT_FLAG_04) != 0 {
             return false;
         }
-        save_to_memory(keeper + KEEPER_FOOD_CATEGORY_2A4, 0u32);
+        save_to_memory(keeper + crate::ztkeeper::FOOD_TYPE_TO_LEAVE_OFFSET, 0u32);
         let animal = unsafe {
             ZTHABITAT_GET_RANDOM_HUNGRY_ANIMAL.hooked()(habitat as *const u32, keeper as *const u32, true, habitat as *const u32)
         } as u32;
@@ -360,12 +348,12 @@ impl HabitatDutiesGoal {
         let animal_type = get_from_memory::<u32>(animal + ENTITY_TYPE_128);
         let category =
             if animal_type != 0 && type_casts_to(animal_type, RVA_TAG_ZTANIMAL) { get_from_memory::<u32>(animal_type + ANIMAL_TYPE_FOOD_3C8) } else { 0 };
-        save_to_memory(keeper + KEEPER_FOOD_CATEGORY_2A4, category);
+        save_to_memory(keeper + crate::ztkeeper::FOOD_TYPE_TO_LEAVE_OFFSET, category);
         let food = unsafe {
-            ZTHABITAT_GET_FOOD_TO_LEAVE.hooked()(habitat as *const u32, get_from_memory::<u32>(keeper + KEEPER_FOOD_CATEGORY_2A4), true)
+            ZTHABITAT_GET_FOOD_TO_LEAVE.hooked()(habitat as *const u32, get_from_memory::<u32>(keeper + crate::ztkeeper::FOOD_TYPE_TO_LEAVE_OFFSET), true)
         };
-        save_to_memory(keeper + KEEPER_FOOD_TO_LEAVE_294, food);
-        if get_from_memory::<i32>(keeper + KEEPER_FOOD_TO_LEAVE_294) <= 0 {
+        save_to_memory(keeper + crate::ztkeeper::FOOD_TO_LEAVE_OFFSET, food);
+        if get_from_memory::<i32>(keeper + crate::ztkeeper::FOOD_TO_LEAVE_OFFSET) <= 0 {
             return false;
         }
         save_to_memory(out_animal_id as u32, get_from_memory::<u32>(animal + ANIMAL_ID_124));
@@ -376,8 +364,8 @@ impl HabitatDutiesGoal {
     pub fn need_heal(self, habitat: u32) -> bool {
         let keeper = self.keeper();
         let sick = unsafe { ZTHABITAT_GET_NUM_SICKLY_ANIMALS.hooked()(habitat as *const u32, keeper as *const u32, false) };
-        save_to_memory(keeper + KEEPER_NUM_SICKLY_298, sick);
-        get_from_memory::<i32>(keeper + KEEPER_NUM_SICKLY_298) > 0
+        save_to_memory(keeper + crate::ztkeeper::SICK_ANIMAL_COUNT_OFFSET, sick);
+        get_from_memory::<i32>(keeper + crate::ztkeeper::SICK_ANIMAL_COUNT_OFFSET) > 0
     }
 
     /// `ZTGoalHabitatDuties::needClean(habitat)` (`0x0049f22b`).
@@ -388,8 +376,8 @@ impl HabitatDutiesGoal {
                 && get_from_memory::<i32>(habitat + HABITAT_TANK_DIRT_1A8) < get_from_memory::<i32>(base() + RVA_TANK_CLEAN_THRESHOLD)
         } else {
             let dirt = unsafe { ZTHABITAT_GET_NUM_DIRT_TILES.hooked()(habitat as *const u32, keeper as *const u32) };
-            save_to_memory(keeper + KEEPER_NUM_DIRT_29C, dirt);
-            get_from_memory::<i32>(keeper + KEEPER_NUM_DIRT_29C) > 0
+            save_to_memory(keeper + crate::ztkeeper::DIRT_TILE_COUNT_OFFSET, dirt);
+            get_from_memory::<i32>(keeper + crate::ztkeeper::DIRT_TILE_COUNT_OFFSET) > 0
         }
     }
 
@@ -426,8 +414,8 @@ impl HabitatDutiesGoal {
             goal_id = duty_goals::FEED;
         } else {
             let sick = unsafe { ZTHABITAT_GET_NUM_SICKLY_ANIMALS.hooked()(habitat as *const u32, keeper as *const u32, false) };
-            save_to_memory(keeper + KEEPER_NUM_SICKLY_298, sick);
-            if get_from_memory::<i32>(keeper + KEEPER_NUM_SICKLY_298) >= 1 {
+            save_to_memory(keeper + crate::ztkeeper::SICK_ANIMAL_COUNT_OFFSET, sick);
+            if get_from_memory::<i32>(keeper + crate::ztkeeper::SICK_ANIMAL_COUNT_OFFSET) >= 1 {
                 goal_id = duty_goals::HEAL;
             } else if self.need_clean(habitat) {
                 goal_id = if habitat_is_tank(habitat) { duty_goals::CLEAN_TANK } else { duty_goals::CLEAN };
@@ -455,14 +443,14 @@ impl HabitatDutiesGoal {
         let keeper = self.keeper();
         let habitat_mgr = global(RVA_GLOBAL_ZTHABITATMGR);
         let habitat = unit_habitat(keeper);
-        let now = get_from_memory::<u32>(global(RVA_GLOBAL_ZTAIMGR) + AIMGR_CLOCK_EC);
+        let now = get_from_memory::<u32>(global(RVA_GLOBAL_ZTAIMGR) + crate::ztaimgr::manager::aimgr_offsets::CLOCK);
         // Vanilla writes through a null habitat here before testing for one below.
         if habitat != 0 {
             unsafe { ZTHABITAT_SET_TIME_LAST_SERVICED.hooked()(habitat as *const u32, now, true) };
         }
-        save_to_memory(keeper + KEEPER_FOOD_TO_LEAVE_294, 0u32);
-        save_to_memory(keeper + KEEPER_NUM_SICKLY_298, 0u32);
-        save_to_memory(keeper + KEEPER_NUM_DIRT_29C, 0u32);
+        save_to_memory(keeper + crate::ztkeeper::FOOD_TO_LEAVE_OFFSET, 0u32);
+        save_to_memory(keeper + crate::ztkeeper::SICK_ANIMAL_COUNT_OFFSET, 0u32);
+        save_to_memory(keeper + crate::ztkeeper::DIRT_TILE_COUNT_OFFSET, 0u32);
         clear_keeper_vectors(keeper);
         unit_clear_goal(keeper);
         if habitat == 0 {
@@ -578,11 +566,11 @@ impl KeeperHabitatGoal {
         let keeper = self.keeper();
         let current = unit_habitat(keeper);
         let habitat_mgr = global(RVA_GLOBAL_ZTHABITATMGR);
-        if habitat_mgr == 0 || get_from_memory::<u32>(keeper + KEEPER_LOCKED_2A0) != 0 {
+        if habitat_mgr == 0 || get_from_memory::<u32>(keeper + crate::ztkeeper::HABITAT_SELECT_DISABLED_OFFSET) != 0 {
             return 0;
         }
 
-        let list = get_from_memory::<u32>(keeper + KEEPER_HABITAT_LIST_260);
+        let list = get_from_memory::<u32>(keeper + crate::ztstaff::staff_offsets::ASSIGNED_HABITATS);
         let mut candidates: Vec<u32> = Vec::new();
         let mut node = get_from_memory::<u32>(list);
         while node != list {
@@ -636,7 +624,7 @@ impl KeeperHabitatGoal {
                 if get_from_memory::<i32>(habitat + HABITAT_SERVICING_F0).wrapping_add(queued) <= 1 {
                     let ai_mgr = global(RVA_GLOBAL_ZTAIMGR);
                     let waited = if ai_mgr != 0 {
-                        get_from_memory::<u32>(ai_mgr + AIMGR_CLOCK_EC).wrapping_sub(get_from_memory::<u32>(habitat + HABITAT_CLOCK_EC))
+                        get_from_memory::<u32>(ai_mgr + crate::ztaimgr::manager::aimgr_offsets::CLOCK).wrapping_sub(get_from_memory::<u32>(habitat + HABITAT_CLOCK_EC))
                     } else {
                         0
                     };
@@ -728,13 +716,13 @@ impl KeeperHabitatGoal {
 
         let mut via_other_habitat = false;
         if !unsafe { BFUNIT_GET_PATH_TILE.hooked()(keeper as *const u32, gate as *const u32, false) } {
-            save_to_memory(keeper + KEEPER_PATH_RETRY_2A8, 1u8);
+            save_to_memory(keeper + crate::ztkeeper::PATHING_TO_HABITAT_GATE_OFFSET, 1u8);
             let found = unsafe { BFUNIT_GET_PATH_TILE.hooked()(keeper as *const u32, gate as *const u32, true) };
             let last_tile = TargetList::of_unit(keeper).positions().last().map_or(0, |&[x, y, _]| world_tile(x, y));
             if unit_habitat_from_tile(keeper, last_tile) != habitat && !habitat_is_tank(habitat) {
                 via_other_habitat = true;
             }
-            save_to_memory(keeper + KEEPER_PATH_RETRY_2A8, 0u8);
+            save_to_memory(keeper + crate::ztkeeper::PATHING_TO_HABITAT_GATE_OFFSET, 0u8);
             if !found {
                 return self.check_habitat_gate(habitat, false);
             }

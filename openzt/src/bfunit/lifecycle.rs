@@ -54,8 +54,6 @@ const TYPE_AMBIENT_LIST: u32 = 0x4;
 const TYPE_CONFIG: u32 = 0x80;
 const TYPE_CONFIG_PRESENT: u32 = 0x84;
 const TYPE_FIELD_128: u32 = 0x128;
-const AIMGR_FIELD_F4: u32 = 0xf4;
-const AIMGR_FIELD_110: u32 = 0x110;
 /// Key names `initAmbientAnims` reads from the section: the level ranges and the behavior-set names.
 const INT_LIST_KEY: u32 = 0x0063_938c;
 const STRING_LIST_KEY: u32 = 0x0063_9388;
@@ -82,7 +80,7 @@ struct LoadGates {
     moving_flags: bool,
     movement: bool,
     path_step_height: bool,
-    field_204: bool,
+    guest_speed_variation: bool,
     placed_as_entity: bool,
     vertical_direction_and_move_mod: bool,
     move_target: bool,
@@ -95,7 +93,7 @@ impl LoadGates {
             moving_flags: version > 0xf,
             movement: version > 0x22,
             path_step_height: version > 0x53,
-            field_204: version > 0x2d,
+            guest_speed_variation: version > 0x2d,
             placed_as_entity: version > 0x3d,
             vertical_direction_and_move_mod: version > 0x53,
             move_target: version > 0x54,
@@ -240,9 +238,9 @@ impl BFUnit {
         self.write(bfunit_offsets::STEP_REMAINDER, 0u32);
         self.write(bfunit_offsets::SPEED, 0u32);
         self.write(bfunit_offsets::ANIM_SPEED_PERCENT, 100u16);
-        self.write(bfunit_offsets::FIELD_204, 0u8);
+        self.write(bfunit_offsets::GUEST_SPEED_VARIATION, 0u8);
         self.write(bfunit_offsets::COG_INVALID, 0u8);
-        self.write(bfunit_offsets::FIELD_20F, 0u8);
+        self.write(bfunit_offsets::TURN_COSTS_EXTRA, 0u8);
         self.write(bfunit_offsets::IGNORES_BLOCKING, 0u8);
         self.write(bfunit_offsets::PLACED_AS_ENTITY, 0u8);
         let entity_type: u32 = self.read(ENTITY_TYPE);
@@ -251,14 +249,14 @@ impl BFUnit {
         }
         let manager: u32 = get_from_memory(GLOBAL_ZTAIMGR);
         let manager_word = |offset: u32| if manager == 0 { 0 } else { get_from_memory::<u32>(manager + offset) };
-        let field_200 = initial_field_200(
+        let ai_info_shown = initial_field_200(
             !flag,
             get_from_memory::<u32>(entity_type + TYPE_FIELD_128) != 0,
-            manager_word(AIMGR_FIELD_F4) != 0,
+            manager_word(crate::ztaimgr::manager::aimgr_offsets::SHOW_AI_INFO) != 0,
             self.read(ENTITY_ID),
-            manager_word(AIMGR_FIELD_110),
+            manager_word(crate::ztaimgr::manager::aimgr_offsets::AI_INFO_NTH),
         );
-        self.write(bfunit_offsets::FIELD_200, field_200);
+        self.write(bfunit_offsets::AI_INFO_SHOWN, ai_info_shown);
 
         // Vanilla calls this slot of the type and ignores the answer.
         let notify_type = || {
@@ -340,8 +338,8 @@ impl BFUnit {
         ok &= write(at(bfunit_offsets::MOVING), 1);
         ok &= write(at(bfunit_offsets::SPEED), 4);
         ok &= write(at(bfunit_offsets::COG_INVALID), 1);
-        ok &= write(at(bfunit_offsets::FIELD_20F), 1);
-        ok &= write(at(bfunit_offsets::FIELD_200), 4);
+        ok &= write(at(bfunit_offsets::TURN_COSTS_EXTRA), 1);
+        ok &= write(at(bfunit_offsets::AI_INFO_SHOWN), 4);
         ok &= low_byte_bool(unsafe { BFCOGGOAL_SAVE.hooked()(at(bfunit_offsets::COG_GOAL) as *const u32, signed) });
         ok &= write(at(bfunit_offsets::TRAVEL_DIRECTION), 4);
         ok &= write(at(bfunit_offsets::DESTINATION), 0xc);
@@ -357,7 +355,7 @@ impl BFUnit {
             }
         }
 
-        ok &= write(at(bfunit_offsets::FIELD_204), 1);
+        ok &= write(at(bfunit_offsets::GUEST_SPEED_VARIATION), 1);
         ok &= write(at(bfunit_offsets::PLACED_AS_ENTITY), 1);
         ok &= write(at(bfunit_offsets::VERTICAL_DIRECTION), 4);
         ok &= MoveMod::of_unit(self.0).save(file);
@@ -388,8 +386,8 @@ impl BFUnit {
         if gates.movement {
             ok &= read(at(bfunit_offsets::SPEED), 4);
             ok &= read(at(bfunit_offsets::COG_INVALID), 1);
-            ok &= read(at(bfunit_offsets::FIELD_20F), 1);
-            ok &= read(at(bfunit_offsets::FIELD_200), 4);
+            ok &= read(at(bfunit_offsets::TURN_COSTS_EXTRA), 1);
+            ok &= read(at(bfunit_offsets::AI_INFO_SHOWN), 4);
             ok &= unsafe { BFCOGGOAL_LOAD.hooked()(at(bfunit_offsets::COG_GOAL) as *const u32, words, version) };
             if !ok {
                 return false;
@@ -432,10 +430,10 @@ impl BFUnit {
                 unsafe { steps.push_back(&mut VanillaPool, get_from_memory(position_at)) };
             }
         }
-        if gates.field_204 {
-            ok &= read(at(bfunit_offsets::FIELD_204), 1);
-            if self.read::<u8>(bfunit_offsets::FIELD_204) > FIELD_204_LIMIT {
-                self.write(bfunit_offsets::FIELD_204, 0u8);
+        if gates.guest_speed_variation {
+            ok &= read(at(bfunit_offsets::GUEST_SPEED_VARIATION), 1);
+            if self.read::<u8>(bfunit_offsets::GUEST_SPEED_VARIATION) > FIELD_204_LIMIT {
+                self.write(bfunit_offsets::GUEST_SPEED_VARIATION, 0u8);
             }
         }
         if gates.placed_as_entity {
@@ -651,7 +649,7 @@ mod tests {
         let at = LoadGates::for_version;
         assert!(!at(0xf).moving_flags && at(0x10).moving_flags);
         assert!(!at(0x22).movement && at(0x23).movement);
-        assert!(!at(0x2d).field_204 && at(0x2e).field_204);
+        assert!(!at(0x2d).guest_speed_variation && at(0x2e).guest_speed_variation);
         assert!(!at(0x3d).placed_as_entity && at(0x3e).placed_as_entity);
         assert!(!at(0x53).path_step_height && at(0x54).path_step_height);
         assert!(!at(0x53).vertical_direction_and_move_mod && at(0x54).vertical_direction_and_move_mod);

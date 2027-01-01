@@ -409,8 +409,8 @@ pub(super) unsafe fn play_time_vanilla(this: u32, name: u32, millis: u32, unit: 
 
 /// `ZTAIMgr` fields `initAIParams` fills: guest and staff random-walk extents (x then y), then the animal and
 /// guest reset intervals.
-pub(super) const OFFSET_ANIMAL_RESET_INTERVAL: u32 = 0x138;
-pub(super) const OFFSET_GUEST_RESET_INTERVAL: u32 = 0x13c;
+pub(super) const OFFSET_ANIMAL_RESET_INTERVAL: u32 = crate::ztaimgr::manager::aimgr_offsets::ANIMAL_RESET_INTERVAL;
+pub(super) const OFFSET_GUEST_RESET_INTERVAL: u32 = crate::ztaimgr::manager::aimgr_offsets::GUEST_RESET_INTERVAL;
 /// Default for each random-walk extent, and the section the keys live in.
 pub(super) const RANDOM_WALK_DEFAULT: i32 = 9;
 pub(super) const AI_INI_SECTION: &str = "AI";

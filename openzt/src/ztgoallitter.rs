@@ -107,8 +107,6 @@ const ENTITY_TYPE_128: u32 = 0x128;
 const BUILDING_TRASH_19C: u32 = 0x19c;
 
 const MAINT_TARGET_TILE_234: u32 = 0x234;
-const MAINT_TASK_FAILED_2A4: u32 = 0x2a4;
-const MAINT_TASK_2C0: u32 = 0x2c0;
 const TASK_ASSIGNED_UNIT_8: u32 = 0x8;
 
 /// Vtable slot offsets.
@@ -271,16 +269,16 @@ impl ZooDooGoal {
 
         unit_set_goal_tile(self.maint(), 0, 1);
         // Vanilla builds and immediately discards the stripped debug string "Can't bag zoodoo".
-        save_to_memory(self.maint() + MAINT_TASK_FAILED_2A4, 1u8);
+        save_to_memory(self.maint() + crate::ztmaint::TASK_FAILED_OFFSET, 1u8);
         self.as_bf_goal().virtual_clear();
         if !keep_task {
             unsafe { ZTMAINT_FINISH_TASK.hooked()(self.maint() as *const c_void) };
         } else {
             let maint = self.maint();
-            let task = get_from_memory::<u32>(maint + MAINT_TASK_2C0);
+            let task = get_from_memory::<u32>(maint + crate::ztmaint::CURRENT_TASK_OFFSET);
             if task != 0 {
                 save_to_memory(task + TASK_ASSIGNED_UNIT_8, 0u32);
-                save_to_memory(maint + MAINT_TASK_2C0, 0u32);
+                save_to_memory(maint + crate::ztmaint::CURRENT_TASK_OFFSET, 0u32);
             }
         }
     }
@@ -522,13 +520,13 @@ impl TrashCanGoal {
 
     fn fail_decide(self) {
         unit_set_goal_tile(self.maint(), 0, 1);
-        save_to_memory(self.maint() + MAINT_TASK_FAILED_2A4, 1u8);
+        save_to_memory(self.maint() + crate::ztmaint::TASK_FAILED_OFFSET, 1u8);
         self.as_bf_goal().virtual_clear();
         let maint = self.maint();
-        let task = get_from_memory::<u32>(maint + MAINT_TASK_2C0);
+        let task = get_from_memory::<u32>(maint + crate::ztmaint::CURRENT_TASK_OFFSET);
         if task != 0 {
             save_to_memory(task + TASK_ASSIGNED_UNIT_8, 0u32);
-            save_to_memory(maint + MAINT_TASK_2C0, 0u32);
+            save_to_memory(maint + crate::ztmaint::CURRENT_TASK_OFFSET, 0u32);
         }
     }
 

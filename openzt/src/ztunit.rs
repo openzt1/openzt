@@ -96,7 +96,7 @@ pub(crate) struct ZTUnitTail {
     /// Offsets (x, y, z) inside the building tile the unit works at.
     pub building_offset: [i32; 3],
     /// A second default-initialised position.
-    pub position_b: [i32; 3],
+    pub unknown_220: [i32; 3],
     /// The id of the predator `updateGoals` records when it switches to the predator goal.
     pub predator: u32,
     /// Answer of `getNonPathCost`; the constructor sets it to `1`.
@@ -115,8 +115,8 @@ pub(crate) struct ZTUnitTail {
     pub building_slot: u8,
     /// The index of the need the unit is satisfying.
     pub need_index: u8,
-    pub show_flag_a: u8,
-    pub show_flag_b: u8,
+    pub due_at_show: u8,
+    pub due_back_from_show: u8,
     /// Set while the unit performs in a show.
     pub in_show: u8,
     /// Trick type the unit performs (`0` when none).
@@ -141,6 +141,16 @@ impl ZTUnitTail {
         unsafe { std::mem::zeroed() }
     }
 }
+
+/// A whole unit: the `BFUnit` part, then [`ZTUnitTail`]. The base of the guest and staff layouts.
+#[repr(C)]
+#[allow(dead_code)]
+pub struct ZTUnitLayout {
+    bf_unit: [u8; ZT_UNIT_TAIL_START as usize],
+    tail: ZTUnitTail,
+}
+
+const _: () = assert!(std::mem::size_of::<ZTUnitLayout>() == UNIT_SIZE as usize);
 
 /// Offsets of the fields a unit's methods read or write, from the start of the unit. The `BFUnit` ones come from
 /// [`crate::bfunit::bfunit_offsets`], those inside [`ZTUnitTail`] are derived from it, and the `BFEntity` ones below
@@ -178,13 +188,13 @@ pub mod unit_offsets {
 
     /// `BFUnit` part.
     pub use crate::bfunit::bfunit_offsets::{
-        COG_GOAL, COG_GOAL_FLAG, COG_GOAL_STATE, COG_INVALID, FINISHED, GOAL_ID, IGNORES_BLOCKING, MOVE_MODE, MOVE_TARGET_BEGIN, MOVE_TARGET_END,
-        MOVING, PATH_LIST, SPEED, TARGET_UNIT_ID, THOUGHT_STATE, VERTICAL_DIRECTION,
+        COG_GOAL, COG_GOAL_FLAG, SUB_GOAL_ID, COG_INVALID, FINISHED, GOAL_ID, IGNORES_BLOCKING, MOVE_MODE, MOVE_TARGET_BEGIN, MOVE_TARGET_END,
+        MOVING, PATH_LIST, SPEED, TARGET_UNIT_ID, COG_TARGET_TILE, VERTICAL_DIRECTION,
     };
 
     /// `ZTUnit` part.
     pub const BUILDING_OFFSET: u32 = ZT + offset_of!(ZTUnitTail, building_offset) as u32;
-    pub const POSITION_B: u32 = ZT + offset_of!(ZTUnitTail, position_b) as u32;
+    pub const UNKNOWN_220: u32 = ZT + offset_of!(ZTUnitTail, unknown_220) as u32;
     pub const PREDATOR: u32 = ZT + offset_of!(ZTUnitTail, predator) as u32;
     pub const NON_PATH_COST: u32 = ZT + offset_of!(ZTUnitTail, non_path_cost) as u32;
     pub const TARGET_TILE: u32 = ZT + offset_of!(ZTUnitTail, target_tile) as u32;
@@ -194,8 +204,8 @@ pub mod unit_offsets {
     pub const PREDATOR_CHECK_PENDING: u32 = ZT + offset_of!(ZTUnitTail, predator_check_pending) as u32;
     pub const BUILDING_SLOT: u32 = ZT + offset_of!(ZTUnitTail, building_slot) as u32;
     pub const NEED_INDEX: u32 = ZT + offset_of!(ZTUnitTail, need_index) as u32;
-    pub const SHOW_FLAG_A: u32 = ZT + offset_of!(ZTUnitTail, show_flag_a) as u32;
-    pub const SHOW_FLAG_B: u32 = ZT + offset_of!(ZTUnitTail, show_flag_b) as u32;
+    pub const DUE_AT_SHOW: u32 = ZT + offset_of!(ZTUnitTail, due_at_show) as u32;
+    pub const DUE_BACK_FROM_SHOW: u32 = ZT + offset_of!(ZTUnitTail, due_back_from_show) as u32;
     pub const IN_SHOW: u32 = ZT + offset_of!(ZTUnitTail, in_show) as u32;
     pub const TRICK_TYPE: u32 = ZT + offset_of!(ZTUnitTail, trick_type) as u32;
     pub const SHOW_INFO_ID: u32 = ZT + offset_of!(ZTUnitTail, show_info_id) as u32;
@@ -207,10 +217,10 @@ pub mod unit_offsets {
 /// fails the build here.
 const _: () = {
     use unit_offsets::*;
-    assert!(BUILDING_OFFSET == 0x214 && POSITION_B == 0x220 && PREDATOR == 0x22c);
+    assert!(BUILDING_OFFSET == 0x214 && UNKNOWN_220 == 0x220 && PREDATOR == 0x22c);
     assert!(NON_PATH_COST == 0x230 && TARGET_TILE == 0x234 && TARGET_POSITION == 0x238 && BUILDING_TILE == 0x244);
     assert!(GATE == 0x248 && PREDATOR_CHECK_PENDING == 0x24c && BUILDING_SLOT == 0x24d && NEED_INDEX == 0x24e);
-    assert!(SHOW_FLAG_A == 0x24f && SHOW_FLAG_B == 0x250 && IN_SHOW == 0x251 && TRICK_TYPE == 0x252);
+    assert!(DUE_AT_SHOW == 0x24f && DUE_BACK_FROM_SHOW == 0x250 && IN_SHOW == 0x251 && TRICK_TYPE == 0x252);
     assert!(SHOW_INFO_ID == 0x254 && TANK_MODE == 0x258 && BUSY == 0x25c);
 };
 
@@ -297,8 +307,6 @@ mod tile_offsets {
 /// `ZTHabitat` fields `getHabitatFromGate` reads.
 const HABITAT_GATE_TILE_OFFSET: u32 = 0x8c;
 const HABITAT_GATE_DIRECTION_OFFSET: u32 = 0x90;
-/// `ZTShowInfo` field `getHabitat` answers when it is set.
-const SHOW_INFO_HABITAT_OFFSET: u32 = 0xa0;
 
 /// `ZTUnitType` fields the getters read.
 mod type_offsets {
@@ -474,7 +482,7 @@ impl ZTUnit {
         if self.read::<u8>(unit_offsets::IN_SHOW) != 0 {
             let show_info = ZTShowMgr::get_show_info(self.read::<u16>(unit_offsets::SHOW_INFO_ID));
             if show_info != 0 {
-                let habitat: u32 = get_from_memory(show_info + SHOW_INFO_HABITAT_OFFSET);
+                let habitat: u32 = get_from_memory(show_info + crate::ztshow::layout::info_offsets::HABITAT);
                 if habitat != 0 {
                     return habitat;
                 }
@@ -847,8 +855,8 @@ impl ZTUnit {
         self.write(unit_offsets::TRICK_TYPE, 0u16);
         self.write(unit_offsets::SHOW_INFO_ID, 0u16);
         self.write(unit_offsets::TANK_MODE, 0u32);
-        self.write(unit_offsets::SHOW_FLAG_A, 0u8);
-        self.write(unit_offsets::SHOW_FLAG_B, 0u8);
+        self.write(unit_offsets::DUE_AT_SHOW, 0u8);
+        self.write(unit_offsets::DUE_BACK_FROM_SHOW, 0u8);
         self.write(unit_offsets::IN_SHOW, 0u8);
         self.write(unit_offsets::NEED_INDEX - 1, 0xffu8);
         self.write(unit_offsets::NEED_INDEX, 0xffu8);
@@ -905,7 +913,7 @@ impl ZTUnit {
     /// `ZTUnit::clearStateVariables` (`0x0046ad2c`).
     pub fn clear_state_variables(self) {
         self.write_default_position(unit_offsets::BUILDING_OFFSET);
-        self.write_default_position(unit_offsets::POSITION_B);
+        self.write_default_position(unit_offsets::UNKNOWN_220);
         self.write(unit_offsets::PREDATOR, 0u32);
         self.write(unit_offsets::NON_PATH_COST, 1u32);
         self.write(unit_offsets::TARGET_TILE, 0u32);
@@ -953,7 +961,7 @@ impl ZTUnit {
         };
         ok &= write(&x as *const u32 as u32, 4);
         ok &= write(&y as *const u32 as u32, 4);
-        for offset in [unit_offsets::BUILDING_OFFSET, unit_offsets::BUILDING_OFFSET + 4, unit_offsets::POSITION_B, unit_offsets::POSITION_B + 4, unit_offsets::POSITION_B + 8] {
+        for offset in [unit_offsets::BUILDING_OFFSET, unit_offsets::BUILDING_OFFSET + 4, unit_offsets::UNKNOWN_220, unit_offsets::UNKNOWN_220 + 4, unit_offsets::UNKNOWN_220 + 8] {
             ok &= write(at(offset), 4);
         }
         ok &= write(at(unit_offsets::NEED_INDEX - 1), 1);
@@ -970,8 +978,8 @@ impl ZTUnit {
                 }
             }
         }
-        let flag_a = write(at(unit_offsets::SHOW_FLAG_A), 1);
-        let flag_b = write(at(unit_offsets::SHOW_FLAG_B), 1);
+        let flag_a = write(at(unit_offsets::DUE_AT_SHOW), 1);
+        let flag_b = write(at(unit_offsets::DUE_BACK_FROM_SHOW), 1);
         let base_ok = BFUnit(self.0).save(file as u32);
         base_ok & ok & flag_a & flag_b
     }
@@ -1033,9 +1041,9 @@ impl ZTUnit {
             if version < 0x56 {
                 let tile = read_tile(&mut ok);
                 let offset = read_tile(&mut ok);
-                self.write(unit_offsets::POSITION_B, to_world(tile, offset));
+                self.write(unit_offsets::UNKNOWN_220, to_world(tile, offset));
             } else {
-                for offset in [unit_offsets::POSITION_B, unit_offsets::POSITION_B + 4, unit_offsets::POSITION_B + 8] {
+                for offset in [unit_offsets::UNKNOWN_220, unit_offsets::UNKNOWN_220 + 4, unit_offsets::UNKNOWN_220 + 8] {
                     ok &= read(offset, 4);
                 }
             }
@@ -1056,8 +1064,8 @@ impl ZTUnit {
             }
         }
         if version > 0x61 {
-            ok &= read(unit_offsets::SHOW_FLAG_A, 1);
-            ok &= read(unit_offsets::SHOW_FLAG_B, 1);
+            ok &= read(unit_offsets::DUE_AT_SHOW, 1);
+            ok &= read(unit_offsets::DUE_BACK_FROM_SHOW, 1);
         }
         if !ok {
             return false;
@@ -1291,7 +1299,7 @@ impl ZTUnit {
         call_slot_2(self.0, goal_slots::SET_TARGET_TILE, 0, 1);
         call_slot_1(self.0, goal_slots::SET_BUILDING_TILE, 0);
         self.write_default_position(unit_offsets::BUILDING_OFFSET);
-        self.write_default_position(unit_offsets::POSITION_B);
+        self.write_default_position(unit_offsets::UNKNOWN_220);
     }
 
     /// `ZTUnit::resetAI` (`0x005ae68b`): returns what vanilla leaves in `EAX` (the wander countdown it kept, or the
@@ -1364,7 +1372,7 @@ impl ZTUnit {
         if self.slot_bool(unit_slots::IS_IN_TANK) {
             tank = call_slot_1(self.0, goal_slots::GET_TANK, 0);
         }
-        let goal_state: u32 = self.read(unit_offsets::COG_GOAL_STATE);
+        let goal_state: u32 = self.read(unit_offsets::SUB_GOAL_ID);
         if goal_state == 0x14 || goal_state == 0x15 {
             let target: u32 = self.read(unit_offsets::TARGET_TILE);
             let habitat = call_slot_1(self.0, unit_slots::GET_HABITAT_FROM_TILE, target);
@@ -1394,7 +1402,7 @@ impl ZTUnit {
         let gate_out = unsafe { GET_GATE_TILE_OUT.hooked()(tank as *const u32) } as u32;
         let ladder_a = get_from_memory::<i32>(tank + TANK_LADDER_A).wrapping_shl(4);
         let ladder_b = get_from_memory::<i32>(tank + TANK_LADDER_B).wrapping_shl(4);
-        let goal_state: u32 = self.read(unit_offsets::COG_GOAL_STATE);
+        let goal_state: u32 = self.read(unit_offsets::SUB_GOAL_ID);
         let mut mode: u32 = 0;
         if tile == gate_in {
             if goal_state == 0x1c || goal_state == 0x1d {

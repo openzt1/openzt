@@ -10,7 +10,7 @@
 //! `+0x00` vtable (`BFEventListenerInterface`'s while building, `BFEntity`'s at the end, since derived
 //! constructors overwrite it afterwards); `+0x04..+0x10` a `vector<BFEvent>`; `+0x14` the embedded
 //! `BFBehaviorSet` (`0x60` bytes, see `bfbehaviorset.rs`); `+0x74` a `GXMixer` (`0x68` bytes); `+0xdc` a
-//! `BFBSCall` (a string with a Rust-owned buffer plus the flag byte at `+0xe8`; see `set_pending_bs`); `+0xf8`/`+0xf9` flag bytes (0 and 1); `+0xfc` a string left as three zero words and never
+//! `BFBSCall` (a string with a Rust-owned buffer plus the flag byte at `+0xe8`; see `set_pending_bs`); `+0xf8`/`+0xf9` flag bytes (0 and 1); `+0xfc` the colour choices vector, left empty and never
 //! constructed; `+0x108` a byte vector of capacity 8 whose first byte is 0; `+0x114..+0x124` position and
 //! height; `+0x128` the entity type; `+0x13c..+0x146` flag bytes.
 //!
@@ -310,14 +310,14 @@ pub(crate) const POSITION: u32 = 0x114;
 const ID: u32 = 0x124;
 pub(crate) const ENTITY_TYPE: u32 = 0x128;
 pub(crate) const ROTATION: u32 = 0x12c;
-const FIELD_138: u32 = 0x138;
-const FLAG_13C: u32 = 0x13c;
-const FLAG_13F: u32 = 0x13f;
+const AI_CLOCK_STAMP: u32 = 0x138;
+const REMOVED: u32 = 0x13c;
+const VISIBLE: u32 = 0x13f;
 const ID_BUCKET: u32 = 0x148;
 const ID_BUCKET_RESERVED: u32 = 0x14c;
-/// The bytes at `+0xfc..+0x100`, an unconstructed `{begin, end, _}` buffer that save files carry from version
-/// `0x43`.
-const EXTRA_BYTES: u32 = 0xfc;
+/// The colour choices, a byte vector `{begin, end, capacity}` with one palette index per replaceable colour set of the
+/// type; saved from version `0x43`.
+const COLOUR_CHOICES: u32 = 0xfc;
 /// `GLOBAL_ZTAIMgr`, `GLOBAL_ZTApp`'s lazily set word, the app object, and the counter that numbers entities of
 /// pre-`0xb` saves.
 const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
@@ -326,8 +326,6 @@ pub(crate) const APP_GUARD_INIT: u32 = 0x0044_1880;
 pub(crate) const APP: u32 = 0x0063_8148;
 const APP_KEEP_NAME_FLAG: u32 = 0x4d0;
 const ENTITY_ID_COUNTER: u32 = 0x0063_8738;
-const AIMGR_ID_MODULUS: u32 = 0x124;
-const AIMGR_DEFAULT_FIELD_138: u32 = 0xec;
 const STRING_LIMIT: u32 = 0x1000;
 
 /// `BFEntity::save`: position, rotation, id, name string, visible byte, `+0x138`, `+0x13c`, the behavior set,
@@ -339,14 +337,14 @@ pub(crate) unsafe fn save_entity(this: u32, file: *const i8) -> bool {
     ok &= write(this + ROTATION, 4);
     ok &= write(this + ID, 4);
     ok &= unsafe { write_file_string(file, (this + NAME_VECTOR) as *const RawString) };
-    ok &= write(this + FLAG_13F, 1);
-    ok &= write(this + FIELD_138, 4);
-    ok &= write(this + FLAG_13C, 1);
+    ok &= write(this + VISIBLE, 1);
+    ok &= write(this + AI_CLOCK_STAMP, 4);
+    ok &= write(this + REMOVED, 1);
     ok &= unsafe { ref_from_memory::<BfBehaviorSet>(this + EMBEDDED_SET).save(file) };
-    let length = unsafe { read(this + EXTRA_BYTES + 4).wrapping_sub(read(this + EXTRA_BYTES)) };
+    let length = unsafe { read(this + COLOUR_CHOICES + 4).wrapping_sub(read(this + COLOUR_CHOICES)) };
     ok &= unsafe { write_file_bytes(std::ptr::addr_of!(length) as *const u8, 4, file) };
     for index in 0..length {
-        ok &= write(unsafe { read(this + EXTRA_BYTES) } + index, 1);
+        ok &= write(unsafe { read(this + COLOUR_CHOICES) } + index, 1);
     }
     ok
 }
@@ -428,7 +426,7 @@ pub(crate) unsafe fn load_entity(this: u32, file: *const u8, version: u32) -> bo
         return false;
     }
 
-    let modulus = unsafe { read(read(GLOBAL_ZTAIMGR) + AIMGR_ID_MODULUS) } as i32;
+    let modulus = unsafe { read(read(GLOBAL_ZTAIMGR) + crate::ztaimgr::manager::aimgr_offsets::STATUS_PERIOD) } as i32;
     let bucket = if modulus <= 0 { 0 } else { (unsafe { read(this + ID) } as i32).wrapping_rem(modulus) as u32 };
     unsafe {
         write(this + ID_BUCKET, bucket);
@@ -471,14 +469,14 @@ pub(crate) unsafe fn load_entity(this: u32, file: *const u8, version: u32) -> bo
     }
 
     if gates.visible_and_field_138 {
-        ok &= read_into(this + FLAG_13F, 1);
-        ok &= read_into(this + FIELD_138, 4);
-        if unsafe { read(this + FIELD_138) } == 0 {
-            unsafe { write(this + FIELD_138, read(read(GLOBAL_ZTAIMGR) + AIMGR_DEFAULT_FIELD_138)) };
+        ok &= read_into(this + VISIBLE, 1);
+        ok &= read_into(this + AI_CLOCK_STAMP, 4);
+        if unsafe { read(this + AI_CLOCK_STAMP) } == 0 {
+            unsafe { write(this + AI_CLOCK_STAMP, read(read(GLOBAL_ZTAIMGR) + crate::ztaimgr::manager::aimgr_offsets::CLOCK)) };
         }
     }
     if gates.flag_13c {
-        ok &= read_into(this + FLAG_13C, 1);
+        ok &= read_into(this + REMOVED, 1);
     }
     if gates.behavior_set {
         ok &= unsafe { ref_from_memory::<BfBehaviorSet>(this + EMBEDDED_SET).load_file(file, version, this as i32) };
@@ -488,7 +486,7 @@ pub(crate) unsafe fn load_entity(this: u32, file: *const u8, version: u32) -> bo
     }
 
     if gates.extra_bytes {
-        let existing = unsafe { read(this + EXTRA_BYTES + 4).wrapping_sub(read(this + EXTRA_BYTES)) };
+        let existing = unsafe { read(this + COLOUR_CHOICES + 4).wrapping_sub(read(this + COLOUR_CHOICES)) };
         let mut count = 0u32;
         ok &= unsafe { read_file_bytes(std::ptr::addr_of_mut!(count) as *mut u8, 4, file) };
         if !ok {
@@ -497,7 +495,7 @@ pub(crate) unsafe fn load_entity(this: u32, file: *const u8, version: u32) -> bo
         let mut discarded = 0u8;
         for index in 0..count {
             ok &= if index < existing {
-                read_into(unsafe { read(this + EXTRA_BYTES) } + index, 1)
+                read_into(unsafe { read(this + COLOUR_CHOICES) } + index, 1)
             } else {
                 unsafe { read_file_bytes(&mut discarded, 1, file) }
             };

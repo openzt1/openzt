@@ -449,7 +449,7 @@ pub(crate) fn run_stage10_panel_commands_live_test(failure_log: &mut Option<std:
             }
         }
 
-        let (node, _) = crate::ztshow::info::find_or_insert_pending_script_node(show_info, species_id);
+        let (node, _) = crate::ztshow::info::find_or_insert_species_node(show_info, species_id);
         let now_ticks = crate::globals::globals().ztgamemgr().get_date();
         // Include negative delta (-60 days: start in the future) to pin unsigned 64-bit division (__aulldiv).
         for days_ago in [-60i64, 0, 10, 30, 95, 365] {

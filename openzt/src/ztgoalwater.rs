@@ -134,10 +134,6 @@ const MAP_HEIGHT: u32 = 0x30;
 const MAP_TILES: u32 = 0x38;
 const UNIT_FIELD_22C: u32 = 0x22c;
 const UNIT_FLAG_24C: u32 = 0x24c;
-const GUEST_COMPANION_320: u32 = 0x320;
-const GUEST_COMPANION_324: u32 = 0x324;
-const ANIMAL_BREATH: u32 = 0x360;
-const ANIMAL_FLAG_3A4: u32 = 0x3a4;
 const ANIMAL_TYPE_MAX_BREATH: u32 = 0x208;
 
 /// Vtable slot offsets on `BFEntityType` and `BFUnit`/`ZTUnit`/`ZTAnimal`/`ZTGuest`.
@@ -277,7 +273,7 @@ impl WaterGoal {
             return false;
         }
         save_to_memory(self.zt_unit() + UNIT_FLAG_24C, 0u8);
-        save_to_memory(self.zt_unit() + ANIMAL_FLAG_3A4, 0u8);
+        save_to_memory(self.zt_unit() + crate::ztanimal::animal_offsets::CHASING, 0u8);
         call_slot_0(self.zt_unit(), ANIMAL_SLOT_RESET_SURFACE);
         save_to_memory(self.zt_unit() + UNIT_FIELD_22C, 0u32);
         true
@@ -327,7 +323,7 @@ impl WaterGoal {
         };
         if ok && animal_type != 0 {
             let max_breath: u32 = get_from_memory(animal_type + ANIMAL_TYPE_MAX_BREATH);
-            save_to_memory(animal + ANIMAL_BREATH, max_breath);
+            save_to_memory(animal + crate::ztanimal::animal_offsets::BREATH, max_breath);
         }
         call_slot_0(animal, UNIT_SLOT_CLEAR_GOAL);
     }
@@ -344,8 +340,8 @@ impl WaterGoal {
         if guest == 0 || !entity_casts_to(guest, RVA_TAG_ZTGUEST) {
             return false;
         }
-        if get_from_memory::<u32>(guest + GUEST_COMPANION_324) != 0
-            || get_from_memory::<u32>(guest + GUEST_COMPANION_320) != 0
+        if get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::CHILD) != 0
+            || get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::FEMALE) != 0
         {
             let world_mgr: u32 = get_from_memory(base() + RVA_GLOBAL_ZTWORLDMGR);
             let map = world_mgr + MAP_OFFSET_IN_WORLDMGR;

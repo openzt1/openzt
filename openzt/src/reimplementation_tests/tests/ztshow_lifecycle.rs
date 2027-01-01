@@ -46,7 +46,7 @@ use crate::reimplementation_tests::io_redirect;
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory};
 use crate::vanilla_list::{self, WORD_NODE_SIZE};
 use crate::vanilla_pool;
-use crate::ztshow::{self, add_show, construct_show_info, delete_show_info, destruct_show_info, find_or_insert_pending_script_node};
+use crate::ztshow::{self, add_show, construct_show_info, delete_show_info, destruct_show_info, find_or_insert_species_node};
 use crate::ztshowmgr::ZTShowMgr;
 use crate::ztshowscriptmgr;
 use crate::ztshowscriptstate;
@@ -362,7 +362,7 @@ pub(crate) fn run_ztshow_destructors_fixture_test(failure_log: &mut Option<std::
             }
             let free_node: u32 = get_from_memory(head_address(PENDING_NODE_SIZE));
             let free_sentinel: u32 = get_from_memory(head_address(WORD_NODE_SIZE));
-            let (node, inserted) = find_or_insert_pending_script_node(this, key);
+            let (node, inserted) = find_or_insert_species_node(this, key);
             let sentinel: u32 = get_from_memory(node + 0x18);
             pooled &= inserted && node == free_node && sentinel == free_sentinel;
             // Colour/parent/children/key (0..=4), unit list sentinel (6), default script IDs 0xffff/0xffff (7),
@@ -589,7 +589,7 @@ pub(crate) fn run_ztshow_state_map_fixture_test(failure_log: &mut Option<std::fs
     compare(&mut failures, "gather without an entry", |pole| gather(pole, embedded));
 
     add_show(show_info, UNIT_TYPE);
-    let (node, _) = find_or_insert_pending_script_node(show_info, UNIT_TYPE);
+    let (node, _) = find_or_insert_species_node(show_info, UNIT_TYPE);
     save_to_memory(node + 0x1c, SCRIPT_ID);
     compare(&mut failures, "resolve with a scheduled script", |pole| resolve(pole, embedded));
     compare(&mut failures, "gather with no units", |pole| gather(pole, embedded));

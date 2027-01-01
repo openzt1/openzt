@@ -52,7 +52,6 @@ const RVA_TAG_ZTGUEST: u32 = 0x0023_8700;
 /// Entity / guest field offsets.
 const ENTITY_BS_NAME: u32 = 0x54;
 const ENTITY_TYPE: u32 = 0x128;
-const GUEST_SICK_DONE_FLAG_33E: u32 = 0x33e;
 
 /// Virtual slot on `BFEntityType`.
 const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;
@@ -156,7 +155,7 @@ impl SickGoal {
         self.as_bf_goal().virtual_clear();
         let guest = self.guest();
         if guest != 0 {
-            save_to_memory(guest + GUEST_SICK_DONE_FLAG_33E, 1u8);
+            save_to_memory(guest + crate::ztguest::guest_offsets::STAND_DOWN, 1u8);
         }
     }
 }

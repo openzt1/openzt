@@ -189,8 +189,6 @@ const UNIT_SLOT_GET_NEXT_POS: u32 = 0x1b8;
 const FOOTPRINT_AREA: u32 = 0x150;
 const TILE_GRID_POSITION: u32 = 0x34;
 const TILE_FLAGS: u32 = 0x85;
-/// `ZTAIMgr`'s byte that lets units whose `diagonalOK` answers true cut corners.
-const AIMGR_CORNER_CUTTING: u32 = 0x120;
 
 const MAP_WIDTH: u32 = 0x2c;
 const MAP_HEIGHT: u32 = 0x30;
@@ -543,7 +541,7 @@ impl BFMove {
         let current = tile_at(self.map(), x, y);
 
         let manager: u32 = get_from_memory(GLOBAL_ZTAIMGR);
-        let cuts_corners = || get_from_memory::<u8>(manager + AIMGR_CORNER_CUTTING) != 0 && self.diagonal_ok();
+        let cuts_corners = || get_from_memory::<u8>(manager + crate::ztaimgr::manager::aimgr_offsets::ALLOW_DIAGONAL_MOVES) != 0 && self.diagonal_ok();
 
         let reached_destination = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(owner, UNIT_SLOT_REACHED_DESTINATION) };
         // Only the low byte of the answer is defined.

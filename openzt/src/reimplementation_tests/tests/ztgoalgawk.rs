@@ -43,14 +43,6 @@ const ENTITY_POS: u32 = 0x114;
 const ENTITY_TYPE: u32 = 0x128;
 const ENTITY_FACING_DIR: u32 = 0x12c;
 
-const GUEST_PATH_VEC: u32 = 0x260;
-const GUEST_SPECIES_VEC: u32 = 0x278;
-const GUEST_VA_ENTER_TIME: u32 = 0x298;
-const GUEST_FIELD_2AC: u32 = 0x2ac;
-const GUEST_VA_DIR: u32 = 0x328;
-const GUEST_FIELD_32C: u32 = 0x32c;
-const GUEST_FIELD_334: u32 = 0x334;
-const GUEST_DONE_FLAG_33E: u32 = 0x33e;
 
 const GUEST_TYPE_MIMIC_CHANCE: u32 = 0x2bc;
 const GUEST_TYPE_TEST_FENCE_CHANCE: u32 = 0x2c0;
@@ -68,8 +60,6 @@ const MAP_WIDTH: u32 = 0x2c;
 const MAP_HEIGHT: u32 = 0x30;
 const MAP_TILES: u32 = 0x38;
 
-const FENCE_HEIGHT_454: u32 = 0x454;
-const FENCE_TAPPABLE_464: u32 = 0x464;
 
 const HABITAT_IS_DEAD_2C: u32 = 0x2c;
 const HABITAT_OWNED_TILES_40: u32 = 0x40;
@@ -533,16 +523,16 @@ impl GawkFixture {
         let begin = buf.as_ptr() as u32;
         let end = begin + (buf.len() as u32) * 4;
         let cap = begin + (buf.capacity() as u32) * 4;
-        save_to_memory(self.guest() + GUEST_SPECIES_VEC, begin);
-        save_to_memory(self.guest() + GUEST_SPECIES_VEC + 4, end);
-        save_to_memory(self.guest() + GUEST_SPECIES_VEC + 8, cap);
+        save_to_memory(self.guest() + crate::ztguest::guest_offsets::SAVED_IDS, begin);
+        save_to_memory(self.guest() + crate::ztguest::guest_offsets::SAVED_IDS + 4, end);
+        save_to_memory(self.guest() + crate::ztguest::guest_offsets::SAVED_IDS + 8, cap);
         self._rust_species_backing = Some(buf);
         self.species_is_pool = false;
     }
 
     fn read_guest_species(&self) -> Vec<u32> {
-        let begin = get_from_memory::<u32>(self.guest() + GUEST_SPECIES_VEC);
-        let end = get_from_memory::<u32>(self.guest() + GUEST_SPECIES_VEC + 4);
+        let begin = get_from_memory::<u32>(self.guest() + crate::ztguest::guest_offsets::SAVED_IDS);
+        let end = get_from_memory::<u32>(self.guest() + crate::ztguest::guest_offsets::SAVED_IDS + 4);
         if begin == 0 || end <= begin {
             return Vec::new();
         }
@@ -570,9 +560,9 @@ impl GawkFixture {
 impl Drop for GawkFixture {
     fn drop(&mut self) {
         if self.species_is_pool {
-            let begin = get_from_memory::<u32>(self.guest() + GUEST_SPECIES_VEC);
-            let end = get_from_memory::<u32>(self.guest() + GUEST_SPECIES_VEC + 4);
-            let cap = get_from_memory::<u32>(self.guest() + GUEST_SPECIES_VEC + 8);
+            let begin = get_from_memory::<u32>(self.guest() + crate::ztguest::guest_offsets::SAVED_IDS);
+            let end = get_from_memory::<u32>(self.guest() + crate::ztguest::guest_offsets::SAVED_IDS + 4);
+            let cap = get_from_memory::<u32>(self.guest() + crate::ztguest::guest_offsets::SAVED_IDS + 8);
             if begin != 0 {
                 let _guard = PoolVec::adopt_sized([begin, end, cap], 4);
             }
@@ -815,10 +805,10 @@ pub(crate) fn run_ztgoalgawk_va_and_complete_live_test(failure_log: &mut Option<
         live_support::real_entered_va(f_real.goal().0);
         f_port.goal().entered_va();
 
-        let lo_r = get_from_memory::<u32>(f_real.guest() + GUEST_VA_ENTER_TIME);
-        let hi_r = get_from_memory::<u32>(f_real.guest() + GUEST_VA_ENTER_TIME + 4);
-        let lo_p = get_from_memory::<u32>(f_port.guest() + GUEST_VA_ENTER_TIME);
-        let hi_p = get_from_memory::<u32>(f_port.guest() + GUEST_VA_ENTER_TIME + 4);
+        let lo_r = get_from_memory::<u32>(f_real.guest() + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE);
+        let hi_r = get_from_memory::<u32>(f_real.guest() + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE + 4);
+        let lo_p = get_from_memory::<u32>(f_port.guest() + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE);
+        let hi_p = get_from_memory::<u32>(f_port.guest() + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE + 4);
         if lo_r != lo_p || hi_r != hi_p {
             failures.push(format!("enteredVA: real=({lo_r:#x},{hi_r:#x}) port=({lo_p:#x},{hi_p:#x})"));
         }
@@ -943,10 +933,10 @@ pub(crate) fn run_ztgoalgawk_va_and_complete_live_test(failure_log: &mut Option<
 
             let run_one = |f: &GawkFixture, call_port: bool| -> (u64, u32, u32, u32, u32) {
                 save_to_memory(base() + RVA_DOUBLE_DONATION_FLAG, c.double_flag);
-                save_to_memory(f.guest() + GUEST_VA_ENTER_TIME, c.enter_time as u32);
-                save_to_memory(f.guest() + GUEST_VA_ENTER_TIME + 4, (c.enter_time >> 32) as u32);
-                save_to_memory(f.guest() + GUEST_FIELD_32C, 0x1234u32);
-                save_to_memory(f.guest() + GUEST_VA_DIR, 4u32);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE, c.enter_time as u32);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE + 4, (c.enter_time >> 32) as u32);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::VIEWING_AREA, 0x1234u32);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::VIEWING_AREA_ID, 4u32);
                 save_to_memory(f.habitat() + HABITAT_IS_DEAD_2C, c.habitat_dead);
                 save_to_memory(f.habitat() + HABITAT_VIEW_TIME_128, 100u32);
                 save_to_memory(f.habitat() + HABITAT_VIEW_TIME_128 + 4, 0u32);
@@ -974,8 +964,8 @@ pub(crate) fn run_ztgoalgawk_va_and_complete_live_test(failure_log: &mut Option<
                 let view_time = ((vt_hi as u64) << 32) | (vt_lo as u64);
                 let cur_don = get_from_memory::<f32>(f.habitat() + HABITAT_CURRENT_DONATIONS_FC).to_bits();
                 let tot_don = get_from_memory::<f32>(f.habitat() + HABITAT_TOTAL_DONATIONS_104).to_bits();
-                let f32c = get_from_memory::<u32>(f.guest() + GUEST_FIELD_32C);
-                let f328 = get_from_memory::<u32>(f.guest() + GUEST_VA_DIR);
+                let f32c = get_from_memory::<u32>(f.guest() + crate::ztguest::guest_offsets::VIEWING_AREA);
+                let f328 = get_from_memory::<u32>(f.guest() + crate::ztguest::guest_offsets::VIEWING_AREA_ID);
                 (view_time, cur_don, tot_don, f32c, f328)
             };
 
@@ -991,11 +981,11 @@ pub(crate) fn run_ztgoalgawk_va_and_complete_live_test(failure_log: &mut Option<
             let f_real = GawkFixture::new();
             let f_port = GawkFixture::new();
             let run_one = |f: &GawkFixture, call_port: bool| -> (u8, u32, u32, Vec<String>) {
-                save_to_memory(f.guest() + GUEST_VA_ENTER_TIME, now_u64 as u32);
-                save_to_memory(f.guest() + GUEST_VA_ENTER_TIME + 4, (now_u64 >> 32) as u32);
-                save_to_memory(f.guest() + GUEST_DONE_FLAG_33E, 0u8);
-                save_to_memory(f.guest() + GUEST_FIELD_32C, 99u32);
-                save_to_memory(f.guest() + GUEST_VA_DIR, 2u32);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE, now_u64 as u32);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE + 4, (now_u64 >> 32) as u32);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::STAND_DOWN, 0u8);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::VIEWING_AREA, 99u32);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::VIEWING_AREA_ID, 2u32);
                 {
                     let mut g = reset_fake();
                     g.guest_habitat = f.habitat();
@@ -1005,9 +995,9 @@ pub(crate) fn run_ztgoalgawk_va_and_complete_live_test(failure_log: &mut Option<
                 } else {
                     live_support::real_complete(f.goal().0);
                 }
-                let flag = get_from_memory::<u8>(f.guest() + GUEST_DONE_FLAG_33E);
-                let f32c = get_from_memory::<u32>(f.guest() + GUEST_FIELD_32C);
-                let f328 = get_from_memory::<u32>(f.guest() + GUEST_VA_DIR);
+                let flag = get_from_memory::<u8>(f.guest() + crate::ztguest::guest_offsets::STAND_DOWN);
+                let f32c = get_from_memory::<u32>(f.guest() + crate::ztguest::guest_offsets::VIEWING_AREA);
+                let f328 = get_from_memory::<u32>(f.guest() + crate::ztguest::guest_offsets::VIEWING_AREA_ID);
                 (flag, f32c, f328, take_calls())
             };
 
@@ -1093,9 +1083,9 @@ pub(crate) fn run_ztgoalgawk_init_and_interact_live_test(failure_log: &mut Optio
                 // Keep VA dirty byte 0 so recalculateCharacteristics isn't invoked on a fake VA.
                 save_to_memory(f.viewing_area() + VIEWING_AREA_DIRTY_4C, 0u8);
                 // Seed path vector begin/end & guest+0x334 to verify seenHabitat clears them.
-                save_to_memory(f.guest() + GUEST_PATH_VEC, 0x1000u32);
-                save_to_memory(f.guest() + GUEST_PATH_VEC + 4, 0x1018u32);
-                save_to_memory(f.guest() + GUEST_FIELD_334, 0x1234u16);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::VISITED_SITES, 0x1000u32);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::VISITED_SITES + 4, 0x1018u32);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::SITES_VISITED, 0x1234u16);
 
                 {
                     let mut g = reset_fake();
@@ -1109,8 +1099,8 @@ pub(crate) fn run_ztgoalgawk_init_and_interact_live_test(failure_log: &mut Optio
 
                 let res = if call_port { f.goal().init() } else { live_support::real_init(f.goal().0) };
                 let facing = get_from_memory::<u32>(f.guest() + ENTITY_FACING_DIR);
-                let path_end = get_from_memory::<u32>(f.guest() + GUEST_PATH_VEC + 4);
-                let f334 = get_from_memory::<u16>(f.guest() + GUEST_FIELD_334);
+                let path_end = get_from_memory::<u32>(f.guest() + crate::ztguest::guest_offsets::VISITED_SITES + 4);
+                let f334 = get_from_memory::<u16>(f.guest() + crate::ztguest::guest_offsets::SITES_VISITED);
                 let species = f.read_guest_species();
                 let calls = take_calls()
                     .into_iter()
@@ -1162,8 +1152,8 @@ pub(crate) fn run_ztgoalgawk_init_and_interact_live_test(failure_log: &mut Optio
                     // Direction 0 neighbor of (1,1) is (1,0); opposite edge is (0 - 4) & 7 = 4.
                     world.set_tile_fence(1, 0, 4, f.fence());
                 }
-                save_to_memory(f.fence() + FENCE_TAPPABLE_464, tappable);
-                save_to_memory(f.fence() + FENCE_HEIGHT_454, wall_height);
+                save_to_memory(f.fence() + crate::zttankwall::HAS_HEIGHT, tappable);
+                save_to_memory(f.fence() + crate::zttankwall::WALL_HEIGHT, wall_height);
                 f.set_guest_pos(1 * 64 + 32, 1 * 64 + 32, 0);
                 save_to_memory(f.guest() + ENTITY_FACING_DIR, 99u32);
                 save_to_memory(f.guest_type() + GUEST_TYPE_TAP_WALL_CHANCE, chance);
@@ -1227,7 +1217,7 @@ pub(crate) fn run_ztgoalgawk_init_and_interact_live_test(failure_log: &mut Optio
                 }
                 f.set_guest_pos(1 * 64 + 32, 1 * 64 + 32, 0);
                 save_to_memory(f.guest() + ENTITY_FACING_DIR, 99u32);
-                save_to_memory(f.guest() + GUEST_FIELD_2AC, 50i32);
+                save_to_memory(f.guest() + crate::ztguest::guest_offsets::HAPPINESS_DELTA, 50i32);
                 save_to_memory(f.guest_type() + GUEST_TYPE_TEST_FENCE_CHANCE, chance);
                 save_to_memory(f.guest_type() + GUEST_TYPE_TEST_FENCE_DELTA, -15i32);
                 save_to_memory(base() + RVA_RNG_STATE, 0x1234_5678u32);
@@ -1248,7 +1238,7 @@ pub(crate) fn run_ztgoalgawk_init_and_interact_live_test(failure_log: &mut Optio
                     live_support::real_do_test_fence(f.goal().0)
                 };
                 let facing = get_from_memory::<u32>(f.guest() + ENTITY_FACING_DIR);
-                let val_2ac = get_from_memory::<i32>(f.guest() + GUEST_FIELD_2AC);
+                let val_2ac = get_from_memory::<i32>(f.guest() + crate::ztguest::guest_offsets::HAPPINESS_DELTA);
                 let rng_after = get_from_memory::<u32>(base() + RVA_RNG_STATE);
                 let calls = take_calls()
                     .into_iter()

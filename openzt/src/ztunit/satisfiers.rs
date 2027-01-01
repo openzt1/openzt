@@ -49,18 +49,9 @@ const REMOVED_B: u32 = 0x143;
 const LAST_THREAT_TICK: u32 = 0x138;
 /// `GLOBAL_ZTAIMgr` and its tick counter, and the number of ticks a threat is remembered (`DAT_00639524`).
 const AIMGR_RVA: u32 = 0x0023_8098;
-const AIMGR_TICK: u32 = 0xec;
 const THREAT_MEMORY_RVA: u32 = 0x0023_9524;
-/// `ZTAnimal` fields `releasePredator` clears.
-const ANIMAL_CAUGHT_FLAG: u32 = 0x3a5;
 /// `ZTWorldMgr::satisfies` needs: the need name `isFunSatisfier` tests first, then the building need (`BUILDING_NEED_NAME_RVA`).
 const FUN_NEED_NAME_RVA: u32 = 0x0023_af90;
-/// `ZTAnimal` bytes `checkPredator` reads: two flags that rule an animal out, the one the staff check consults, and the
-/// id of the unit it is chasing (`+0x2e4`).
-const ANIMAL_RULED_OUT_A: u32 = 0x394;
-const ANIMAL_RULED_OUT_B: u32 = 0x395;
-const ANIMAL_STAFF_EXEMPT: u32 = 0x393;
-const ANIMAL_PREY_ID: u32 = 0x2e4;
 /// `ZTAnimalType` fields: the name string pointer (first letter `m`/`f` marks a man- or female-hunting type) and the byte
 /// that lets any other type hunt too.
 const TYPE_NAME: u32 = 0xa4;
@@ -157,7 +148,7 @@ impl ZTUnit {
         if predator != 0 {
             call_slot_1(predator, goal_slots::SET_VISIBLE, 1);
             if unsafe { entity_type_matches(predator, ANIMAL_TAG_RVA) } {
-                save_to_memory(predator + ANIMAL_CAUGHT_FLAG, 0u8);
+                save_to_memory(predator + crate::ztanimal::animal_offsets::CAUGHT, 0u8);
                 save_to_memory(predator + unit_offsets::FINISHED, 0u8);
                 call_slot_0(predator, goal_slots::CLEAR_GOAL);
             }
@@ -214,7 +205,7 @@ impl ZTUnit {
     /// Whether the unit's last threat tick is at least `DAT_00639524` ticks old (signed, as vanilla compares).
     fn threat_expired(self) -> bool {
         let aimgr: u32 = get_from_memory(base() + AIMGR_RVA);
-        let now: i32 = get_from_memory(aimgr + AIMGR_TICK);
+        let now: i32 = get_from_memory(aimgr + crate::ztaimgr::manager::aimgr_offsets::CLOCK);
         let last: i32 = self.read(LAST_THREAT_TICK);
         let memory: i32 = get_from_memory(base() + THREAT_MEMORY_RVA);
         now.wrapping_sub(last) >= memory
@@ -271,7 +262,7 @@ impl ZTUnit {
         if candidate == 0 || !unsafe { entity_type_matches(candidate, ANIMAL_TAG_RVA) } {
             return false;
         }
-        if get_from_memory::<u8>(candidate + ANIMAL_RULED_OUT_A) != 0 || get_from_memory::<u8>(candidate + ANIMAL_RULED_OUT_B) != 0 {
+        if get_from_memory::<u8>(candidate + crate::ztanimal::animal_offsets::BOXED) != 0 || get_from_memory::<u8>(candidate + crate::ztanimal::animal_offsets::EGG) != 0 {
             return false;
         }
         if !unsafe { entity_type_matches(self.0, UNIT_TYPE_TAG_RVA) } {
@@ -285,7 +276,7 @@ impl ZTUnit {
             if !candidate_is_animal_type {
                 return false;
             }
-            return own_type_id == call_slot_0(candidate_type, slots::TYPE_ID) && get_from_memory::<u32>(candidate + ANIMAL_PREY_ID) == self.read::<u32>(unit_offsets::ENTITY_ID);
+            return own_type_id == call_slot_0(candidate_type, slots::TYPE_ID) && get_from_memory::<u32>(candidate + crate::ztanimal::animal_offsets::TARGET_UNIT_ID) == self.read::<u32>(unit_offsets::ENTITY_ID);
         }
         if !candidate_is_animal_type {
             return false;
@@ -298,7 +289,7 @@ impl ZTUnit {
         let mut hunts = ZTAnimal(candidate).is_in_prey_list(own_type_id as i32);
         if hunts && unsafe { entity_type_matches(self.0, STAFF_TAG_RVA) } {
             let habitat = call_slot_0(self.0, goal_slots::GET_HABITAT);
-            if habitat == 0 || get_from_memory::<u8>(habitat + HABITAT_BYTE_2C) == 0 || get_from_memory::<u8>(candidate + ANIMAL_STAFF_EXEMPT) != 0 {
+            if habitat == 0 || get_from_memory::<u8>(habitat + HABITAT_BYTE_2C) == 0 || get_from_memory::<u8>(candidate + crate::ztanimal::animal_offsets::TRANQUILLISED) != 0 {
                 hunts = false;
             }
         }

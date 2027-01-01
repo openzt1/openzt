@@ -54,20 +54,46 @@ pub const KEEPER_VTABLE_RVA: u32 = 0x0022_f3e4;
 /// Class tag (RVA) the entity type's `isCastClass` takes to test for a keeper type.
 pub const KEEPER_TYPE_TAG_RVA: u32 = 0x0023_8760;
 
+/// The vanilla layout of a `ZTKeeper`.
+#[repr(C)]
+#[allow(dead_code)]
+pub struct ZTKeeperLayout {
+    staff: crate::ztstaff::ZTStaffLayout,
+    pub food_to_leave: i32,
+    pub sick_animal_count: i32,
+    pub dirt_tile_count: i32,
+    /// Vanilla only writes 0.
+    pub habitat_select_disabled: u32,
+    pub food_type_to_leave: i32,
+    pub pathing_to_habitat_gate: u8,
+    _gap_2a9: [u8; 0x3],
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTKeeperLayout>() == KEEPER_SIZE as usize);
+    assert!(std::mem::offset_of!(ZTKeeperLayout, food_to_leave) == 0x294);
+    assert!(std::mem::offset_of!(ZTKeeperLayout, sick_animal_count) == 0x298);
+    assert!(std::mem::offset_of!(ZTKeeperLayout, dirt_tile_count) == 0x29c);
+    assert!(std::mem::offset_of!(ZTKeeperLayout, habitat_select_disabled) == 0x2a0);
+    assert!(std::mem::offset_of!(ZTKeeperLayout, food_type_to_leave) == 0x2a4);
+    assert!(std::mem::offset_of!(ZTKeeperLayout, pathing_to_habitat_gate) == 0x2a8);
+};
+
 /// Food amount to leave: `ZTHabitat::getFoodToLeave`'s result, stored by `ZTGoalHabitatDuties::needFood`.
-pub const FOOD_TO_LEAVE_OFFSET: u32 = 0x294;
+pub const FOOD_TO_LEAVE_OFFSET: u32 = std::mem::offset_of!(ZTKeeperLayout, food_to_leave) as u32;
 /// Number of sick animals in the habitat being serviced, stored by `ZTGoalHabitatDuties::needHeal`.
-pub const SICK_ANIMAL_COUNT_OFFSET: u32 = 0x298;
+pub const SICK_ANIMAL_COUNT_OFFSET: u32 = std::mem::offset_of!(ZTKeeperLayout, sick_animal_count) as u32;
 /// Number of dirt tiles in the habitat being serviced, stored by `ZTGoalHabitatDuties::needClean`.
-pub const DIRT_TILE_COUNT_OFFSET: u32 = 0x29c;
+pub const DIRT_TILE_COUNT_OFFSET: u32 = std::mem::offset_of!(ZTKeeperLayout, dirt_tile_count) as u32;
 /// Habitat auto-selection gate. `getRandomAssignedHabitat` and `ZTGoalKeeperHabitat::getNeediestHabitat` only
 /// choose a habitat while it is `0`. Nothing but `initStatusVars` and `load` writes it.
-pub const HABITAT_SELECT_DISABLED_OFFSET: u32 = 0x2a0;
+pub const HABITAT_SELECT_DISABLED_OFFSET: u32 = std::mem::offset_of!(ZTKeeperLayout, habitat_select_disabled) as u32;
 /// Food type to leave, stored by `ZTGoalHabitatDuties::needFood`.
-pub const FOOD_TYPE_TO_LEAVE_OFFSET: u32 = 0x2a4;
+pub const FOOD_TYPE_TO_LEAVE_OFFSET: u32 = std::mem::offset_of!(ZTKeeperLayout, food_type_to_leave) as u32;
 /// Set to `1` around the `BFUnit::getPath` retry in `ZTGoalKeeperHabitat::decide` and `0` afterwards. `getTerrainCost`
 /// reads it to lower the cost of walking toward a habitat gate.
-pub const PATHING_TO_HABITAT_GATE_OFFSET: u32 = 0x2a8;
+pub const PATHING_TO_HABITAT_GATE_OFFSET: u32 = std::mem::offset_of!(ZTKeeperLayout, pathing_to_habitat_gate) as u32;
 
 /// The five own dwords, in address order. `initStatusVars` zeroes all of them.
 pub const OWN_DWORD_OFFSETS: [u32; 5] =
@@ -99,8 +125,6 @@ mod tile_offsets {
     pub const FLAGS_85: u32 = 0x85;
 }
 
-/// `ZTSceneryType`'s per-item amount; a positive value makes the tile cost like a steep one.
-const SCENERY_AMOUNT_OFFSET: u32 = 0x154;
 /// `BFEntityType` fields `initStatusVars` links: the block at `+0x80`, present when `+0x84` is non-zero.
 const TYPE_BLOCK_OFFSET: u32 = 0x80;
 const TYPE_BLOCK_GATE_OFFSET: u32 = 0x84;
@@ -151,8 +175,6 @@ mod event_offsets {
 const EVENT_SHOW_ITEM: u16 = 0x2715;
 const EVENT_SHOW_SOUND_A: u16 = 0x271d;
 const EVENT_SHOW_SOUND_B: u16 = 0x271f;
-/// `ZTShowInfo`'s script id (`u16`).
-const SHOW_INFO_SCRIPT_ID_OFFSET: u32 = 0x8;
 /// `ZTShowScriptItem` strings `listen` plays: the keeper's pre-trick and post-trick behavior-set names, each a
 /// `{begin, end}` pair at the offset.
 const ITEM_SOUND_A_OFFSET: u32 = 0x28;
@@ -201,15 +223,8 @@ const SPEED_CHEAT_TYPE_ID: u32 = 0x254f;
 const GOAL_STATE_SHOW: u32 = 0x13;
 /// Event kind the keeper's `getEvents` asks for.
 const EVENT_KIND_KEEPER: u32 = 0x4b;
-/// Offset of the `BFEventListenerInterface` inside `ZTAIMgr`.
-const AIMGR_LISTENER_OFFSET: u32 = 0x8;
 /// The id of the entity the cog goal targets.
 const COG_GOAL_TARGET_ID_OFFSET: u32 = unit_offsets::COG_GOAL + 0x20;
-/// The animal byte `getGoalText` picks between its two animal-care texts with.
-const ANIMAL_CARE_TEXT_FLAG_OFFSET: u32 = 0x395;
-/// `ZTShowInfo`'s species `vector<u32>` and the index of the current one.
-const SHOW_INFO_SPECIES_OFFSET: u32 = 0x50;
-const SHOW_INFO_SPECIES_INDEX_OFFSET: u32 = 0xa4;
 /// Vtable slot of `BFWorldMgr::getType(id)`, and the world manager's global as an RVA.
 const WORLD_GET_TYPE_SLOT: u32 = 0xc;
 const WORLD_MGR_RVA: u32 = 0x0023_8040;
@@ -357,7 +372,7 @@ impl ZTKeeper {
     /// `ZTStaff::initAfterLoad`'s result in `AL` and the load path checks it, so this returns it too.
     pub fn init_after_load(self, param: u32) -> bool {
         let habitat = call_slot_0(self.0, slots::GET_HABITAT);
-        if habitat != 0 && get_from_memory::<u32>(self.0 + unit_offsets::COG_GOAL_STATE) == GOAL_STATE_SHOW {
+        if habitat != 0 && get_from_memory::<u32>(self.0 + unit_offsets::SUB_GOAL_ID) == GOAL_STATE_SHOW {
             unsafe { ref_from_memory::<ZTHabitat>(habitat) }.add_show_unit(self.0);
         }
         ZTStaff(self.0).init_after_load(param)
@@ -376,7 +391,7 @@ impl ZTKeeper {
         if aimgr == 0 {
             return;
         }
-        let listener = aimgr + AIMGR_LISTENER_OFFSET;
+        let listener = aimgr + crate::ztaimgr::manager::aimgr_offsets::LISTENER;
         call_slot_3(listener, slots::GET_EVENTS, arg1, arg2, arg3);
     }
 
@@ -554,7 +569,7 @@ impl ZTKeeper {
             let entity_type: u32 = get_from_memory(self.0 + unit_offsets::ENTITY_TYPE);
             let type_id = call_slot_0(entity_type, slots::TYPE_GET_ID);
             show_info_remove_unit(show_info, type_id, id);
-            abort_show(show_info + 0x4);
+            abort_show(show_info + crate::ztshow::layout::info_offsets::SHOW);
         }
         if get_from_memory::<u8>(self.0 + unit_offsets::MBR_0X142) == 0 {
             self.notify_habitat_not_coming(param as u32);
@@ -592,7 +607,7 @@ impl ZTKeeper {
         let occupant: u32 = get_from_memory(tile + tile_offsets::ENTITY);
         let scenery_blocks = occupant != 0
             && unsafe { entity_type_matches(occupant, RVA_SCENERY_TYPE_CHECK_ARG) }
-            && get_from_memory::<i32>(occupant + SCENERY_AMOUNT_OFFSET) > 0;
+            && get_from_memory::<i32>(occupant + crate::ztscenery::FOOD_UNITS) > 0;
         if get_from_memory::<u8>(tile + tile_offsets::FLAGS_85) & 0x20 == 0
             && BFUnit(self.0).is_blocked(tile)
             && !scenery_blocks
@@ -707,7 +722,7 @@ impl ZTKeeper {
         let (begin, end, capacity) = unsafe { (std::ptr::read_volatile(&events[0]), std::ptr::read_volatile(&events[1]), std::ptr::read_volatile(&events[2])) };
 
         let show_id = get_from_memory::<u16>(self.0 + unit_offsets::SHOW_INFO_ID);
-        let show_state: u32 = get_from_memory(self.0 + unit_offsets::COG_GOAL_STATE);
+        let show_state: u32 = get_from_memory(self.0 + unit_offsets::SUB_GOAL_ID);
         let (mut index_a, mut index_b) = (0xffff_u16, 0xffff_u16);
         let (mut sound_a_armed, mut sound_b_armed) = (false, false);
         if begin != end {
@@ -735,7 +750,7 @@ impl ZTKeeper {
         if sound_a_armed || sound_b_armed {
             let show_info = ZTShowMgr::get_show_info(show_id);
             if show_info != 0 {
-                let script = show_script_get(get_from_memory::<u16>(show_info + SHOW_INFO_SCRIPT_ID_OFFSET));
+                let script = show_script_get(get_from_memory::<u16>(show_info + (crate::ztshow::layout::info_offsets::SHOW + crate::ztshow::layout::show_offsets::SCRIPT_ID)));
                 if script != 0 {
                     if sound_a_armed {
                         sound_a = item_string(show_script_get_item(script, index_a), ITEM_SOUND_A_OFFSET);
@@ -821,11 +836,11 @@ impl ZTKeeper {
 
     fn goal_text(self) -> Vec<u8> {
         let goal: u32 = get_from_memory(self.0 + unit_offsets::GOAL_ID);
-        let state: u32 = get_from_memory(self.0 + unit_offsets::COG_GOAL_STATE);
+        let state: u32 = get_from_memory(self.0 + unit_offsets::SUB_GOAL_ID);
         match (state, goal) {
             (1 | 2, _) => game_string(0x283c),
             (3 | 4, _) => match world_animal(get_from_memory(self.0 + COG_GOAL_TARGET_ID_OFFSET)) {
-                Some(animal) => game_string(if get_from_memory::<u8>(animal + ANIMAL_CARE_TEXT_FLAG_OFFSET) != 0 { 0x2851 } else { 0x283d }),
+                Some(animal) => game_string(if get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::EGG) != 0 { 0x2851 } else { 0x283d }),
                 None => Vec::new(),
             },
             (5 | 6, _) => {
@@ -863,11 +878,11 @@ impl ZTKeeper {
         let species_type = if show_info == 0 {
             0
         } else {
-            let [begin, end]: [u32; 2] = get_from_memory(show_info + SHOW_INFO_SPECIES_OFFSET);
+            let [begin, end]: [u32; 2] = get_from_memory(show_info + crate::ztshow::layout::info_offsets::SPECIES_IDS);
             let species: u32 = if (end.wrapping_sub(begin) as i32) >> 2 == 0 {
                 0
             } else {
-                get_from_memory(begin.wrapping_add(get_from_memory::<u32>(show_info + SHOW_INFO_SPECIES_INDEX_OFFSET).wrapping_mul(4)))
+                get_from_memory(begin.wrapping_add(get_from_memory::<u32>(show_info + crate::ztshow::layout::info_offsets::SCHEDULE_INDEX).wrapping_mul(4)))
             };
             call_slot_1(get_from_memory(get_module_base("zoo.exe") as u32 + WORLD_MGR_RVA), WORLD_GET_TYPE_SLOT, species)
         };

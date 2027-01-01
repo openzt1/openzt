@@ -113,21 +113,21 @@ pub(crate) fn run_ztshowscriptmgr_save_load_roundtrip_live_test(failure_log: &mu
         fail_flag = true;
     }
     match ztshowscriptmgr::item_full_by_id(script_a, 0) {
-        Some(item) if item.id == 101 && item.item_type == SCRIPT_TYPE_A => {}
+        Some(item) if item.id == 101 && item.species_type_id == SCRIPT_TYPE_A => {}
         other => {
             error!("{}: script_a item 0 mismatch after round-trip: {:?}", test_name, other);
             fail_flag = true;
         }
     }
     match ztshowscriptmgr::item_full_by_id(script_a, 1) {
-        Some(item) if item.id == 102 && item.item_type == SCRIPT_TYPE_A => {}
+        Some(item) if item.id == 102 && item.species_type_id == SCRIPT_TYPE_A => {}
         other => {
             error!("{}: script_a item 1 mismatch after round-trip: {:?}", test_name, other);
             fail_flag = true;
         }
     }
     match ztshowscriptmgr::item_full_by_id(script_b, 0) {
-        Some(item) if item.id == 201 && item.item_type == SCRIPT_TYPE_B => {}
+        Some(item) if item.id == 201 && item.species_type_id == SCRIPT_TYPE_B => {}
         other => {
             error!("{}: script_b item 0 mismatch after round-trip: {:?}", test_name, other);
             fail_flag = true;
@@ -279,7 +279,7 @@ pub(crate) fn run_ztshowscriptmgr_load_version_gates_live_test(failure_log: &mut
         buf.push(0); // return_to_keeper
         buf.extend_from_slice(&10u32.to_le_bytes()); // satisfaction
         buf.extend_from_slice(&11u32.to_le_bytes()); // satisfaction_delta
-        buf.extend_from_slice(&12u32.to_le_bytes()); // satisfaction_mirror
+        buf.extend_from_slice(&12u32.to_le_bytes()); // current_satisfaction
         buf.extend_from_slice(&13u32.to_le_bytes()); // minimum_depth
         io_redirect::begin_replay(buf);
         let ok = ztshowscriptmgr::load_mgr(file_ptr, 0x60);
@@ -307,7 +307,7 @@ pub(crate) fn run_ztshowscriptmgr_load_version_gates_live_test(failure_log: &mut
         buf.extend_from_slice(&9u32.to_le_bytes()); // script_type
         buf.extend_from_slice(&2u32.to_le_bytes()); // item count
         for (trick, item_type) in [(1u16, 8u32), (2, 9)] {
-            let item = crate::ztshowscriptmgr::ShowScriptItem { id: trick, item_type, ..Default::default() };
+            let item = crate::ztshowscriptmgr::ShowScriptItem { id: trick, species_type_id: item_type, ..Default::default() };
             buf.extend_from_slice(&crate::ztshowscriptmgr::script::encode_item(&item));
         }
         buf.extend_from_slice(&0u16.to_le_bytes()); // makeID counter

@@ -19,7 +19,7 @@ use crate::ztshowui;
 use super::ztshow::{find_real_show_tank_habitat, find_real_trick_eligible_unit};
 /// The unit type of the first species the show has a script for, `0` when it has none.
 fn show_unit_type(show_info_ptr: u32) -> u32 {
-    let unit_type_id = ztshow_live_support::collect_pending_script_nodes(show_info_ptr)
+    let unit_type_id = ztshow_live_support::collect_species_nodes(show_info_ptr)
         .iter()
         .map(|&node| get_from_memory::<u32>(node + 0x10))
         .find(|&id| id != 0 && id != 0x2550)
@@ -147,7 +147,7 @@ pub(crate) fn run_ztshowui_copy_list_satisfaction_live_test(failure_log: &mut Op
 /// ([`find_real_show_tank_habitat`], the same discovery `ZTSHOW_CHECK_OWNING_HABITAT_LIVE`/
 /// `GROUP3_TRICK_LIVE` use) and a real `ZTUnitType*` for the show's own **committed** species,
 /// resolved from its real pending-scripts tree (`ZTShowInfo+0x44`, via
-/// `ztshow::live_support::collect_pending_script_nodes` - confirmed against
+/// `ztshow::live_support::collect_species_nodes` - confirmed against
 /// `ZTShowInfo::getShowSpeciesList`'s own decompile, which builds its species list the same way).
 /// See this function's own inline comment for two real bugs this resolution went through before
 /// landing here: an earlier version read the unrelated `real_show+0x8` field and called
@@ -171,7 +171,7 @@ pub(crate) fn run_ztshowui_copy_list_satisfaction_live_test(failure_log: &mut Op
 /// test gives real coverage of the field-offset-sensitive trick-list walk
 /// (`ztshowui::live_support::trick_list_len`, asserted non-empty against the real unit type -
 /// [`crate::ztshowui::find_trick_by_id`]'s own doc comment has the dummy-head double-indirection bug
-/// this caught and fixed), `find_or_insert_pending_script_node` reuse, and a "no crash calling through
+/// this caught and fixed), `find_or_insert_species_node` reuse, and a "no crash calling through
 /// the real hooked entry points against real habitat/unit-type memory" baseline, matching every other
 /// test in this group.
 pub(crate) fn run_ztshowui_fill_trick_lists_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -190,10 +190,10 @@ pub(crate) fn run_ztshowui_fill_trick_lists_live_test(failure_log: &mut Option<s
     }
 
     // Prefer the show's own committed species, read from its real pending-scripts tree
-    // (`ZTShowInfo+0x44`, already modeled by `ztshow::live_support::collect_pending_script_nodes` -
+    // (`ZTShowInfo+0x44`, already modeled by `ztshow::live_support::collect_species_nodes` -
     // the exact same walk `ZTSHOW_PENDING_SCRIPT_TREE_REAL_ZOO_INTEGRITY_LIVE` already validates
     // live against this exact show). Each node's `+0x10` is a real unit_type_id with an actual
-    // assigned/pending script on this show (`ztshow::allocate_pending_script_node`'s own write) -
+    // assigned/pending script on this show (`ztshow::allocate_species_node`'s own write) -
     // confirmed against `ZTShowInfo::getShowSpeciesList`'s own decompile, which builds its species
     // list by walking this exact tree, never touching `real_show+0x8`. Two real bugs this function
     // had before landing here: an earlier version read `real_show+0x8` directly and called
@@ -209,7 +209,7 @@ pub(crate) fn run_ztshowui_fill_trick_lists_live_test(failure_log: &mut Option<s
     // naive `.first()` of the ascending-key in-order walk landed on a sentinel-keyed node instead of
     // a real species, reproducing `committed_unit_type_id=0x0` every run despite real species nodes
     // being present).
-    let pending_nodes = ztshow_live_support::collect_pending_script_nodes(show_info_ptr);
+    let pending_nodes = ztshow_live_support::collect_species_nodes(show_info_ptr);
     let committed_unit_type_id = pending_nodes
         .iter()
         .map(|&node| get_from_memory::<u32>(node + 0x10))

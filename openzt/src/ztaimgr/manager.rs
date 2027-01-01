@@ -63,6 +63,152 @@ pub unsafe fn bfaimgr_save(this: u32, file: *const i8) -> bool {
     events && first && second
 }
 
+/// The vanilla layout of a `ZTAIMgr` (a `BFAIMgr` with no saved fields of its own). The names from `+0xd4` on that quote a
+/// key are the `[AI]` configuration values `initAIParams` loads.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct BFAIMgrLayout {
+    vtable: u32,
+    _gap_4: [u8; 0x4],
+    /// The `BFEventListenerInterface` table.
+    pub listener: u32,
+    _gap_c: [u8; 0x4],
+    /// Embedded `BFPathFinder`.
+    pub pathfinder: [u8; 0x90],
+    /// Embedded `BFEventMgr`.
+    pub event_mgr: crate::bfeventmgr::BFEventMgrLayout,
+    _gap_cc: [u8; 0x4],
+    pub anim_set: u32,
+    /// `BaseX`: the extra added to a random-walk roll.
+    pub base_x: i32,
+    pub base_y: i32,
+    /// `RandomX`: the range of a random-walk roll.
+    pub random_x: i32,
+    pub random_y: i32,
+    /// `mAITick`.
+    pub tick_length: i32,
+    pub tick_remainder: u32,
+    /// AI clock, in ticks.
+    pub clock: u32,
+    /// `mAIHowOften`.
+    pub how_often: i32,
+    pub show_ai_info: i32,
+    pub show_name: i32,
+    /// Also draws a building's map grid position.
+    pub show_position: i32,
+    pub show_status_vars: i32,
+    /// Non-zero lets AI information be toggled on selected units.
+    pub show_selected: i32,
+    pub show_function_call: i32,
+    pub show_events: i32,
+    /// `AIInfoNth`: every nth unit shows AI information.
+    pub ai_info_nth: i32,
+    pub show_frame: i32,
+    pub show_goal: i32,
+    pub variable_unit_speeds: i32,
+    pub allow_diagonal_moves: u8,
+    _gap_121: [u8; 0x3],
+    /// `mStatusPeriod`; entities spread their ids over it.
+    pub status_period: i32,
+    /// `mGoalPeriod`.
+    pub goal_period: i32,
+    pub path_cache: u32,
+    pub path_cache_size: u32,
+    pub path_cache_flag: u8,
+    _gap_135: [u8; 0x3],
+    /// `ZTAIMgr` from here: `AnimalResetInterval`.
+    pub animal_reset_interval: i32,
+    pub guest_reset_interval: i32,
+    /// `mRandomXGuest`.
+    pub guest_random_x: i32,
+    pub guest_random_y: i32,
+    /// `mRandomXStaff`.
+    pub staff_random_x: i32,
+    pub staff_random_y: i32,
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<BFAIMgrLayout>() == 0x150);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, listener) == 0x8);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, pathfinder) == 0x10);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, event_mgr) == 0xa0);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, anim_set) == 0xd0);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, base_x) == 0xd4);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, base_y) == 0xd8);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, random_x) == 0xdc);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, random_y) == 0xe0);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, tick_length) == 0xe4);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, tick_remainder) == 0xe8);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, clock) == 0xec);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, how_often) == 0xf0);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, show_ai_info) == 0xf4);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, show_name) == 0xf8);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, show_position) == 0xfc);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, show_status_vars) == 0x100);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, show_selected) == 0x104);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, show_function_call) == 0x108);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, show_events) == 0x10c);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, ai_info_nth) == 0x110);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, show_frame) == 0x114);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, show_goal) == 0x118);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, variable_unit_speeds) == 0x11c);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, allow_diagonal_moves) == 0x120);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, status_period) == 0x124);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, goal_period) == 0x128);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, path_cache) == 0x12c);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, path_cache_size) == 0x130);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, path_cache_flag) == 0x134);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, animal_reset_interval) == 0x138);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, guest_reset_interval) == 0x13c);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, guest_random_x) == 0x140);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, guest_random_y) == 0x144);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, staff_random_x) == 0x148);
+    assert!(std::mem::offset_of!(BFAIMgrLayout, staff_random_y) == 0x14c);
+};
+
+/// Offsets of the AI manager fields, from [`BFAIMgrLayout`].
+pub(crate) mod aimgr_offsets {
+    use super::BFAIMgrLayout;
+    use std::mem::offset_of;
+
+    pub const LISTENER: u32 = offset_of!(BFAIMgrLayout, listener) as u32;
+    pub const PATHFINDER: u32 = offset_of!(BFAIMgrLayout, pathfinder) as u32;
+    pub const EVENT_MGR: u32 = offset_of!(BFAIMgrLayout, event_mgr) as u32;
+    pub const ANIM_SET: u32 = offset_of!(BFAIMgrLayout, anim_set) as u32;
+    pub const BASE_X: u32 = offset_of!(BFAIMgrLayout, base_x) as u32;
+    pub const BASE_Y: u32 = offset_of!(BFAIMgrLayout, base_y) as u32;
+    pub const RANDOM_X: u32 = offset_of!(BFAIMgrLayout, random_x) as u32;
+    pub const RANDOM_Y: u32 = offset_of!(BFAIMgrLayout, random_y) as u32;
+    pub const TICK_LENGTH: u32 = offset_of!(BFAIMgrLayout, tick_length) as u32;
+    pub const TICK_REMAINDER: u32 = offset_of!(BFAIMgrLayout, tick_remainder) as u32;
+    pub const CLOCK: u32 = offset_of!(BFAIMgrLayout, clock) as u32;
+    pub const HOW_OFTEN: u32 = offset_of!(BFAIMgrLayout, how_often) as u32;
+    pub const SHOW_AI_INFO: u32 = offset_of!(BFAIMgrLayout, show_ai_info) as u32;
+    pub const SHOW_NAME: u32 = offset_of!(BFAIMgrLayout, show_name) as u32;
+    pub const SHOW_POSITION: u32 = offset_of!(BFAIMgrLayout, show_position) as u32;
+    pub const SHOW_STATUS_VARS: u32 = offset_of!(BFAIMgrLayout, show_status_vars) as u32;
+    pub const SHOW_SELECTED: u32 = offset_of!(BFAIMgrLayout, show_selected) as u32;
+    pub const SHOW_FUNCTION_CALL: u32 = offset_of!(BFAIMgrLayout, show_function_call) as u32;
+    pub const SHOW_EVENTS: u32 = offset_of!(BFAIMgrLayout, show_events) as u32;
+    pub const AI_INFO_NTH: u32 = offset_of!(BFAIMgrLayout, ai_info_nth) as u32;
+    pub const SHOW_FRAME: u32 = offset_of!(BFAIMgrLayout, show_frame) as u32;
+    pub const SHOW_GOAL: u32 = offset_of!(BFAIMgrLayout, show_goal) as u32;
+    pub const VARIABLE_UNIT_SPEEDS: u32 = offset_of!(BFAIMgrLayout, variable_unit_speeds) as u32;
+    pub const ALLOW_DIAGONAL_MOVES: u32 = offset_of!(BFAIMgrLayout, allow_diagonal_moves) as u32;
+    pub const STATUS_PERIOD: u32 = offset_of!(BFAIMgrLayout, status_period) as u32;
+    pub const GOAL_PERIOD: u32 = offset_of!(BFAIMgrLayout, goal_period) as u32;
+    pub const PATH_CACHE: u32 = offset_of!(BFAIMgrLayout, path_cache) as u32;
+    pub const PATH_CACHE_SIZE: u32 = offset_of!(BFAIMgrLayout, path_cache_size) as u32;
+    pub const PATH_CACHE_FLAG: u32 = offset_of!(BFAIMgrLayout, path_cache_flag) as u32;
+    pub const ANIMAL_RESET_INTERVAL: u32 = offset_of!(BFAIMgrLayout, animal_reset_interval) as u32;
+    pub const GUEST_RESET_INTERVAL: u32 = offset_of!(BFAIMgrLayout, guest_reset_interval) as u32;
+    pub const GUEST_RANDOM_X: u32 = offset_of!(BFAIMgrLayout, guest_random_x) as u32;
+    pub const GUEST_RANDOM_Y: u32 = offset_of!(BFAIMgrLayout, guest_random_y) as u32;
+    pub const STAFF_RANDOM_X: u32 = offset_of!(BFAIMgrLayout, staff_random_x) as u32;
+    pub const STAFF_RANDOM_Y: u32 = offset_of!(BFAIMgrLayout, staff_random_y) as u32;
+}
+
 /// `BFWorldMgr` entity type vector begin/end, and the `BFWorldMgr` vtable slot run first when loading.
 pub(super) const WORLD_TYPES_BEGIN: u32 = 0x98;
 pub(super) const WORLD_TYPES_END: u32 = 0x9c;
@@ -162,11 +308,11 @@ pub(super) const RVA_BFMGR_VTABLE: u32 = 0x0023_55c0;
 /// Manager fields the constructor and destructor touch: the `GXLLEAnimSet` pointer, the embedded `BFEventMgr`
 /// (`+0xa0`; second event vector `+0xac`, listener tree `+0xc0`), and the path cache (`+0x12c`: head, size at
 /// `+0x130`, one flag byte at `+0x134`).
-pub(super) const OFFSET_ANIM_SET: u32 = 0xd0;
+pub(super) const OFFSET_ANIM_SET: u32 = aimgr_offsets::ANIM_SET;
 pub(super) const OFFSET_EVENT_VECTOR_B: u32 = 0xac;
 pub(super) const OFFSET_LISTENER_TREE: u32 = 0xc0;
-pub(super) const OFFSET_PATH_CACHE_SIZE: u32 = 0x130;
-pub(super) const OFFSET_PATH_CACHE_FLAG: u32 = 0x134;
+pub(super) const OFFSET_PATH_CACHE_SIZE: u32 = aimgr_offsets::PATH_CACHE_SIZE;
+pub(super) const OFFSET_PATH_CACHE_FLAG: u32 = aimgr_offsets::PATH_CACHE_FLAG;
 /// Pool freelist bucket for sizes `9..=0x18` (`DAT_00638008`): tree heads of `0x14`/`0x18` bytes.
 pub(super) const RVA_POOL_FREELIST_BUCKET_2: u32 = 0x0023_8008;
 /// `GXLLEAnimSet` allocation size. Its animations are at `+0x10` begin, `+0x14` end, `+0x18` capacity end.
@@ -263,13 +409,13 @@ pub unsafe fn bfaimgr_deleting_destruct(this: u32, flags: u8) -> u32 {
 
 /// `BFAIMgr`'s embedded `BFPathFinder` (`+0x10`): the map pointer, map row count and tile count it is pointed at
 /// before a search, and its search-node limit (`+0x4c` of the manager is the limit `checkPath` restores).
-pub(super) const OFFSET_PATHFINDER: u32 = 0x10;
-pub(super) const PATHFINDER_MAP: u32 = 0x8;
-pub(super) const PATHFINDER_MAP_ROWS: u32 = 0xc;
-pub(super) const PATHFINDER_TILE_COUNT: u32 = 0x10;
+pub(super) const OFFSET_PATHFINDER: u32 = aimgr_offsets::PATHFINDER;
+pub(crate) const PATHFINDER_MAP: u32 = 0x8;
+pub(crate) const PATHFINDER_MAP_ROWS: u32 = 0xc;
+pub(crate) const PATHFINDER_TILE_COUNT: u32 = 0x10;
 pub(super) const OFFSET_PATH_NODE_LIMIT: u32 = 0x4c;
 /// The pathfinder's diagonal-moves word (`+0x4c` of the pathfinder, `+0x5c` of the manager).
-const PATHFINDER_DIAGONAL_MOVES: u32 = 0x4c;
+pub(crate) const PATHFINDER_DIAGONAL_MOVES: u32 = 0x4c;
 /// The pathfinder's result list head pointer (`+0x70` of the pathfinder, `+0x80` of the manager).
 pub(super) const OFFSET_PATH_RESULT: u32 = 0x80;
 /// Node limit `checkPath` searches with.

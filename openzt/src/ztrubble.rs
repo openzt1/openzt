@@ -39,7 +39,7 @@ use crate::{
     save_trailer,
     util::{get_from_memory, save_to_memory, virtual_method},
     ztbuilding::{
-        rubble::{free_group, group_push, RUBBLE_GROUP, RUBBLE_SOURCE_TYPE_ID},
+        rubble::{free_group, group_push},
         tick::{with_link_entry, with_link_vector},
         ZTBuilding,
     },
@@ -48,7 +48,28 @@ use crate::{
 
 pub(crate) const VTABLE_ZTRUBBLE: u32 = 0x0062_df78;
 pub(crate) const ZTRUBBLE_SIZE: usize = 0x164;
-const SOUND: u32 = 0x160;
+/// The vanilla layout of a `ZTRubble`.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct ZTRubbleLayout {
+    scenery: crate::ztscenery::ZTSceneryLayout,
+    /// Pointer to the vector of the ids of one demolition's pieces, 0 for none.
+    pub pieces: u32,
+    pub demolished_type: u32,
+    pub sound: u32,
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTRubbleLayout>() == 0x164);
+    assert!(std::mem::offset_of!(ZTRubbleLayout, pieces) == 0x158);
+    assert!(std::mem::offset_of!(ZTRubbleLayout, demolished_type) == 0x15c);
+    assert!(std::mem::offset_of!(ZTRubbleLayout, sound) == 0x160);
+};
+
+pub(crate) const PIECES: u32 = std::mem::offset_of!(ZTRubbleLayout, pieces) as u32;
+pub(crate) const DEMOLISHED_TYPE: u32 = std::mem::offset_of!(ZTRubbleLayout, demolished_type) as u32;
+pub(crate) const SOUND: u32 = std::mem::offset_of!(ZTRubbleLayout, sound) as u32;
 const MIXER: u32 = 0x74;
 const DITHER_COLOR: u32 = 0x134;
 const DITHER_FLAG: u32 = 0x144;
@@ -103,7 +124,7 @@ unsafe fn get_entity(world: u32, id: u32) -> u32 {
 pub(crate) unsafe fn construct(this: u32, entity_type: u32) {
     unsafe { ztscenery::construct(this, entity_type) };
     save_to_memory(this, VTABLE_ZTRUBBLE);
-    for field in [RUBBLE_GROUP, RUBBLE_SOURCE_TYPE_ID, SOUND] {
+    for field in [crate::ztrubble::PIECES, crate::ztrubble::DEMOLISHED_TYPE, SOUND] {
         save_to_memory(this + field, 0u32);
     }
 }
@@ -158,7 +179,7 @@ unsafe fn write_word(value: u32, file: *const i8) -> bool {
 pub(crate) unsafe fn save(this: u32, file: *const i8) -> bool {
     unsafe {
         let mut ok = ztscenery::save(this, file);
-        let group = word(this + RUBBLE_GROUP);
+        let group = word(this + crate::ztrubble::PIECES);
         if group == 0 {
             ok &= write_word(0, file);
         } else {
@@ -168,8 +189,8 @@ pub(crate) unsafe fn save(this: u32, file: *const i8) -> bool {
                 ok &= write_word(id, file);
             }
         }
-        save_trailer::note(word(this + RUBBLE_SOURCE_TYPE_ID));
-        ok & write_file_bytes((this + RUBBLE_SOURCE_TYPE_ID) as *const u8, 4, file)
+        save_trailer::note(word(this + crate::ztrubble::DEMOLISHED_TYPE));
+        ok & write_file_bytes((this + crate::ztrubble::DEMOLISHED_TYPE) as *const u8, 4, file)
     }
 }
 
@@ -185,7 +206,7 @@ pub(crate) unsafe fn load(this: u32, file: *const u8, version: u32) -> bool {
         let mut ok = read_file_bytes(std::ptr::addr_of_mut!(count).cast::<u8>(), 4, file);
         if count != 0 {
             let group = crate::ztbuilding::rubble::new_group();
-            save_to_memory(this + RUBBLE_GROUP, group);
+            save_to_memory(this + crate::ztrubble::PIECES, group);
             for _ in 0..count.max(0) {
                 let mut id = 0u32;
                 ok &= read_file_bytes(std::ptr::addr_of_mut!(id).cast::<u8>(), 4, file);
@@ -194,8 +215,8 @@ pub(crate) unsafe fn load(this: u32, file: *const u8, version: u32) -> bool {
                 }
             }
         }
-        ok &= read_file_bytes((this + RUBBLE_SOURCE_TYPE_ID) as *mut u8, 4, file);
-        save_to_memory(this + RUBBLE_SOURCE_TYPE_ID, save_trailer::remap(word(this + RUBBLE_SOURCE_TYPE_ID)));
+        ok &= read_file_bytes((this + crate::ztrubble::DEMOLISHED_TYPE) as *mut u8, 4, file);
+        save_to_memory(this + crate::ztrubble::DEMOLISHED_TYPE, save_trailer::remap(word(this + crate::ztrubble::DEMOLISHED_TYPE)));
         ok
     }
 }
@@ -204,21 +225,21 @@ pub(crate) unsafe fn load(this: u32, file: *const u8, version: u32) -> bool {
 /// `ZTScenery::removeFromMap`.
 pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
     unsafe {
-        let group = word(this + RUBBLE_GROUP);
+        let group = word(this + crate::ztrubble::PIECES);
         if group != 0 {
             let world = world_manager();
             if world != 0 {
                 for id in group_ids(group) {
                     let piece = get_entity(world, id);
                     if piece != 0 && piece != this {
-                        save_to_memory(piece + RUBBLE_GROUP, 0u32);
+                        save_to_memory(piece + crate::ztrubble::PIECES, 0u32);
                         let remove: unsafe extern "thiscall" fn(u32, u32, u32) = virtual_method(world, WORLD_VTABLE_REMOVE_ENTITY);
                         remove(world, piece, 1);
                     }
                 }
             }
             free_group(group);
-            save_to_memory(this + RUBBLE_GROUP, 0u32);
+            save_to_memory(this + crate::ztrubble::PIECES, 0u32);
         }
         ztscenery::remove_from_map(this, keep_contents);
     }
@@ -232,7 +253,7 @@ pub(crate) unsafe fn set_draw_dithered_no_recurse(this: u32, flag: bool, color: 
 
 /// `ZTRubble::setDrawDithered` (`0x48e32c`): the dither flag and colour of every piece of the group, itself included.
 pub(crate) unsafe fn set_draw_dithered(this: u32, flag: bool, color: u32) {
-    let group = word(this + RUBBLE_GROUP);
+    let group = word(this + crate::ztrubble::PIECES);
     let world = world_manager();
     if group == 0 || world == 0 {
         return;
@@ -255,7 +276,7 @@ pub(crate) unsafe fn get_sell_price(this: u32) -> f32 {
     } else {
         unsafe {
             let get_type: unsafe extern "thiscall" fn(u32, u32) -> u32 = virtual_method(world, WORLD_VTABLE_GET_TYPE);
-            get_type(world, word(this + RUBBLE_SOURCE_TYPE_ID))
+            get_type(world, word(this + crate::ztrubble::DEMOLISHED_TYPE))
         }
     };
     if original_type == 0 {

@@ -375,12 +375,12 @@ pub(super) fn call_done_flag(call: u32) -> *const bool {
 }
 
 /// `BFAIMgr` tick accumulator remainder (`+0xe8`), tick counter (`+0xec`) and divisor (`+0xe4`).
-pub(super) const OFFSET_AI_TICK_REMAINDER: u32 = 0xe8;
-pub(super) const OFFSET_AI_TICK_COUNT: u32 = 0xec;
-pub(super) const OFFSET_AI_TICK_DIVISOR: u32 = 0xe4;
+pub(super) const OFFSET_AI_TICK_REMAINDER: u32 = super::manager::aimgr_offsets::TICK_REMAINDER;
+pub(super) const OFFSET_AI_TICK_COUNT: u32 = super::manager::aimgr_offsets::CLOCK;
+pub(super) const OFFSET_AI_TICK_DIVISOR: u32 = super::manager::aimgr_offsets::TICK_LENGTH;
 /// `BFAIMgr`'s embedded `BFEventMgr` (`+0xa0`) and the path-cache tree container (`{head*, size}` at `+0x12c`).
-pub(super) const OFFSET_EVENT_MGR: u32 = 0xa0;
-pub(super) const OFFSET_PATH_CACHE: u32 = 0x12c;
+pub(super) const OFFSET_EVENT_MGR: u32 = super::manager::aimgr_offsets::EVENT_MGR;
+pub(super) const OFFSET_PATH_CACHE: u32 = super::manager::aimgr_offsets::PATH_CACHE;
 /// Pool size class of the path-cache tree nodes.
 pub(super) const PATH_CACHE_NODE_SIZE: u32 = 0x18;
 /// Globals (RVAs): next tick at which the path cache is flushed, and the flush interval in ticks.

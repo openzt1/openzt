@@ -85,9 +85,6 @@ const ENTITY_NAME_BEGIN: u32 = 0x108;
 const ENTITY_TYPE: u32 = 0x128;
 const ENTITY_ROTATION: u32 = 0x12c;
 
-const FENCE_ANIM_15C: u32 = 0x15c;
-const FENCE_ANIM_160: u32 = 0x160;
-const FENCE_ANIM_FLAG_164: u32 = 0x164;
 
 const TANK_WATER_LEVEL_18C: u32 = 0x18c;
 const TANK_WATER_LEVEL_190: u32 = 0x190;
@@ -127,11 +124,11 @@ fn verify_world_entity(world_mgr: u32, entity: u32) -> bool {
 /// fence's animation twice, matching `0x00487dcd..0x00487e05` and `0x004de7ac..0x004de7e0`.
 fn restore_fence_anim_fields(fence: u32, node: u32) {
     let val_160: u32 = get_from_memory(node + NODE_P7);
-    save_to_memory::<u8>(fence + FENCE_ANIM_FLAG_164, 0);
-    save_to_memory::<u32>(fence + FENCE_ANIM_160, val_160);
+    save_to_memory::<u8>(fence + crate::ztfence::BROKEN, 0);
+    save_to_memory::<u32>(fence + crate::ztfence::CONDITION, val_160);
     unsafe { ztfence::set_animation(fence, 0, 0) };
     let val_15c: u32 = get_from_memory(node + NODE_P8);
-    save_to_memory::<u32>(fence + FENCE_ANIM_15C, val_15c);
+    save_to_memory::<u32>(fence + crate::ztfence::STRENGTH, val_15c);
     unsafe { ztfence::set_animation(fence, 0, 0) };
 }
 

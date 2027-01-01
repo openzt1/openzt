@@ -526,7 +526,6 @@ const ENTITY_ID: u32 = 0x124;
 const ENTITY_TYPE_FIELD: u32 = 0x128;
 const ROTATION: u32 = 0x12c;
 const SWITCHED_OFF: u32 = 0x190;
-const FILTER_TIMER: u32 = 0x164;
 const DECAY_TIMER: u32 = 0x160;
 const DATE_TIMER: u32 = 0x18c;
 const BUBBLES_ID: u32 = 0x1a0;
@@ -1022,7 +1021,7 @@ fn update_scenario(map: u32, site: u32, neighbours: [u32; 4], entity_type: u32, 
     save_to_memory(entity + FACING_TILE, facing);
     save_to_memory(entity + HEALTH, health_sweep(starting, decayed)[rng.below(10) as usize] as u32);
     save_to_memory(entity + SWITCHED_OFF, u8::from(rng.below(3) == 0));
-    save_to_memory(entity + FILTER_TIMER, 100_000u32);
+    save_to_memory(entity + crate::zttankfilter::FILTER_TIMER, 100_000u32);
     let timer = |rng: &mut Lcg| [100_000u32, 1, 40, 0xffff_fff0][rng.below(4) as usize];
     save_to_memory(entity + DECAY_TIMER, timer(&mut rng));
     save_to_memory(entity + DATE_TIMER, timer(&mut rng));

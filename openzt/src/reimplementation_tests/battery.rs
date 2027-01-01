@@ -1633,7 +1633,7 @@ pub(super) mod detour_zoo_main {
             // as-loaded state being diffed.
             RegisteredTest { name: "ZTSHOWSCRIPTMGR_REAL_ZOO_ROUNDTRIP_LIVE", run: tests::ztshowscriptmgr::run_ztshowscriptmgr_real_zoo_roundtrip_live_test },
             RegisteredTest { name: "ZTSHOWMGR_REAL_ZOO_STORE_CONSISTENCY_LIVE", run: tests::ztshowmgr::run_ztshowmgr_real_zoo_store_consistency_live_test },
-            RegisteredTest { name: "ZTSHOW_PENDING_SCRIPT_TREE_REAL_ZOO_INTEGRITY_LIVE", run: tests::ztshow::run_ztshow_pending_script_tree_real_zoo_integrity_live_test },
+            RegisteredTest { name: "ZTSHOW_PENDING_SCRIPT_TREE_REAL_ZOO_INTEGRITY_LIVE", run: tests::ztshow::run_ztshow_species_tree_real_zoo_integrity_live_test },
             RegisteredTest { name: "ZTSHOWINFO_REAL_SAVE_LOAD_BYTE_COUNT_LIVE", run: tests::ztshow::run_ztshowinfo_real_save_load_byte_count_live_test },
             RegisteredTest { name: "ZTRESEARCHMGR_REAL_ZOO_SAVE_ROUNDTRIP_LIVE", run: tests::ztresearch::run_ztresearchmgr_real_zoo_save_roundtrip_live_test },
             RegisteredTest { name: "ZTRESEARCHMGR_LOAD_BRANCHES_LIVE", run: tests::ztresearch::run_ztresearchmgr_load_branches_live_test },
@@ -1748,8 +1748,8 @@ pub(super) mod detour_zoo_main {
         // break the three other award tests' use of `.original()` for real-vanilla comparison.
             RegisteredTest { name: "ZTSHOWINFO_ADD_SCRIPT_CHECK_PENDING_SCRIPTS_LIVE", run: tests::ztshow::run_ztshowinfo_add_script_check_pending_scripts_live_test },
             RegisteredTest { name: "ZTSHOWINFO_ADD_SCRIPT_NEW_ENTRY_LIVE", run: tests::ztshow::run_ztshowinfo_add_script_new_entry_live_test },
-            RegisteredTest { name: "ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE",run: tests::ztshow::run_ztshowinfo_pending_script_tree_stress_live_test },
-            RegisteredTest { name: "ZTSHOWINFO_PENDING_SCRIPT_TREE_INSERT_REAL_VS_PORT", run: tests::ztshow::run_ztshowinfo_pending_script_tree_insert_test },
+            RegisteredTest { name: "ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE",run: tests::ztshow::run_ztshowinfo_species_tree_stress_live_test },
+            RegisteredTest { name: "ZTSHOWINFO_PENDING_SCRIPT_TREE_INSERT_REAL_VS_PORT", run: tests::ztshow::run_ztshowinfo_species_tree_insert_test },
             RegisteredTest { name: "ZTSHOW_CHECK_OWNING_HABITAT_LIVE", run: tests::ztshow::run_ztshow_check_owning_habitat_live_test },
             RegisteredTest { name: "ZTSHOW_EVENT_SENDS_REAL_VS_PORT", run: tests::ztshow_events::run_ztshow_event_sends_real_vs_port_test },
             RegisteredTest { name: "ZTSHOW_SCORES_REAL_VS_PORT", run: tests::ztshow_events::run_ztshow_scores_real_vs_port_test },
@@ -1767,7 +1767,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSHOWINFO_KEEPER_PREDICATES_LIVE", run: tests::ztshowinfo::run_ztshowinfo_keeper_predicates_live_test },
             RegisteredTest { name: "ZTSHOWINFO_CREATE_DEFAULT_SCRIPT_LIVE", run: tests::ztshowinfo::run_ztshowinfo_create_default_script_live_test },
             RegisteredTest { name: "ZTSHOWINFO_CHECK_UNIT_LIVE", run: tests::ztshowinfo::run_ztshowinfo_check_unit_live_test },
-            RegisteredTest { name: "ZTSHOWINFO_CLEAR_PENDING_SCRIPT_TREE_LIVE", run: tests::ztshowinfo::run_ztshowinfo_clear_pending_script_tree_live_test },
+            RegisteredTest { name: "ZTSHOWINFO_CLEAR_PENDING_SCRIPT_TREE_LIVE", run: tests::ztshowinfo::run_ztshowinfo_clear_species_tree_live_test },
             RegisteredTest { name: "ZTSHOWINFO_ADD_UNIT_LIVE", run: tests::ztshowinfo::run_ztshowinfo_add_unit_live_test },
             RegisteredTest { name: "ZTSHOWINFO_GATHER_UNITS_LIVE", run: tests::ztshowinfo::run_ztshowinfo_gather_units_live_test },
             RegisteredTest { name: "ZTSHOWINFO_ENTER_NEW_MONTH_LIVE", run: tests::ztshowinfo::run_ztshowinfo_enter_new_month_live_test },

@@ -45,13 +45,43 @@ use crate::{
     vanilla_vector::push_words,
 };
 
-const OFFSET_VECTOR_A: u32 = 0x00;
-const OFFSET_VECTOR_B: u32 = 0x0c;
-const OFFSET_CURRENT: u32 = 0x18;
-const OFFSET_NEXT: u32 = 0x1c;
-const OFFSET_TREE_HEAD: u32 = 0x20;
-const OFFSET_TREE_SIZE: u32 = 0x24;
-const OFFSET_TREE_FLAG: u32 = 0x28;
+/// The vanilla layout of a `BFEventMgr`.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct BFEventMgrLayout {
+    pub vector_a: [u32; 3],
+    pub vector_b: [u32; 3],
+    /// Whether `postEvent` appends to vector A.
+    pub current_is_a: u8,
+    _gap_19: [u8; 0x3],
+    /// The vector `getEvents` reads.
+    pub reading: u32,
+    /// Head of the set of event codes `load` drops.
+    pub dropped_codes: u32,
+    pub dropped_codes_size: u32,
+    pub dropped_codes_flag: u8,
+    _gap_29: [u8; 0x3],
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<BFEventMgrLayout>() == 0x2c);
+    assert!(std::mem::offset_of!(BFEventMgrLayout, vector_a) == 0x0);
+    assert!(std::mem::offset_of!(BFEventMgrLayout, vector_b) == 0xc);
+    assert!(std::mem::offset_of!(BFEventMgrLayout, current_is_a) == 0x18);
+    assert!(std::mem::offset_of!(BFEventMgrLayout, reading) == 0x1c);
+    assert!(std::mem::offset_of!(BFEventMgrLayout, dropped_codes) == 0x20);
+    assert!(std::mem::offset_of!(BFEventMgrLayout, dropped_codes_size) == 0x24);
+    assert!(std::mem::offset_of!(BFEventMgrLayout, dropped_codes_flag) == 0x28);
+};
+
+const OFFSET_VECTOR_A: u32 = std::mem::offset_of!(BFEventMgrLayout, vector_a) as u32;
+const OFFSET_VECTOR_B: u32 = std::mem::offset_of!(BFEventMgrLayout, vector_b) as u32;
+const OFFSET_CURRENT: u32 = std::mem::offset_of!(BFEventMgrLayout, current_is_a) as u32;
+const OFFSET_NEXT: u32 = std::mem::offset_of!(BFEventMgrLayout, reading) as u32;
+const OFFSET_TREE_HEAD: u32 = std::mem::offset_of!(BFEventMgrLayout, dropped_codes) as u32;
+const OFFSET_TREE_SIZE: u32 = std::mem::offset_of!(BFEventMgrLayout, dropped_codes_size) as u32;
+const OFFSET_TREE_FLAG: u32 = std::mem::offset_of!(BFEventMgrLayout, dropped_codes_flag) as u32;
 
 /// Size of the tree head node (`PoolAlloc` size class `9..=0x18`).
 const TREE_HEAD_SIZE: u32 = 0x14;

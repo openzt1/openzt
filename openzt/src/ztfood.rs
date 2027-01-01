@@ -37,7 +37,6 @@ use crate::{
 pub(crate) const VTABLE_ZTFOOD: u32 = 0x0062_dd08;
 pub(crate) const ZTFOOD_SIZE: usize = 0x158;
 
-const FOOD_UNITS: u32 = 0x154;
 const MIXER: u32 = 0x74;
 /// `ZTFoodType`: the unit count of a full pile.
 const TYPE_MAX_UNITS: u32 = 0x118;
@@ -128,7 +127,7 @@ pub(crate) unsafe fn format_name(id: u32, fullness: *const u8) -> VanillaString 
 
 /// `ZTFood::getFullness` (`0x4fd494`): `0`, `1` or `2` from the food units over the type's maximum.
 pub(crate) unsafe fn get_fullness(this: u32) -> u32 {
-    let units = word(this + FOOD_UNITS) as i32;
+    let units = word(this + crate::ztscenery::FOOD_UNITS) as i32;
     let food_type = food_type(this);
     let max_units = if food_type == 0 { 0 } else { word(food_type + TYPE_MAX_UNITS) as i32 };
     let ratio = f64::from(units) / f64::from(max_units.max(1));

@@ -1,7 +1,7 @@
 //! `BFUnit`'s cost, validity and terrain queries.
 //!
 //! A tile's edge cost to a cardinal neighbour is `1`, or the sentinel [`max_cost`] when a cliff or fence blocks it.
-//! `fencesOK` can raise it to `8` or add `15`, and a unit flagged `field_20f` standing on the tile pays `2` or `4` to
+//! `fencesOK` can raise it to `8` or add `15`, and a unit flagged `turn_costs_extra` standing on the tile pays `2` or `4` to
 //! turn. A diagonal edge costs the largest of the four cardinal edges around the corner, plus `13` when it would cut a
 //! path corner. `getPathCost` adds the destination's `getTerrainCost` and caps the sum at the sentinel. The cost
 //! methods call each other through the unit's vtable wherever vanilla does, so subclass overrides apply.
@@ -216,7 +216,7 @@ impl BFUnit {
             return max_cost();
         }
         let mut cost = 1;
-        if self.read::<u8>(bfunit_offsets::FIELD_20F) != 0 {
+        if self.read::<u8>(bfunit_offsets::TURN_COSTS_EXTRA) != 0 {
             let own = self.own_tile();
             let position = |tile: u32| get_from_memory::<[i32; 3]>(tile + TILE_POSITION);
             if own != 0 && position(tile) == position(own) {

@@ -85,18 +85,6 @@ const MAINT_TYPE_BITS_END_BIT_20C: u32 = 0x20c;
 
 const UNIT_FLAG_20E: u32 = 0x20e;
 const MAINT_TARGET_TILE_234: u32 = 0x234;
-const STAFF_SKIP_TILES_BEGIN_27C: u32 = 0x27c;
-const STAFF_SKIP_TILES_END_280: u32 = 0x280;
-const STAFF_SKIP_TILES_CAP_284: u32 = 0x284;
-const MAINT_CUR_TASK_BIT_294: u32 = 0x294;
-const MAINT_PREV_TASK_BIT_298: u32 = 0x298;
-const MAINT_TASK_FAILED_2A4: u32 = 0x2a4;
-const MAINT_BITS_BEGIN_2A8: u32 = 0x2a8;
-const MAINT_BITS_BEGIN_BIT_2AC: u32 = 0x2ac;
-const MAINT_BITS_END_2B0: u32 = 0x2b0;
-const MAINT_BITS_END_BIT_2B4: u32 = 0x2b4;
-const MAINT_AVAILABLE_TASK_COUNT_2BC: u32 = 0x2bc;
-const MAINT_TASK_2C0: u32 = 0x2c0;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -648,8 +636,8 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
         let mb = maint_b.as_mut_ptr() as u32;
         save_to_memory(ma + UNIT_FLAG_20E, 1u8);
         save_to_memory(mb + UNIT_FLAG_20E, 1u8);
-        save_to_memory(ma + MAINT_TASK_FAILED_2A4, 1u8);
-        save_to_memory(mb + MAINT_TASK_FAILED_2A4, 1u8);
+        save_to_memory(ma + crate::ztmaint::TASK_FAILED_OFFSET, 1u8);
+        save_to_memory(mb + crate::ztmaint::TASK_FAILED_OFFSET, 1u8);
         let ga = make_goal_buf(tables.goal_vt(), ma, ma);
         let gb = make_goal_buf(tables.goal_vt(), mb, mb);
 
@@ -679,10 +667,10 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
         if maint_a.as_ref() != maint_b.as_ref() {
             failures.push(format!(
                 "setGoalToRandom maint state mismatch: 294=({},{}) 298=({},{})",
-                get_from_memory::<u32>(ma + MAINT_CUR_TASK_BIT_294),
-                get_from_memory::<u32>(mb + MAINT_CUR_TASK_BIT_294),
-                get_from_memory::<u32>(ma + MAINT_PREV_TASK_BIT_298),
-                get_from_memory::<u32>(mb + MAINT_PREV_TASK_BIT_298),
+                get_from_memory::<u32>(ma + crate::ztmaint::CURRENT_TASK_KIND_OFFSET),
+                get_from_memory::<u32>(mb + crate::ztmaint::CURRENT_TASK_KIND_OFFSET),
+                get_from_memory::<u32>(ma + crate::ztmaint::PREVIOUS_TASK_KIND_OFFSET),
+                get_from_memory::<u32>(mb + crate::ztmaint::PREVIOUS_TASK_KIND_OFFSET),
             ));
         }
     }
@@ -731,15 +719,15 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
             save_to_memory(m_addr, tables.entity_vt());
             save_to_memory(m_addr + ENTITY_TYPE_128, mt_addr);
             init_entity_pos(m_addr, 1, 1);
-            save_to_memory(m_addr + MAINT_CUR_TASK_BIT_294, 77u32);
-            save_to_memory(m_addr + MAINT_TASK_FAILED_2A4, 1u8);
+            save_to_memory(m_addr + crate::ztmaint::CURRENT_TASK_KIND_OFFSET, 77u32);
+            save_to_memory(m_addr + crate::ztmaint::TASK_FAILED_OFFSET, 1u8);
             let mut worker_bits_word = Box::new(0b1111u32);
             init_bitvec(
                 m_addr,
-                MAINT_BITS_BEGIN_2A8,
-                MAINT_BITS_BEGIN_BIT_2AC,
-                MAINT_BITS_END_2B0,
-                MAINT_BITS_END_BIT_2B4,
+                crate::ztmaint::TASK_BITS_BEGIN_OFFSET,
+                crate::ztmaint::TASK_BITS_BEGIN_BIT_OFFSET,
+                crate::ztmaint::TASK_BITS_END_OFFSET,
+                crate::ztmaint::TASK_BITS_END_BIT_OFFSET,
                 worker_bits_word.as_mut() as *mut u32 as u32,
                 4,
             );
@@ -747,14 +735,14 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
                 DecideCase::ZeroAvailableTasks => 0,
                 _ => 4,
             };
-            save_to_memory(m_addr + MAINT_AVAILABLE_TASK_COUNT_2BC, avail);
+            save_to_memory(m_addr + crate::ztmaint::AVAILABLE_TASK_COUNT_OFFSET, avail);
 
             // Skip tile (tile (2, 1)) to exercise skip_tiles filtering.
             let skip_tiles = Box::new([world.tile_addr(2, 1)]);
             let st_begin = skip_tiles.as_ptr() as u32;
-            save_to_memory(m_addr + STAFF_SKIP_TILES_BEGIN_27C, st_begin);
-            save_to_memory(m_addr + STAFF_SKIP_TILES_END_280, st_begin + 4);
-            save_to_memory(m_addr + STAFF_SKIP_TILES_CAP_284, st_begin + 4);
+            save_to_memory(m_addr + crate::ztstaff::staff_offsets::SKIP_TILES_BEGIN, st_begin);
+            save_to_memory(m_addr + crate::ztstaff::staff_offsets::SKIP_TILES_END, st_begin + 4);
+            save_to_memory(m_addr + crate::ztstaff::staff_offsets::SKIP_TILES_CAPACITY, st_begin + 4);
 
             // Other worker for stealing tests.
             let mut other = FakeObject::<class::AnyUnit>::new();
@@ -778,7 +766,7 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
                 priority: 0,
                 _pad: [0; 3],
             });
-            save_to_memory(o_addr + MAINT_TASK_2C0, t_assigned.as_mut() as *mut FakeMaintTask as u32);
+            save_to_memory(o_addr + crate::ztmaint::CURRENT_TASK_OFFSET, t_assigned.as_mut() as *mut FakeMaintTask as u32);
             let mut t_stale = Box::new(FakeMaintTask { kind: 9, tile: world.tile_addr(1, 2) + 4, assigned_worker: 0, priority: 0, _pad: [0; 3] });
 
             let mut sentinel = Box::new(FakeListNode { next: 0, prev: 0, task: 0 });
@@ -867,11 +855,11 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
 
             let res = (
                 calls,
-                get_from_memory::<u32>(m_addr + MAINT_CUR_TASK_BIT_294),
-                get_from_memory::<u32>(m_addr + MAINT_PREV_TASK_BIT_298),
-                get_from_memory::<u8>(m_addr + MAINT_TASK_FAILED_2A4),
-                tag_task(get_from_memory::<u32>(m_addr + MAINT_TASK_2C0)),
-                tag_task(get_from_memory::<u32>(o_addr + MAINT_TASK_2C0)),
+                get_from_memory::<u32>(m_addr + crate::ztmaint::CURRENT_TASK_KIND_OFFSET),
+                get_from_memory::<u32>(m_addr + crate::ztmaint::PREVIOUS_TASK_KIND_OFFSET),
+                get_from_memory::<u8>(m_addr + crate::ztmaint::TASK_FAILED_OFFSET),
+                tag_task(get_from_memory::<u32>(m_addr + crate::ztmaint::CURRENT_TASK_OFFSET)),
+                tag_task(get_from_memory::<u32>(o_addr + crate::ztmaint::CURRENT_TASK_OFFSET)),
                 tag_worker(t_assigned.assigned_worker),
                 tag_worker(t_priority.assigned_worker),
             );
@@ -959,7 +947,7 @@ pub(crate) fn run_ztgoaltrashpile_live_test(failure_log: &mut Option<std::fs::Fi
 
             let mut task = Box::new(FakeMaintTask { kind: 7, tile: target_tile, assigned_worker: m_addr, priority: 0, _pad: [0; 3] });
             let t_addr = task.as_mut() as *mut FakeMaintTask as u32;
-            save_to_memory(m_addr + MAINT_TASK_2C0, t_addr);
+            save_to_memory(m_addr + crate::ztmaint::CURRENT_TASK_OFFSET, t_addr);
 
             let goal = make_goal_buf(tables.goal_vt(), m_addr, m_addr);
 
@@ -981,8 +969,8 @@ pub(crate) fn run_ztgoaltrashpile_live_test(failure_log: &mut Option<std::fs::Fi
                 .into_iter()
                 .map(|c| c.replace(&format!("{m_addr:#x}"), "MAINT"))
                 .collect();
-            let failed = get_from_memory::<u8>(m_addr + MAINT_TASK_FAILED_2A4);
-            let task_cleared = u32::from(get_from_memory::<u32>(m_addr + MAINT_TASK_2C0) == 0);
+            let failed = get_from_memory::<u8>(m_addr + crate::ztmaint::TASK_FAILED_OFFSET);
+            let task_cleared = u32::from(get_from_memory::<u32>(m_addr + crate::ztmaint::CURRENT_TASK_OFFSET) == 0);
             let assigned_cleared = u32::from(task.assigned_worker == 0);
             (calls, failed, task_cleared, assigned_cleared)
         };
@@ -1052,7 +1040,7 @@ pub(crate) fn run_ztgoalsweeptrash_live_test(failure_log: &mut Option<std::fs::F
             } else {
                 unsafe { SWEEP_TRASH_INIT.vanilla()(goal.as_ptr()) }
             };
-            (r, take_calls(), get_from_memory::<u8>(m_addr + MAINT_TASK_FAILED_2A4))
+            (r, take_calls(), get_from_memory::<u8>(m_addr + crate::ztmaint::TASK_FAILED_OFFSET))
         };
 
         let orig = run_pole(false);
@@ -1167,7 +1155,7 @@ pub(crate) fn run_ztgoalsweeptrash_live_test(failure_log: &mut Option<std::fs::F
                         .replace(&format!("{en:#x}"), "OTHER")
                 })
                 .collect();
-            (ret, calls, get_from_memory::<u8>(m_addr + MAINT_TASK_FAILED_2A4))
+            (ret, calls, get_from_memory::<u8>(m_addr + crate::ztmaint::TASK_FAILED_OFFSET))
         };
 
         let orig = run_pole(false, false);
@@ -1237,7 +1225,7 @@ pub(crate) fn run_ztgoalemptytrash_live_test(failure_log: &mut Option<std::fs::F
             } else {
                 unsafe { EMPTY_TRASH_INIT.vanilla()(goal.as_ptr()) }
             };
-            (r, take_calls(), get_from_memory::<u8>(m_addr + MAINT_TASK_FAILED_2A4))
+            (r, take_calls(), get_from_memory::<u8>(m_addr + crate::ztmaint::TASK_FAILED_OFFSET))
         };
 
         let orig = run_pole(false);
@@ -1342,7 +1330,7 @@ pub(crate) fn run_ztgoalemptytrash_live_test(failure_log: &mut Option<std::fs::F
                 calls,
                 get_from_memory::<u32>(b1_addr + BUILDING_TRASH_19C),
                 get_from_memory::<u32>(b2_addr + BUILDING_TRASH_19C),
-                get_from_memory::<u8>(m_addr + MAINT_TASK_FAILED_2A4),
+                get_from_memory::<u8>(m_addr + crate::ztmaint::TASK_FAILED_OFFSET),
             )
         };
 

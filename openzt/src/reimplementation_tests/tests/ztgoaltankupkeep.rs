@@ -71,8 +71,6 @@ const ENTITY_POS_Y_118: u32 = 0x118;
 const UNIT_VERTICAL_DIRECTION_208: u32 = 0x208;
 const UNIT_TANK_SELECTOR_258: u32 = 0x258;
 const MAINT_TARGET_TILE_234: u32 = 0x234;
-const MAINT_TASK_FAILED_2A4: u32 = 0x2a4;
-const MAINT_TASK_2C0: u32 = 0x2c0;
 const TYPE_CLEAN_PCT_204: u32 = 0x204;
 const TYPE_CLEAN_THRESHOLD_208: u32 = 0x208;
 const TANK_WATER_LEVEL_188: u32 = 0x188;
@@ -948,16 +946,16 @@ impl Worker {
         *self.task = [0; 4];
         save_to_memory(self.task.as_ptr() as u32 + 8, self.addr());
         save_to_memory(self.task.as_ptr() as u32 + 0xc, priority);
-        save_to_memory(self.addr() + MAINT_TASK_2C0, self.task.as_ptr() as u32);
+        save_to_memory(self.addr() + crate::ztmaint::CURRENT_TASK_OFFSET, self.task.as_ptr() as u32);
     }
 
     fn observe(&self) -> Vec<u32> {
         let skip_len = get_from_memory::<u32>(self.addr() + staff_offsets::SKIP_TILES_END)
             .wrapping_sub(get_from_memory::<u32>(self.addr() + staff_offsets::SKIP_TILES_BEGIN));
-        let task_ptr = get_from_memory::<u32>(self.addr() + MAINT_TASK_2C0);
+        let task_ptr = get_from_memory::<u32>(self.addr() + crate::ztmaint::CURRENT_TASK_OFFSET);
         vec![
             get_from_memory::<u32>(self.addr() + MAINT_TARGET_TILE_234),
-            u32::from(get_from_memory::<u8>(self.addr() + MAINT_TASK_FAILED_2A4)),
+            u32::from(get_from_memory::<u8>(self.addr() + crate::ztmaint::TASK_FAILED_OFFSET)),
             skip_len,
             u32::from(task_ptr != 0),
             get_from_memory::<u32>(self.task.as_ptr() as u32 + 8),
@@ -975,7 +973,7 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        save_to_memory(self.addr() + MAINT_TASK_2C0, 0u32);
+        save_to_memory(self.addr() + crate::ztmaint::CURRENT_TASK_OFFSET, 0u32);
         save_to_memory(self.addr(), self.real_vtable);
         ztmaint_live_support::destroy_standalone_maint(self.worker);
     }

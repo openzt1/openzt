@@ -28,7 +28,7 @@ use tracing::error;
 use super::{
     clear_bs, clear_queue,
     geometry::{footprint_of, world_manager, world_map},
-    read, string_bytes, write, APP, APP_GUARD, APP_GUARD_INIT, BS_CALL, EXTRA_BYTES, GLOBAL_ZTAIMGR, ID, ID_BUCKET, ID_BUCKET_RESERVED, ENTITY_ID_COUNTER, ENTITY_TYPE, FLAG_13C,
+    read, string_bytes, write, APP, APP_GUARD, APP_GUARD_INIT, BS_CALL, COLOUR_CHOICES, GLOBAL_ZTAIMGR, ID, ID_BUCKET, ID_BUCKET_RESERVED, ENTITY_ID_COUNTER, ENTITY_TYPE, REMOVED,
     NAME_VECTOR, ROTATION,
 };
 use crate::{
@@ -94,7 +94,7 @@ pub(crate) unsafe fn init(this: u32) {
         let nullsub: unsafe extern "thiscall" fn(u32, u32, u32) = virtual_method(this, VTABLE_NULLSUB);
         nullsub(this, 0, 0);
         write(this + SELECTED, 0u8);
-        write(this + FLAG_13C, 0u8);
+        write(this + REMOVED, 0u8);
         let set_draw_dithered: unsafe extern "thiscall" fn(u32, u32, u32) -> u32 = virtual_method(this, VTABLE_SET_DRAW_DITHERED);
         set_draw_dithered(this, 0, 0);
 
@@ -102,7 +102,7 @@ pub(crate) unsafe fn init(this: u32) {
             write(this + ID, read(ENTITY_ID_COUNTER));
         }
         let manager = read(GLOBAL_ZTAIMGR);
-        let modulus = if manager == 0 { 0 } else { read_i32(manager + super::AIMGR_ID_MODULUS) };
+        let modulus = if manager == 0 { 0 } else { read_i32(manager + crate::ztaimgr::manager::aimgr_offsets::STATUS_PERIOD) };
         if modulus > 0 {
             write(this + ID_BUCKET_RESERVED, 0u32);
             write(this + ID_BUCKET, (read_i32(this + ID)).wrapping_rem(modulus) as u32);
@@ -123,13 +123,13 @@ pub(crate) unsafe fn init_status_vars(this: u32) {
     unsafe {
         let sets = read(entity_type + TYPE_COLOR_SETS);
         let count = (read_i32(entity_type + TYPE_COLOR_SETS + 4).wrapping_sub(sets as i32) / COLOR_SET_SIZE) as u32;
-        let (begin, end) = (read(this + EXTRA_BYTES), read(this + EXTRA_BYTES + 4));
+        let (begin, end) = (read(this + COLOUR_CHOICES), read(this + COLOUR_CHOICES + 4));
         let size = end.wrapping_sub(begin);
         if count < size {
-            write(this + EXTRA_BYTES + 4, begin.wrapping_add(count));
+            write(this + COLOUR_CHOICES + 4, begin.wrapping_add(count));
         } else {
             let zero = 0u8;
-            crate::std_vectors::byte_insert_fill(this + EXTRA_BYTES, end, std::ptr::from_ref(&zero) as u32, count.wrapping_sub(size));
+            crate::std_vectors::byte_insert_fill(this + COLOUR_CHOICES, end, std::ptr::from_ref(&zero) as u32, count.wrapping_sub(size));
         }
 
         for index in 0..count {
@@ -137,7 +137,7 @@ pub(crate) unsafe fn init_status_vars(this: u32) {
             let choices = (read_i32(set + 4).wrapping_sub(read_i32(set)) >> 2) as u32;
             let roll = crate::game_rand::next();
             let choice = if choices == 0 { 0 } else { roll % choices };
-            write(read(this + EXTRA_BYTES) + index, choice as u8);
+            write(read(this + COLOUR_CHOICES) + index, choice as u8);
         }
     }
 }
@@ -150,9 +150,9 @@ pub(crate) unsafe fn get_color_rep_info(this: u32) -> u32 {
         return 0;
     }
     unsafe {
-        let count = read_i32(this + EXTRA_BYTES + 4).wrapping_sub(read_i32(this + EXTRA_BYTES));
+        let count = read_i32(this + COLOUR_CHOICES + 4).wrapping_sub(read_i32(this + COLOUR_CHOICES));
         for index in 0..count.max(0) as u32 {
-            let choice = get_from_memory::<u8>(read(this + EXTRA_BYTES) + index) as u32;
+            let choice = get_from_memory::<u8>(read(this + COLOUR_CHOICES) + index) as u32;
             let set = read(entity_type + TYPE_COLOR_SETS) + index * COLOR_SET_SIZE as u32;
             let colour = read(read(set) + choice * 4);
             write(read(entity_type + TYPE_CURRENT_COLORS) + index * 4, colour);

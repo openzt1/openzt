@@ -21,7 +21,7 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     ztguide::{
         live_support::{self, real},
-        ZTGuide, FIELD_0X298_OFFSET,
+        ZTGuide, HABITAT_SELECTION_DISABLED_OFFSET,
     },
     ztkeeper::unit_offsets,
 };
@@ -38,7 +38,7 @@ fn live_habitats() -> Vec<u32> {
 /// A guide with `+0x298` set to `gate` and the habitats in `assigned` on its assignment list.
 fn fixture(guide_type: u32, assigned: &[u32], gate: u32) -> ZTGuide {
     let guide = live_support::build_standalone_guide(guide_type);
-    save_to_memory(guide.0 + FIELD_0X298_OFFSET, gate);
+    save_to_memory(guide.0 + HABITAT_SELECTION_DISABLED_OFFSET, gate);
     let sentinel: u32 = get_from_memory(guide.0 + unit_offsets::ASSIGNED_HABITATS);
     for habitat in assigned {
         let mut result: u32 = 0;

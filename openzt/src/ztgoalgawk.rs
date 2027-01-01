@@ -85,14 +85,6 @@ const ENTITY_POS: u32 = 0x114;
 const ENTITY_TYPE: u32 = 0x128;
 const ENTITY_FACING_DIR: u32 = 0x12c;
 
-const GUEST_PATH_VEC: u32 = 0x260;
-const GUEST_SPECIES_VEC: u32 = 0x278;
-const GUEST_VA_ENTER_TIME: u32 = 0x298;
-const GUEST_FIELD_2AC: u32 = 0x2ac;
-const GUEST_VA_DIR: u32 = 0x328;
-const GUEST_FIELD_32C: u32 = 0x32c;
-const GUEST_FIELD_334: u32 = 0x334;
-const GUEST_DONE_FLAG_33E: u32 = 0x33e;
 
 const GUEST_TYPE_MIMIC_CHANCE: u32 = 0x2bc;
 const GUEST_TYPE_TEST_FENCE_CHANCE: u32 = 0x2c0;
@@ -104,8 +96,6 @@ const TILE_FENCES: u32 = 0x14;
 const TILE_GRID_POS: u32 = 0x34;
 const TILE_Z: u32 = 0x3c;
 
-const FENCE_HEIGHT_454: u32 = 0x454;
-const FENCE_TAPPABLE_464: u32 = 0x464;
 
 const HABITAT_IS_DEAD_OR_INVALID_2C: u32 = 0x2c;
 const HABITAT_VIEW_TIME_128: u32 = 0x128;
@@ -254,8 +244,8 @@ impl GawkGoal {
         let mut date = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
         let out_ptr = unsafe { ZTGAMEMGR_GET_DATE.hooked()(game_mgr as *const u32, &mut date as *mut FILETIME) };
         let dt = unsafe { *out_ptr };
-        save_to_memory(guest + GUEST_VA_ENTER_TIME, dt.dwLowDateTime);
-        save_to_memory(guest + GUEST_VA_ENTER_TIME + 4, dt.dwHighDateTime);
+        save_to_memory(guest + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE, dt.dwLowDateTime);
+        save_to_memory(guest + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE + 4, dt.dwHighDateTime);
     }
 
     /// `ZTGoalGawk::leftVA()` (`0x0042ea14`).
@@ -267,8 +257,8 @@ impl GawkGoal {
         let game_mgr = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR);
         if game_mgr != 0 {
             let enter_time = FILETIME {
-                dwLowDateTime: get_from_memory::<u32>(guest + GUEST_VA_ENTER_TIME),
-                dwHighDateTime: get_from_memory::<u32>(guest + GUEST_VA_ENTER_TIME + 4),
+                dwLowDateTime: get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE),
+                dwHighDateTime: get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE + 4),
             };
             let mut ago_buf = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
             let ago_ptr =
@@ -325,8 +315,8 @@ impl GawkGoal {
             }
         }
 
-        save_to_memory(guest + GUEST_FIELD_32C, 0u32);
-        save_to_memory(guest + GUEST_VA_DIR, u32::MAX);
+        save_to_memory(guest + crate::ztguest::guest_offsets::VIEWING_AREA, 0u32);
+        save_to_memory(guest + crate::ztguest::guest_offsets::VIEWING_AREA_ID, u32::MAX);
     }
 
     /// `ZTGoalGawk::complete()` (`0x0042e9f9`).
@@ -335,7 +325,7 @@ impl GawkGoal {
         self.as_bf_goal().virtual_clear();
         let guest = self.guest();
         if guest != 0 {
-            save_to_memory(guest + GUEST_DONE_FLAG_33E, 1u8);
+            save_to_memory(guest + crate::ztguest::guest_offsets::STAND_DOWN, 1u8);
         }
     }
 
@@ -355,8 +345,8 @@ impl GawkGoal {
             return false;
         }
         let guest_type = guest_type_if_guest(guest);
-        let vec_begin = get_from_memory::<u32>(guest + GUEST_SPECIES_VEC);
-        let vec_end = get_from_memory::<u32>(guest + GUEST_SPECIES_VEC + 4);
+        let vec_begin = get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::SAVED_IDS);
+        let vec_end = get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::SAVED_IDS + 4);
         let mut idx = (vec_end.wrapping_sub(vec_begin) as i32) >> 2;
         let mimic_kind = loop {
             idx -= 1;
@@ -418,7 +408,7 @@ impl GawkGoal {
             let edge_idx = ((dir as i32) / 2) as u32;
             let fence = get_from_memory::<u32>(tile + TILE_FENCES + edge_idx * 4);
             if fence != 0 && entity_casts_to(fence, RVA_TAG_ZTFENCE) {
-                if entity_casts_to(fence, RVA_TAG_TANKWALL) && get_from_memory::<u8>(fence + FENCE_TAPPABLE_464) != 0 {
+                if entity_casts_to(fence, RVA_TAG_TANKWALL) && get_from_memory::<u8>(fence + crate::zttankwall::HAS_HEIGHT) != 0 {
                     break Some((dir, tile, fence));
                 }
             } else {
@@ -430,7 +420,7 @@ impl GawkGoal {
                     if n_fence != 0
                         && entity_casts_to(n_fence, RVA_TAG_ZTFENCE)
                         && entity_casts_to(n_fence, RVA_TAG_TANKWALL)
-                        && get_from_memory::<u8>(n_fence + FENCE_TAPPABLE_464) != 0
+                        && get_from_memory::<u8>(n_fence + crate::zttankwall::HAS_HEIGHT) != 0
                     {
                         break Some((dir, neighbor, n_fence));
                     }
@@ -448,7 +438,7 @@ impl GawkGoal {
         if wall_tile_z > tile_z.wrapping_add(1) {
             return false;
         }
-        let wall_height = get_from_memory::<i32>(wall + FENCE_HEIGHT_454);
+        let wall_height = get_from_memory::<i32>(wall + crate::zttankwall::WALL_HEIGHT);
         if wall_height.wrapping_add(wall_tile_z) <= tile_z {
             return false;
         }
@@ -520,8 +510,8 @@ impl GawkGoal {
         save_to_memory(guest + ENTITY_FACING_DIR, dir);
         let ok = unsafe { set_bs_new(guest, new_owned_name(BS_TEST_FENCE), 0, 0, 2) };
         let delta = get_from_memory::<i32>(guest_type + GUEST_TYPE_TEST_FENCE_DELTA);
-        let cur = get_from_memory::<i32>(guest + GUEST_FIELD_2AC);
-        save_to_memory(guest + GUEST_FIELD_2AC, cur.wrapping_add(delta));
+        let cur = get_from_memory::<i32>(guest + crate::ztguest::guest_offsets::HAPPINESS_DELTA);
+        save_to_memory(guest + crate::ztguest::guest_offsets::HAPPINESS_DELTA, cur.wrapping_add(delta));
 
         let va = unsafe { ZTGUEST_GET_VIEWING_AREA.hooked()(guest as *const u32) };
         if va != 0 {
@@ -561,8 +551,8 @@ impl GawkGoal {
         if guest == 0 {
             return false;
         }
-        save_to_memory(guest + GUEST_FIELD_32C, 0u32);
-        save_to_memory(guest + GUEST_VA_DIR, u32::MAX);
+        save_to_memory(guest + crate::ztguest::guest_offsets::VIEWING_AREA, 0u32);
+        save_to_memory(guest + crate::ztguest::guest_offsets::VIEWING_AREA_ID, u32::MAX);
 
         if !unsafe { ZTGUEST_FIND_VIEWING_AREA.hooked()(guest as *const u32) } {
             return false;
@@ -572,16 +562,16 @@ impl GawkGoal {
             return true;
         }
 
-        let va_dir = get_from_memory::<u32>(guest + GUEST_VA_DIR);
+        let va_dir = get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::VIEWING_AREA_ID);
         save_to_memory(guest + ENTITY_FACING_DIR, va_dir);
 
         let habitat = guest_get_habitat(guest);
         let va = unsafe { ZTGUEST_GET_VIEWING_AREA.hooked()(guest as *const u32) };
         if habitat == 0 || va == 0 || unsafe { ZTGUEST_SEEN_HABITAT.hooked()(guest as *const u32, habitat as *const u32) } {
             if unsafe { ZTGUEST_SEEN_HABITAT.hooked()(guest as *const u32, habitat as *const u32) } {
-                let path_begin = get_from_memory::<u32>(guest + GUEST_PATH_VEC);
-                save_to_memory(guest + GUEST_PATH_VEC + 4, path_begin);
-                save_to_memory(guest + GUEST_FIELD_334, 0u16);
+                let path_begin = get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::VISITED_SITES);
+                save_to_memory(guest + crate::ztguest::guest_offsets::VISITED_SITES + 4, path_begin);
+                save_to_memory(guest + crate::ztguest::guest_offsets::SITES_VISITED, 0u16);
             }
             return false;
         }
@@ -616,24 +606,24 @@ impl GawkGoal {
         observable_area_species_list(va + VIEWING_AREA_SPECIES_SUBOBJ, species_vec.out_pointer() as u32);
 
         let mut new_count = (species_vec.end().wrapping_sub(species_vec.begin()) as i32) >> 2;
-        let cur_begin = get_from_memory::<u32>(guest + GUEST_SPECIES_VEC);
-        let cur_end = get_from_memory::<u32>(guest + GUEST_SPECIES_VEC + 4);
+        let cur_begin = get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::SAVED_IDS);
+        let cur_end = get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::SAVED_IDS + 4);
         let cur_count = (cur_end.wrapping_sub(cur_begin) as i32) >> 2;
 
         if cur_count + new_count > MAX_RECENT_SPECIES {
             let to_drop = cur_count + new_count - MAX_RECENT_SPECIES;
             if to_drop > cur_count {
-                save_to_memory(guest + GUEST_SPECIES_VEC + 4, cur_begin);
+                save_to_memory(guest + crate::ztguest::guest_offsets::SAVED_IDS + 4, cur_begin);
             } else if to_drop > 0 {
                 let remaining = cur_count - to_drop;
                 for i in 0..remaining {
                     let v = get_from_memory::<u32>(cur_begin + ((i + to_drop) as u32) * 4);
                     save_to_memory(cur_begin + (i as u32) * 4, v);
                 }
-                save_to_memory(guest + GUEST_SPECIES_VEC + 4, cur_begin + (remaining as u32) * 4);
+                save_to_memory(guest + crate::ztguest::guest_offsets::SAVED_IDS + 4, cur_begin + (remaining as u32) * 4);
             }
-            let after_begin = get_from_memory::<u32>(guest + GUEST_SPECIES_VEC);
-            let after_end = get_from_memory::<u32>(guest + GUEST_SPECIES_VEC + 4);
+            let after_begin = get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::SAVED_IDS);
+            let after_end = get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::SAVED_IDS + 4);
             let after_count = (after_end.wrapping_sub(after_begin) as i32) >> 2;
             if new_count + after_count > MAX_RECENT_SPECIES {
                 new_count = MAX_RECENT_SPECIES - after_count;
@@ -642,15 +632,15 @@ impl GawkGoal {
 
         for i in 0..new_count {
             let val = get_from_memory::<u32>(species_vec.begin() + (i as u32) * 4);
-            let vec_end = get_from_memory::<u32>(guest + GUEST_SPECIES_VEC + 4);
-            let vec_cap = get_from_memory::<u32>(guest + GUEST_SPECIES_VEC + 8);
+            let vec_end = get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::SAVED_IDS + 4);
+            let vec_cap = get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::SAVED_IDS + 8);
             if vec_end == vec_cap {
-                crate::std_vectors::word_insert_n(guest + GUEST_SPECIES_VEC, vec_end, &val as *const u32 as u32, 1);
+                crate::std_vectors::word_insert_n(guest + crate::ztguest::guest_offsets::SAVED_IDS, vec_end, &val as *const u32 as u32, 1);
             } else {
                 if vec_end != 0 {
                     save_to_memory(vec_end, val);
                 }
-                save_to_memory(guest + GUEST_SPECIES_VEC + 4, vec_end + 4);
+                save_to_memory(guest + crate::ztguest::guest_offsets::SAVED_IDS + 4, vec_end + 4);
             }
         }
 

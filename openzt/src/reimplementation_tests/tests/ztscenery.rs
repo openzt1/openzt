@@ -659,8 +659,6 @@ pub(crate) fn run_ztscenery_anim_live_test(failure_log: &mut Option<std::fs::Fil
 
 const RUBBLE_TYPE_VTABLE: u32 = 0x0063_073c;
 const ENTITY_COUNTER: u32 = 0x0063_8738;
-const RUBBLE_GROUP: u32 = 0x158;
-const RUBBLE_SOURCE: u32 = 0x15c;
 const WORLD_VTABLE_REMOVE_ENTITY: u32 = 0x1c;
 
 fn world_entities() -> Vec<u32> {
@@ -748,11 +746,11 @@ pub(crate) fn run_ztscenery_rubble_live_test(failure_log: &mut Option<std::fs::F
                 let first_id = created.first().map_or(0, |&piece| word(piece + 0x124));
                 let result = Rubble {
                     // Word 7 is the dither colour (`+0x134`), which no constructor initialises: it holds whatever the allocator left.
-                    pieces: created.iter().map(|&piece| entity_scalars(piece).into_iter().enumerate().map(|(index, value)| match index { 11 => value & 0xff, 7 => 0, _ => value }).chain([word(piece + RUBBLE_SOURCE), word(piece + 0x124).wrapping_sub(first_id)]).collect()).collect(),
+                    pieces: created.iter().map(|&piece| entity_scalars(piece).into_iter().enumerate().map(|(index, value)| match index { 11 => value & 0xff, 7 => 0, _ => value }).chain([word(piece + crate::ztrubble::DEMOLISHED_TYPE), word(piece + 0x124).wrapping_sub(first_id)]).collect()).collect(),
                     group_ids: created
                         .iter()
                         .map(|&piece| {
-                            let group = word(piece + RUBBLE_GROUP);
+                            let group = word(piece + crate::ztrubble::PIECES);
                             if group == 0 { Vec::new() } else { crate::ztrubble::group_ids(group).into_iter().map(|id| id.wrapping_sub(first_id)).collect() }
                         })
                         .collect(),
@@ -776,8 +774,8 @@ pub(crate) fn run_ztscenery_rubble_live_test(failure_log: &mut Option<std::fs::F
                             unsafe { RUBBLE_LOAD.hooked()(piece as *const u32, std::ptr::null(), 0x60) }
                         };
                         io_redirect::end_replay();
-                        let group = word(piece + RUBBLE_GROUP);
-                        (ok, word(piece + RUBBLE_SOURCE), if group == 0 { Vec::new() } else { crate::ztrubble::group_ids(group) })
+                        let group = word(piece + crate::ztrubble::PIECES);
+                        (ok, word(piece + crate::ztrubble::DEMOLISHED_TYPE), if group == 0 { Vec::new() } else { crate::ztrubble::group_ids(group) })
                     });
                     compare(&mut failures, &format!("{label} load of a real save"), loaded[0].clone(), loaded[1].clone());
                 }

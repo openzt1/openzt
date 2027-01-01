@@ -33,7 +33,7 @@ use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_list;
 use crate::zthabitatmgr::intercept::GET_GATE_TILE_IN;
 use crate::ztmegatilemgr::entity_type_matches;
-use crate::ztshow::{self, find_or_insert_pending_script_node, live_support as show_live_support, RUN_CURRENT_ITEM};
+use crate::ztshow::{self, find_or_insert_species_node, live_support as show_live_support, RUN_CURRENT_ITEM};
 use crate::ztshowscriptstate;
 
 const UNIT_IDS: [u32; 2] = [10, 11];
@@ -180,8 +180,8 @@ impl Stage {
         save_to_memory(info + 0x50, schedule.as_ptr() as u32);
         save_to_memory(info + 0x54, schedule.as_ptr() as u32 + 4);
         save_to_memory(info + 0x70, 0x42u16);
-        let node = find_or_insert_pending_script_node(info, UNIT_TYPE).0;
-        let keepers = find_or_insert_pending_script_node(info, KEEPER_TYPE).0;
+        let node = find_or_insert_species_node(info, UNIT_TYPE).0;
+        let keepers = find_or_insert_species_node(info, KEEPER_TYPE).0;
         for entry in [node, keepers] {
             save_to_memory(entry + 0x1e, 0xffffu16);
         }
@@ -220,7 +220,7 @@ impl Stage {
     }
 
     fn set_unit_list(&self, unit_type: u32, ids: &[u32]) {
-        let node = find_or_insert_pending_script_node(self.info, unit_type).0;
+        let node = find_or_insert_species_node(self.info, unit_type).0;
         let sentinel: u32 = get_from_memory(node + 0x18);
         while get_from_memory::<u32>(sentinel) != sentinel {
             let first: u32 = get_from_memory(sentinel);

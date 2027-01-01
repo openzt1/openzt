@@ -1304,8 +1304,6 @@ id=5054
 const GLOBAL_ZTHABITATMGR_RVA: u32 = crate::ztworld::mgr::statics::GLOBAL_ZTHABITATMGR_RVA;
 const BUILDING_TAG_RVA: u32 = 0x0023_8680;
 const FENCE_TAG_RVA: u32 = 0x0023_8660;
-const FENCE_STRENGTH_OFFSET: u32 = 0x15c;
-const FENCE_CONDITION_OFFSET: u32 = 0x160;
 const HABITAT_MGR_NUM_OFFSET: u32 = 0x68;
 const GAME_MGR_FINANCE_MONTH_OFFSET: u32 = 0x10 + 0x14c;
 const GAME_MGR_FINANCE_YEAR_OFFSET: u32 = 0x10 + 0x150;
@@ -1433,13 +1431,13 @@ fn snapshot_begin_scenario(mgr: u32, ret_al: u32, animal_names: &HashSet<Vec<u8>
             ));
         } else if unsafe { entity_type_matches(entity, GUEST_TYPE_TAG_RVA) } {
             guest_dates.push((
-                get_from_memory::<u32>(entity + guest_offsets::DATE),
-                get_from_memory::<u32>(entity + guest_offsets::DATE + 4),
+                get_from_memory::<u32>(entity + guest_offsets::ARRIVAL_DATE),
+                get_from_memory::<u32>(entity + guest_offsets::ARRIVAL_DATE + 4),
             ));
         } else if unsafe { entity_type_matches(entity, FENCE_TAG_RVA) } {
             fence_health.push((
-                get_from_memory::<i32>(entity + FENCE_STRENGTH_OFFSET),
-                get_from_memory::<i32>(entity + FENCE_CONDITION_OFFSET),
+                get_from_memory::<i32>(entity + crate::ztfence::STRENGTH),
+                get_from_memory::<i32>(entity + crate::ztfence::CONDITION),
             ));
         }
     }
@@ -1500,15 +1498,15 @@ pub(crate) fn run_ztscenariomgr_begin_scenario_test(failure_log: &mut Option<std
             save_to_memory(entity + building_offsets::TOTAL_UPKEEP, FIXTURE_BUILDING_UPKEEP);
             building_count += 1;
         } else if unsafe { entity_type_matches(entity, GUEST_TYPE_TAG_RVA) } {
-            save_to_memory(entity + guest_offsets::DATE, FIXTURE_GUEST_DATE.0);
-            save_to_memory(entity + guest_offsets::DATE + 4, FIXTURE_GUEST_DATE.1);
+            save_to_memory(entity + guest_offsets::ARRIVAL_DATE, FIXTURE_GUEST_DATE.0);
+            save_to_memory(entity + guest_offsets::ARRIVAL_DATE + 4, FIXTURE_GUEST_DATE.1);
             guest_count += 1;
         } else if unsafe { entity_type_matches(entity, FENCE_TAG_RVA) } {
-            let strength = get_from_memory::<i32>(entity + FENCE_STRENGTH_OFFSET);
-            let condition = get_from_memory::<i32>(entity + FENCE_CONDITION_OFFSET);
+            let strength = get_from_memory::<i32>(entity + crate::ztfence::STRENGTH);
+            let condition = get_from_memory::<i32>(entity + crate::ztfence::CONDITION);
             if strength > 5 && condition > 1 {
-                save_to_memory(entity + FENCE_STRENGTH_OFFSET, 1i32);
-                save_to_memory(entity + FENCE_CONDITION_OFFSET, 1i32);
+                save_to_memory(entity + crate::ztfence::STRENGTH, 1i32);
+                save_to_memory(entity + crate::ztfence::CONDITION, 1i32);
                 damaged_fence_indices.push(fence_index);
             }
             fence_index += 1;

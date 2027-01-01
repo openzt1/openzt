@@ -53,12 +53,6 @@ const UNIT_FLAG_20D: u32 = 0x20d;
 const UNIT_FIELD_230: u32 = 0x230;
 const UNIT_FLAG_24C: u32 = 0x24c;
 const UNIT_FLAG_25C: u32 = 0x25c;
-const GUEST_HAPPY_2A8: u32 = 0x2a8;
-const GUEST_GUIDE_ID_2E4: u32 = 0x2e4;
-const GUEST_ARRIVED_AT_VA_338: u32 = 0x338;
-const GUEST_FLAG_339: u32 = 0x339;
-const GUEST_PANICKED_33A: u32 = 0x33a;
-const GUEST_PANICKED_33B: u32 = 0x33b;
 
 const TILE_STRIDE: usize = 0x8c;
 const MAP_OFFSET_IN_WORLDMGR: u32 = 0x8;
@@ -735,10 +729,10 @@ pub(crate) fn run_ztgoalguestva_live_test(failure_log: &mut Option<std::fs::File
     for (label, arrived_in, guide_id, entity_ptr, is_guide, guide_goal_id, guide_done) in cases {
         let r = Fixture::new();
         let p = Fixture::new();
-        save_to_memory(r.guest_addr() + GUEST_ARRIVED_AT_VA_338, arrived_in);
-        save_to_memory(p.guest_addr() + GUEST_ARRIVED_AT_VA_338, arrived_in);
-        save_to_memory(r.guest_addr() + GUEST_GUIDE_ID_2E4, guide_id);
-        save_to_memory(p.guest_addr() + GUEST_GUIDE_ID_2E4, guide_id);
+        save_to_memory(r.guest_addr() + crate::ztguest::guest_offsets::TOUR_BONUS_TAKEN, arrived_in);
+        save_to_memory(p.guest_addr() + crate::ztguest::guest_offsets::TOUR_BONUS_TAKEN, arrived_in);
+        save_to_memory(r.guest_addr() + crate::ztguest::guest_offsets::GUIDE_ID, guide_id);
+        save_to_memory(p.guest_addr() + crate::ztguest::guest_offsets::GUIDE_ID, guide_id);
         save_to_memory(guide_addr + UNIT_GOAL_ID_170, guide_goal_id);
         save_to_memory(guide_addr + UNIT_GOAL_DONE_1A8, guide_done);
 
@@ -766,8 +760,8 @@ pub(crate) fn run_ztgoalguestva_live_test(failure_log: &mut Option<std::fs::File
         GuestVAGoal(p.goal_addr()).complete();
         let pc = take_calls();
 
-        let r338 = get_from_memory::<u8>(r.guest_addr() + GUEST_ARRIVED_AT_VA_338);
-        let p338 = get_from_memory::<u8>(p.guest_addr() + GUEST_ARRIVED_AT_VA_338);
+        let r338 = get_from_memory::<u8>(r.guest_addr() + crate::ztguest::guest_offsets::TOUR_BONUS_TAKEN);
+        let p338 = get_from_memory::<u8>(p.guest_addr() + crate::ztguest::guest_offsets::TOUR_BONUS_TAKEN);
         if rc != pc || r338 != p338 {
             failures.push(format!("complete({label}): real=({rc:?},{r338}) port=({pc:?},{p338})"));
         }
@@ -790,8 +784,8 @@ pub(crate) fn run_ztgoalleave_live_test(failure_log: &mut Option<std::fs::File>)
     for (label, panicked) in [("calm", 0u8), ("panicked", 1u8)] {
         let r = Fixture::new();
         let p = Fixture::new();
-        save_to_memory(r.guest_addr() + GUEST_PANICKED_33A, panicked);
-        save_to_memory(p.guest_addr() + GUEST_PANICKED_33A, panicked);
+        save_to_memory(r.guest_addr() + crate::ztguest::guest_offsets::PREDATOR_SEEN, panicked);
+        save_to_memory(p.guest_addr() + crate::ztguest::guest_offsets::PREDATOR_SEEN, panicked);
         save_to_memory(r.guest_addr() + UNIT_FLAG_20D, 1u8);
         save_to_memory(p.guest_addr() + UNIT_FLAG_20D, 1u8);
 
@@ -861,9 +855,9 @@ pub(crate) fn run_ztgoalleave_live_test(failure_log: &mut Option<std::fs::File>)
         for f in [&r, &p] {
             f.set_guest_dest_tile(dx, dy);
             save_to_memory(f.guest_addr() + UNIT_FIELD_230, 0x1111_2222u32);
-            save_to_memory(f.guest_addr() + GUEST_FLAG_339, 1u8);
-            save_to_memory(f.guest_addr() + GUEST_PANICKED_33A, p33a);
-            save_to_memory(f.guest_addr() + GUEST_PANICKED_33B, p33b);
+            save_to_memory(f.guest_addr() + crate::ztguest::guest_offsets::LEAVING_ZOO, 1u8);
+            save_to_memory(f.guest_addr() + crate::ztguest::guest_offsets::PREDATOR_SEEN, p33a);
+            save_to_memory(f.guest_addr() + crate::ztguest::guest_offsets::SCREAMING, p33b);
         }
 
         {
@@ -892,8 +886,8 @@ pub(crate) fn run_ztgoalleave_live_test(failure_log: &mut Option<std::fs::File>)
 
         let r230 = get_from_memory::<u32>(r.guest_addr() + UNIT_FIELD_230);
         let p230 = get_from_memory::<u32>(p.guest_addr() + UNIT_FIELD_230);
-        let r339 = get_from_memory::<u8>(r.guest_addr() + GUEST_FLAG_339);
-        let p339 = get_from_memory::<u8>(p.guest_addr() + GUEST_FLAG_339);
+        let r339 = get_from_memory::<u8>(r.guest_addr() + crate::ztguest::guest_offsets::LEAVING_ZOO);
+        let p339 = get_from_memory::<u8>(p.guest_addr() + crate::ztguest::guest_offsets::LEAVING_ZOO);
         let expected_230 = if (p33a != 0 || p33b != 0) && rr { run_default } else { show_default };
         if rr != pr || rc != pc || r230 != p230 || r339 != p339 || r230 != expected_230 {
             failures.push(format!(
@@ -975,8 +969,8 @@ pub(crate) fn run_ztgoalleave_live_test(failure_log: &mut Option<std::fs::File>)
         let month = 3i32;
         let year = 2i32;
         for f in [&r, &p] {
-            save_to_memory(f.guest_addr() + GUEST_HAPPY_2A8, happy);
-            save_to_memory(f.guest_addr() + GUEST_FLAG_339, 1u8);
+            save_to_memory(f.guest_addr() + crate::ztguest::guest_offsets::HAPPINESS, happy);
+            save_to_memory(f.guest_addr() + crate::ztguest::guest_offsets::LEAVING_ZOO, 1u8);
             save_to_memory(f.guest_addr() + ENTITY_REMOVED_132, 0u8);
         }
 
@@ -1013,8 +1007,8 @@ pub(crate) fn run_ztgoalleave_live_test(failure_log: &mut Option<std::fs::File>)
 
         let r_rem = get_from_memory::<u8>(r.guest_addr() + ENTITY_REMOVED_132);
         let p_rem = get_from_memory::<u8>(p.guest_addr() + ENTITY_REMOVED_132);
-        let r339 = get_from_memory::<u8>(r.guest_addr() + GUEST_FLAG_339);
-        let p339 = get_from_memory::<u8>(p.guest_addr() + GUEST_FLAG_339);
+        let r339 = get_from_memory::<u8>(r.guest_addr() + crate::ztguest::guest_offsets::LEAVING_ZOO);
+        let p339 = get_from_memory::<u8>(p.guest_addr() + crate::ztguest::guest_offsets::LEAVING_ZOO);
 
         if rc != pc || r_rng != p_rng || r_counters != p_counters || r_rem != p_rem || r339 != p339 {
             failures.push(format!(

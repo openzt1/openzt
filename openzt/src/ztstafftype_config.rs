@@ -108,7 +108,6 @@ const HELICOPTER_LOOP_SOUND_NAME: u32 = offset_of!(ZTHelicopterType, loop_sound_
 const HELICOPTER_LOOP_SOUND_ATTEN: u32 = offset_of!(ZTHelicopterType, loop_sound_atten) as u32;
 
 const VTABLE_LOAD_COLOR_REP_INFO: u32 = 0xa0;
-const AI_MGR_PREFS_ENABLED_OFFSET: u32 = 0xf4;
 
 const _: () = {
     assert!(DEFAULT_SUBTYPE == 0x10 && ZT_TYPE == 0x98 && ZT_SUB_TYPE == 0xa4);
@@ -464,7 +463,7 @@ pub(crate) unsafe fn guide_load_global_characteristics(this: u32) -> bool {
 /// type's `+0x128` word becomes `BFIniFile::read("AI", key, current)`. Always true.
 pub(crate) unsafe fn load_ai_prefs_with_key(this: u32, key_rva: u32) -> bool {
     let ai_mgr = read_u32(rva(names::GLOBAL_AI_MGR_RVA));
-    if ai_mgr == 0 || read_u32(ai_mgr + AI_MGR_PREFS_ENABLED_OFFSET) == 0 {
+    if ai_mgr == 0 || read_u32(ai_mgr + crate::ztaimgr::manager::aimgr_offsets::SHOW_AI_INFO) == 0 {
         return true;
     }
     let key = VanillaString::from_bytes(&c_string_bytes(rva(key_rva)));
@@ -793,7 +792,7 @@ pub(crate) mod live_support {
         if ai_mgr == 0 {
             0
         } else {
-            ai_mgr + AI_MGR_PREFS_ENABLED_OFFSET
+            ai_mgr + crate::ztaimgr::manager::aimgr_offsets::SHOW_AI_INFO
         }
     }
 

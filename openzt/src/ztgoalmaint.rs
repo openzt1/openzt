@@ -117,13 +117,6 @@ const MAINT_TYPE_SWEEP_ALL_NEIGHBORS_1F4: u32 = 0x1f4;
 
 const UNIT_FLAG_20E: u32 = 0x20e;
 pub(crate) const MAINT_TARGET_TILE_234: u32 = 0x234;
-const STAFF_SKIP_TILES_BEGIN_27C: u32 = 0x27c;
-const STAFF_SKIP_TILES_END_280: u32 = 0x280;
-const MAINT_CUR_TASK_BIT_294: u32 = 0x294;
-const MAINT_PREV_TASK_BIT_298: u32 = 0x298;
-pub(crate) const MAINT_TASK_FAILED_2A4: u32 = 0x2a4;
-const MAINT_AVAILABLE_TASK_COUNT_2BC: u32 = 0x2bc;
-pub(crate) const MAINT_TASK_2C0: u32 = 0x2c0;
 
 /// `ZTMaintTask` (`0x10` bytes) field offsets.
 const TASK_KIND_0: u32 = 0x0;
@@ -184,8 +177,8 @@ fn tile_dist_sq(tile_a: u32, tile_b: u32) -> i32 {
 }
 
 fn skip_tiles_contains(maint: u32, tile: u32) -> bool {
-    let mut cur = get_from_memory::<u32>(maint + STAFF_SKIP_TILES_BEGIN_27C);
-    let end = get_from_memory::<u32>(maint + STAFF_SKIP_TILES_END_280);
+    let mut cur = get_from_memory::<u32>(maint + crate::ztstaff::staff_offsets::SKIP_TILES_BEGIN);
+    let end = get_from_memory::<u32>(maint + crate::ztstaff::staff_offsets::SKIP_TILES_END);
     while cur != end {
         if get_from_memory::<u32>(cur) == tile {
             return true;
@@ -258,7 +251,7 @@ impl MaintDutiesGoal {
         }
 
         let maint = self.maint();
-        if get_from_memory::<u16>(maint + MAINT_AVAILABLE_TASK_COUNT_2BC) != 0 {
+        if get_from_memory::<u16>(maint + crate::ztmaint::AVAILABLE_TASK_COUNT_OFFSET) != 0 {
             let sentinel = get_from_memory::<u32>(base() + RVA_MAINT_TASK_LIST);
             if sentinel != 0 {
                 let first = get_from_memory::<u32>(sentinel);
@@ -321,10 +314,10 @@ impl MaintDutiesGoal {
 
                     if best_task != 0 {
                         let maint_now = self.maint();
-                        let prev_bit = get_from_memory::<u32>(maint_now + MAINT_CUR_TASK_BIT_294);
-                        save_to_memory(maint_now + MAINT_PREV_TASK_BIT_298, prev_bit);
-                        save_to_memory(maint_now + MAINT_CUR_TASK_BIT_294, best_bit);
-                        save_to_memory(maint_now + MAINT_TASK_FAILED_2A4, 0u8);
+                        let prev_bit = get_from_memory::<u32>(maint_now + crate::ztmaint::CURRENT_TASK_KIND_OFFSET);
+                        save_to_memory(maint_now + crate::ztmaint::PREVIOUS_TASK_KIND_OFFSET, prev_bit);
+                        save_to_memory(maint_now + crate::ztmaint::CURRENT_TASK_KIND_OFFSET, best_bit);
+                        save_to_memory(maint_now + crate::ztmaint::TASK_FAILED_OFFSET, 0u8);
 
                         let sub_kind = get_from_memory::<i32>(best_task + TASK_KIND_0);
                         self.as_bf_goal().virtual_reset_sub_target(sub_kind, 0, 0);
@@ -334,10 +327,10 @@ impl MaintDutiesGoal {
 
                         let prev_worker = get_from_memory::<u32>(best_task + TASK_ASSIGNED_UNIT_8);
                         if prev_worker != 0 {
-                            let prev_task = get_from_memory::<u32>(prev_worker + MAINT_TASK_2C0);
+                            let prev_task = get_from_memory::<u32>(prev_worker + crate::ztmaint::CURRENT_TASK_OFFSET);
                             if prev_task != 0 {
                                 save_to_memory(prev_task + TASK_ASSIGNED_UNIT_8, 0u32);
-                                save_to_memory(prev_worker + MAINT_TASK_2C0, 0u32);
+                                save_to_memory(prev_worker + crate::ztmaint::CURRENT_TASK_OFFSET, 0u32);
                             }
                             call_unit_slot_0(prev_worker, UNIT_SLOT_STOP_174);
                         }
@@ -357,11 +350,11 @@ impl MaintDutiesGoal {
     pub fn set_goal_to_random(self) {
         self.as_bf_goal().virtual_reset(IDLE_GOAL_TYPE, 0, 0);
         save_to_memory(self.maint() + UNIT_FLAG_20E, 0u8);
-        save_to_memory(self.maint() + MAINT_TASK_FAILED_2A4, 0u8);
+        save_to_memory(self.maint() + crate::ztmaint::TASK_FAILED_OFFSET, 0u8);
         let r1 = lcg_next() % 3;
-        save_to_memory(self.maint() + MAINT_CUR_TASK_BIT_294, r1);
+        save_to_memory(self.maint() + crate::ztmaint::CURRENT_TASK_KIND_OFFSET, r1);
         let r2 = lcg_next() % 3;
-        save_to_memory(self.maint() + MAINT_PREV_TASK_BIT_298, r2);
+        save_to_memory(self.maint() + crate::ztmaint::PREVIOUS_TASK_KIND_OFFSET, r2);
     }
 }
 
@@ -463,13 +456,13 @@ impl TrashPileGoal {
         }
 
         unit_set_goal_tile(self.maint(), 0, 1);
-        save_to_memory(self.maint() + MAINT_TASK_FAILED_2A4, 1u8);
+        save_to_memory(self.maint() + crate::ztmaint::TASK_FAILED_OFFSET, 1u8);
         self.as_bf_goal().virtual_clear();
         let maint_now = self.maint();
-        let task = get_from_memory::<u32>(maint_now + MAINT_TASK_2C0);
+        let task = get_from_memory::<u32>(maint_now + crate::ztmaint::CURRENT_TASK_OFFSET);
         if task != 0 {
             save_to_memory(task + TASK_ASSIGNED_UNIT_8, 0u32);
-            save_to_memory(maint_now + MAINT_TASK_2C0, 0u32);
+            save_to_memory(maint_now + crate::ztmaint::CURRENT_TASK_OFFSET, 0u32);
         }
     }
 
@@ -515,7 +508,7 @@ impl SweepTrashGoal {
     /// `ZTGoalSweepTrash::init()` (`0x0052d609`).
     pub fn init(self) -> bool {
         if self.as_bf_goal().virtual_get_goal_tile() == 0 {
-            save_to_memory(self.maint() + MAINT_TASK_FAILED_2A4, 1u8);
+            save_to_memory(self.maint() + crate::ztmaint::TASK_FAILED_OFFSET, 1u8);
             return false;
         }
         let words = VanillaString::new("bSweep").release();
@@ -605,7 +598,7 @@ impl SweepTrashGoal {
     pub fn complete(self) {
         let removed = unsafe { SWEEP_TRASH_REMOVE_TRASH_FROM_GROUND.hooked()(self.0 as *const u32) };
         if !removed {
-            save_to_memory(self.maint() + MAINT_TASK_FAILED_2A4, 1u8);
+            save_to_memory(self.maint() + crate::ztmaint::TASK_FAILED_OFFSET, 1u8);
         }
         unsafe { ZTMAINT_FINISH_TASK.hooked()(self.maint() as *const c_void) };
         self.as_bf_goal().virtual_clear();
@@ -668,7 +661,7 @@ impl EmptyTrashGoal {
             return true;
         }
         // Vanilla builds and immediately discards the stripped debug string "Can't empty trashcan".
-        save_to_memory(self.maint() + MAINT_TASK_FAILED_2A4, 1u8);
+        save_to_memory(self.maint() + crate::ztmaint::TASK_FAILED_OFFSET, 1u8);
         unsafe { ZTMAINT_FINISH_TASK.hooked()(self.maint() as *const c_void) };
         false
     }
@@ -706,7 +699,7 @@ impl EmptyTrashGoal {
     pub fn complete(self) {
         let removed = unsafe { EMPTY_TRASH_REMOVE_TRASH_FROM_CAN.hooked()(self.0 as *const u32) };
         if !removed {
-            save_to_memory(self.maint() + MAINT_TASK_FAILED_2A4, 1u8);
+            save_to_memory(self.maint() + crate::ztmaint::TASK_FAILED_OFFSET, 1u8);
         }
         let tile = self.as_bf_goal().virtual_get_goal_tile();
         // Vanilla passes a null goal tile straight to `trashInTile` and faults; a null tile holds no trash here.

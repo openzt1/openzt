@@ -80,11 +80,6 @@ const ENTITY_TYPE_128: u32 = 0x128;
 const BUILDING_TRASH_19C: u32 = 0x19c;
 
 const MAINT_TARGET_TILE_234: u32 = 0x234;
-const MAINT_INVALID_TILES_BEGIN_27C: u32 = 0x27c;
-const MAINT_INVALID_TILES_END_280: u32 = 0x280;
-const MAINT_INVALID_TILES_CAP_284: u32 = 0x284;
-const MAINT_TASK_FAILED_2A4: u32 = 0x2a4;
-const MAINT_TASK_2C0: u32 = 0x2c0;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -782,14 +777,14 @@ pub fn run_ztgoalzoodoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
             save_to_memory(hab_ptr + HABITAT_IS_OPEN_2C, c.hab_open);
             invalid_buf.fill(0);
             let inv_base = invalid_buf.as_mut_ptr() as u32;
-            save_to_memory(maint_ptr + MAINT_INVALID_TILES_BEGIN_27C, inv_base);
-            save_to_memory(maint_ptr + MAINT_INVALID_TILES_END_280, inv_base);
-            save_to_memory(maint_ptr + MAINT_INVALID_TILES_CAP_284, inv_base + (invalid_buf.len() * 4) as u32);
+            save_to_memory(maint_ptr + crate::ztstaff::staff_offsets::SKIP_TILES_BEGIN, inv_base);
+            save_to_memory(maint_ptr + crate::ztstaff::staff_offsets::SKIP_TILES_END, inv_base);
+            save_to_memory(maint_ptr + crate::ztstaff::staff_offsets::SKIP_TILES_CAPACITY, inv_base + (invalid_buf.len() * 4) as u32);
             save_to_memory(maint_ptr + MAINT_TARGET_TILE_234, c.target_tile);
-            save_to_memory(maint_ptr + MAINT_TASK_FAILED_2A4, 0u8);
+            save_to_memory(maint_ptr + crate::ztmaint::TASK_FAILED_OFFSET, 0u8);
             task_buf.fill(0);
             task_buf[2] = maint_ptr;
-            save_to_memory(maint_ptr + MAINT_TASK_2C0, task_buf.as_mut_ptr() as u32);
+            save_to_memory(maint_ptr + crate::ztmaint::CURRENT_TASK_OFFSET, task_buf.as_mut_ptr() as u32);
 
             unsafe {
                 if is_port {
@@ -798,10 +793,10 @@ pub fn run_ztgoalzoodoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
                     ZOODOO_DECIDE.vanilla()(goal_ptr as *const u32);
                 }
             }
-            let failed_flag = get_from_memory::<u8>(maint_ptr + MAINT_TASK_FAILED_2A4);
-            let cur_task = get_from_memory::<u32>(maint_ptr + MAINT_TASK_2C0);
+            let failed_flag = get_from_memory::<u8>(maint_ptr + crate::ztmaint::TASK_FAILED_OFFSET);
+            let cur_task = get_from_memory::<u32>(maint_ptr + crate::ztmaint::CURRENT_TASK_OFFSET);
             let task_owner = task_buf[2];
-            let inv_end = get_from_memory::<u32>(maint_ptr + MAINT_INVALID_TILES_END_280);
+            let inv_end = get_from_memory::<u32>(maint_ptr + crate::ztstaff::staff_offsets::SKIP_TILES_END);
             let inv_count = ((inv_end - inv_base) / 4) as usize;
             let inv_tiles = invalid_buf[..inv_count].to_vec();
             (take_calls(), failed_flag, cur_task, task_owner, inv_tiles)
@@ -1224,14 +1219,14 @@ pub fn run_ztgoaltrashcan_live_test(failure_log: &mut Option<std::fs::File>) -> 
             set_entity_tile_pos(maint_ptr, 0, 0);
             invalid_buf.fill(0);
             let inv_base = invalid_buf.as_mut_ptr() as u32;
-            save_to_memory(maint_ptr + MAINT_INVALID_TILES_BEGIN_27C, inv_base);
-            save_to_memory(maint_ptr + MAINT_INVALID_TILES_END_280, inv_base);
-            save_to_memory(maint_ptr + MAINT_INVALID_TILES_CAP_284, inv_base + (invalid_buf.len() * 4) as u32);
+            save_to_memory(maint_ptr + crate::ztstaff::staff_offsets::SKIP_TILES_BEGIN, inv_base);
+            save_to_memory(maint_ptr + crate::ztstaff::staff_offsets::SKIP_TILES_END, inv_base);
+            save_to_memory(maint_ptr + crate::ztstaff::staff_offsets::SKIP_TILES_CAPACITY, inv_base + (invalid_buf.len() * 4) as u32);
             save_to_memory(maint_ptr + MAINT_TARGET_TILE_234, c.target_tile);
-            save_to_memory(maint_ptr + MAINT_TASK_FAILED_2A4, 0u8);
+            save_to_memory(maint_ptr + crate::ztmaint::TASK_FAILED_OFFSET, 0u8);
             task_buf.fill(0);
             task_buf[2] = maint_ptr;
-            save_to_memory(maint_ptr + MAINT_TASK_2C0, task_buf.as_mut_ptr() as u32);
+            save_to_memory(maint_ptr + crate::ztmaint::CURRENT_TASK_OFFSET, task_buf.as_mut_ptr() as u32);
             save_to_memory(base() + RVA_MSVC_RNG_SEED, 0x0bad_f00du32);
 
             unsafe {
@@ -1242,11 +1237,11 @@ pub fn run_ztgoaltrashcan_live_test(failure_log: &mut Option<std::fs::File>) -> 
                 }
             }
             save_to_memory(tile_1_1 + 0x4, 0u32);
-            let failed_flag = get_from_memory::<u8>(maint_ptr + MAINT_TASK_FAILED_2A4);
-            let cur_task = get_from_memory::<u32>(maint_ptr + MAINT_TASK_2C0);
+            let failed_flag = get_from_memory::<u8>(maint_ptr + crate::ztmaint::TASK_FAILED_OFFSET);
+            let cur_task = get_from_memory::<u32>(maint_ptr + crate::ztmaint::CURRENT_TASK_OFFSET);
             let task_owner = task_buf[2];
             let rng_after = get_from_memory::<u32>(base() + RVA_MSVC_RNG_SEED);
-            let inv_end = get_from_memory::<u32>(maint_ptr + MAINT_INVALID_TILES_END_280);
+            let inv_end = get_from_memory::<u32>(maint_ptr + crate::ztstaff::staff_offsets::SKIP_TILES_END);
             let inv_count = ((inv_end - inv_base) / 4) as usize;
             let inv_tiles = invalid_buf[..inv_count].to_vec();
             (take_calls(), failed_flag, cur_task, task_owner, rng_after, inv_tiles)

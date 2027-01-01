@@ -122,7 +122,7 @@ pub struct BFEntity { // Full size is 0x154 bytes
     inner_class_ptr: u32,      // 0x128
     rotation: i32,             // 0x12c
     padding_2: [u8; 0xc],      // ----- padding: 28 bytes
-    unknown_flag1: u8,         // 0x13c // isRemoved
+    is_removed: u8,         // 0x13c // isRemoved
     unknown_flag2: u8,         // 0x13d // isRemovedUndo
     unknown_flag3: u8,         // 0x13e
     visible: u8,               // 0x13f

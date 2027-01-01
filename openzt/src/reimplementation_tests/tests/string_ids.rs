@@ -266,7 +266,7 @@ fn build_probes() -> Result<(Vec<Probe>, Vec<Box<dyn Fn()>>), String> {
     probes.push(memory_probe("unit current trick", probes.len(), 2, animal + crate::ztunit::unit_offsets::TRICK_TYPE));
 
     let rubble = create_rubble().ok_or("could not create rubble")?;
-    probes.push(memory_probe("rubble source type", probes.len(), 4, rubble + crate::ztbuilding::rubble::RUBBLE_SOURCE_TYPE_ID));
+    probes.push(memory_probe("rubble source type", probes.len(), 4, rubble + crate::ztrubble::DEMOLISHED_TYPE));
 
     globals().ztthoughtmgr().add_thought(1, guest, 0, 0);
     let index = probes.len();
@@ -292,7 +292,7 @@ fn build_probes() -> Result<(Vec<Probe>, Vec<Box<dyn Fn()>>), String> {
     let (begin, end): (u32, u32) = (get_from_memory(show_info + 0x50), get_from_memory(show_info + 0x54));
     let scheduled = (begin..end).step_by(4).find(|&slot| get_from_memory::<u32>(slot) == placeholder).ok_or("add_show added nothing")?;
     probes.push(memory_probe("show schedule species", probes.len(), 4, scheduled));
-    let (node, _) = crate::ztshow::find_or_insert_pending_script_node(show_info, placeholder);
+    let (node, _) = crate::ztshow::find_or_insert_species_node(show_info, placeholder);
     probes.push(memory_probe("show script map species", probes.len(), 4, node + 0x10));
     probes.push(memory_probe("show current species", probes.len(), 4, show_info + 0x4 + 0x8));
     probes.push(memory_probe("show keeper type", probes.len(), 4, show_info + 0x4 + 0xc));
@@ -318,7 +318,7 @@ fn build_probes() -> Result<(Vec<Probe>, Vec<Box<dyn Fn()>>), String> {
         set: Box::new(move |value| crate::ztshowscriptmgr::live_support::edit_script(script_id, |script| script.script_type = value)),
     });
     script_field(&mut probes, "show script trick", 2, |item, value| item.id = value as u16);
-    script_field(&mut probes, "show script item species", 4, |item, value| item.item_type = value);
+    script_field(&mut probes, "show script item species", 4, |item, value| item.species_type_id = value);
     script_field(&mut probes, "show script item building", 4, |item, value| item.building = value);
     script_field(&mut probes, "show script item help", 4, |item, value| item.normal_help_id = value);
     script_field(&mut probes, "show script item grayed help", 4, |item, value| item.grayed_help_id = value);

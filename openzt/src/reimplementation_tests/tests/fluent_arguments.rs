@@ -46,7 +46,6 @@ const FILES: [(&str, &str); 5] = [
 
 /// `ZTSceneryType::name_id`, what `getNameID` answers for a food type.
 const TYPE_NAME_ID: u32 = 0x104;
-const FOOD_UNITS: u32 = 0x154;
 const ENTITY_NAME: u32 = 0x108;
 const STRING_FULLNESS_BASE: u32 = 0x1932;
 
@@ -130,7 +129,7 @@ fn check_pile_names(entity_type: u32) -> Result<(), String> {
     };
     unsafe { FOOD_CONSTRUCTOR.hooked()(entity as *const u32, entity_type as i32) };
     let built = check("as built");
-    save_to_memory(entity + FOOD_UNITS, 0u32);
+    save_to_memory(entity + crate::ztscenery::FOOD_UNITS, 0u32);
     unsafe { CHANGED_FOOD_VALUE.hooked()(entity as *const u32) };
     let emptied = check("emptied");
     unsafe { DESTRUCTOR_1.hooked()(entity as *const u32) };

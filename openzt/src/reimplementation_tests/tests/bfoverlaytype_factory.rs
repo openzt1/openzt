@@ -34,7 +34,6 @@ use crate::ztambient::{VTABLE_ZTAMBIENT, ZTAMBIENT_SIZE};
 const VTABLE_CREATE_ENTITY: u32 = 0x5c;
 const OVERLAY_CREATE_ENTITY_RVA: u32 = 0x0022_4270;
 const AMBIENT_CREATE_ENTITY_RVA: u32 = 0x000f_c358;
-const AMBIENTS: u32 = 0x15c;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Factory {
@@ -140,7 +139,7 @@ fn check_factory(failures: &mut Vec<String>, label: &str, factory: Factory, enti
             expect(failures, &format!("{label}: {pole} entity type"), get_from_memory::<u32>(entity + ENTITY_TYPE), entity_type);
             expect(failures, &format!("{label}: {pole} vtable"), get_from_memory::<u32>(*entity), factory.vtable());
             if factory == Factory::Ambient {
-                expect(failures, &format!("{label}: {pole} Ambients"), get_from_memory::<u32>(entity + AMBIENTS), 0);
+                expect(failures, &format!("{label}: {pole} Ambients"), get_from_memory::<u32>(entity + crate::ztambient::AMBIENTS), 0);
             }
             expect(failures, &format!("{label}: {pole} entity is new"), seen.insert(*entity), true);
         }

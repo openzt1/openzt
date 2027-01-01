@@ -75,7 +75,7 @@ fn plant_state(guest: ZTGuest, rng: &mut Lcg) {
     for offset in [guest_offsets::HAPPINESS, guest_offsets::HUNGER, guest_offsets::THIRST, guest_offsets::ENERGY, guest_offsets::BATHROOM] {
         save_to_memory(guest.0 + offset, (rng.next() % 140) as i32 - 20);
     }
-    for offset in [0x25cu32, 0x24c, guest_offsets::FLAG_0X336, guest_offsets::FLAG_0X339, guest_offsets::RANDOM_DONE] {
+    for offset in [0x25cu32, 0x24c, guest_offsets::SMELL_NOTICED, guest_offsets::LEAVING_ZOO, guest_offsets::STAND_DOWN] {
         save_to_memory(guest.0 + offset, (rng.next() % 3 == 0) as u8);
     }
 }

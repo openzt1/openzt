@@ -81,7 +81,7 @@ const TYPE_ANIM_FLAGS: u32 = 0x230;
 
 /// `BFEntity` position, and its `vector<byte>` of per-animation-list flags.
 const ENTITY_POS: u32 = 0x114;
-const ENTITY_ANIM_FLAGS: u32 = 0xfc;
+const COLOUR_CHOICES: u32 = 0xfc;
 const UNIT_GOAL: u32 = 0x170;
 
 /// Vtable slots.
@@ -294,11 +294,11 @@ impl ZTBuilding {
 
         let (begin, end) = vector_bounds(building_type + TYPE_ANIM_LISTS);
         let count = (end.wrapping_sub(begin) as i32 / 12) as u32;
-        resize_bytes(self.0 + ENTITY_ANIM_FLAGS, count);
+        resize_bytes(self.0 + COLOUR_CHOICES, count);
         let source = word(building_type + TYPE_ANIM_FLAGS);
         if source != 0 {
             for index in 0..count {
-                let flags: u32 = self.read(ENTITY_ANIM_FLAGS);
+                let flags: u32 = self.read(COLOUR_CHOICES);
                 save_to_memory(flags + index, get_from_memory::<u8>(source + index));
             }
         }
@@ -604,7 +604,7 @@ impl ZTBuilding {
         }
 
         if (versions::LEGACY_FLAGS..versions::LEGACY_FLAGS_END).contains(&version) {
-            let (begin, end) = vector_bounds(self.0 + ENTITY_ANIM_FLAGS);
+            let (begin, end) = vector_bounds(self.0 + COLOUR_CHOICES);
             let length = end.wrapping_sub(begin);
             let mut count = 2u32;
             if version >= versions::LEGACY_FLAG_COUNT {
@@ -613,7 +613,7 @@ impl ZTBuilding {
             for index in 0..count {
                 let mut discarded = 0u32;
                 ok &= if index < length {
-                    read_field(self.read::<u32>(ENTITY_ANIM_FLAGS) + index, 1, file)
+                    read_field(self.read::<u32>(COLOUR_CHOICES) + index, 1, file)
                 } else {
                     read_local(&mut discarded, 1)
                 };

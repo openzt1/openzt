@@ -206,7 +206,7 @@ pub(crate) fn run_ztanimal_leaf_fields_live_test(failure_log: &mut Option<std::f
             save_to_memory(animal.0 + animal_offsets::BREATH, breath_threshold.wrapping_add(rng.signed(2)));
             save_to_memory(animal.0 + TERRAIN_MODE_OFFSET, rng.pick(&[0, 3, 4, 5]));
             save_to_memory(animal.0 + unit_offsets::GOAL_ID, rng.pick(&[0, 1, 0x72, 5]));
-            for offset in [animal_offsets::BOXED, animal_offsets::EGG, animal_offsets::HAS_ESCAPE_INFO, animal_offsets::NOT_SELECTABLE] {
+            for offset in [animal_offsets::BOXED, animal_offsets::EGG, animal_offsets::HAS_ESCAPE_INFO, animal_offsets::DYING] {
                 save_to_memory(animal.0 + offset, rng.pick(&[0, 1]) as u8);
             }
             for offset in [0x39fu32, 0x3a0, 0x3a1, 0x3a5, 0x3a2] {
@@ -224,12 +224,12 @@ pub(crate) fn run_ztanimal_leaf_fields_live_test(failure_log: &mut Option<std::f
             }
         }
 
-        save_to_memory(animal.0 + animal_offsets::PREY_ID, 0x1234u32);
+        save_to_memory(animal.0 + animal_offsets::TARGET_UNIT_ID, 0x1234u32);
         real::clear_prey(animal.0);
-        let after_real: u32 = get_from_memory(animal.0 + animal_offsets::PREY_ID);
-        save_to_memory(animal.0 + animal_offsets::PREY_ID, 0x1234u32);
+        let after_real: u32 = get_from_memory(animal.0 + animal_offsets::TARGET_UNIT_ID);
+        save_to_memory(animal.0 + animal_offsets::TARGET_UNIT_ID, 0x1234u32);
         animal.clear_prey();
-        let after_port: u32 = get_from_memory(animal.0 + animal_offsets::PREY_ID);
+        let after_port: u32 = get_from_memory(animal.0 + animal_offsets::TARGET_UNIT_ID);
         if after_real != 0 || after_port != 0 {
             failures.push(format!("type {ty:#x}: clearPrey left real {after_real:#x}, port {after_port:#x}"));
         }

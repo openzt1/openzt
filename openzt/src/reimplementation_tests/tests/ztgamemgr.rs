@@ -441,9 +441,9 @@ pub(crate) fn run_gamemgr_save_load_test(failure_log: &mut Option<std::fs::File>
 /// `ZTGAMEMGR_UPDATE_SIM` - builds two standalone `ZTGameMgr` instances seeded via
 /// `set_new_game_defaults`, then for a generated `(delta, valid date fields,
 /// elapsed_sim_ticks)` seeds both instances identically (`set_date_bytes`/`set_elapsed_sim_ticks`/
-/// `set_day_changed_flag(false)`) and runs the real `UPDATE_SIM.original()` against one and the
+/// `set_month_changed(false)`) and runs the real `UPDATE_SIM.original()` against one and the
 /// reimplemented `ztgamemgr::ZTGameMgr::update_sim` against the other, comparing the resulting
-/// `date`/`elapsed_sim_ticks`/`day_changed_flag` (via the same accessor methods - real and reimpl
+/// `date`/`elapsed_sim_ticks`/`month_changed` (via the same accessor methods - real and reimpl
 /// memory share the same layout, so `(*real_ptr).date_bytes()` etc. work identically on either
 /// pointer, no separate raw-offset reads needed).
 ///
@@ -569,10 +569,10 @@ pub(crate) fn run_gamemgr_update_sim_test(failure_log: &mut Option<std::fs::File
         unsafe {
             (*real_ptr).set_date_bytes(date_bytes);
             (*real_ptr).set_elapsed_sim_ticks(elapsed_sim_ticks);
-            (*real_ptr).set_day_changed_flag(false);
+            (*real_ptr).set_month_changed(false);
             (*reimpl_ptr).set_date_bytes(date_bytes);
             (*reimpl_ptr).set_elapsed_sim_ticks(elapsed_sim_ticks);
-            (*reimpl_ptr).set_day_changed_flag(false);
+            (*reimpl_ptr).set_month_changed(false);
         }
 
         save_to_memory(dat_006394b8_addr, 0i32);
@@ -581,8 +581,8 @@ pub(crate) fn run_gamemgr_update_sim_test(failure_log: &mut Option<std::fs::File
         save_to_memory(dat_006394b8_addr, 0i32);
         unsafe { (*reimpl_ptr).update_sim(delta) };
 
-        let real_result = unsafe { ((*real_ptr).date_bytes(), (*real_ptr).elapsed_sim_ticks(), (*real_ptr).day_changed_flag()) };
-        let reimpl_result = unsafe { ((*reimpl_ptr).date_bytes(), (*reimpl_ptr).elapsed_sim_ticks(), (*reimpl_ptr).day_changed_flag()) };
+        let real_result = unsafe { ((*real_ptr).date_bytes(), (*real_ptr).elapsed_sim_ticks(), (*real_ptr).month_changed()) };
+        let reimpl_result = unsafe { ((*reimpl_ptr).date_bytes(), (*reimpl_ptr).elapsed_sim_ticks(), (*reimpl_ptr).month_changed()) };
 
         prop_assert_eq!(
             real_result,

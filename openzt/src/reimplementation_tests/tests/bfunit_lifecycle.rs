@@ -403,14 +403,14 @@ pub(crate) fn run_bfunit_save_load_test(failure_log: &mut Option<std::fs::File>)
             fill_containers(source.0, steps, name);
             let seed = case as u32 + 1;
             save_to_memory(source.0 + bfunit_offsets::SPEED, seed * 11);
-            save_to_memory(source.0 + bfunit_offsets::FIELD_200, seed % 2);
+            save_to_memory(source.0 + bfunit_offsets::AI_INFO_SHOWN, seed % 2);
             save_to_memory(source.0 + bfunit_offsets::DESTINATION, [64 * seed as i32 + 3, 130, 16]);
             save_to_memory(source.0 + bfunit_offsets::TRAVEL_DIRECTION, seed % 8);
-            save_to_memory(source.0 + bfunit_offsets::FIELD_204, seed as u8 * 4);
+            save_to_memory(source.0 + bfunit_offsets::GUEST_SPEED_VARIATION, seed as u8 * 4);
             save_to_memory(source.0 + bfunit_offsets::PLACED_AS_ENTITY, seed as u8 % 2);
             save_to_memory(source.0 + bfunit_offsets::VERTICAL_DIRECTION, seed as i32 - 2);
             save_to_memory(source.0 + bfunit_offsets::ANIM_SPEED_PERCENT, 80u16 + seed as u16);
-            for offset in [bfunit_offsets::MOVING, bfunit_offsets::FINISHED, bfunit_offsets::COG_INVALID, bfunit_offsets::FIELD_20F] {
+            for offset in [bfunit_offsets::MOVING, bfunit_offsets::FINISHED, bfunit_offsets::COG_INVALID, bfunit_offsets::TURN_COSTS_EXTRA] {
                 save_to_memory(source.0 + offset, (seed % 2) as u8);
             }
             let label = format!("type {ty:#x} case {case}");

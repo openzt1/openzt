@@ -77,15 +77,51 @@ use crate::{
 pub(crate) const VTABLE_ZTFENCE: u32 = 0x0062_d808;
 pub(crate) const ZTFENCE_SIZE: usize = 0x178;
 
-const GATE_OPEN: u32 = 0x158;
-const GATE_ANIMATING: u32 = 0x159;
-const STRENGTH: u32 = 0x15c;
-const CONDITION: u32 = 0x160;
-const BROKEN: u32 = 0x164;
-const INTERVAL: u32 = 0x168;
-const TIMER: u32 = 0x16c;
-const BREAK_SOUND: u32 = 0x170;
-const SOUND_PLAYING: u32 = 0x174;
+/// The vanilla layout of a `ZTFence`.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct ZTFenceLayout {
+    scenery: crate::ztscenery::ZTSceneryLayout,
+    pub gate_open: u8,
+    pub gate_animating: u8,
+    _gap_15a: [u8; 0x2],
+    pub strength: i32,
+    /// 0 when broken; 500 never deteriorates.
+    pub condition: i32,
+    pub broken: u8,
+    _gap_165: [u8; 0x3],
+    /// Deterioration interval.
+    pub interval: i32,
+    /// Time left until the next condition step.
+    pub timer: i32,
+    pub break_sound: u32,
+    pub sound_playing: u8,
+    _gap_175: [u8; 0x3],
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTFenceLayout>() == 0x178);
+    assert!(std::mem::offset_of!(ZTFenceLayout, gate_open) == 0x158);
+    assert!(std::mem::offset_of!(ZTFenceLayout, gate_animating) == 0x159);
+    assert!(std::mem::offset_of!(ZTFenceLayout, strength) == 0x15c);
+    assert!(std::mem::offset_of!(ZTFenceLayout, condition) == 0x160);
+    assert!(std::mem::offset_of!(ZTFenceLayout, broken) == 0x164);
+    assert!(std::mem::offset_of!(ZTFenceLayout, interval) == 0x168);
+    assert!(std::mem::offset_of!(ZTFenceLayout, timer) == 0x16c);
+    assert!(std::mem::offset_of!(ZTFenceLayout, break_sound) == 0x170);
+    assert!(std::mem::offset_of!(ZTFenceLayout, sound_playing) == 0x174);
+};
+
+pub(crate) const GATE_OPEN: u32 = std::mem::offset_of!(ZTFenceLayout, gate_open) as u32;
+pub(crate) const GATE_ANIMATING: u32 = std::mem::offset_of!(ZTFenceLayout, gate_animating) as u32;
+pub(crate) const STRENGTH: u32 = std::mem::offset_of!(ZTFenceLayout, strength) as u32;
+pub(crate) const CONDITION: u32 = std::mem::offset_of!(ZTFenceLayout, condition) as u32;
+pub(crate) const BROKEN: u32 = std::mem::offset_of!(ZTFenceLayout, broken) as u32;
+pub(crate) const INTERVAL: u32 = std::mem::offset_of!(ZTFenceLayout, interval) as u32;
+pub(crate) const TIMER: u32 = std::mem::offset_of!(ZTFenceLayout, timer) as u32;
+pub(crate) const BREAK_SOUND: u32 = std::mem::offset_of!(ZTFenceLayout, break_sound) as u32;
+pub(crate) const SOUND_PLAYING: u32 = std::mem::offset_of!(ZTFenceLayout, sound_playing) as u32;
 const MIXER: u32 = 0x74;
 /// The mixer's "animation ended" flag.
 const ANIMATION_ENDED: u32 = 0xd5;

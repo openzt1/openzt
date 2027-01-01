@@ -49,15 +49,49 @@ use crate::{
     vanilla_string::{self, c_string_bytes},
 };
 
+/// The vanilla layout of a `BFScenarioMgr`.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct BFScenarioMgrLayout {
+    vtable: u32,
+    _gap_4: [u8; 0x4],
+    pub tree_head: u32,
+    pub tree_count: u32,
+    _gap_10: [u8; 0x4],
+    pub tick: u32,
+    pub config: [u32; 3],
+    /// Scenario file path string.
+    pub path: [u32; 3],
+    /// Non-zero while a scenario is running.
+    pub state: u32,
+    pub goals: [u32; 3],
+    _gap_40: [u8; 0xc],
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<BFScenarioMgrLayout>() == 0x4c);
+    assert!(std::mem::offset_of!(BFScenarioMgrLayout, tree_head) == 0x8);
+    assert!(std::mem::offset_of!(BFScenarioMgrLayout, tree_count) == 0xc);
+    assert!(std::mem::offset_of!(BFScenarioMgrLayout, tick) == 0x14);
+    assert!(std::mem::offset_of!(BFScenarioMgrLayout, config) == 0x18);
+    assert!(std::mem::offset_of!(BFScenarioMgrLayout, path) == 0x24);
+    assert!(std::mem::offset_of!(BFScenarioMgrLayout, state) == 0x30);
+    assert!(std::mem::offset_of!(BFScenarioMgrLayout, goals) == 0x34);
+};
+
 /// Field offsets of a `BFScenarioMgr`.
 pub(crate) mod mgr_offsets {
-    pub const TREE_HEAD: u32 = 0x08;
-    pub const TREE_COUNT: u32 = 0x0c;
-    pub const TICK: u32 = 0x14;
-    pub const CONFIG: u32 = 0x18;
-    pub const PATH: u32 = 0x24;
-    pub const STATE: u32 = 0x30;
-    pub const GOALS: u32 = 0x34;
+    use super::BFScenarioMgrLayout;
+    use std::mem::offset_of;
+
+    pub const TREE_HEAD: u32 = offset_of!(BFScenarioMgrLayout, tree_head) as u32;
+    pub const TREE_COUNT: u32 = offset_of!(BFScenarioMgrLayout, tree_count) as u32;
+    pub const TICK: u32 = offset_of!(BFScenarioMgrLayout, tick) as u32;
+    pub const CONFIG: u32 = offset_of!(BFScenarioMgrLayout, config) as u32;
+    pub const PATH: u32 = offset_of!(BFScenarioMgrLayout, path) as u32;
+    pub const STATE: u32 = offset_of!(BFScenarioMgrLayout, state) as u32;
+    pub const GOALS: u32 = offset_of!(BFScenarioMgrLayout, goals) as u32;
 }
 
 /// Field offsets of a scenario tree node (red-black tree node: links first, then the `map` entry).

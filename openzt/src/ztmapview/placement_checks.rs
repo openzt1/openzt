@@ -184,8 +184,8 @@ pub(crate) fn check_fence_placement(map_view: u32, fence: u32, tile: u32, tile_x
                                         virtual_method::<unsafe extern "thiscall" fn(u32, *mut [i32; 3]) -> *const [i32; 3]>(ent, 0x98)(ent, &mut pfp2)
                                     };
                                     let pfp2 = get_from_memory::<[i32; 3]>(pfp2_ptr as u32);
-                                    let fx: i32 = get_from_memory(fence + 0x114);
-                                    let fy: i32 = get_from_memory(fence + 0x118);
+                                    let fx: i32 = get_from_memory(fence + crate::ztunit::unit_offsets::POS_X);
+                                    let fy: i32 = get_from_memory(fence + crate::ztunit::unit_offsets::POS_Y);
                                     let ex: i32 = get_from_memory(ent + 0x114);
                                     let ey: i32 = get_from_memory(ent + 0x118);
                                     let bx = i32::from(fx > ex);

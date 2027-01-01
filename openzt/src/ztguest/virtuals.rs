@@ -41,7 +41,6 @@ const GOAL: u32 = 0x170;
 /// The position within the target tile, and that tile.
 const TARGET_SUBPOSITION: u32 = 0x214;
 const TARGET_TILE: u32 = 0x244;
-const RETURN_BUILDING_STRING: u32 = 0x288;
 /// The goals a guest uses a building with.
 const BUILDING_GOALS: [u32; 3] = [0x68, 0x69, 0x6a];
 const TILE_QUADRANTS: u32 = 0x4;
@@ -89,7 +88,7 @@ pub(crate) fn get_path_away_from_target(this: u32) -> bool {
 
 /// `ZTGuest::setReturnBuildingString(string)` (`0x596e27`).
 pub(crate) fn set_return_building_string(this: u32, string: u32) {
-    vanilla_string::assign(this + RETURN_BUILDING_STRING, string);
+    vanilla_string::assign(this + crate::ztguest::guest_offsets::RETURN_BUILDING_STRING, string);
 }
 
 fn c_string_bytes(address: u32) -> &'static [u8] {

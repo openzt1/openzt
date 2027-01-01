@@ -73,23 +73,71 @@ pub(crate) const ZTTANKFILTER_SIZE: usize = 0x1a8;
 /// Class tag (RVA) the entity type's `isCastClass` takes to test for a tank filter type.
 pub const TANK_FILTER_TYPE_TAG_RVA: u32 = 0x0023_87a0;
 
-const FACING_TILE: u32 = 0x158;
-const HEALTH: u32 = 0x15c;
-const DECAY_TIMER: u32 = 0x160;
-const FILTER_TIMER: u32 = 0x164;
-const UPKEEP_LAST_MONTH: u32 = 0x168;
-const UPKEEP_THIS_MONTH: u32 = 0x16c;
-const UPKEEP_TOTAL: u32 = 0x170;
-const PURCHASE_DATE: u32 = 0x178;
-const SERVICE_DATE: u32 = 0x180;
-const AGE_MONTHS: u32 = 0x188;
-const DATE_TIMER: u32 = 0x18c;
-const SWITCHED_OFF: u32 = 0x190;
-const HEALTHY_SOUND: u32 = 0x194;
-const DECAYED_SOUND: u32 = 0x198;
-const BUBBLES_TYPE: u32 = 0x19c;
-const BUBBLES_ID: u32 = 0x1a0;
-const BUBBLES_TIMER: u32 = 0x1a4;
+/// The vanilla layout of a `ZTTankFilter`.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct ZTTankFilterLayout {
+    scenery: crate::ztscenery::ZTSceneryLayout,
+    pub facing_tile: u32,
+    pub health: i32,
+    pub decay_timer: i32,
+    pub filter_timer: i32,
+    pub upkeep_last_month: i32,
+    pub upkeep_this_month: i32,
+    pub upkeep_total: i32,
+    _gap_174: [u8; 0x4],
+    pub purchase_date: [u32; 2],
+    pub service_date: [u32; 2],
+    pub age_months: i32,
+    pub date_timer: i32,
+    pub switched_off: u8,
+    _gap_191: [u8; 0x3],
+    pub healthy_sound: u32,
+    pub decayed_sound: u32,
+    pub bubbles_type: u32,
+    pub bubbles_id: u32,
+    pub bubbles_timer: i32,
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTTankFilterLayout>() == 0x1a8);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, facing_tile) == 0x158);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, health) == 0x15c);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, decay_timer) == 0x160);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, filter_timer) == 0x164);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, upkeep_last_month) == 0x168);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, upkeep_this_month) == 0x16c);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, upkeep_total) == 0x170);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, purchase_date) == 0x178);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, service_date) == 0x180);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, age_months) == 0x188);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, date_timer) == 0x18c);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, switched_off) == 0x190);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, healthy_sound) == 0x194);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, decayed_sound) == 0x198);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, bubbles_type) == 0x19c);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, bubbles_id) == 0x1a0);
+    assert!(std::mem::offset_of!(ZTTankFilterLayout, bubbles_timer) == 0x1a4);
+};
+
+pub(crate) const FACING_TILE: u32 = std::mem::offset_of!(ZTTankFilterLayout, facing_tile) as u32;
+pub(crate) const HEALTH: u32 = std::mem::offset_of!(ZTTankFilterLayout, health) as u32;
+pub(crate) const DECAY_TIMER: u32 = std::mem::offset_of!(ZTTankFilterLayout, decay_timer) as u32;
+pub(crate) const FILTER_TIMER: u32 = std::mem::offset_of!(ZTTankFilterLayout, filter_timer) as u32;
+pub(crate) const UPKEEP_LAST_MONTH: u32 = std::mem::offset_of!(ZTTankFilterLayout, upkeep_last_month) as u32;
+pub(crate) const UPKEEP_THIS_MONTH: u32 = std::mem::offset_of!(ZTTankFilterLayout, upkeep_this_month) as u32;
+pub(crate) const UPKEEP_TOTAL: u32 = std::mem::offset_of!(ZTTankFilterLayout, upkeep_total) as u32;
+pub(crate) const PURCHASE_DATE: u32 = std::mem::offset_of!(ZTTankFilterLayout, purchase_date) as u32;
+pub(crate) const SERVICE_DATE: u32 = std::mem::offset_of!(ZTTankFilterLayout, service_date) as u32;
+pub(crate) const AGE_MONTHS: u32 = std::mem::offset_of!(ZTTankFilterLayout, age_months) as u32;
+pub(crate) const DATE_TIMER: u32 = std::mem::offset_of!(ZTTankFilterLayout, date_timer) as u32;
+pub(crate) const SWITCHED_OFF: u32 = std::mem::offset_of!(ZTTankFilterLayout, switched_off) as u32;
+pub(crate) const HEALTHY_SOUND: u32 = std::mem::offset_of!(ZTTankFilterLayout, healthy_sound) as u32;
+pub(crate) const DECAYED_SOUND: u32 = std::mem::offset_of!(ZTTankFilterLayout, decayed_sound) as u32;
+pub(crate) const BUBBLES_TYPE: u32 = std::mem::offset_of!(ZTTankFilterLayout, bubbles_type) as u32;
+pub(crate) const BUBBLES_ID: u32 = std::mem::offset_of!(ZTTankFilterLayout, bubbles_id) as u32;
+pub(crate) const BUBBLES_TIMER: u32 = std::mem::offset_of!(ZTTankFilterLayout, bubbles_timer) as u32;
 
 const TYPE_STARTING_HEALTH: u32 = 0x168;
 const TYPE_DECAYED_HEALTH: u32 = 0x16c;

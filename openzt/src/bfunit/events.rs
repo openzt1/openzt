@@ -27,10 +27,6 @@ const ENTITY_SELECTED: u32 = 0x141;
 /// The source tag a unit's event requests carry.
 const UNIT_EVENT_SOURCE_TAG: u32 = 0x55;
 
-/// The event interface inside `ZTAIMgr`.
-const AIMGR_EVENTS: u32 = 0x8;
-/// A manager word that is non-zero while AI information can be toggled on selected units.
-const AIMGR_AI_INFO_ENABLED: u32 = 0x104;
 const EVENTS_SLOT_SEND_EVENT: u32 = 0x4;
 const EVENTS_SLOT_GET_EVENTS: u32 = 0xc;
 
@@ -43,7 +39,7 @@ type SendEvent = unsafe extern "thiscall" fn(u32, u16, u32, u8, u32, u8, u32, u1
 /// `ZTAIMgr`'s event interface, or `None` without a manager.
 fn ai_events() -> Option<u32> {
     let manager: u32 = get_from_memory(GLOBAL_ZTAIMGR);
-    (manager != 0).then(|| manager + AIMGR_EVENTS)
+    (manager != 0).then(|| manager + crate::ztaimgr::manager::aimgr_offsets::LISTENER)
 }
 
 /// The arguments of `sendEvent`.
@@ -95,7 +91,7 @@ impl BFUnit {
 
     /// `BFUnit::getAIInfoOn` (`0x0043358f`).
     pub fn get_ai_info_on(self) -> u32 {
-        self.read(bfunit_offsets::FIELD_200)
+        self.read(bfunit_offsets::AI_INFO_SHOWN)
     }
 
     /// `BFUnit::setSelected(selected)` (`0x004ee4a4`): stores the flag and, while the manager allows it, toggles the
@@ -103,12 +99,12 @@ impl BFUnit {
     pub fn set_selected(self, selected: bool) {
         self.write(ENTITY_SELECTED, u8::from(selected));
         let manager: u32 = get_from_memory(GLOBAL_ZTAIMGR);
-        if manager == 0 || get_from_memory::<u32>(manager + AIMGR_AI_INFO_ENABLED) == 0 || !unsafe { entity_type_matches(self.0, UNIT_TYPE_TAG_RVA) } {
+        if manager == 0 || get_from_memory::<u32>(manager + crate::ztaimgr::manager::aimgr_offsets::SHOW_SELECTED) == 0 || !unsafe { entity_type_matches(self.0, UNIT_TYPE_TAG_RVA) } {
             return;
         }
         let shown = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(self.0, SLOT_GET_AI_INFO_ON) };
         let on = u32::from(unsafe { shown(self.0) } == 0);
-        self.write(bfunit_offsets::FIELD_200, on);
+        self.write(bfunit_offsets::AI_INFO_SHOWN, on);
     }
 }
 

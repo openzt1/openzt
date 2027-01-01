@@ -71,15 +71,9 @@ const BUILDING_TAG_RVA: u32 = 0x0023_8680;
 const BUILDING_BYTES: u32 = 0x1a0;
 const BUILDING_TRASH: u32 = 0x19c;
 
-const KEEPER_FOOD_CATEGORY: u32 = 0x2a4;
-const ANIMAL_HEALTH: u32 = 0x2b8;
 const ANIMAL_BYTES: u32 = 0x3b8;
 const GUEST_BYTES: u32 = 0x348;
-const GUEST_HAPPINESS: u32 = 0x2a8;
-const GUEST_VA_ENTER_TIME: u32 = 0x298;
-const GUEST_VIEWING_DIRECTION: u32 = 0x328;
 const FILTER_BYTES: u32 = 0x1a8;
-const FILTER_HEALTH: u32 = 0x15c;
 const GAME_MGR_ENDOWMENT_THRESHOLD: u32 = 0x148;
 const GAME_MGR_ENDOWMENT_CHANCE: u32 = 0x158;
 
@@ -326,7 +320,7 @@ pub(crate) fn run_ztgoal_world_food_live_test(failure_log: &mut Option<std::fs::
             &[],
             &mut || {
                 let fixture = unit_with_goal(Kind::Keeper, tile, &ztgoalputtingfood::CONSTRUCTOR, 2, 0, tile)?;
-                save_to_memory(fixture.unit + KEEPER_FOOD_CATEGORY, category);
+                save_to_memory(fixture.unit + crate::ztkeeper::FOOD_TYPE_TO_LEAVE_OFFSET, category);
                 Ok(fixture)
             },
             &mut |fixture, _| call(&ztgoalputtingfood::COMPLETE, fixture.goal),
@@ -472,7 +466,7 @@ pub(crate) fn run_ztgoal_world_heal_live_test(failure_log: &mut Option<std::fs::
             &[],
             &mut || {
                 let animal = spawn(entity_type, tile)?;
-                save_to_memory(animal + ANIMAL_HEALTH, 1i32);
+                save_to_memory(animal + crate::ztanimal::animal_offsets::HEALTH, 1i32);
                 let target: u32 = get_from_memory(animal + ENTITY_ID);
                 let mut fixture = unit_with_goal(Kind::Keeper, tile, &ztgoalhealinganimal::CONSTRUCTOR, 4, target, tile)?;
                 fixture.spawned.push(animal);
@@ -513,7 +507,7 @@ fn donation_spots(limit: usize) -> Result<Vec<(u32, u32)>, String> {
     // Guests look into an exhibit from a tile outside it.
     for (tile, direction) in everywhere.into_iter().flat_map(|tile| (0..8u32).map(move |direction| (tile, direction))) {
         put_on_tile(probe, tile);
-        save_to_memory(probe + GUEST_VIEWING_DIRECTION, direction);
+        save_to_memory(probe + crate::ztguest::guest_offsets::VIEWING_AREA_ID, direction);
         let viewer = crate::ztguest::ZTGuest(probe);
         if viewer.viewing_area() != 0 {
             reached[0] += 1;
@@ -590,10 +584,10 @@ pub(crate) fn run_ztgoal_world_donation_live_test(failure_log: &mut Option<std::
                 &[],
                 &mut || {
                     let guest = stand(Kind::Guest, tile)?;
-                    save_to_memory(guest + GUEST_VIEWING_DIRECTION, direction);
+                    save_to_memory(guest + crate::ztguest::guest_offsets::VIEWING_AREA_ID, direction);
                     let entered = game_time().saturating_sub(looked_for);
-                    save_to_memory(guest + GUEST_VA_ENTER_TIME, entered as u32);
-                    save_to_memory(guest + GUEST_VA_ENTER_TIME + 4, (entered >> 32) as u32);
+                    save_to_memory(guest + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE, entered as u32);
+                    save_to_memory(guest + crate::ztguest::guest_offsets::VIEWING_AREA_ENTRY_DATE + 4, (entered >> 32) as u32);
                     Ok(Fixture { unit: guest, kind: Some(Kind::Guest), goal: goal(&ztgoalgawk::CONSTRUCTOR, guest, 112), ..Fixture::default() })
                 },
                 &mut |fixture, _| call(&ztgoalgawk::LEFT_VA, fixture.goal),
@@ -636,7 +630,7 @@ pub(crate) fn run_ztgoal_world_tank_live_test(failure_log: &mut Option<std::fs::
                 &label,
                 &[Region::new("filter", filter, FILTER_BYTES)],
                 &mut || {
-                    save_to_memory(filter + FILTER_HEALTH, worn);
+                    save_to_memory(filter + crate::zttankfilter::HEALTH, worn);
                     unit_with_goal(Kind::Maint, tile, &ztgoalfixfilter::CONSTRUCTOR, 0x1b, 0, tile)
                 },
                 &mut |fixture, _| call(&ztgoalfixfilter::COMPLETE, fixture.goal),
@@ -817,7 +811,7 @@ pub(crate) fn run_ztgoal_world_leaving_live_test(failure_log: &mut Option<std::f
                 save_to_memory(game_mgr + GAME_MGR_ENDOWMENT_THRESHOLD, 10i32);
                 save_to_memory(game_mgr + GAME_MGR_ENDOWMENT_CHANCE, chance);
                 let guest = spawn(guest_type, tile)?;
-                save_to_memory(guest + GUEST_HAPPINESS, happiness);
+                save_to_memory(guest + crate::ztguest::guest_offsets::HAPPINESS, happiness);
                 Ok(Fixture {
                     unit: guest,
                     kind: Some(Kind::Guest),
@@ -890,12 +884,8 @@ fn with_module<R>(port: bool, module: &str, body: impl FnOnce() -> R) -> R {
     result
 }
 
-const ANIMAL_MATE_ID: u32 = 0x2e8;
 const ANIMAL_AVOID_IDS: [u32; 2] = [0x2ec, 0x2f0];
 const TYPE_GENDER_NAME: u32 = 0xa4;
-const ANIMAL_BIRTH_COUNTDOWN: u32 = 0x328;
-const ANIMAL_MATING_TICKS: u32 = 0x330;
-const ANIMAL_DEATH_TIMER: u32 = 0x34c;
 const TYPE_BIRTH_PERCENT: u32 = 0x278;
 const TYPE_TICKS_LIMIT: u32 = 0x27c;
 const TYPE_LITTER: u32 = 0x284;
@@ -934,11 +924,11 @@ pub(crate) fn run_ztgoal_world_mating_live_test(failure_log: &mut Option<std::fs
             let litter: i32 = get_from_memory(entity_type + TYPE_LITTER);
             save_to_memory(entity_type + TYPE_LITTER, litter.clamp(1, 2));
             save_to_memory(entity_type + TYPE_HAPPINESS_LIMIT, i32::MIN);
-            save_to_memory(animal + ANIMAL_MATING_TICKS, get_from_memory::<i32>(entity_type + TYPE_TICKS_LIMIT));
-            save_to_memory(animal + ANIMAL_BIRTH_COUNTDOWN, 0i32);
-            save_to_memory(animal + ANIMAL_DEATH_TIMER, 1i32 << 30);
+            save_to_memory(animal + crate::ztanimal::animal_offsets::REPRODUCTION_COOLDOWN, get_from_memory::<i32>(entity_type + TYPE_TICKS_LIMIT));
+            save_to_memory(animal + crate::ztanimal::animal_offsets::REPRODUCE_COUNTDOWN, 0i32);
+            save_to_memory(animal + crate::ztanimal::animal_offsets::DEATH_COUNTDOWN, 1i32 << 30);
             for &other in &neighbours {
-                save_to_memory(other + ANIMAL_MATE_ID, 0u32);
+                save_to_memory(other + crate::ztanimal::animal_offsets::MATE_ID, 0u32);
                 for avoid in ANIMAL_AVOID_IDS {
                     save_to_memory(other + avoid, 0u32);
                 }

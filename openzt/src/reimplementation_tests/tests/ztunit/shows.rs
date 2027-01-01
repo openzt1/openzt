@@ -363,7 +363,7 @@ pub(crate) fn run_ztunit_shows_live_test(failure_log: &mut Option<std::fs::File>
             for flag in [0u8, 1] {
                 for &show in &ids {
                     for unit in twins.both() {
-                        save_to_memory(unit.0 + unit_offsets::SHOW_FLAG_B, flag);
+                        save_to_memory(unit.0 + unit_offsets::DUE_BACK_FROM_SHOW, flag);
                         save_to_memory(unit.0 + unit_offsets::SHOW_INFO_ID, show);
                     }
                     IS_SHOW_UNIT.store(is_show_unit, Ordering::SeqCst);
@@ -523,8 +523,8 @@ pub(crate) fn run_ztunit_shows_live_test(failure_log: &mut Option<std::fs::File>
             *EVENTS.lock().unwrap() = script.clone();
             for unit in twins.both() {
                 save_to_memory(unit.0 + unit_offsets::ENTITY_ID, 0x4242u32);
-                save_to_memory(unit.0 + unit_offsets::SHOW_FLAG_A, 0u8);
-                save_to_memory(unit.0 + unit_offsets::SHOW_FLAG_B, 7u8);
+                save_to_memory(unit.0 + unit_offsets::DUE_AT_SHOW, 0u8);
+                save_to_memory(unit.0 + unit_offsets::DUE_BACK_FROM_SHOW, 7u8);
             }
             let bytes = script.len() as u32 * EVENT_SIZE;
             let (real_state, port_state) = (state_block(0), state_block(0));

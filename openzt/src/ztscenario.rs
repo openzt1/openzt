@@ -20,7 +20,7 @@ pub(crate) mod ztscenariomgr;
 
 use crate::globals::globals;
 use crate::util::{ftol_low32, get_from_memory, save_to_memory};
-use crate::ztshow::{collect_pending_script_nodes, find_or_insert_pending_script_node, find_pending_script_node};
+use crate::ztshow::{collect_species_nodes, find_or_insert_species_node, find_species_node};
 use crate::ztshowmgr::ztshowmgr::lock_show_store;
 use crate::ztshowscriptmgr;
 
@@ -41,7 +41,7 @@ fn registered_shows() -> Vec<u32> {
 fn scripted_unit_type_count(show: u32) -> i32 {
     let header = get_from_memory::<u32>(show + SHOW_UNIT_TYPE_MAP_OFFSET);
     let mut nodes = Vec::new();
-    collect_pending_script_nodes(get_from_memory::<u32>(header + 4), &mut nodes);
+    collect_species_nodes(get_from_memory::<u32>(header + 4), &mut nodes);
     nodes.into_iter().filter(|&node| !matches!(get_from_memory::<u16>(node + 0x1c), 0 | 0xffff)).count().max(1) as i32
 }
 
@@ -84,7 +84,7 @@ pub(super) fn eval_show_income(goal: u32) -> i32 {
             show_total(show, ruleb)
         } else {
             let header = get_from_memory::<u32>(show + SHOW_UNIT_TYPE_MAP_OFFSET);
-            find_pending_script_node(header, unit_type as u32).and_then(|node| show_unit_type_value(show, node, ruleb))
+            find_species_node(header, unit_type as u32).and_then(|node| show_unit_type_value(show, node, ruleb))
         };
         if let Some(value) = value {
             sum += value;
@@ -108,7 +108,7 @@ pub(super) fn eval_show_tricks(goal: u32) -> i32 {
     let min_tricks = get_from_memory::<i32>(goal + GOAL_ARGB_OFFSET);
     let mut count = 0;
     for show in registered_shows() {
-        let (node, was_inserted) = find_or_insert_pending_script_node(show, unit_type);
+        let (node, was_inserted) = find_or_insert_species_node(show, unit_type);
         if was_inserted {
             initialise_unit_type_node(node);
         }

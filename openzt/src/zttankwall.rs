@@ -68,14 +68,64 @@ use crate::{
 pub(crate) const VTABLE_ZTTANKWALL: u32 = 0x0062_dbc0;
 pub(crate) const ZTTANKWALL_SIZE: usize = 0x474;
 
+/// The vanilla layout of a `ZTTankWall`.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct ZTTankWallLayout {
+    fence: crate::ztfence::ZTFenceLayout,
+    pub mixer_bottom: [u8; 0x68],
+    pub mixer_middle: [u8; 0x68],
+    pub mixer_top: [u8; 0x68],
+    pub mixer_top_back: [u8; 0x68],
+    pub mixer_ladder: [u8; 0x68],
+    pub mixer_platform: [u8; 0x68],
+    pub mixer_portal: [u8; 0x68],
+    pub is_portal: u8,
+    pub portal_open: u8,
+    pub portal_animating: u8,
+    _gap_453: [u8; 0x1],
+    pub wall_height: u32,
+    pub draw_records: [u32; 3],
+    pub has_height: u8,
+    pub unknown_465: u8,
+    pub combined_connector: u8,
+    _gap_467: [u8; 0x1],
+    pub edge_variant: u32,
+    pub close_sound: u32,
+    pub open_sound: u32,
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTTankWallLayout>() == 0x474);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, mixer_bottom) == 0x178);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, mixer_middle) == 0x1e0);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, mixer_top) == 0x248);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, mixer_top_back) == 0x2b0);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, mixer_ladder) == 0x318);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, mixer_platform) == 0x380);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, mixer_portal) == 0x3e8);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, is_portal) == 0x450);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, portal_open) == 0x451);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, portal_animating) == 0x452);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, wall_height) == 0x454);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, draw_records) == 0x458);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, has_height) == 0x464);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, unknown_465) == 0x465);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, combined_connector) == 0x466);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, edge_variant) == 0x468);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, close_sound) == 0x46c);
+    assert!(std::mem::offset_of!(ZTTankWallLayout, open_sound) == 0x470);
+};
+
 /// The seven mixers, in construction order, and what each draws.
-const MIXER_BOTTOM: u32 = 0x178;
-const MIXER_MIDDLE: u32 = 0x1e0;
-const MIXER_TOP: u32 = 0x248;
-const MIXER_TOP_BACK: u32 = 0x2b0;
-const MIXER_LADDER: u32 = 0x318;
-const MIXER_PLATFORM: u32 = 0x380;
-const MIXER_PORTAL: u32 = 0x3e8;
+pub(crate) const MIXER_BOTTOM: u32 = std::mem::offset_of!(ZTTankWallLayout, mixer_bottom) as u32;
+pub(crate) const MIXER_MIDDLE: u32 = std::mem::offset_of!(ZTTankWallLayout, mixer_middle) as u32;
+pub(crate) const MIXER_TOP: u32 = std::mem::offset_of!(ZTTankWallLayout, mixer_top) as u32;
+pub(crate) const MIXER_TOP_BACK: u32 = std::mem::offset_of!(ZTTankWallLayout, mixer_top_back) as u32;
+pub(crate) const MIXER_LADDER: u32 = std::mem::offset_of!(ZTTankWallLayout, mixer_ladder) as u32;
+pub(crate) const MIXER_PLATFORM: u32 = std::mem::offset_of!(ZTTankWallLayout, mixer_platform) as u32;
+pub(crate) const MIXER_PORTAL: u32 = std::mem::offset_of!(ZTTankWallLayout, mixer_portal) as u32;
 const MIXERS: [u32; 7] = [MIXER_BOTTOM, MIXER_MIDDLE, MIXER_TOP, MIXER_TOP_BACK, MIXER_LADDER, MIXER_PLATFORM, MIXER_PORTAL];
 /// A mixer's virtual position (three words).
 const MIXER_VIRTUAL_POSITION: u32 = 0x40;
@@ -83,19 +133,19 @@ const PLATFORM_VIRTUAL_POSITION: u32 = MIXER_PLATFORM + MIXER_VIRTUAL_POSITION;
 /// A mixer's "animation ended" flag.
 const MIXER_ANIMATION_ENDED: u32 = 0x61;
 
-const IS_PORTAL_FIELD: u32 = 0x450;
-const PORTAL_OPEN: u32 = 0x451;
-const PORTAL_ANIMATING: u32 = 0x452;
-const WALL_HEIGHT: u32 = 0x454;
-const DRAW_BEGIN: u32 = 0x458;
-const DRAW_END: u32 = 0x45c;
-const DRAW_CAPACITY: u32 = 0x460;
-const HAS_HEIGHT: u32 = 0x464;
-const FLAG_465: u32 = 0x465;
-const COMBINED_CONNECTOR: u32 = 0x466;
-const EDGE_VARIANT: u32 = 0x468;
-const CLOSE_SOUND: u32 = 0x46c;
-const OPEN_SOUND: u32 = 0x470;
+pub(crate) const IS_PORTAL_FIELD: u32 = std::mem::offset_of!(ZTTankWallLayout, is_portal) as u32;
+pub(crate) const PORTAL_OPEN: u32 = std::mem::offset_of!(ZTTankWallLayout, portal_open) as u32;
+pub(crate) const PORTAL_ANIMATING: u32 = std::mem::offset_of!(ZTTankWallLayout, portal_animating) as u32;
+pub(crate) const WALL_HEIGHT: u32 = std::mem::offset_of!(ZTTankWallLayout, wall_height) as u32;
+pub(crate) const DRAW_BEGIN: u32 = std::mem::offset_of!(ZTTankWallLayout, draw_records) as u32;
+pub(crate) const DRAW_END: u32 = std::mem::offset_of!(ZTTankWallLayout, draw_records) as u32 + 4;
+pub(crate) const DRAW_CAPACITY: u32 = std::mem::offset_of!(ZTTankWallLayout, draw_records) as u32 + 8;
+pub(crate) const HAS_HEIGHT: u32 = std::mem::offset_of!(ZTTankWallLayout, has_height) as u32;
+pub(crate) const FLAG_465: u32 = std::mem::offset_of!(ZTTankWallLayout, unknown_465) as u32;
+pub(crate) const COMBINED_CONNECTOR: u32 = std::mem::offset_of!(ZTTankWallLayout, combined_connector) as u32;
+pub(crate) const EDGE_VARIANT: u32 = std::mem::offset_of!(ZTTankWallLayout, edge_variant) as u32;
+pub(crate) const CLOSE_SOUND: u32 = std::mem::offset_of!(ZTTankWallLayout, close_sound) as u32;
+pub(crate) const OPEN_SOUND: u32 = std::mem::offset_of!(ZTTankWallLayout, open_sound) as u32;
 /// A draw record is a position followed by its mixer.
 const DRAW_RECORD_MIXER: u32 = 0xc;
 const DRAW_RECORD_SIZE: u32 = 0x10;

@@ -120,16 +120,12 @@ const ANIMAL_GOING_TO_SHOW_24F: u32 = 0x24f;
 const ANIMAL_RETURNING_FROM_SHOW_250: u32 = 0x250;
 const ANIMAL_SHOW_STAGE_252: u32 = 0x252;
 const ANIMAL_SHOW_ID_254: u32 = 0x254;
-const ANIMAL_TRICK_FOOD_TILE_38C: u32 = 0x38c;
 
 const HABITAT_IS_SHOW_FLAG_04: u32 = 0x4;
 const HABITAT_TILES_HEAD_40: u32 = 0x40;
 const HABITAT_NAME_CSTR_154: u32 = 0x154;
 const HABITAT_TANK_DEPTH_188: u32 = 0x188;
 
-const SHOW_INFO_SHOW_04: u32 = 0x4;
-const SHOW_INFO_ID_70: u32 = 0x70;
-const SHOW_INFO_TANK_A0: u32 = 0xa0;
 
 /// UI message string IDs for portal failure notifications.
 const MSG_PORTAL_FAILED: u32 = 0x2afc;
@@ -349,7 +345,7 @@ impl GoToShowGoal {
         };
         let mut show_tank: u32 = 0;
         if show_info != 0 {
-            show_tank = get_from_memory::<u32>(show_info + SHOW_INFO_TANK_A0);
+            show_tank = get_from_memory::<u32>(show_info + crate::ztshow::layout::info_offsets::HABITAT);
             let cur_hab = unit_get_habitat(self.animal());
             if show_tank != 0 && cur_hab != 0 {
                 if cur_hab == show_tank {
@@ -646,7 +642,7 @@ impl ConductShowGoal {
             ZTHABITAT_ADD_SHOW_UNIT.hooked()(hab as *const u32, self.keeper());
         }
         let show_info = get_from_memory::<u32>(hab + HABITAT_IS_SHOW_FLAG_04);
-        let show_id = if show_info == 0 { 0u16 } else { get_from_memory::<u16>(show_info + SHOW_INFO_ID_70) };
+        let show_id = if show_info == 0 { 0u16 } else { get_from_memory::<u16>(show_info + crate::ztshow::layout::info_offsets::ID) };
         save_to_memory(self.keeper() + ANIMAL_SHOW_ID_254, show_id);
         true
     }
@@ -683,7 +679,7 @@ impl ConductShowGoal {
         }
         let keeper_show_id = get_from_memory::<u16>(self.keeper() + ANIMAL_SHOW_ID_254);
         let hab_show_info = get_from_memory::<u32>(hab + HABITAT_IS_SHOW_FLAG_04);
-        let hab_show_id = if hab_show_info == 0 { 0u16 } else { get_from_memory::<u16>(hab_show_info + SHOW_INFO_ID_70) };
+        let hab_show_id = if hab_show_info == 0 { 0u16 } else { get_from_memory::<u16>(hab_show_info + crate::ztshow::layout::info_offsets::ID) };
         if hab_show_id != keeper_show_id {
             self.as_bf_goal().virtual_set_done(true);
             return;
@@ -756,7 +752,7 @@ impl TrickFoodGoal {
             if has_path {
                 let moved = unsafe { BFUNIT_GO_TO_DEST_MOVING.hooked()(self.animal() as *const u32, false, 0) };
                 if moved {
-                    save_to_memory(self.animal() + ANIMAL_TRICK_FOOD_TILE_38C, gate_tile);
+                    save_to_memory(self.animal() + crate::ztanimal::animal_offsets::EAT_CONTEXT, gate_tile);
                     // Vanilla builds and discards "Going to get trick food"; omitted.
                     return;
                 }
@@ -786,7 +782,7 @@ impl TrickFoodGoal {
             let entity_id = get_from_memory::<u32>(self.animal() + ENTITY_ID_124);
             unsafe {
                 ZTSHOW_DO_KEEPER_EVENT.hooked()(
-                    (show_info + SHOW_INFO_SHOW_04) as *const u32,
+                    (show_info + crate::ztshow::layout::info_offsets::SHOW) as *const u32,
                     KEEPER_EVENT_TRICK_FOOD,
                     entity_id,
                 );

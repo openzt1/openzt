@@ -37,8 +37,6 @@ const ENTITY_BS_NAME: u32 = 0x54;
 const ENTITY_POS: u32 = 0x114;
 const ENTITY_TYPE: u32 = 0x128;
 const UNIT_FLAG_20C: u32 = 0x20c;
-const GUIDE_GUEST_LIST_HEAD_294: u32 = 0x294;
-const GUIDE_RELEASED_NEARBY_2A0: u32 = 0x2a0;
 
 const VA_TILES_BEGIN_40: u32 = 0x40;
 const VA_TILES_END_44: u32 = 0x44;
@@ -308,7 +306,7 @@ impl GuideFixture {
         guide_buf[0] = guide_vtable.as_ptr() as u32;
         let guide_addr = guide_buf.as_mut_ptr() as u32;
         save_to_memory(guide_addr + ENTITY_TYPE, type_buf.as_ptr() as u32);
-        save_to_memory(guide_addr + GUIDE_GUEST_LIST_HEAD_294, head_addr);
+        save_to_memory(guide_addr + crate::ztguide::FOLLOWERS_OFFSET, head_addr);
 
         let goal_addr = goal_buf.as_mut_ptr() as u32;
         goal_buf[0] = goal_vtable.as_ptr() as u32;
@@ -530,8 +528,8 @@ pub fn run_ztgoalguideva_live_test(failure_log: &mut Option<std::fs::File>) -> b
         let mut p = GuideFixture::new();
         r.set_pos(96, 96); // tile (1, 1)
         p.set_pos(96, 96);
-        save_to_memory(r.guide_addr() + GUIDE_RELEASED_NEARBY_2A0, flag_2a0);
-        save_to_memory(p.guide_addr() + GUIDE_RELEASED_NEARBY_2A0, flag_2a0);
+        save_to_memory(r.guide_addr() + crate::ztguide::VIEWING_AREA_INFORMED_OFFSET, flag_2a0);
+        save_to_memory(p.guide_addr() + crate::ztguide::VIEWING_AREA_INFORMED_OFFSET, flag_2a0);
         save_to_memory(r.guide_addr() + UNIT_FLAG_20C, flag_20c);
         save_to_memory(p.guide_addr() + UNIT_FLAG_20C, flag_20c);
         let goal_tile = if match_tile { map.tile_addr(1, 1) } else { map.tile_addr(2, 2) };
@@ -552,8 +550,8 @@ pub fn run_ztgoalguideva_live_test(failure_log: &mut Option<std::fs::File>) -> b
         GuideVAGoal(p.goal_addr()).check_done();
         let p_calls = take_calls();
 
-        let r_2a0 = get_from_memory::<u8>(r.guide_addr() + GUIDE_RELEASED_NEARBY_2A0);
-        let p_2a0 = get_from_memory::<u8>(p.guide_addr() + GUIDE_RELEASED_NEARBY_2A0);
+        let r_2a0 = get_from_memory::<u8>(r.guide_addr() + crate::ztguide::VIEWING_AREA_INFORMED_OFFSET);
+        let p_2a0 = get_from_memory::<u8>(p.guide_addr() + crate::ztguide::VIEWING_AREA_INFORMED_OFFSET);
         if r_calls != p_calls || r_2a0 != p_2a0 {
             failures.push(format!("checkDone::{case} mismatch: calls {r_calls:?} vs {p_calls:?}, 2a0 {r_2a0} vs {p_2a0}"));
         }

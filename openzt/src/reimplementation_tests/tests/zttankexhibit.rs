@@ -1237,15 +1237,13 @@ pub(crate) fn run_tankexhibit_entity_scans_match_real_live_test(failure_log: &mu
 
 const TANK_WALL_IDS_OFFSET: u32 = 0x178;
 const TANK_FILTER_ID_OFFSET: u32 = 0x1b0;
-const WALL_HEIGHT_OFFSET: u32 = 0x454;
-const WALL_HEIGHT_FLAG_OFFSET: u32 = 0x464;
 const WALL_HEIGHT_SENTINEL: i32 = 99;
 
 fn wall_states_for(ids: &[u32]) -> Vec<(i32, u8)> {
     ids.iter()
         .map(|&id| resolve_entity(id))
         .filter(|&wall| wall != 0)
-        .map(|wall| (get_from_memory::<i32>(wall + WALL_HEIGHT_OFFSET), get_from_memory::<u8>(wall + WALL_HEIGHT_FLAG_OFFSET)))
+        .map(|wall| (get_from_memory::<i32>(wall + crate::zttankwall::WALL_HEIGHT), get_from_memory::<u8>(wall + crate::zttankwall::HAS_HEIGHT)))
         .collect()
 }
 
@@ -1776,15 +1774,13 @@ pub(crate) fn run_tankexhibit_set_is_show_exhibit_on_show_tanks_matches_real_liv
     finish_test(&label, failures, failure_log)
 }
 
-/// `ZTTankWall`'s fence variant: `0` left edge, `1` right edge, `2` middle, `3` both edges.
-const WALL_FENCE_VARIANT_OFFSET: u32 = 0x468;
 
 fn wall_fence_types(tank_ptr: u32) -> Vec<u32> {
     read_id_vector(tank_ptr + TANK_WALL_IDS_OFFSET)
         .into_iter()
         .map(resolve_entity)
         .filter(|&wall| wall != 0)
-        .map(|wall| get_from_memory::<u32>(wall + WALL_FENCE_VARIANT_OFFSET))
+        .map(|wall| get_from_memory::<u32>(wall + crate::zttankwall::EDGE_VARIANT))
         .collect()
 }
 

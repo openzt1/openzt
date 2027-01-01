@@ -70,8 +70,6 @@ const ENTITY_BS_NAME: u32 = 0x54;
 const ENTITY_TYPE: u32 = 0x128;
 
 const UNIT_FLAG_20C: u32 = 0x20c;
-const GUIDE_GUEST_LIST_HEAD_294: u32 = 0x294;
-const GUIDE_RELEASED_NEARBY_2A0: u32 = 0x2a0;
 
 const VA_TILES_BEGIN_40: u32 = 0x40;
 const VA_TILES_END_44: u32 = 0x44;
@@ -143,14 +141,14 @@ impl GuideVAGoal {
         if guide == 0 {
             return;
         }
-        if get_from_memory::<u8>(guide + GUIDE_RELEASED_NEARBY_2A0) == 0
+        if get_from_memory::<u8>(guide + crate::ztguide::VIEWING_AREA_INFORMED_OFFSET) == 0
             && get_from_memory::<u8>(guide + UNIT_FLAG_20C) != 0
         {
             unsafe { ZTGUIDE_RELEASE_GUESTS.hooked()(guide as *const u32, 100) };
             let guide = self.guide();
             unsafe { ZTGUIDE_TRIGGER_NEARBY_GUESTS.hooked()(guide as *const u32) };
             let guide = self.guide();
-            save_to_memory(guide + GUIDE_RELEASED_NEARBY_2A0, 1u8);
+            save_to_memory(guide + crate::ztguide::VIEWING_AREA_INFORMED_OFFSET, 1u8);
         }
         let goal_tile = self.as_bf_goal().virtual_get_goal_tile();
         let guide = self.guide();
@@ -219,7 +217,7 @@ impl GuideVAGoal {
         if guide == 0 {
             return;
         }
-        let head = get_from_memory::<u32>(guide + GUIDE_GUEST_LIST_HEAD_294);
+        let head = get_from_memory::<u32>(guide + crate::ztguide::FOLLOWERS_OFFSET);
         if head != 0 {
             let mut cur = get_from_memory::<u32>(head);
             let mut count: i32 = 0;

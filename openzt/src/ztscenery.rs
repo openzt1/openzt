@@ -64,7 +64,7 @@ use crate::{
     vanilla_string::{self, c_string_bytes, object_bytes, VanillaString},
     ztbuilding::{
         lifecycle::offset_in_tile,
-        rubble::{group_push, new_group, piece_positions, rubble_name, rubble_types, RUBBLE_GROUP, RUBBLE_SOURCE_TYPE_ID},
+        rubble::{group_push, new_group, piece_positions, rubble_name, rubble_types},
         tick::with_link_vector,
     },
     ztmegatilemgr::entity_type_matches,
@@ -73,7 +73,21 @@ use crate::{
 pub(crate) const VTABLE_ZTSCENERY: u32 = 0x0062_d950;
 pub(crate) const ZTSCENERY_SIZE: usize = 0x158;
 
-const FOOD_UNITS: u32 = 0x154;
+/// The vanilla layout of a `ZTScenery`.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct ZTSceneryLayout {
+    entity: crate::ztworld::entity::BFEntity,
+    pub food_units: i32,
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTSceneryLayout>() == 0x158);
+    assert!(std::mem::offset_of!(ZTSceneryLayout, food_units) == 0x154);
+};
+
+pub(crate) const FOOD_UNITS: u32 = std::mem::offset_of!(ZTSceneryLayout, food_units) as u32;
 const DEAD_ANIM: u32 = 0x11;
 const HEIGHT_ABOVE_TERRAIN: u32 = 0x120;
 const VIRTUAL_Z: u32 = 0xbc;
@@ -851,8 +865,8 @@ pub(crate) unsafe fn turn_to_rubble(this: u32) {
             }
             let set_name: unsafe extern "thiscall" fn(u32, *const u32) = virtual_method(rubble, VTABLE_SET_NAME);
             set_name(rubble, name.as_ptr());
-            save_to_memory(rubble + RUBBLE_GROUP, group);
-            save_to_memory(rubble + RUBBLE_SOURCE_TYPE_ID, source_type_id);
+            save_to_memory(rubble + crate::ztrubble::PIECES, group);
+            save_to_memory(rubble + crate::ztrubble::DEMOLISHED_TYPE, source_type_id);
             PLAY_EXPLOSION_ANIMATION.hooked()(rubble as *const u32);
             group_push(group, word(rubble + ENTITY_ID));
             if first_of_column {

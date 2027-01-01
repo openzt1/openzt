@@ -57,14 +57,6 @@ mod guest_fields {
     /// A guide's destination tile.
     pub const GUIDE_DESTINATION: u32 = 0x180;
     pub const BUILDING: u32 = 0x244;
-    pub const GUIDE_ID: u32 = 0x2e4;
-    pub const FOLLOWING: u32 = 0x337;
-    pub const FOLLOW_PENDING: u32 = 0x338;
-    pub const LEAVING: u32 = 0x339;
-    pub const SCREAMING: u32 = 0x33b;
-    pub const VIEWING_AREA_DIRECTION: u32 = 0x328;
-    pub const VIEWING_AREA: u32 = 0x32c;
-    pub const HAPPINESS_DELTA: u32 = 0x2ac;
     pub const VISIBLE: u32 = 0x13f;
     /// The animation name `{begin, end}` the unit is playing.
     pub const ANIMATION_BEGIN: u32 = 0x54;
@@ -89,7 +81,6 @@ const GOAL_FOLLOWING: u32 = 0x76;
 const DIRECT_PATH_ODDS: u32 = 10;
 /// Happiness range an animal must be in to be "overjoyed".
 const OVERJOYED_RANGE: std::ops::RangeInclusive<i32> = 0x51..=0x64;
-const ANIMAL_HAPPINESS: u32 = 0x2a8;
 const THOUGHT_OVERJOYED_ANIMALS: u32 = 0x2772;
 const SICK_ANIMATION: &[u8; 6] = b"bSick\0";
 const HABITAT_IS_EXHIBIT: u32 = 0x2c;
@@ -167,14 +158,14 @@ impl ZTGuest {
                 let row: u32 = get_from_memory(columns.wrapping_add(x.wrapping_mul(12)));
                 let area: u32 = get_from_memory(row.wrapping_add(4).wrapping_add(direction.wrapping_add(y.wrapping_mul(VIEWING_AREA_ROW_WORDS)).wrapping_mul(4)));
                 if area != 0 && unsafe { HAS_OA.hooked()(area as *const u32) } {
-                    self.write(guest_fields::VIEWING_AREA, area);
-                    self.write(guest_fields::VIEWING_AREA_DIRECTION, direction);
+                    self.write(crate::ztguest::guest_offsets::VIEWING_AREA, area);
+                    self.write(crate::ztguest::guest_offsets::VIEWING_AREA_ID, direction);
                     return true;
                 }
             }
         }
-        self.write(guest_fields::VIEWING_AREA, 0u32);
-        self.write(guest_fields::VIEWING_AREA_DIRECTION, direction);
+        self.write(crate::ztguest::guest_offsets::VIEWING_AREA, 0u32);
+        self.write(crate::ztguest::guest_offsets::VIEWING_AREA_ID, direction);
         false
     }
 
@@ -227,7 +218,7 @@ impl ZTGuest {
             return;
         }
         let guide_id: u32 = get_from_memory(guide + guest_fields::ENTITY_ID);
-        if self.read::<u8>(guest_fields::FOLLOWING) != 0 && self.read::<u32>(guest_fields::GUIDE_ID) != guide_id {
+        if self.read::<u8>(crate::ztguest::guest_offsets::FOLLOWING_FLAG) != 0 && self.read::<u32>(crate::ztguest::guest_offsets::GUIDE_ID) != guide_id {
             return;
         }
         if low_byte_bool(call_slot_0(self.0, viewing_slots::IS_DOING_SOMETHING)) || low_byte_bool(call_slot_0(self.0, viewing_slots::HAS_PRESSING_NEED)) {
@@ -254,13 +245,13 @@ impl ZTGuest {
             return;
         }
         call_slot_2(self.0, viewing_slots::SET_TARGET_TILE, target, 1);
-        if self.read::<u32>(guest_fields::GUIDE_ID) != guide_id {
+        if self.read::<u32>(crate::ztguest::guest_offsets::GUIDE_ID) != guide_id {
             let own_id: u32 = self.read(guest_fields::ENTITY_ID);
-            self.write(guest_fields::GUIDE_ID, guide_id);
+            self.write(crate::ztguest::guest_offsets::GUIDE_ID, guide_id);
             unsafe { GUIDE_ADD_GUEST.hooked()(guide as *const u32, own_id as i32) };
         }
-        self.write(guest_fields::FOLLOWING, 1u8);
-        self.write(guest_fields::FOLLOW_PENDING, 0u8);
+        self.write(crate::ztguest::guest_offsets::FOLLOWING_FLAG, 1u8);
+        self.write(crate::ztguest::guest_offsets::TOUR_BONUS_TAKEN, 0u8);
     }
 
     /// `ZTGuest::viewNearbyExhibit` (`0x005a07bc`): a guest facing a non-exhibit habitat picks (by a `rand` draw) one
@@ -282,7 +273,7 @@ impl ZTGuest {
         let mut chosen = 0;
         for index in 0..count {
             let animal: u32 = get_from_memory(begin + index * 4);
-            if OVERJOYED_RANGE.contains(&get_from_memory::<i32>(animal + ANIMAL_HAPPINESS)) {
+            if OVERJOYED_RANGE.contains(&get_from_memory::<i32>(animal + crate::ztanimal::animal_offsets::HAPPINESS)) {
                 chosen = animal;
                 if index >= roll {
                     break;
@@ -294,8 +285,8 @@ impl ZTGuest {
         }
         let guest_type = self.guest_type();
         if guest_type != 0 {
-            let delta: i32 = self.read(guest_fields::HAPPINESS_DELTA);
-            self.write(guest_fields::HAPPINESS_DELTA, delta.wrapping_add(get_from_memory::<i32>(guest_type + OVERJOYED_BONUS_TYPE_OFFSET)));
+            let delta: i32 = self.read(crate::ztguest::guest_offsets::HAPPINESS_DELTA);
+            self.write(crate::ztguest::guest_offsets::HAPPINESS_DELTA, delta.wrapping_add(get_from_memory::<i32>(guest_type + OVERJOYED_BONUS_TYPE_OFFSET)));
         }
         self.thought(THOUGHT_OVERJOYED_ANIMALS, chosen);
     }
@@ -324,9 +315,9 @@ impl ZTGuest {
     /// `ZTGuest::runScreaming` (`0x006191f9`): marks the guest screaming (`+0x33b`) and, off the water, leaving
     /// (`+0x339`).
     pub fn run_screaming(self) {
-        self.write(guest_fields::SCREAMING, 1u8);
+        self.write(crate::ztguest::guest_offsets::SCREAMING, 1u8);
         if !self.is_on_water() {
-            self.write(guest_fields::LEAVING, 1u8);
+            self.write(crate::ztguest::guest_offsets::LEAVING_ZOO, 1u8);
         }
     }
 

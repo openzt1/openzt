@@ -50,20 +50,46 @@ pub const HELICOPTER_VTABLE_RVA: u32 = 0x0022_f0b4;
 /// Class tag (RVA) the entity type's `isCastClass` takes to test for a helicopter type (`DAT_00638790`).
 pub const HELICOPTER_TYPE_TAG_RVA: u32 = 0x0023_8790;
 
+/// The vanilla layout of a `ZTHelicopter`.
+#[repr(C)]
+#[allow(dead_code)]
+pub struct ZTHelicopterLayout {
+    staff: crate::ztstaff::ZTStaffLayout,
+    /// Id of the helibase building, 0 for none.
+    pub helibase: u32,
+    /// Flight mode, 0 when landed.
+    pub mode: u32,
+    pub heading: i32,
+    pub sound: u32,
+    pub sound_fading: u32,
+    pub fade_position: i32,
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTHelicopterLayout>() == HELICOPTER_SIZE as usize);
+    assert!(std::mem::offset_of!(ZTHelicopterLayout, helibase) == 0x294);
+    assert!(std::mem::offset_of!(ZTHelicopterLayout, mode) == 0x298);
+    assert!(std::mem::offset_of!(ZTHelicopterLayout, heading) == 0x29c);
+    assert!(std::mem::offset_of!(ZTHelicopterLayout, sound) == 0x2a0);
+    assert!(std::mem::offset_of!(ZTHelicopterLayout, sound_fading) == 0x2a4);
+    assert!(std::mem::offset_of!(ZTHelicopterLayout, fade_position) == 0x2a8);
+};
+
 /// Offsets of the `ZTHelicopter` fields, from the start of the unit.
 pub mod heli_offsets {
     /// Id of the helibase building the helicopter belongs to, `0` for none (`getHelibase` on macOS). Saved first.
-    pub const HELIBASE: u32 = 0x294;
+    pub const HELIBASE: u32 = std::mem::offset_of!(super::ZTHelicopterLayout, helibase) as u32;
     /// Flight mode: `0` landed or spinning down, non-zero flying. `setMode` writes it; saved second.
-    pub const MODE: u32 = 0x298;
+    pub const MODE: u32 = std::mem::offset_of!(super::ZTHelicopterLayout, mode) as u32;
     /// A heading `getNextPos` writes out; `-1` after `initStatusVars`. Saved third.
-    pub const HEADING: u32 = 0x29c;
+    pub const HEADING: u32 = std::mem::offset_of!(super::ZTHelicopterLayout, heading) as u32;
     /// The rotor `SNDSound*`, `0` while no loop is playing.
-    pub const SOUND: u32 = 0x2a0;
+    pub const SOUND: u32 = std::mem::offset_of!(super::ZTHelicopterLayout, sound) as u32;
     /// Byte set while the rotor sound is fading.
-    pub const SOUND_FADING: u32 = 0x2a4;
+    pub const SOUND_FADING: u32 = std::mem::offset_of!(super::ZTHelicopterLayout, sound_fading) as u32;
     /// Position in the rotor fade, `0..=4000` ms.
-    pub const FADE_POSITION: u32 = 0x2a8;
+    pub const FADE_POSITION: u32 = std::mem::offset_of!(super::ZTHelicopterLayout, fade_position) as u32;
 }
 
 /// `GLOBAL_ZTWorldMgr` as an RVA from the `zoo.exe` base; its `BFMap` starts at `+0x8`.

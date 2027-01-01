@@ -82,9 +82,6 @@ const MAPVIEW_SHOW_HILITE_HAB: u32 = 0x518;
 const ENTITY_WORLD_POS: u32 = 0x114;
 const ENTITY_TYPE: u32 = 0x128;
 const ENTITY_ROTATION: u32 = 0x12c;
-const HELI_BASE_ID: u32 = 0x294;
-const ANIMAL_EGG: u32 = 0x395;
-const ANIMAL_NAME_STR: u32 = 0x26c;
 const SCENERY_TYPE_AUTOROTATE: u32 = 0x12d;
 const ANIMAL_TYPE_LAYS_EGGS: u32 = 0x404;
 const TANK_WATER_LEVEL: u32 = 0x188;
@@ -423,7 +420,7 @@ pub(crate) fn handle_left_button_up(map_view: u32, flags: u32, x: i32, y: i32) -
                 if !entity_is(hl, CAST_HELICOPTER_RVA) {
                     return 0;
                 }
-                let base_id: i32 = get_from_memory(hl + HELI_BASE_ID);
+                let base_id: i32 = get_from_memory(hl + crate::zthelicopter::heli_offsets::HELIBASE);
                 let helibase = if base_id == 0 {
                     0
                 } else {
@@ -475,7 +472,7 @@ pub(crate) fn handle_left_button_up(map_view: u32, flags: u32, x: i32, y: i32) -
         let new_sel: u32 = get_from_memory(map_view + MAPVIEW_SELECTED);
         if new_sel != 0 {
             let etype: u32 = get_from_memory(new_sel + ENTITY_TYPE);
-            if etype != 0 && !(is_cast_class(etype, CAST_ANIMAL_RVA) && get_from_memory::<u8>(new_sel + ANIMAL_EGG) != 0) {
+            if etype != 0 && !(is_cast_class(etype, CAST_ANIMAL_RVA) && get_from_memory::<u8>(new_sel + crate::ztanimal::animal_offsets::EGG) != 0) {
                 let sound = unsafe { bfentitytype::find_sound(etype, base + PLACESOUND_RVA) };
                 if sound != 0 {
                     let play: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(sound, 0x2c) };
@@ -549,7 +546,7 @@ pub(crate) fn handle_left_button_up(map_view: u32, flags: u32, x: i32, y: i32) -
                         any_placed = true;
                         last_placed_pos = get_from_memory(placed + ENTITY_WORLD_POS);
                         save_to_memory::<u32>(item + 0x10, 0);
-                        if entity_is(placed, CAST_ANIMAL_RVA) && get_from_memory::<u8>(placed + ANIMAL_EGG) != 0 {
+                        if entity_is(placed, CAST_ANIMAL_RVA) && get_from_memory::<u8>(placed + crate::ztanimal::animal_offsets::EGG) != 0 {
                             placed_egg = true;
                         }
                     }
@@ -729,7 +726,7 @@ pub(crate) fn handle_left_button_up(map_view: u32, flags: u32, x: i32, y: i32) -
                             unsafe { virtual_method(young_type, 0x24) };
                         let young_animal = unsafe { create_fn(young_type, 0) };
                         if last_entity != 0 {
-                            vanilla_string::assign(young_animal + ANIMAL_NAME_STR, last_entity + ANIMAL_NAME_STR);
+                            vanilla_string::assign(young_animal + crate::ztanimal::animal_offsets::GENDER_TEXT, last_entity + crate::ztanimal::animal_offsets::GENDER_TEXT);
                         }
                         ZTAnimal(young_animal).set_egg(true);
                         placement_preview::set_temp_entity(

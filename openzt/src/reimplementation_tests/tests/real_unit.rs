@@ -1525,8 +1525,6 @@ fn handlers() -> Vec<Handler> {
     ]
 }
 
-/// Offsets of the tile pointers `fFaceTowardFood` (animal `+0x38c`) and `fFaceTowardTarget` (unit `+0x234`) read.
-const ANIMAL_FOOD_TILE: u32 = 0x38c;
 const UNIT_TARGET_TILE: u32 = 0x234;
 
 /// How a handler case starts besides the entity's class.
@@ -1587,7 +1585,7 @@ pub(crate) fn run_entity_handlers_real_unit_test(failure_log: &mut Option<std::f
                     place_at(entity, tile);
                     if matches!(variant, Variant::WithTargetTile) {
                         if *kind == Kind::Animal {
-                            save_to_memory(entity + ANIMAL_FOOD_TILE, tile_a);
+                            save_to_memory(entity + crate::ztanimal::animal_offsets::EAT_CONTEXT, tile_a);
                         }
                         if kind.is_unit() {
                             save_to_memory(entity + UNIT_TARGET_TILE, tile_a);

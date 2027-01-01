@@ -846,7 +846,7 @@ pub(crate) fn run_ztshowmgr_enter_new_month_test(failure_log: &mut Option<std::f
     /// Builds a real, empty, self-referential `_Tree` header node and stores it at
     /// `show_info+0x44` - see the test's doc comment for why the stock standalone shape can't
     /// survive the real callee's leftmost-based walk. Leak-only, like everything else here.
-    fn init_pending_script_header(show_info: u32) {
+    fn init_species_header(show_info: u32) {
         let node = unsafe { standalone::OPERATOR_NEW.original()(0x18) } as u32;
         unsafe { std::ptr::write_bytes(node as *mut u8, 0, 0x18) };
         save_to_memory(node + 0x8, node);
@@ -935,7 +935,7 @@ pub(crate) fn run_ztshowmgr_enter_new_month_test(failure_log: &mut Option<std::f
     let control = ztshow_live_support::build_standalone_show_info();
     const SEEDS: [(u32, u32, f32); 4] = [(0x2a, 0x2b, 1.5), (0x3c, 0x3d, 2.5), (0x4e, 0x4f, 3.5), (0x5f, 0x60, 4.5)];
     for (show, (seed_7c, seed_94, seed_88)) in [show_a, show_b, show_c, control].into_iter().zip(SEEDS) {
-        init_pending_script_header(show);
+        init_species_header(show);
         save_to_memory(show + 0x7c, seed_7c);
         save_to_memory(show + 0x94, seed_94);
         save_to_memory(show + 0x88, seed_88.to_bits());

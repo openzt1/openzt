@@ -413,7 +413,7 @@ fn apply_record_to_habitat(base: u32, habitat_ptr: u32, record: u32) {
 
     if get_from_memory::<u8>(record + OFFSET_HAS_SHOW_INFO) != 0 {
         let show_owner: u32 = get_from_memory(habitat_ptr + 0x4);
-        let show_id: u16 = if show_owner == 0 { 0 } else { get_from_memory(show_owner + 0x70) };
+        let show_id: u16 = if show_owner == 0 { 0 } else { get_from_memory(show_owner + crate::ztshow::layout::info_offsets::ID) };
         let show_info = unsafe { ZTSHOWMGR_GET_SHOW_INFO.hooked()(globals().ztshowmgr_ptr() as *const u32, show_id) } as u32;
         if show_info != 0 {
             update_from_load(show_info, record + OFFSET_SHOW_INFO);

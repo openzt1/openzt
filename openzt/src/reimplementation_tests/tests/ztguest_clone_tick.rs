@@ -107,7 +107,7 @@ fn synthetic_source(guest_type: u32, seed: u32) -> u32 {
     for slot in (0x2e8u32..=0x310).step_by(4) {
         save_to_memory(guest.0 + slot, (rng.next() % 6) as i32);
     }
-    save_to_memory(guest.0 + guest_offsets::CHECK_COUNTDOWN, (rng.next() % 4) as i32);
+    save_to_memory(guest.0 + guest_offsets::PREDATOR_SEEN_COUNTDOWN, (rng.next() % 4) as i32);
     guest.0
 }
 

@@ -56,18 +56,12 @@ const SLOT_HABITAT: u32 = 0x240;
 const SITE_SIZE: u32 = 12;
 /// A guest remembers at most this many sites (the oldest is dropped past it).
 const MAX_SITES: u32 = 10;
-/// `ZTGuest` fields.
-const CHANGES_MODE: u32 = 0x324;
-const SITE_COUNTER: u32 = 0x334;
-const HAPPY_DELTA: u32 = 0x2ac;
 /// `ZTGuestType` pointers to the gawk time tables.
 const TYPE_HAPPINESS_TIMES: u32 = 0x2d0;
 const TYPE_ATTRACTIVENESS_TIMES: u32 = 0x2dc;
 const TYPE_HAPPY_LOW: u32 = 0x1ec;
 /// The entity's world position, three words.
 const WORLD_POSITION: u32 = 0x114;
-/// Set when the guest's last trash found nowhere to land.
-const TRASH_NOT_PLACED: u32 = 0x33d;
 const TRASH_ITEM_ID: i32 = 0x18a6;
 const EVENT_TRASH_THROWN: u32 = 0x272f;
 /// The guest's `sendEvent` virtual, and the tag it reports its own events with.
@@ -83,8 +77,6 @@ const SCENERY_SLOT_GAWK_RATING: u32 = 0x11c;
 const POSITION_RECORD: u32 = 0x214;
 const BUILDING_GRID: u32 = 0x244;
 const SCENERY_GRID: u32 = 0x234;
-/// The show info's chain to the venue record.
-const SHOW_INFO_VENUE: u32 = 0xa0;
 const VENUE_SITE: u32 = 0x8c;
 const SITE_WORDS: u32 = 0x34;
 
@@ -100,8 +92,6 @@ const ITEM_SLOTS: [(u32, u32); 6] = [
 
 /// The item-name strings `addItem` files an item under, as RVAs, with the carried-item slot each fills.
 const ADD_ITEM_SLOTS: [(u32, u32); 5] = [(0x0023_c4e8, 0), (0x0023_c4c8, 1), (0x0023_b058, 2), (0x0023_c528, 3), (0x0023_c508, 4)];
-/// `ZTGuest` bytes: the "has souvenir" flag `addItem` clears, and the need index.
-const SOUVENIR_FLAG: u32 = 0x33c;
 const NEED_INDEX: u32 = 0x24e;
 const NEED_INDEX_A: u32 = 0x24d;
 /// Item record fields `consumeItem` reads: the thought, the six mood words, and the remove/trash flags.
@@ -143,9 +133,9 @@ impl ZTGuest {
     pub fn add_changes(self, changes: u32) -> bool {
         let word = |index: u32| get_from_memory::<i32>(changes + index * 4);
         let add = |offset: u32, amount: i32| self.write(offset, self.read::<i32>(offset).wrapping_add(amount));
-        match self.read::<i32>(CHANGES_MODE) {
-            0 => add(HAPPY_DELTA, word(0)),
-            1 => add(HAPPY_DELTA, word(1)),
+        match self.read::<i32>(crate::ztguest::guest_offsets::CHILD) {
+            0 => add(crate::ztguest::guest_offsets::HAPPINESS_DELTA, word(0)),
+            1 => add(crate::ztguest::guest_offsets::HAPPINESS_DELTA, word(1)),
             _ => {}
         }
         add(0x2b4, word(2));
@@ -159,8 +149,8 @@ impl ZTGuest {
     /// once more than ten are held.
     pub fn add_visited_site(self, first: u32, second: u32, third: u32) {
         Self::push_site(self.0 + guest_offsets::VISITED_SITES, first, second, third);
-        let counter: u16 = self.read(SITE_COUNTER);
-        self.write(SITE_COUNTER, counter.wrapping_add(1));
+        let counter: u16 = self.read(crate::ztguest::guest_offsets::SITES_VISITED);
+        self.write(crate::ztguest::guest_offsets::SITES_VISITED, counter.wrapping_add(1));
         let vector = self.0 + guest_offsets::VISITED_SITES;
         let begin: u32 = get_from_memory(vector);
         let end: u32 = get_from_memory(vector + 4);
@@ -217,7 +207,7 @@ impl ZTGuest {
                 match slot {
                     3 => {
                         save_to_memory(items + 12, item);
-                        save_to_memory(self.0 + SOUVENIR_FLAG, 0u8);
+                        save_to_memory(self.0 + crate::ztguest::guest_offsets::WANTS_SOUVENIR, 0u8);
                     }
                     4 => {
                         if get_from_memory::<u32>(items + 16) == 0 {
@@ -373,7 +363,7 @@ impl ZTGuest {
         if info == 0 {
             return;
         }
-        let venue: u32 = get_from_memory(get_from_memory::<u32>(info + SHOW_INFO_VENUE) + VENUE_SITE);
+        let venue: u32 = get_from_memory(get_from_memory::<u32>(info + crate::ztshow::layout::info_offsets::HABITAT) + VENUE_SITE);
         if venue == 0 {
             return;
         }
@@ -525,10 +515,10 @@ impl ZTGuest {
         let [x, y, z]: [i32; 3] = self.read(WORLD_POSITION);
         let scenery = unsafe { create_scenery(world as *const u32, trash_type as *const u32, 0, tile as *const u32, trash_offset(x, y, z)) };
         if scenery.is_null() {
-            save_to_memory(self.0 + TRASH_NOT_PLACED, 1u8);
+            save_to_memory(self.0 + crate::ztguest::guest_offsets::TRASH_NOT_PLACED, 1u8);
             return false;
         }
-        save_to_memory(self.0 + TRASH_NOT_PLACED, 0u8);
+        save_to_memory(self.0 + crate::ztguest::guest_offsets::TRASH_NOT_PLACED, 0u8);
         self.remove_item(TRASH_ITEM_ID);
         let send: unsafe extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32) = unsafe { virtual_method(self.0, SLOT_SEND_EVENT) };
         unsafe { send(self.0, EVENT_TRASH_THROWN, 0, EVENT_TAG, tile, 0, 1) };

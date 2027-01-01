@@ -116,7 +116,6 @@ const ENTITY_TYPE_SUBTYPE_STR_A4: u32 = 0xa4;
 const ANIMAL_TYPE_CAN_MORPH_404: u32 = 0x404;
 const ANIMAL_TYPE_HAS_SICK_BS_44D: u32 = 0x44d;
 const ANIMAL_HEAL_LOCK_20D: u32 = 0x20d;
-const ANIMAL_IS_EGG_395: u32 = 0x395;
 const KEEPER_GOAL_TILE_234: u32 = 0x234;
 const TILE_DIRT_ENTITY_10: u32 = 0x10;
 const HABITAT_DIRTY_FLAG_31: u32 = 0x31;
@@ -376,7 +375,7 @@ impl HealingAnimalGoal {
         let keeper = self.keeper();
         unsafe { BFUNIT_FACE_TOWARD_ENTITY.hooked()(keeper as *const u32, target as i32) };
 
-        let bs_name = if get_from_memory::<u8>(target + ANIMAL_IS_EGG_395) != 0 {
+        let bs_name = if get_from_memory::<u8>(target + crate::ztanimal::animal_offsets::EGG) != 0 {
             "bHealEgg"
         } else {
             "bHeal"
@@ -403,7 +402,7 @@ impl HealingAnimalGoal {
             self.as_bf_goal().virtual_clear();
             return;
         }
-        let expected: &[u8] = if get_from_memory::<u8>(target + ANIMAL_IS_EGG_395) != 0 {
+        let expected: &[u8] = if get_from_memory::<u8>(target + crate::ztanimal::animal_offsets::EGG) != 0 {
             b"bHealEgg"
         } else {
             b"bHeal"

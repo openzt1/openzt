@@ -68,7 +68,7 @@ use crate::ztworld::mgr::{BFWorldMgr, ZTWorldMgr};
 /// `DAT_00638140`: splash-screen progress callback function pointer (`extern "stdcall" fn()`).
 const NULL_STARTUP_PTR_RVA: u32 = 0x0023_8140;
 /// `DAT_00638738`: 4-byte world save/load tag read/written by `BFWorldMgr::{save, load}`.
-const WORLD_SAVE_TAG_RVA: u32 = 0x0023_8738;
+const ENTITY_ID_COUNTER_RVA: u32 = 0x0023_8738;
 /// `0x00638fa0` (`UNK_00638f99 + 7`): global `ZTMaintTaskPool` embedded instance.
 const GLOBAL_ZTMAINTTASKPOOL_RVA: u32 = 0x0023_8fa0;
 /// `GLOBAL_ZTScenarioMgr` (`0x00638ff8`): pointer-typed global (`ZTScenarioMgr*`).
@@ -401,7 +401,7 @@ impl BFWorldMgr {
         let this_ptr = self as *const Self as u32;
 
         // 1. 4-byte tag + BFMap::save (both run before checking either, matching vanilla).
-        let tag_addr = zoo_base() + WORLD_SAVE_TAG_RVA;
+        let tag_addr = zoo_base() + ENTITY_ID_COUNTER_RVA;
         let tag_ok = unsafe { write_bytes(tag_addr as *const u8, 4, file) };
         let map_ok = crate::bfmap::persistence::save(this_ptr + BFWORLDMGR_BFMAP_OFFSET, file);
         if !tag_ok || !map_ok {
@@ -508,7 +508,7 @@ impl BFWorldMgr {
         let mut index_guard = LoadFailureIndexGuard::new(this_ptr);
 
         // 1. 4-byte tag + BFMap::load (both run before checking).
-        let tag_addr = zoo_base() + WORLD_SAVE_TAG_RVA;
+        let tag_addr = zoo_base() + ENTITY_ID_COUNTER_RVA;
         let tag_ok = unsafe { read_bytes(tag_addr as *mut u8, 4, file) };
         let map_ok = crate::bfmap::persistence::load(this_ptr + BFWORLDMGR_BFMAP_OFFSET, file as *const u8);
         if !tag_ok || !map_ok {

@@ -306,7 +306,7 @@ fn poison_for_set_next_item(state: u32, script_id: u16, trick_index: u16) {
 }
 
 /// Per-pole flag-block expectations after a `setNextItem` call: a successful assignment clears
-/// exactly `+0xe`-`+0x12`, a rejected one leaves them poisoned, and `flag_f` (`+0x13`) stays 1 on
+/// exactly `+0xe`-`+0x12`, a rejected one leaves them poisoned, and `script_done` (`+0x13`) stays 1 on
 /// every path - the one flag only `init` resets.
 fn check_flag_block(failures: &mut Vec<String>, case: &str, pole: &str, state: u32, cleared: bool) {
     for (off, poison) in [(0xe, 0x11u8), (0xf, 0x22), (0x10, 0x33), (0x11, 0x44), (0x12, 0x55)] {
@@ -320,7 +320,7 @@ fn check_flag_block(failures: &mut Vec<String>, case: &str, pole: &str, state: u
         }
     }
     if get_from_memory::<u8>(state + 0x13) != 1 {
-        failures.push(format!("{case} ({pole} pole): +0x13 (flag_f) must stay 1 - setNextItem never touches it"));
+        failures.push(format!("{case} ({pole} pole): +0x13 (script_done) must stay 1 - setNextItem never touches it"));
     }
 }
 
@@ -425,7 +425,7 @@ pub(crate) fn run_ztshowscriptstate_set_next_item_test(failure_log: &mut Option<
 /// In-order walk of the script-state tree rooted at `header`'s own root cache (`header+0x4`),
 /// returning `(node, key)` pairs in ascending-key order. Guards against *both* a null child and a
 /// child that circles back to `header` before terminating - same dual condition
-/// `ztshow.rs`'s `run_ztshow_pending_script_tree_real_zoo_integrity_live_test` uses for a sibling
+/// `ztshow.rs`'s `run_ztshow_species_tree_real_zoo_integrity_live_test` uses for a sibling
 /// tree: this port's own writes always use a null leaf terminator, but real vanilla's genuine STL
 /// insert-with-hint routine (the real pole's tree here) may use the classic MSVC circular-sentinel
 /// convention instead, so checking only one or the other risks an infinite loop on whichever pole

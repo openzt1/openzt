@@ -1,6 +1,7 @@
 //! `ZTShow`'s initialisation, assignment, deletion and saved form. A `ZTShow` is `0x40` bytes: vtable, scalar fields
 //! from `+0x4`, and the embedded `ZTShowState` at `+0x18`, whose script-state map sits at `+0x34`.
 
+use crate::ztshow::layout::show_offsets;
 use openzt_detour::generated::{
     standalone::OPERATOR_DELETE,
     ztshow::{DESTRUCTOR_1, INIT, LOAD, OPERATOR_ASSIGN, SAVE},
@@ -27,7 +28,6 @@ use super::{
 pub(crate) use openzt_detour::generated::ztshow::CLEAR;
 
 const SHOW_SLOT_INIT: u32 = 0x4;
-const SHOW_STATE_OFFSET: u32 = 0x18;
 const STATE_MAP_OFFSET: u32 = 0x34;
 const STATE_MAP_NODE_SIZE: u32 = 0x18;
 const NODE_PARENT: u32 = 0x4;
@@ -36,12 +36,12 @@ const NODE_RIGHT: u32 = 0xc;
 
 /// `ZTShow::init` (`0x00612c6e`): no script and no `ZTShowInfo`, and no script states.
 pub fn init_show(this: u32) -> bool {
-    save_to_memory(this + 0x4, 0u16);
-    save_to_memory(this + 0x14, 0u32);
-    save_to_memory(this + 0x10, 0u32);
-    save_to_memory(this + 0x6, 0u16);
-    save_to_memory(this + 0x8, 0u32);
-    save_to_memory(this + 0xc, 0u32);
+    save_to_memory(this + show_offsets::SCRIPT_ID, 0u16);
+    save_to_memory(this + show_offsets::UNUSED_14, 0u32);
+    save_to_memory(this + show_offsets::SHOW_INFO, 0u32);
+    save_to_memory(this + show_offsets::SHOW_INFO_ID, 0u16);
+    save_to_memory(this + show_offsets::SPECIES_TYPE_ID, 0u32);
+    save_to_memory(this + show_offsets::KEEPER_TYPE_ID, 0u32);
     clear_show_script_states(this);
     true
 }
@@ -99,14 +99,14 @@ pub fn assign_show(this: u32, source: u32) -> u32 {
 
 /// `ZTShow::save` (`0x00612c91`). Every field is written even after a failure.
 pub fn save_show(this: u32, file: *const i8) -> bool {
-    let mut ok = write_field(this + 0x4, 2, file);
-    ok &= write_field(this + 0x6, 2, file);
-    save_trailer::note(get_from_memory(this + 0x8));
-    save_trailer::note(get_from_memory(this + 0xc));
-    ok &= write_field(this + 0x8, 4, file);
-    ok &= write_field(this + 0xc, 4, file);
-    ok &= write_field(this + 0x14, 4, file);
-    let state_ok = show_state_save(this + SHOW_STATE_OFFSET, file);
+    let mut ok = write_field(this + show_offsets::SCRIPT_ID, 2, file);
+    ok &= write_field(this + show_offsets::SHOW_INFO_ID, 2, file);
+    save_trailer::note(get_from_memory(this + show_offsets::SPECIES_TYPE_ID));
+    save_trailer::note(get_from_memory(this + show_offsets::KEEPER_TYPE_ID));
+    ok &= write_field(this + show_offsets::SPECIES_TYPE_ID, 4, file);
+    ok &= write_field(this + show_offsets::KEEPER_TYPE_ID, 4, file);
+    ok &= write_field(this + show_offsets::UNUSED_14, 4, file);
+    let state_ok = show_state_save(this + show_offsets::STATE, file);
     ok && state_ok
 }
 
@@ -114,19 +114,19 @@ pub fn save_show(this: u32, file: *const i8) -> bool {
 pub fn load_show(this: u32, file: *const u32, version: u32) -> bool {
     let mut ok = true;
     if version > 0x60 {
-        ok = read_field(this + 0x4, 2, file);
-        ok &= read_field(this + 0x6, 2, file);
-        ok &= read_field(this + 0x8, 4, file);
-        ok &= read_field(this + 0xc, 4, file);
+        ok = read_field(this + show_offsets::SCRIPT_ID, 2, file);
+        ok &= read_field(this + show_offsets::SHOW_INFO_ID, 2, file);
+        ok &= read_field(this + show_offsets::SPECIES_TYPE_ID, 4, file);
+        ok &= read_field(this + show_offsets::KEEPER_TYPE_ID, 4, file);
         for offset in [0x8, 0xc] {
             save_to_memory(this + offset, save_trailer::remap(get_from_memory(this + offset)));
         }
-        let show_id: u16 = get_from_memory(this + 0x6);
+        let show_id: u16 = get_from_memory(this + show_offsets::SHOW_INFO_ID);
         if show_id != 0 && !globals().ztshowmgr_ptr().is_null() {
-            save_to_memory(this + 0x10, ZTShowMgr::get_show_info(show_id));
+            save_to_memory(this + show_offsets::SHOW_INFO, ZTShowMgr::get_show_info(show_id));
         }
-        ok &= read_field(this + 0x14, 4, file);
-        ok &= show_state_load(this + SHOW_STATE_OFFSET, file, version);
+        ok &= read_field(this + show_offsets::UNUSED_14, 4, file);
+        ok &= show_state_load(this + show_offsets::STATE, file, version);
     }
     if version == 0x65 {
         // A byte only this version wrote; it is discarded.

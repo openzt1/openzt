@@ -105,12 +105,6 @@ const OA_SEEN_ANIMALS: u32 = 0x30;
 const ENTITY_ID_OFFSET: u32 = 0x124;
 /// Vtable slot `+0x20` of an animal's type object: the species id, no arguments.
 const VTABLE_SPECIES_ID_SLOT: u32 = 0x20;
-const ANIMAL_FLAG_A_OFFSET: u32 = 0x3aa;
-const ANIMAL_FLAG_B_OFFSET: u32 = 0x3a7;
-/// Per-animal viewing accumulators written by `recalculateOA`.
-const ANIMAL_VIEW_TOTAL_OFFSET: u32 = 0x368;
-const ANIMAL_VIEW_NS_OFFSET: u32 = 0x36c;
-const ANIMAL_VIEW_EW_OFFSET: u32 = 0x370;
 /// `CAST_ZTAnimal` (`0x00638690`).
 const RVA_CAST_ZTANIMAL: u32 = 0x0063_8690 - 0x0040_0000;
 /// Per-tile-of-distance attenuation factor (`double` at `0x00630d68`, 0.9), read at runtime.
@@ -361,10 +355,10 @@ pub fn recalculate_observable_area(observable_area: u32) {
                 add_word(observable_area + OA_SPECIES_COUNT, 1);
                 species_ids.push(species);
             }
-            if get_from_memory::<u8>(entity + ANIMAL_FLAG_A_OFFSET) != 0 {
+            if get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::ANGRY) != 0 {
                 add_word(observable_area + OA_FLAG_A_COUNT, 1);
             }
-            if get_from_memory::<u8>(entity + ANIMAL_FLAG_B_OFFSET) != 0 {
+            if get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::SICK) != 0 {
                 add_word(observable_area + OA_FLAG_B_COUNT, 1);
             }
 
@@ -385,9 +379,9 @@ pub fn recalculate_observable_area(observable_area: u32) {
 
             let weight = attenuated_weight(guests, distance, factor);
             let (ew_sign, ns_sign) = direction_signs(direction);
-            add_word(entity + ANIMAL_VIEW_TOTAL_OFFSET, weight);
-            add_word(entity + ANIMAL_VIEW_EW_OFFSET, ew_sign * weight);
-            add_word(entity + ANIMAL_VIEW_NS_OFFSET, ns_sign * weight);
+            add_word(entity + crate::ztanimal::animal_offsets::GUEST_CROWDING, weight);
+            add_word(entity + crate::ztanimal::animal_offsets::DIRECTION_B, ew_sign * weight);
+            add_word(entity + crate::ztanimal::animal_offsets::DIRECTION_A, ns_sign * weight);
         }
         tile_slot += 4;
     }

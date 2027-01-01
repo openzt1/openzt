@@ -31,6 +31,18 @@ use crate::{
 pub(crate) const VTABLE_BFOVERLAY: u32 = 0x0062_d5d0;
 pub(crate) const BFOVERLAY_SIZE: usize = 0x154;
 
+/// The vanilla layout of a `BFOverlay`: no fields past `BFEntity`.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct BFOverlayLayout {
+    entity: crate::ztworld::entity::BFEntity,
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<BFOverlayLayout>() == 0x154);
+};
+
 const NAME: u32 = 0x108;
 /// `DAT_00638084`: the default name `addToMap` replaces.
 const DEFAULT_NAME: u32 = 0x0063_8084;

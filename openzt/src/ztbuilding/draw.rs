@@ -52,8 +52,6 @@ const AI_SECTION_RVA: u32 = 0x0023_8db0;
 const AI_INFO_KEY_RVA: u32 = 0x0023_b91c;
 const AI_INFO_READ_FLAG_RVA: u32 = 0x0023_8fc0;
 const AI_INFO_SETTING_RVA: u32 = 0x0023_8fc8;
-const AI_MGR_BUILDING_INFO: u32 = 0xf4;
-const AI_MGR_FROZEN_DETAIL: u32 = 0xfc;
 
 const NAME: u32 = 0x108;
 /// The mixer's screen position.
@@ -210,7 +208,7 @@ pub(crate) fn get_ai_info_on() -> u32 {
         return 0;
     }
     let ai = word(module_address(AI_MGR_RVA));
-    u32::from(ai != 0 && word(ai + AI_MGR_BUILDING_INFO) != 0)
+    u32::from(ai != 0 && word(ai + crate::ztaimgr::manager::aimgr_offsets::SHOW_AI_INFO) != 0)
 }
 
 /// Appends the C string bytes of `source` to the C string at `target`.
@@ -236,7 +234,7 @@ pub(crate) unsafe fn draw_ai_info(this: u32, canvas: u32, x: i32, y: i32) {
     };
 
     let ai = word(module_address(AI_MGR_RVA));
-    if ai != 0 && word(ai + AI_MGR_FROZEN_DETAIL) != 0 {
+    if ai != 0 && word(ai + crate::ztaimgr::manager::aimgr_offsets::SHOW_POSITION) != 0 {
         let tile_x = get_from_memory::<i32>(this + POSITION) / 64;
         let tile_y = get_from_memory::<i32>(this + POSITION + 4) / 64;
         unsafe { sprintf(buffer, module_address(MAP_GRID_FORMAT_RVA), tile_x, tile_y) };

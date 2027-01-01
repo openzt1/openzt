@@ -65,35 +65,68 @@ pub const STAFF_VTABLE_RVA: u32 = 0x0022_ed84;
 /// Class tag (RVA) the entity type's `isCastClass` takes to test for a staff type (`CAST_ZTStaff`).
 pub const STAFF_TYPE_TAG_RVA: u32 = 0x0023_8710;
 
+/// The vanilla layout of a `ZTStaff`.
+#[repr(C)]
+#[allow(dead_code)]
+pub struct ZTStaffLayout {
+    unit: crate::ztunit::ZTUnitLayout,
+    /// Head of the list of assigned habitats.
+    pub assigned_habitats: u32,
+    /// Vector of the assigned habitats' gate tiles.
+    pub gate_tiles: [u32; 3],
+    /// Vector of entity ids to skip.
+    pub skip_entities: [u32; 3],
+    /// Vector of tiles to skip.
+    pub skip_tiles: [u32; 3],
+    /// Saved; nothing reads or ticks it.
+    pub unused_288: u32,
+    pub conditionals_countdown: i32,
+    /// Id of the escaped animal being captured.
+    pub escaped_animal: u32,
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTStaffLayout>() == STAFF_SIZE as usize);
+    assert!(std::mem::offset_of!(ZTStaffLayout, assigned_habitats) == 0x260);
+    assert!(std::mem::offset_of!(ZTStaffLayout, gate_tiles) == 0x264);
+    assert!(std::mem::offset_of!(ZTStaffLayout, skip_entities) == 0x270);
+    assert!(std::mem::offset_of!(ZTStaffLayout, skip_tiles) == 0x27c);
+    assert!(std::mem::offset_of!(ZTStaffLayout, unused_288) == 0x288);
+    assert!(std::mem::offset_of!(ZTStaffLayout, conditionals_countdown) == 0x28c);
+    assert!(std::mem::offset_of!(ZTStaffLayout, escaped_animal) == 0x290);
+};
+
 /// Offsets of the `ZTStaff` fields, from the start of the unit.
 pub mod staff_offsets {
+    use super::ZTStaffLayout;
+    use std::mem::offset_of;
+
     /// Assigned-habitat `list<uint>`: a pointer to the sentinel node. Nodes are `{next +0x0, previous +0x4, habitat +0x8}`.
-    pub const ASSIGNED_HABITATS: u32 = 0x260;
+    pub const ASSIGNED_HABITATS: u32 = offset_of!(ZTStaffLayout, assigned_habitats) as u32;
     /// `vector<(x, y, z)>` of 12-byte records: the gate-tile positions of the habitats saved with the unit. `load` fills
     /// it and `reassignHabitats` resolves each record to a habitat and empties it.
-    pub const GATE_TILES_BEGIN: u32 = 0x264;
-    pub const GATE_TILES_END: u32 = 0x268;
-    pub const GATE_TILES_CAPACITY: u32 = 0x26c;
+    pub const GATE_TILES_BEGIN: u32 = offset_of!(ZTStaffLayout, gate_tiles) as u32;
+    pub const GATE_TILES_END: u32 = offset_of!(ZTStaffLayout, gate_tiles) as u32 + 4;
+    pub const GATE_TILES_CAPACITY: u32 = offset_of!(ZTStaffLayout, gate_tiles) as u32 + 8;
     /// `vector<u32>` of entity ids the unit skips; `drop` empties it by resetting the end pointer to the begin pointer.
-    pub const SKIP_ENTITIES_BEGIN: u32 = 0x270;
-    pub const SKIP_ENTITIES_END: u32 = 0x274;
-    pub const SKIP_ENTITIES_CAPACITY: u32 = 0x278;
+    pub const SKIP_ENTITIES_BEGIN: u32 = offset_of!(ZTStaffLayout, skip_entities) as u32;
+    pub const SKIP_ENTITIES_END: u32 = offset_of!(ZTStaffLayout, skip_entities) as u32 + 4;
+    pub const SKIP_ENTITIES_CAPACITY: u32 = offset_of!(ZTStaffLayout, skip_entities) as u32 + 8;
     /// `vector<BFTile*>` of tiles the unit skips; `drop` empties it the same way.
-    pub const SKIP_TILES_BEGIN: u32 = 0x27c;
-    pub const SKIP_TILES_END: u32 = 0x280;
-    pub const SKIP_TILES_CAPACITY: u32 = 0x284;
+    pub const SKIP_TILES_BEGIN: u32 = offset_of!(ZTStaffLayout, skip_tiles) as u32;
+    pub const SKIP_TILES_END: u32 = offset_of!(ZTStaffLayout, skip_tiles) as u32 + 4;
+    pub const SKIP_TILES_CAPACITY: u32 = offset_of!(ZTStaffLayout, skip_tiles) as u32 + 8;
     /// Initial countdown: `-1` when the type's first staff dword is `0`, otherwise an RNG draw modulo it. Saved first.
-    pub const INITIAL_COUNTDOWN: u32 = 0x288;
+    pub const UNUSED_288: u32 = offset_of!(ZTStaffLayout, unused_288) as u32;
     /// Countdown `doConditionals` decrements each call; reloaded from the type's second staff dword minus one.
-    pub const CONDITIONALS_COUNTDOWN: u32 = 0x28c;
+    pub const CONDITIONALS_COUNTDOWN: u32 = offset_of!(ZTStaffLayout, conditionals_countdown) as u32;
     /// Id of the escaped animal being chased. `foundEscapedAnimal` writes it; `doneCapture` and `removeFromMap` clear it.
-    pub const ESCAPED_ANIMAL: u32 = 0x290;
+    pub const ESCAPED_ANIMAL: u32 = offset_of!(ZTStaffLayout, escaped_animal) as u32;
 }
 
 /// `ZTHabitat::unknown_flag_0x2c`: set on the "world" habitat, which staff are never assigned to.
 const HABITAT_IS_WORLD_OFFSET: u32 = 0x2c;
-/// The animal field `foundEscapedAnimal` sets to the chasing staff member's id and `doneCapture` clears.
-const ANIMAL_CAPTURED_BY_OFFSET: u32 = 0x374;
 /// `ZTStaffType`'s monthly wage (a `f32`).
 const TYPE_MONTHLY_COST_OFFSET: u32 = 0x1bc;
 /// The entity type pointer every `BFEntity` holds.
@@ -148,8 +181,6 @@ const TANKWALL_TAG_RVA: u32 = 0x0023_8720;
 const FENCE_TYPE_TANK_WALL_FLAG_OFFSET: u32 = 0x193;
 const FENCE_TYPE_PASSABLE_FLAG_OFFSET: u32 = 0x191;
 const FENCE_TYPE_NAME_OFFSET: u32 = 0xa4;
-const FENCE_NOT_BLOCKING_OFFSET: u32 = 0x164;
-const TANK_WALL_FLAG_OFFSET: u32 = 0x464;
 /// `BFEntity`'s screen position, `{x, y}`.
 const SCREEN_POSITION_OFFSET: u32 = 0xb4;
 /// `"Status Variables: NA"`.
@@ -315,7 +346,7 @@ impl ZTStaff {
             };
             let animal = get_entity(world, animal_id, 1);
             if animal != 0 && unsafe { entity_type_matches(animal, RVA_ANIMAL_TYPE_CHECK) } {
-                save_to_memory(animal + ANIMAL_CAPTURED_BY_OFFSET, 0u32);
+                save_to_memory(animal + crate::ztanimal::animal_offsets::CAPTURED_BY_ID, 0u32);
             }
         }
         self.write(staff_offsets::ESCAPED_ANIMAL, 0u32);
@@ -380,7 +411,7 @@ impl ZTStaff {
         let period = |offset: u32| if staff_type == 0 { 0 } else { get_from_memory::<i32>(staff_type + offset) };
         let first = period(TYPE_INITIAL_PERIOD_OFFSET);
         let initial = if first == 0 { -1 } else { next_game_random() as i32 % first };
-        self.write(staff_offsets::INITIAL_COUNTDOWN, initial);
+        self.write(staff_offsets::UNUSED_288, initial);
         let second = period(TYPE_CONDITIONALS_PERIOD_OFFSET);
         if second == 0 {
             self.write(staff_offsets::ESCAPED_ANIMAL, 0u32);
@@ -433,7 +464,7 @@ impl ZTStaff {
     /// earlier writes did; the result is all of them together. A habitat with no gate tile saves `(-1, -1)`, which
     /// resolves to no habitat on load (vanilla reads through the null tile and faults).
     pub fn save(self, file: *const u32) -> bool {
-        let mut ok = write_field(self.0 + staff_offsets::INITIAL_COUNTDOWN, 4, file);
+        let mut ok = write_field(self.0 + staff_offsets::UNUSED_288, 4, file);
         ok &= write_field(self.0 + staff_offsets::CONDITIONALS_COUNTDOWN, 4, file);
         let habitats = self.assigned_habitats();
         let count = habitats.len() as u32;
@@ -457,7 +488,7 @@ impl ZTStaff {
     pub fn load(self, file: *const u32, version: u32) -> bool {
         let mut ok = true;
         if version >= VERSION_INITIAL_COUNTDOWN {
-            ok = read_field(self.0 + staff_offsets::INITIAL_COUNTDOWN, 4, file);
+            ok = read_field(self.0 + staff_offsets::UNUSED_288, 4, file);
         }
         if version >= VERSION_CONDITIONALS_COUNTDOWN {
             ok &= read_field(self.0 + staff_offsets::CONDITIONALS_COUNTDOWN, 4, file);
@@ -646,7 +677,7 @@ impl ZTStaff {
         let mut node: u32 = get_from_memory(sentinel);
         while node != sentinel {
             let animal = vanilla_list::value(node);
-            let chaser: u32 = get_from_memory(animal + ANIMAL_CAPTURED_BY_OFFSET);
+            let chaser: u32 = get_from_memory(animal + crate::ztanimal::animal_offsets::CAPTURED_BY_ID);
             let taken = chaser != 0 && Self::world_entity(chaser) != 0;
             if !taken && crate::ztanimal::ZTAnimal(animal).can_capture(self.0) {
                 let animal_tile = Self::tile_of(animal);
@@ -669,7 +700,7 @@ impl ZTStaff {
         }
         let animal = Self::world_entity(chosen);
         if animal != 0 && unsafe { entity_type_matches(animal, RVA_ANIMAL_TYPE_CHECK) } {
-            save_to_memory(animal + ANIMAL_CAPTURED_BY_OFFSET, self.read::<u32>(ENTITY_ID_OFFSET));
+            save_to_memory(animal + crate::ztanimal::animal_offsets::CAPTURED_BY_ID, self.read::<u32>(ENTITY_ID_OFFSET));
         }
         true
     }
@@ -707,12 +738,12 @@ impl ZTStaff {
             fence != 0
                 && get_from_memory::<u8>(fence_type(fence) + FENCE_TYPE_TANK_WALL_FLAG_OFFSET) != 0
                 && unsafe { entity_type_matches(fence, TANKWALL_TAG_RVA) }
-                && get_from_memory::<u8>(fence + TANK_WALL_FLAG_OFFSET) != 0
+                && get_from_memory::<u8>(fence + crate::zttankwall::HAS_HEIGHT) != 0
         };
         let always_passable = |fence: u32| fence != 0 && get_from_memory::<u8>(fence_type(fence) + FENCE_TYPE_PASSABLE_FLAG_OFFSET) != 0;
         let blocks = |fence: u32| {
             fence != 0
-                && get_from_memory::<u8>(fence + FENCE_NOT_BLOCKING_OFFSET) == 0
+                && get_from_memory::<u8>(fence + crate::ztfence::BROKEN) == 0
                 && !always_passable(fence)
                 && !(is_gate(fence) && !tank_flag(fence))
         };
@@ -1180,7 +1211,7 @@ mod tests {
         assert_eq!(ASSIGNED_HABITATS + 4, GATE_TILES_BEGIN);
         assert_eq!(GATE_TILES_CAPACITY + 4, SKIP_ENTITIES_BEGIN);
         assert_eq!(SKIP_ENTITIES_CAPACITY + 4, SKIP_TILES_BEGIN);
-        assert_eq!(SKIP_TILES_CAPACITY + 4, INITIAL_COUNTDOWN);
+        assert_eq!(SKIP_TILES_CAPACITY + 4, UNUSED_288);
         assert_eq!(ESCAPED_ANIMAL + 4, super::STAFF_SIZE);
     }
 }

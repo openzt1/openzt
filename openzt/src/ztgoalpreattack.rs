@@ -52,7 +52,6 @@ const ENTITY_BS_NAME: u32 = 0x54;
 const ENTITY_TYPE: u32 = 0x128;
 const UNIT_LOCKED_FLAG_20D: u32 = 0x20d;
 const UNIT_DEFENSE_FLAG_24C: u32 = 0x24c;
-const ANIMAL_PREATTACK_FLAG_3A4: u32 = 0x3a4;
 
 /// Virtual slots on `BFEntityType` and `ZTUnit`.
 const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;
@@ -143,7 +142,7 @@ impl PreattackGoal {
         if animal == 0 {
             return false;
         }
-        if get_from_memory::<u8>(animal + ANIMAL_PREATTACK_FLAG_3A4) != 0 {
+        if get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::CHASING) != 0 {
             unsafe { ZTUNIT_FACE_TOWARD_TARGET_UNIT.hooked()(animal as *const u32) };
             save_to_memory(animal + UNIT_LOCKED_FLAG_20D, 1u8);
             unsafe { BFUNIT_STOP.hooked()(animal as *const u32, 1, 0) };
@@ -178,7 +177,7 @@ impl PreattackGoal {
             return;
         }
         let bs_name = vanilla_string::object_bytes(animal + ENTITY_BS_NAME);
-        if get_from_memory::<u8>(animal + ANIMAL_PREATTACK_FLAG_3A4) != 0 {
+        if get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::CHASING) != 0 {
             if bs_name.as_slice() != BS_PREATTACK {
                 self.as_bf_goal().virtual_set_done(true);
             }

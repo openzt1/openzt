@@ -79,17 +79,17 @@ use crate::{
 };
 
 /// `ZTAIMgr` dword read by [`get_random_x`] for a guest.
-const OFFSET_GUEST_RANDOM_X: u32 = 0x140;
+const OFFSET_GUEST_RANDOM_X: u32 = crate::ztaimgr::manager::aimgr_offsets::GUEST_RANDOM_X;
 /// `ZTAIMgr` dword read by [`get_random_y`] for a guest.
-const OFFSET_GUEST_RANDOM_Y: u32 = 0x144;
+const OFFSET_GUEST_RANDOM_Y: u32 = crate::ztaimgr::manager::aimgr_offsets::GUEST_RANDOM_Y;
 /// `ZTAIMgr` dword read by [`get_random_x`] for staff.
-const OFFSET_STAFF_RANDOM_X: u32 = 0x148;
+const OFFSET_STAFF_RANDOM_X: u32 = crate::ztaimgr::manager::aimgr_offsets::STAFF_RANDOM_X;
 /// `ZTAIMgr` dword read by [`get_random_y`] for staff.
-const OFFSET_STAFF_RANDOM_Y: u32 = 0x14c;
+const OFFSET_STAFF_RANDOM_Y: u32 = crate::ztaimgr::manager::aimgr_offsets::STAFF_RANDOM_Y;
 /// `ZTAIMgr` dword read by [`get_random_x`] for any other entity (animals).
-const OFFSET_DEFAULT_RANDOM_X: u32 = 0xdc;
+const OFFSET_DEFAULT_RANDOM_X: u32 = crate::ztaimgr::manager::aimgr_offsets::RANDOM_X;
 /// `ZTAIMgr` dword read by [`get_random_y`] for any other entity (animals).
-const OFFSET_DEFAULT_RANDOM_Y: u32 = 0xe0;
+const OFFSET_DEFAULT_RANDOM_Y: u32 = crate::ztaimgr::manager::aimgr_offsets::RANDOM_Y;
 
 /// `BFEntity`'s pointer to its `BFEntityType`.
 const OFFSET_ENTITY_TYPE: u32 = 0x128;
@@ -136,7 +136,7 @@ const RANDOM_TIME_NAMES: [&[u8]; 6] = [
 mod leaf;
 mod handlers;
 mod dispatch;
-mod manager;
+pub(crate) mod manager;
 mod misc_handlers;
 mod movement;
 mod links;

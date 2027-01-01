@@ -143,8 +143,6 @@ const RVA_TAG_ZTUNIT: u32 = 0x0023_86b0;
 const RVA_TAG_ZTGUEST: u32 = 0x0023_8700;
 const RVA_TAG_ZTSTAFF: u32 = 0x0023_8710;
 
-/// Entity / unit / guest / animal / staff / AI manager field offsets.
-const AIMGR_CLOCK: u32 = 0xec;
 const ENTITY_BS_NAME: u32 = 0x54;
 const ENTITY_WORLD_POS: u32 = 0x114;
 const ENTITY_ID: u32 = 0x124;
@@ -156,11 +154,6 @@ const UNIT_FLAG_20D: u32 = 0x20d;
 const UNIT_CHASER_ID_22C: u32 = 0x22c;
 const UNIT_AVOID_FLAG_24C: u32 = 0x24c;
 const UNIT_CAUGHT_FLAG_25C: u32 = 0x25c;
-const ANIMAL_TARGET_ID_2E4: u32 = 0x2e4;
-const GUEST_FLAG_339: u32 = 0x339;
-const GUEST_CAUGHT_FLAG_33B: u32 = 0x33b;
-const ANIMAL_IS_EGG_395: u32 = 0x395;
-const ANIMAL_CAUGHT_FLAG_3A5: u32 = 0x3a5;
 const STAFF_TYPE_RANGE_1EC: u32 = 0x1ec;
 const ANIMAL_TYPE_CARRY_GUEST_3D8: u32 = 0x3d8;
 
@@ -339,10 +332,10 @@ impl ChaseGoal {
         let goal_id = self.as_bf_goal().virtual_get_goal_id();
         let animal = self.subject();
         if animal != 0 {
-            save_to_memory(animal + ANIMAL_TARGET_ID_2E4, goal_id);
+            save_to_memory(animal + crate::ztanimal::animal_offsets::TARGET_UNIT_ID, goal_id);
             let ai_mgr = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTAIMGR);
             if ai_mgr != 0 {
-                let clock = get_from_memory::<u32>(ai_mgr + AIMGR_CLOCK);
+                let clock = get_from_memory::<u32>(ai_mgr + crate::ztaimgr::manager::aimgr_offsets::CLOCK);
                 save_to_memory(animal + ENTITY_CHASE_TIME, clock);
             }
         }
@@ -396,7 +389,7 @@ impl ChaseGoal {
         let target = unsafe { ZTUNIT_GET_TARGET_UNIT.hooked()(animal as *const u32) } as u32;
         let got_path = if target != 0
             && entity_casts_to(target, RVA_TAG_ZTANIMAL)
-            && get_from_memory::<u8>(target + ANIMAL_IS_EGG_395) != 0
+            && get_from_memory::<u8>(target + crate::ztanimal::animal_offsets::EGG) != 0
         {
             let mut grid_pos = [0i32; 3];
             let pos_ptr = unsafe { BFENTITY_GET_GRID_POS.hooked()(target as *const u32, grid_pos.as_mut_ptr()) };
@@ -417,7 +410,7 @@ impl ChaseGoal {
 
     pub fn chase_complete(self) {
         let animal = self.subject();
-        if get_from_memory::<u8>(animal + ANIMAL_CAUGHT_FLAG_3A5) == 0 {
+        if get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::CAUGHT) == 0 {
             unsafe { CHASE_F_CAUGHT.hooked()(self.0 as *const u32) };
             // Vanilla builds and immediately discards the stripped debug string "*Caught Prey*".
         } else if unsafe { CHASE_DONE_CAUGHT.hooked()(self.0 as *const u32) } {
@@ -437,7 +430,7 @@ impl ChaseGoal {
         let animal_type_id = entity_type_id(animal);
         if animal_type_id == target_type_id
             || get_from_memory::<u8>(target + UNIT_FLAG_20D) != 0
-            || (guest != 0 && get_from_memory::<u8>(guest + GUEST_CAUGHT_FLAG_33B) != 0)
+            || (guest != 0 && get_from_memory::<u8>(guest + crate::ztguest::guest_offsets::SCREAMING) != 0)
         {
             unsafe { ZTANIMAL_STOP_CHASE.hooked()(animal as *const u32, false) };
             return;
@@ -451,13 +444,13 @@ impl ChaseGoal {
         if guest != 0 {
             let animal_id = get_from_memory::<u32>(animal + ENTITY_ID);
             let already_handled = if target_chaser_id == animal_id {
-                get_from_memory::<u8>(animal + ANIMAL_CAUGHT_FLAG_3A5) != 0
+                get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::CAUGHT) != 0
             } else {
                 get_from_memory::<u8>(target + UNIT_CAUGHT_FLAG_25C) != 0
             };
             if already_handled {
                 call_unit_clear_goal(animal);
-                save_to_memory(animal + ANIMAL_CAUGHT_FLAG_3A5, 0u8);
+                save_to_memory(animal + crate::ztanimal::animal_offsets::CAUGHT, 0u8);
                 save_to_memory(animal + UNIT_FLAG_20D, 0u8);
                 let reset_cc = unsafe {
                     virtual_method::<unsafe extern "thiscall" fn(u32, u8)>(animal, UNIT_SLOT_RESET_CC)
@@ -494,7 +487,7 @@ impl ChaseGoal {
                 save_to_memory(guest + ENTITY_ROTATION, get_from_memory::<u32>(animal + ENTITY_ROTATION));
             }
 
-            save_to_memory(guest + GUEST_CAUGHT_FLAG_33B, 1u8);
+            save_to_memory(guest + crate::ztguest::guest_offsets::SCREAMING, 1u8);
             unsafe {
                 ZTGUEST_F_GUEST_THOUGHT.hooked()(
                     guest as *const u32,
@@ -503,16 +496,16 @@ impl ChaseGoal {
                     std::ptr::null(),
                 );
             }
-            save_to_memory(animal + ANIMAL_CAUGHT_FLAG_3A5, 1u8);
+            save_to_memory(animal + crate::ztanimal::animal_offsets::CAUGHT, 1u8);
             save_to_memory(animal + UNIT_FLAG_20D, 1u8);
             return;
         }
 
-        if entity_casts_to(target, RVA_TAG_ZTANIMAL) && get_from_memory::<u8>(target + ANIMAL_IS_EGG_395) != 0 {
+        if entity_casts_to(target, RVA_TAG_ZTANIMAL) && get_from_memory::<u8>(target + crate::ztanimal::animal_offsets::EGG) != 0 {
             set_bs_with(target, BS_EATEN_EGG, 0, 1, 2, false);
             unsafe { ZTANIMAL_SET_DYING.hooked()(target as *const u32, true) };
             set_bs_with(animal, BS_CAUGHT_EGG, 0, 1, 2, false);
-            save_to_memory(animal + ANIMAL_CAUGHT_FLAG_3A5, 1u8);
+            save_to_memory(animal + crate::ztanimal::animal_offsets::CAUGHT, 1u8);
             return;
         }
 
@@ -527,7 +520,7 @@ impl ChaseGoal {
         ];
         self.as_bf_goal().virtual_set_goal_target_pos(walk_pos.as_ptr() as u32);
         set_bs_with(animal, BS_CAUGHT_PREY, 0, 1, 2, false);
-        save_to_memory(animal + ANIMAL_CAUGHT_FLAG_3A5, 1u8);
+        save_to_memory(animal + crate::ztanimal::animal_offsets::CAUGHT, 1u8);
     }
 
     pub fn chase_done_caught(self) -> bool {
@@ -610,7 +603,7 @@ impl ChaseGoal {
                 call_unit_clear_goal(unit);
                 save_to_memory(unit + UNIT_AVOID_FLAG_24C, 0u8);
                 if entity_casts_to(unit, RVA_TAG_ZTGUEST) && !call_unit_bool_0(unit, GUEST_SLOT_CHECK_264) {
-                    save_to_memory(unit + GUEST_FLAG_339, 1u8);
+                    save_to_memory(unit + crate::ztguest::guest_offsets::LEAVING_ZOO, 1u8);
                 }
             }
             return;
@@ -624,7 +617,7 @@ impl ChaseGoal {
             save_to_memory(unit + UNIT_AVOID_FLAG_24C, 0u8);
             if target != 0
                 && entity_casts_to(target, RVA_TAG_ZTANIMAL)
-                && get_from_memory::<u32>(target + ANIMAL_TARGET_ID_2E4) == get_from_memory::<u32>(unit + ENTITY_ID)
+                && get_from_memory::<u32>(target + crate::ztanimal::animal_offsets::TARGET_UNIT_ID) == get_from_memory::<u32>(unit + ENTITY_ID)
                 && low_byte_bool(unsafe { ZTUNIT_IN_FRIENDLY_CHASE.hooked()(unit as *const u32) })
             {
                 let on_caught = unsafe {
@@ -634,7 +627,7 @@ impl ChaseGoal {
             }
             save_to_memory(unit + UNIT_CHASER_ID_22C, 0u32);
             if entity_casts_to(unit, RVA_TAG_ZTGUEST) && !call_unit_bool_0(unit, GUEST_SLOT_CHECK_264) {
-                save_to_memory(unit + GUEST_FLAG_339, 1u8);
+                save_to_memory(unit + crate::ztguest::guest_offsets::LEAVING_ZOO, 1u8);
             }
             return;
         }

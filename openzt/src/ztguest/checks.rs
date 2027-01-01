@@ -26,7 +26,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::{
-    guest_offsets, lifecycle_offsets, status_type_offsets, type_offsets, unit_fields, ZTGuest, AIMGR_RESET_INTERVAL_OFFSET,
+    guest_offsets, lifecycle_offsets, status_type_offsets, type_offsets, unit_fields, ZTGuest,
 };
 use crate::{
     bfunit::BFUnit,
@@ -85,47 +85,9 @@ const CROWD_GUARD_RVA: u32 = 0x0023_0d5c;
 /// `DAT_00630d60`: `fCrowdDensity`'s scale factor.
 const CROWD_SCALE_RVA: u32 = 0x0023_0d60;
 
-/// An animal's happiness, which `findAnimalByHappiness` ranges over.
-const ANIMAL_HAPPINESS: u32 = 0x2a8;
-/// Byte set on a guest that `doAmbientAnims` turns into the `+0x339` flag.
-const AMBIENT_TRIGGER_FLAG: u32 = 0x33b;
 
 /// `ZTGuest` fields the checks use beyond the layout table.
 mod fields {
-    /// Pending happiness change the status update folds into `+0x2a8`.
-    pub const HAPPY_DELTA: u32 = 0x2ac;
-    pub const HUNGER_DELTA: u32 = 0x2b4;
-    pub const THIRST_DELTA: u32 = 0x2bc;
-    pub const ENERGY_DELTA: u32 = 0x2c4;
-    pub const BATHROOM_DELTA: u32 = 0x2cc;
-    /// Per-need rate words.
-    pub const HUNGER_RATE: u32 = 0x2d4;
-    pub const THIRST_RATE: u32 = 0x2d8;
-    pub const ENERGY_RATE: u32 = 0x2dc;
-    pub const BATHROOM_RATE: u32 = 0x2e0;
-    /// Check countdown slots.
-    pub const HUNGER_COUNTDOWN: u32 = 0x2e8;
-    pub const THIRST_COUNTDOWN: u32 = 0x2ec;
-    pub const BATHROOM_COUNTDOWN: u32 = 0x2f0;
-    pub const LEAVE_COUNTDOWN: u32 = 0x2f4;
-    pub const SOUVENIR_COUNTDOWN: u32 = 0x2f8;
-    pub const ENERGY_COUNTDOWN: u32 = 0x2fc;
-    pub const CHASE_COUNTDOWN: u32 = 0x300;
-    pub const TRASH_COUNTDOWN: u32 = 0x304;
-    pub const VIEWING_COUNTDOWN: u32 = 0x30c;
-    pub const ENVIRONMENT_COUNTDOWN: u32 = 0x310;
-    /// Countdown to the next `initStatusVars` reset.
-    pub const RESET_COUNTDOWN: u32 = 0x318;
-    /// Byte set once the guest has decided to leave the zoo.
-    pub const LEAVING: u32 = 0x339;
-    /// Byte set once the guest has seen a predator.
-    pub const PREDATOR_SEEN: u32 = 0x33a;
-    /// Byte set when the guest wants to buy a souvenir.
-    pub const WANTS_SOUVENIR: u32 = 0x33c;
-    /// Byte that stops the need checks from searching again.
-    pub const SEARCH_LOCK: u32 = 0x33f;
-    /// Byte the check that raises "seeing a smell" keeps so it fires once.
-    pub const SMELL_FLAG: u32 = 0x336;
     /// `ZTUnit` bytes.
     pub const TARGET_FLAG: u32 = 0x20c;
     pub const FLEEING: u32 = 0x24c;
@@ -241,11 +203,11 @@ struct NeedSpec {
 }
 
 const HUNGER: NeedSpec = NeedSpec {
-    countdown: fields::HUNGER_COUNTDOWN,
+    countdown: crate::ztguest::guest_offsets::HUNGER_COUNTDOWN,
     period: status_type_offsets::SLOT_PERIODS[0],
     names: &[need_names::HUNGER_A, need_names::HUNGER_B],
-    rate: fields::HUNGER_RATE,
-    delta: fields::HUNGER_DELTA,
+    rate: crate::ztguest::guest_offsets::HUNGER_MULTIPLIER,
+    delta: crate::ztguest::guest_offsets::HUNGER_DELTA,
     rate_type: check_type::HUNGER_RATE,
     level: guest_offsets::HUNGER,
     level_type: check_type::HUNGER_THRESHOLD,
@@ -258,11 +220,11 @@ const HUNGER: NeedSpec = NeedSpec {
 };
 
 const THIRST: NeedSpec = NeedSpec {
-    countdown: fields::THIRST_COUNTDOWN,
+    countdown: crate::ztguest::guest_offsets::THIRST_COUNTDOWN,
     period: status_type_offsets::SLOT_PERIODS[1],
     names: &[need_names::THIRST],
-    rate: fields::THIRST_RATE,
-    delta: fields::THIRST_DELTA,
+    rate: crate::ztguest::guest_offsets::THIRST_MULTIPLIER,
+    delta: crate::ztguest::guest_offsets::THIRST_DELTA,
     rate_type: check_type::THIRST_RATE,
     level: guest_offsets::THIRST,
     level_type: check_type::THIRST_THRESHOLD,
@@ -275,11 +237,11 @@ const THIRST: NeedSpec = NeedSpec {
 };
 
 const BATHROOM: NeedSpec = NeedSpec {
-    countdown: fields::BATHROOM_COUNTDOWN,
+    countdown: crate::ztguest::guest_offsets::BATHROOM_COUNTDOWN,
     period: status_type_offsets::SLOT_PERIODS[2],
     names: &[need_names::BATHROOM],
-    rate: fields::BATHROOM_RATE,
-    delta: fields::BATHROOM_DELTA,
+    rate: crate::ztguest::guest_offsets::BATHROOM_MULTIPLIER,
+    delta: crate::ztguest::guest_offsets::BATHROOM_DELTA,
     rate_type: check_type::BATHROOM_RATE,
     level: guest_offsets::BATHROOM,
     level_type: check_type::BATHROOM_THRESHOLD,
@@ -297,8 +259,8 @@ impl ZTGuest {
     }
 
     fn add_happiness_delta(self, amount: i32) {
-        let delta: i32 = self.read(fields::HAPPY_DELTA);
-        self.write(fields::HAPPY_DELTA, delta.wrapping_add(amount));
+        let delta: i32 = self.read(crate::ztguest::guest_offsets::HAPPINESS_DELTA);
+        self.write(crate::ztguest::guest_offsets::HAPPINESS_DELTA, delta.wrapping_add(amount));
     }
 
     pub(super) fn is_on_water(self) -> bool {
@@ -353,7 +315,7 @@ impl ZTGuest {
     }
 
     fn force_check(self) -> bool {
-        self.read::<u8>(guest_offsets::RANDOM_DONE) != 0
+        self.read::<u8>(guest_offsets::STAND_DOWN) != 0
     }
 
     /// Advances a check's countdown. `None` when the check is not due; otherwise whether the countdown itself
@@ -439,7 +401,7 @@ impl ZTGuest {
         {
             return;
         }
-        if self.standing_on_satisfier() || self.read::<u8>(fields::SEARCH_LOCK) != 0 {
+        if self.standing_on_satisfier() || self.read::<u8>(crate::ztguest::guest_offsets::JUST_ATE) != 0 {
             return;
         }
         if self.read::<i32>(spec.level) < self.type_word(guest_type, spec.pressing_type) {
@@ -474,13 +436,13 @@ impl ZTGuest {
         if guest_type == 0 {
             return;
         }
-        match self.countdown_due(fields::ENERGY_COUNTDOWN, guest_type, status_type_offsets::SLOT_PERIODS[5]) {
+        match self.countdown_due(crate::ztguest::guest_offsets::ENERGY_COUNTDOWN, guest_type, status_type_offsets::SLOT_PERIODS[5]) {
             None => return,
             Some(true) => {
                 if self.read::<u8>(fields::NEED_INDEX) != Self::need_index_of(need_names::ENERGY) {
-                    let rate: i32 = self.read(fields::ENERGY_RATE);
-                    let delta: i32 = self.read(fields::ENERGY_DELTA);
-                    self.write(fields::ENERGY_DELTA, delta.wrapping_add(rate.wrapping_mul(self.type_word(guest_type, check_type::ENERGY_RATE))));
+                    let rate: i32 = self.read(crate::ztguest::guest_offsets::ENERGY_MULTIPLIER);
+                    let delta: i32 = self.read(crate::ztguest::guest_offsets::ENERGY_DELTA);
+                    self.write(crate::ztguest::guest_offsets::ENERGY_DELTA, delta.wrapping_add(rate.wrapping_mul(self.type_word(guest_type, check_type::ENERGY_RATE))));
                     if self.read::<i32>(guest_offsets::ENERGY) >= self.type_word(guest_type, check_type::ENERGY_THRESHOLD) {
                         self.add_happiness_delta(self.type_word(guest_type, check_type::ENERGY_HAPPY));
                     }
@@ -516,7 +478,7 @@ impl ZTGuest {
         if guest_type == 0 {
             return;
         }
-        match self.countdown_due(fields::TRASH_COUNTDOWN, guest_type, status_type_offsets::SLOT_PERIODS[7]) {
+        match self.countdown_due(crate::ztguest::guest_offsets::TRASH_COUNTDOWN, guest_type, status_type_offsets::SLOT_PERIODS[7]) {
             None => return,
             Some(true) => {
                 if self.read::<u8>(fields::NEED_INDEX) != Self::need_index_of(need_names::TRASH) {
@@ -525,7 +487,7 @@ impl ZTGuest {
             }
             Some(false) => {}
         }
-        if self.carried_item(4) == 0 || self.standing_on_satisfier() || self.read::<u8>(fields::SEARCH_LOCK) != 0 {
+        if self.carried_item(4) == 0 || self.standing_on_satisfier() || self.read::<u8>(crate::ztguest::guest_offsets::JUST_ATE) != 0 {
             return;
         }
         self.thought(0x27fd, 0);
@@ -550,22 +512,22 @@ impl ZTGuest {
         if guest_type == 0 {
             return;
         }
-        if self.countdown_due(fields::SOUVENIR_COUNTDOWN, guest_type, status_type_offsets::SLOT_PERIODS[4]).is_none() {
+        if self.countdown_due(crate::ztguest::guest_offsets::SOUVENIR_COUNTDOWN, guest_type, status_type_offsets::SLOT_PERIODS[4]).is_none() {
             return;
         }
-        if self.carried_item(3) != 0 || self.standing_on_satisfier() || self.read::<u8>(fields::SEARCH_LOCK) != 0 {
+        if self.carried_item(3) != 0 || self.standing_on_satisfier() || self.read::<u8>(crate::ztguest::guest_offsets::JUST_ATE) != 0 {
             return;
         }
-        self.write(fields::WANTS_SOUVENIR, 0u8);
+        self.write(crate::ztguest::guest_offsets::WANTS_SOUVENIR, 0u8);
         let happiness: i32 = self.read(guest_offsets::HAPPINESS);
         if (0x47..=0x64).contains(&happiness) {
             if self.type_word(guest_type, check_type::SOUVENIR_CHANCE_HIGH) > percent_roll() {
-                self.write(fields::WANTS_SOUVENIR, 1u8);
+                self.write(crate::ztguest::guest_offsets::WANTS_SOUVENIR, 1u8);
             }
         } else if (0x1f..=0x46).contains(&happiness) && self.type_word(guest_type, check_type::SOUVENIR_CHANCE_LOW) > percent_roll() {
-            self.write(fields::WANTS_SOUVENIR, 1u8);
+            self.write(crate::ztguest::guest_offsets::WANTS_SOUVENIR, 1u8);
         }
-        if self.read::<u8>(fields::WANTS_SOUVENIR) == 0 {
+        if self.read::<u8>(crate::ztguest::guest_offsets::WANTS_SOUVENIR) == 0 {
             return;
         }
         self.thought(0x276a, 0);
@@ -584,13 +546,13 @@ impl ZTGuest {
             return;
         }
         if !self.force_check() {
-            let old: i32 = self.read(fields::LEAVE_COUNTDOWN);
-            self.write(fields::LEAVE_COUNTDOWN, old.wrapping_sub(1));
+            let old: i32 = self.read(crate::ztguest::guest_offsets::LEAVE_COUNTDOWN);
+            self.write(crate::ztguest::guest_offsets::LEAVE_COUNTDOWN, old.wrapping_sub(1));
             if old != 0 {
                 return;
             }
         }
-        self.write(fields::LEAVE_COUNTDOWN, self.type_word(guest_type, status_type_offsets::SLOT_PERIODS[3]).wrapping_sub(1));
+        self.write(crate::ztguest::guest_offsets::LEAVE_COUNTDOWN, self.type_word(guest_type, status_type_offsets::SLOT_PERIODS[3]).wrapping_sub(1));
         if self.goal_id() == GOAL_STANDING_DOWN {
             return;
         }
@@ -602,7 +564,7 @@ impl ZTGuest {
         for (low, high, chance, thought) in bands {
             let happiness: i32 = self.read(guest_offsets::HAPPINESS);
             if (low..=high).contains(&happiness) && self.type_word(guest_type, chance) > percent_roll() {
-                self.write(fields::LEAVING, 1u8);
+                self.write(crate::ztguest::guest_offsets::LEAVING_ZOO, 1u8);
                 self.thought(thought, 0);
                 return;
             }
@@ -619,12 +581,12 @@ impl ZTGuest {
             return;
         }
         let goal = self.goal_id();
-        let old: i32 = self.read(fields::CHASE_COUNTDOWN);
-        self.write(fields::CHASE_COUNTDOWN, old.wrapping_sub(1));
+        let old: i32 = self.read(crate::ztguest::guest_offsets::CHASE_COUNTDOWN);
+        self.write(crate::ztguest::guest_offsets::CHASE_COUNTDOWN, old.wrapping_sub(1));
         if old != 0 {
             return;
         }
-        self.write(fields::CHASE_COUNTDOWN, self.type_word(guest_type, status_type_offsets::SLOT_PERIODS[6]).wrapping_sub(1));
+        self.write(crate::ztguest::guest_offsets::CHASE_COUNTDOWN, self.type_word(guest_type, status_type_offsets::SLOT_PERIODS[6]).wrapping_sub(1));
         if goal == GOAL_GRANDSTAND || goal == GOAL_GRANDSTAND_ESCAPE {
             return;
         }
@@ -634,9 +596,9 @@ impl ZTGuest {
             return;
         }
         unsafe { TRIGGER_GRANDSTAND_ESCAPE_1.hooked()(self.0 as *const u32, predator as i32) };
-        self.write(fields::PREDATOR_SEEN, 1u8);
+        self.write(crate::ztguest::guest_offsets::PREDATOR_SEEN, 1u8);
         self.write(fields::FLEEING, 1u8);
-        self.write(fields::LEAVING, 0u8);
+        self.write(crate::ztguest::guest_offsets::LEAVING_ZOO, 0u8);
         self.add_happiness_delta(self.type_word(guest_type, check_type::PREDATOR_HAPPY));
         let entity = Self::world_entity(predator);
         let target = call_slot_0(self.0, check_slots::TARGET);
@@ -645,7 +607,7 @@ impl ZTGuest {
         } else {
             self.thought(0x2808, 0);
         }
-        self.write(guest_offsets::CHECK_COUNTDOWN, self.type_word(guest_type, status_type_offsets::CHECK_PERIOD).wrapping_sub(1));
+        self.write(guest_offsets::PREDATOR_SEEN_COUNTDOWN, self.type_word(guest_type, status_type_offsets::CHECK_PERIOD).wrapping_sub(1));
     }
 
     /// `ZTGuest::doEnvironmentEffectCheck` (`0x0043abac`): when due, a guest whose tile's esthetic bonus reaches
@@ -657,12 +619,12 @@ impl ZTGuest {
         if guest_type == 0 {
             return;
         }
-        let old: i32 = self.read(fields::ENVIRONMENT_COUNTDOWN);
-        self.write(fields::ENVIRONMENT_COUNTDOWN, old.wrapping_sub(1));
+        let old: i32 = self.read(crate::ztguest::guest_offsets::ENVIRONMENT_COUNTDOWN);
+        self.write(crate::ztguest::guest_offsets::ENVIRONMENT_COUNTDOWN, old.wrapping_sub(1));
         if old != 0 {
             return;
         }
-        self.write(fields::ENVIRONMENT_COUNTDOWN, self.type_word(guest_type, status_type_offsets::SLOT_PERIODS[10]).wrapping_sub(1));
+        self.write(crate::ztguest::guest_offsets::ENVIRONMENT_COUNTDOWN, self.type_word(guest_type, status_type_offsets::SLOT_PERIODS[10]).wrapping_sub(1));
         let esthetic = unsafe { F_ESTHETIC_BONUS_MEGATILE.hooked()(self.0 as *const u32) };
         if !(self.type_word(guest_type, check_type::ESTHETIC_THRESHOLD) as f64 > esthetic as f64) {
             self.add_happiness_delta(self.type_word(guest_type, check_type::ESTHETIC_HAPPY));
@@ -675,13 +637,13 @@ impl ZTGuest {
         }
         let stink = unsafe { F_STINKY_MEGATILE.hooked()(self.0 as *const u32) };
         if !(self.type_word(guest_type, check_type::STINK_THRESHOLD) as f64 > stink as f64) {
-            if self.read::<u8>(fields::SMELL_FLAG) == 0 {
-                self.write(fields::SMELL_FLAG, 1u8);
+            if self.read::<u8>(crate::ztguest::guest_offsets::SMELL_NOTICED) == 0 {
+                self.write(crate::ztguest::guest_offsets::SMELL_NOTICED, 1u8);
                 self.add_happiness_delta(self.type_word(guest_type, check_type::STINK_HAPPY));
                 self.thought(0x2801, 0);
             }
         } else {
-            self.write(fields::SMELL_FLAG, 0u8);
+            self.write(crate::ztguest::guest_offsets::SMELL_NOTICED, 0u8);
         }
     }
 
@@ -713,18 +675,18 @@ impl ZTGuest {
     pub fn do_conditionals(self) {
         let guest_type = self.guest_type();
         let aimgr = globals().ztaimgr_ptr() as u32;
-        if aimgr != 0 && get_from_memory::<u32>(aimgr + AIMGR_RESET_INTERVAL_OFFSET) != 0 {
-            let remaining = self.read::<i32>(fields::RESET_COUNTDOWN).wrapping_sub(1);
-            self.write(fields::RESET_COUNTDOWN, remaining);
+        if aimgr != 0 && get_from_memory::<u32>(aimgr + crate::ztaimgr::manager::aimgr_offsets::GUEST_RESET_INTERVAL) != 0 {
+            let remaining = self.read::<i32>(crate::ztguest::guest_offsets::RESET_COUNTDOWN).wrapping_sub(1);
+            self.write(crate::ztguest::guest_offsets::RESET_COUNTDOWN, remaining);
             if remaining < 1 {
                 call_slot_0(self.0, check_slots::INIT_STATUS_VARS);
             }
         }
-        let old: i32 = self.read(guest_offsets::CHECK_COUNTDOWN);
-        self.write(guest_offsets::CHECK_COUNTDOWN, old.wrapping_sub(1));
+        let old: i32 = self.read(guest_offsets::PREDATOR_SEEN_COUNTDOWN);
+        self.write(guest_offsets::PREDATOR_SEEN_COUNTDOWN, old.wrapping_sub(1));
         if old == 0 && guest_type != 0 {
-            self.write(guest_offsets::CHECK_COUNTDOWN, self.type_word(guest_type, status_type_offsets::CHECK_PERIOD).wrapping_sub(1));
-            if self.read::<u8>(fields::PREDATOR_SEEN) != 0 {
+            self.write(guest_offsets::PREDATOR_SEEN_COUNTDOWN, self.type_word(guest_type, status_type_offsets::CHECK_PERIOD).wrapping_sub(1));
+            if self.read::<u8>(crate::ztguest::guest_offsets::PREDATOR_SEEN) != 0 {
                 let target = call_slot_0(self.0, check_slots::TARGET);
                 let settled = if target != 0 && get_from_memory::<u8>(target + TARGET_ACTIVE_OFFSET) != 0 {
                     Self::escape_list_is_empty()
@@ -732,7 +694,7 @@ impl ZTGuest {
                     call_slot_1(self.0, check_slots::PREDATOR_IN_SIGHT, 0) == 0
                 };
                 if settled {
-                    self.write(fields::PREDATOR_SEEN, 0u8);
+                    self.write(crate::ztguest::guest_offsets::PREDATOR_SEEN, 0u8);
                     if self.read::<u8>(fields::TARGET_FLAG) != 0 {
                         self.go_to_walk_dest();
                     }
@@ -749,7 +711,7 @@ impl ZTGuest {
             DO_TRASH_CHECK.hooked()(self.0 as *const u32);
             DO_BUY_SOUVENIR_CHECK.hooked()(self.0 as *const u32);
         }
-        self.write(guest_offsets::RANDOM_DONE, 0u8);
+        self.write(guest_offsets::STAND_DOWN, 0u8);
         unsafe {
             DO_VIEWING_AREA_CHECK.hooked()(self.0 as *const u32);
             DO_ENVIRONMENT_EFFECT_CHECK.hooked()(self.0 as *const u32);
@@ -764,11 +726,11 @@ impl ZTGuest {
             return;
         }
         let pairs: [(u32, u32, u32, u32); 5] = [
-            (guest_offsets::HAPPINESS, fields::HAPPY_DELTA, type_offsets::HAPPY_HIGH, type_offsets::HAPPY_LOW),
-            (guest_offsets::HUNGER, fields::HUNGER_DELTA, type_offsets::HUNGER_HIGH, type_offsets::HUNGER_LOW),
-            (guest_offsets::THIRST, fields::THIRST_DELTA, type_offsets::THIRST_HIGH, type_offsets::THIRST_LOW),
-            (guest_offsets::ENERGY, fields::ENERGY_DELTA, type_offsets::ENERGY_HIGH, type_offsets::ENERGY_LOW),
-            (guest_offsets::BATHROOM, fields::BATHROOM_DELTA, type_offsets::BATHROOM_HIGH, type_offsets::BATHROOM_LOW),
+            (guest_offsets::HAPPINESS, crate::ztguest::guest_offsets::HAPPINESS_DELTA, type_offsets::HAPPY_HIGH, type_offsets::HAPPY_LOW),
+            (guest_offsets::HUNGER, crate::ztguest::guest_offsets::HUNGER_DELTA, type_offsets::HUNGER_HIGH, type_offsets::HUNGER_LOW),
+            (guest_offsets::THIRST, crate::ztguest::guest_offsets::THIRST_DELTA, type_offsets::THIRST_HIGH, type_offsets::THIRST_LOW),
+            (guest_offsets::ENERGY, crate::ztguest::guest_offsets::ENERGY_DELTA, type_offsets::ENERGY_HIGH, type_offsets::ENERGY_LOW),
+            (guest_offsets::BATHROOM, crate::ztguest::guest_offsets::BATHROOM_DELTA, type_offsets::BATHROOM_HIGH, type_offsets::BATHROOM_LOW),
         ];
         for (level, change, high, low) in pairs {
             let mut value = self.read::<i32>(level).wrapping_add(self.read::<i32>(change));
@@ -800,7 +762,7 @@ impl ZTGuest {
         if target == 0 || low_byte_bool(call_slot_0(target, 0x20)) {
             return false;
         }
-        if self.read::<u8>(fields::LEAVING) == 0 || self.read::<u8>(fields::FLEEING) != 0 || self.read::<u8>(unit_fields::FLAG_0X25C) != 0 {
+        if self.read::<u8>(crate::ztguest::guest_offsets::LEAVING_ZOO) == 0 || self.read::<u8>(fields::FLEEING) != 0 || self.read::<u8>(unit_fields::FLAG_0X25C) != 0 {
             return false;
         }
         if goal == GOAL_STANDING_DOWN || goal == GOAL_GRANDSTAND || goal == GOAL_GRANDSTAND_ESCAPE {
@@ -819,12 +781,12 @@ impl ZTGuest {
     /// matching animal (`+0x330`) and thinking about it; a variety of species and a crowded area add theirs too.
     pub fn do_viewing_area_check(self) {
         let guest_type = self.guest_type();
-        let old: i32 = self.read(fields::VIEWING_COUNTDOWN);
-        self.write(fields::VIEWING_COUNTDOWN, old.wrapping_sub(1));
+        let old: i32 = self.read(crate::ztguest::guest_offsets::VIEWING_COUNTDOWN);
+        self.write(crate::ztguest::guest_offsets::VIEWING_COUNTDOWN, old.wrapping_sub(1));
         if old != 0 || guest_type == 0 {
             return;
         }
-        self.write(fields::VIEWING_COUNTDOWN, self.type_word(guest_type, viewing_check::PERIOD).wrapping_sub(1));
+        self.write(crate::ztguest::guest_offsets::VIEWING_COUNTDOWN, self.type_word(guest_type, viewing_check::PERIOD).wrapping_sub(1));
         self.write(guest_offsets::VIEWING_AREA, 0u32);
         self.write(guest_offsets::VIEWING_AREA_ID, -1i32);
         if !self.find_viewing_area() {
@@ -1007,7 +969,7 @@ impl ZTGuest {
         let mut found = 0;
         for index in 0..count {
             let animal: u32 = get_from_memory(begin + index * 4);
-            let happiness: i32 = get_from_memory(animal + ANIMAL_HAPPINESS);
+            let happiness: i32 = get_from_memory(animal + crate::ztanimal::animal_offsets::HAPPINESS);
             if low <= happiness && happiness <= high {
                 found = animal;
                 if draw % count <= index {
@@ -1021,8 +983,8 @@ impl ZTGuest {
     /// `ZTGuest::doAmbientAnims` (`0x00422498`): a guest with `+0x33b` set also sets `+0x339`, then `ZTUnit`'s
     /// ambient animations run with no vector.
     pub fn do_ambient_anims(self) {
-        if self.read::<u8>(AMBIENT_TRIGGER_FLAG) != 0 {
-            self.write(guest_offsets::FLAG_0X339, 1u8);
+        if self.read::<u8>(crate::ztguest::guest_offsets::SCREAMING) != 0 {
+            self.write(guest_offsets::LEAVING_ZOO, 1u8);
         }
         crate::ztunit::ZTUnit(self.0).do_ambient_anims(0);
     }
@@ -1037,7 +999,7 @@ impl ZTGuest {
             return false;
         }
         if self.type_word(guest_type, check_type::LEAVE_CHANCE_CHECK) > percent_roll() {
-            self.write(fields::LEAVING, 1u8);
+            self.write(crate::ztguest::guest_offsets::LEAVING_ZOO, 1u8);
             self.thought(0x27fe, 0);
             return true;
         }

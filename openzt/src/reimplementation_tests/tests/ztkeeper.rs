@@ -339,7 +339,7 @@ pub(crate) fn run_ztkeeper_behaviour_live_test(failure_log: &mut Option<std::fs:
         let (real_keeper, port_keeper) = new_pair();
         for keeper in [real_keeper, port_keeper] {
             place_at_tile(keeper, (10, 10));
-            save_to_memory(keeper.0 + unit_offsets::COG_GOAL_STATE, goal_state);
+            save_to_memory(keeper.0 + unit_offsets::SUB_GOAL_ID, goal_state);
         }
         let habitat: u32 = {
             let vtable: u32 = get_from_memory(port_keeper.0);
@@ -1181,7 +1181,7 @@ pub(crate) fn run_ztkeeper_listen_live_test(failure_log: &mut Option<std::fs::Fi
             *LISTEN_EVENTS.lock().unwrap() = events.clone();
             let keeper = if pole == "port" { live_support::build_standalone_keeper_port(keeper_type) } else { live_support::build_standalone_keeper(keeper_type) };
             save_to_memory(keeper.0 + unit_offsets::SHOW_INFO_ID, LISTEN_SHOW_ID);
-            save_to_memory(keeper.0 + unit_offsets::COG_GOAL_STATE, state);
+            save_to_memory(keeper.0 + unit_offsets::SUB_GOAL_ID, state);
             save_to_memory(keeper.0, fake_vtable.as_ptr() as u32);
             match pole {
                 "real" => real::listen(keeper.0),
@@ -1198,7 +1198,7 @@ pub(crate) fn run_ztkeeper_listen_live_test(failure_log: &mut Option<std::fs::Fi
                 *LISTEN_EVENTS.lock().unwrap() = events.clone();
                 let reference = live_support::build_standalone_keeper(keeper_type);
                 save_to_memory(reference.0 + unit_offsets::SHOW_INFO_ID, LISTEN_SHOW_ID);
-                save_to_memory(reference.0 + unit_offsets::COG_GOAL_STATE, state);
+                save_to_memory(reference.0 + unit_offsets::SUB_GOAL_ID, state);
                 save_to_memory(reference.0, fake_vtable.as_ptr() as u32);
                 real::listen(reference.0);
                 save_to_memory(reference.0, real_vtable_address);
@@ -1215,7 +1215,7 @@ pub(crate) fn run_ztkeeper_listen_live_test(failure_log: &mut Option<std::fs::Fi
         *LISTEN_EVENTS.lock().unwrap() = vec![(show, 0, 0x271f)];
         let keeper = if pole == "port" { live_support::build_standalone_keeper_port(keeper_type) } else { live_support::build_standalone_keeper(keeper_type) };
         save_to_memory(keeper.0 + unit_offsets::SHOW_INFO_ID, LISTEN_SHOW_ID);
-        save_to_memory(keeper.0 + unit_offsets::COG_GOAL_STATE, 0x13u32);
+        save_to_memory(keeper.0 + unit_offsets::SUB_GOAL_ID, 0x13u32);
         save_to_memory(keeper.0, fake_vtable.as_ptr() as u32);
         match pole {
             "real" => real::listen(keeper.0),
@@ -1786,7 +1786,7 @@ pub(crate) fn run_ztkeeper_do_conditionals_live_test(failure_log: &mut Option<st
 /// with the keeper's id seeded in the show's unit list and `ZTShow::abortShow` recorded. Real, port and hooked
 /// addresses must agree on both logs, the list contents left behind and the keeper memory.
 pub(crate) fn run_ztkeeper_remove_arms_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use crate::ztshow::{find_or_insert_pending_script_node, get_num_units, live_support as ztshow_live_support};
+    use crate::ztshow::{find_or_insert_species_node, get_num_units, live_support as ztshow_live_support};
     let test_name = "ZTKEEPER_REMOVE_ARMS_LIVE";
     let mut failures: Vec<String> = Vec::new();
     if let Err(message) = install_arms_hooks() {
@@ -1845,7 +1845,7 @@ pub(crate) fn run_ztkeeper_remove_arms_live_test(failure_log: &mut Option<std::f
             for (pole, keeper) in fixtures.iter().enumerate() {
                 let show_info = ztshow_live_support::build_standalone_show_info();
                 crate::ztshow::mgr::ztshowmgr::lock_show_store().registered_shows.insert(SHOW_ID, show_info);
-                let (node, _) = find_or_insert_pending_script_node(show_info, type_id);
+                let (node, _) = find_or_insert_species_node(show_info, type_id);
                 let sentinel: u32 = get_from_memory(node + 0x18);
                 let entry = unsafe { openzt_detour::generated::standalone::OPERATOR_NEW.original()(0xc) } as u32;
                 let prev: u32 = get_from_memory(sentinel + 4);

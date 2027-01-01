@@ -1,3 +1,7 @@
+use crate::ztshow::layout::info_offsets;
+use crate::ztshow::script_state::script_state_offsets;
+use crate::ztshow::layout::show_offsets;
+use crate::ztshow::layout::state_offsets;
 use crate::util::function_at;
 use openzt_detour::generated::{
     bfworldmgr::GET_TYPE,
@@ -30,20 +34,18 @@ pub const RVA_SHOW_TRICK_TYPE_CHECK: u32 = 0x0023_86b0;
 pub const RVA_ANIMAL_TYPE_CHECK: u32 = 0x0023_8690;
 const RVA_SHOW_VTABLE: u32 = 0x0023_55a0;
 const RVA_SHOW_STATE_VTABLE: u32 = 0x0023_55b8;
-/// The embedded `ZTShowState` inside a `ZTShow`.
-const SHOW_STATE_OFFSET: u32 = 0x18;
 /// Node size of the script-state map.
 const STATE_MAP_NODE_SIZE: u32 = 0x18;
 
 /// Ports the constructor (`0x004cca2c`): no script, no `ZTShowInfo`, and an empty `ZTShowState`.
 pub fn construct_show(this: u32) -> u32 {
-    save_to_memory(this + 0x4, 0u16);
-    save_to_memory(this + 0x6, 0u16);
-    save_to_memory(this + 0x8, 0u32);
-    save_to_memory(this + 0xc, 0u32);
-    save_to_memory(this + 0x10, 0u32);
-    save_to_memory(this + 0x14, 0u32);
-    construct_show_state(this + SHOW_STATE_OFFSET);
+    save_to_memory(this + show_offsets::SCRIPT_ID, 0u16);
+    save_to_memory(this + show_offsets::SHOW_INFO_ID, 0u16);
+    save_to_memory(this + show_offsets::SPECIES_TYPE_ID, 0u32);
+    save_to_memory(this + show_offsets::KEEPER_TYPE_ID, 0u32);
+    save_to_memory(this + show_offsets::SHOW_INFO, 0u32);
+    save_to_memory(this + show_offsets::UNUSED_14, 0u32);
+    construct_show_state(this + show_offsets::STATE);
     save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_VTABLE);
     this
 }
@@ -53,13 +55,13 @@ pub fn construct_show(this: u32) -> u32 {
 pub fn destruct_show(this: u32) {
     let base = get_module_base("zoo.exe") as u32;
     save_to_memory(this, base + RVA_SHOW_VTABLE);
-    save_to_memory(this + SHOW_STATE_OFFSET, base + RVA_SHOW_STATE_VTABLE);
-    rb_tree_destroy(this + SHOW_STATE_OFFSET + 0x1c, STATE_MAP_NODE_SIZE);
+    save_to_memory(this + show_offsets::STATE, base + RVA_SHOW_STATE_VTABLE);
+    rb_tree_destroy(this + show_offsets::STATE + 0x1c, STATE_MAP_NODE_SIZE);
 }
 
 /// `ZTShow::clearShowScriptStates` (`0x0059f79e`).
 pub fn clear_show_script_states(this: u32) {
-    show_state_clear(this + SHOW_STATE_OFFSET);
+    show_state_clear(this + show_offsets::STATE);
 }
 
 /// `ZTShow::resolveNextScheduledScriptId` (`0x005a3dcc`): the script the owning `ZTShowInfo` has scheduled, or `0`
@@ -68,7 +70,7 @@ pub fn resolve_next_scheduled_script_id(this: u32) -> u32 {
     if globals().ztshowmgr_ptr().is_null() {
         return 0;
     }
-    let show_info = get_from_memory::<u32>(this + 0x10);
+    let show_info = get_from_memory::<u32>(this + show_offsets::SHOW_INFO);
     if show_info == 0 {
         return 0;
     }
@@ -77,7 +79,7 @@ pub fn resolve_next_scheduled_script_id(this: u32) -> u32 {
 
 /// `ZTShow::gatherUnits` (`0x005a4519`): `true` when no unit of the show's type can be gathered.
 pub fn no_units_gathered(this: u32) -> bool {
-    !gather_units(get_from_memory(this + 0x10), get_from_memory(this + 0x8))
+    !gather_units(get_from_memory(this + show_offsets::SHOW_INFO), get_from_memory(this + show_offsets::SPECIES_TYPE_ID))
 }
 
 unsafe fn call_unit_vtable_u16_u16(unit_ptr: u32, slot_offset: u32, arg1: u16, arg2: u16) -> i32 {
@@ -106,7 +108,7 @@ fn find_script_state_node(header: u32, key: u32) -> u32 {
 }
 
 pub fn get_show_script_state(ztshow: u32, key: u32) -> u32 {
-    let header = get_from_memory::<u32>(ztshow + 0x34);
+    let header = get_from_memory::<u32>(ztshow + show_offsets::STATE + state_offsets::SCRIPT_STATES);
     let candidate = find_script_state_node(header, key);
     if candidate != header && get_from_memory::<u32>(candidate + 0x10) <= key {
         get_from_memory::<u32>(candidate + 0x14)
@@ -120,10 +122,10 @@ pub fn do_current_item(this: u32, unit_id: u32) -> i32 {
     if state == 0 {
         return 5;
     }
-    if get_from_memory::<u8>(state + 0xe) != 0 {
+    if get_from_memory::<u8>(state + script_state_offsets::TRICK_OVER) != 0 {
         return 0;
     }
-    if get_from_memory::<u8>(state + 0x12) != 0 {
+    if get_from_memory::<u8>(state + script_state_offsets::TRICK_DONE) != 0 {
         return 0;
     }
 
@@ -135,9 +137,9 @@ pub fn do_current_item(this: u32, unit_id: u32) -> i32 {
         return -1;
     }
 
-    let script_id = get_from_memory::<u16>(this + 0x4);
+    let script_id = get_from_memory::<u16>(this + show_offsets::SCRIPT_ID);
     let item_count = super::script::script_item_count_by_id(script_id);
-    let trick_index = get_from_memory::<u16>(state + 0xc);
+    let trick_index = get_from_memory::<u16>(state + script_state_offsets::TRICK_INDEX);
     if trick_index as usize >= item_count {
         return -1;
     }
@@ -148,10 +150,10 @@ pub fn do_current_item(this: u32, unit_id: u32) -> i32 {
         return -1;
     };
 
-    let secondary = get_from_memory::<u16>(this + 0x6);
+    let secondary = get_from_memory::<u16>(this + show_offsets::SHOW_INFO_ID);
     let result = unsafe { call_unit_vtable_u16_u16(unit_ptr, 0x210, item.id, secondary) };
     if result == 0 {
-        save_to_memory(state + 0x12, 1u8);
+        save_to_memory(state + script_state_offsets::TRICK_DONE, 1u8);
     }
     result
 }
@@ -160,26 +162,26 @@ pub fn do_trick_event(this: u32, state_ptr: u32) {
     if state_ptr == 0 {
         return;
     }
-    let script_id = get_from_memory::<u16>(this + 0x4);
-    let trick_index = get_from_memory::<u16>(state_ptr + 0xc);
+    let script_id = get_from_memory::<u16>(this + show_offsets::SCRIPT_ID);
+    let trick_index = get_from_memory::<u16>(state_ptr + script_state_offsets::TRICK_INDEX);
     let Some(item) = super::script::item_snapshot_by_id(script_id, trick_index) else {
         return;
     };
-    if item.item_type == 3 {
+    if item.trick_type == 3 {
         return;
     }
 
-    let satisfaction_sum = get_from_memory::<i32>(this + 0x2c);
-    save_to_memory(this + 0x2c, satisfaction_sum.wrapping_add(item.satisfaction as i32));
+    let satisfaction_sum = get_from_memory::<i32>(this + show_offsets::STATE + state_offsets::SATISFACTION_POSSIBLE);
+    save_to_memory(this + show_offsets::STATE + state_offsets::SATISFACTION_POSSIBLE, satisfaction_sum.wrapping_add(item.satisfaction as i32));
 
-    if get_from_memory::<u8>(state_ptr + 0xf) != 0 {
+    if get_from_memory::<u8>(state_ptr + script_state_offsets::SKIP_SCORING) != 0 {
         post_event(this, 0x272a, 0, 0x57, 0, 0);
     } else {
-        let count = get_from_memory::<i32>(this + 0x28);
-        save_to_memory(this + 0x28, count.wrapping_add(1));
-        let mirror = item.satisfaction_mirror as i32;
-        let mirror_sum = get_from_memory::<i32>(this + 0x30);
-        save_to_memory(this + 0x30, mirror_sum.wrapping_add(mirror));
+        let count = get_from_memory::<i32>(this + show_offsets::STATE + state_offsets::TRICKS_SCORED);
+        save_to_memory(this + show_offsets::STATE + state_offsets::TRICKS_SCORED, count.wrapping_add(1));
+        let mirror = item.current_satisfaction as i32;
+        let mirror_sum = get_from_memory::<i32>(this + show_offsets::STATE + state_offsets::SATISFACTION_EARNED);
+        save_to_memory(this + show_offsets::STATE + state_offsets::SATISFACTION_EARNED, mirror_sum.wrapping_add(mirror));
 
         let mgr_ptr = globals().ztshowmgr_ptr();
         if !mgr_ptr.is_null() {
@@ -205,8 +207,8 @@ pub fn validate_item(this: u32, index: u16) -> i32 {
     if index == 0xffff {
         return 0;
     }
-    let show_info = get_from_memory::<u32>(this + 0x10);
-    let unit_type_id = get_from_memory::<u32>(this + 0x8);
+    let show_info = get_from_memory::<u32>(this + show_offsets::SHOW_INFO);
+    let unit_type_id = get_from_memory::<u32>(this + show_offsets::SPECIES_TYPE_ID);
     let list_ptr = unsafe { GET_SHOW_UNIT_LIST.hooked()(show_info as *const u32, unit_type_id) } as u32;
     let sentinel = get_from_memory::<u32>(list_ptr);
     let first_node = get_from_memory::<u32>(sentinel);
@@ -217,11 +219,11 @@ pub fn validate_item(this: u32, index: u16) -> i32 {
         return 4;
     }
 
-    let script_id = get_from_memory::<u16>(this + 0x4);
+    let script_id = get_from_memory::<u16>(this + show_offsets::SCRIPT_ID);
     let Some(item) = super::script::item_snapshot_by_id(script_id, index) else {
         return -1;
     };
-    let arg2 = get_from_memory::<u16>(show_info + 0x70);
+    let arg2 = get_from_memory::<u16>(show_info + info_offsets::ID);
     unsafe { call_unit_vtable_u16_u16(unit_ptr, 0x218, item.id, arg2) }
 }
 
@@ -247,21 +249,21 @@ pub(crate) unsafe fn call_entity_vtable_u32_noargs(entity_ptr: u32, slot_offset:
 }
 
 pub fn stop_with_id(this: u32, new_script_id: u16) {
-    let current_id = get_from_memory::<u16>(this + 0x4);
+    let current_id = get_from_memory::<u16>(this + show_offsets::SCRIPT_ID);
     if current_id != new_script_id {
         if current_id != 0 {
             reinit(this);
         }
         if let Some(script_type) = super::script::script_type_by_id(new_script_id) {
-            save_to_memory(this + 0x4, new_script_id);
-            save_to_memory(this + 0x8, script_type);
+            save_to_memory(this + show_offsets::SCRIPT_ID, new_script_id);
+            save_to_memory(this + show_offsets::SPECIES_TYPE_ID, script_type);
             let world = globals().ztworldmgr_ptr() as *const u32;
             let unit_type_ptr = unsafe { GET_TYPE.hooked()(world, script_type as i32) } as u32;
             if unit_type_ptr != 0 && unsafe { type_check(unit_type_ptr, RVA_ANIMAL_TYPE_CHECK) } {
-                save_to_memory(this + 0xc, 0x2550u32);
+                save_to_memory(this + show_offsets::KEEPER_TYPE_ID, 0x2550u32);
             }
         }
-        let show_info = get_from_memory::<u32>(this + 0x10);
+        let show_info = get_from_memory::<u32>(this + show_offsets::SHOW_INFO);
         if show_info != 0 {
             unsafe { RECALCULATE_SCHEDULE.hooked()(show_info as *const u32, 0) };
         }
@@ -269,14 +271,14 @@ pub fn stop_with_id(this: u32, new_script_id: u16) {
 }
 
 pub(crate) fn check_owning_habitat(show_info: u32) -> bool {
-    let habitat = get_from_memory::<u32>(show_info + 0xa0);
+    let habitat = get_from_memory::<u32>(show_info + info_offsets::HABITAT);
     habitat != 0 && unsafe { call_entity_vtable_noargs(habitat, 0x20) } && get_from_memory::<u32>(habitat + 0x188) == 0
 }
 
 pub fn validate(this: u32, check_units: bool) -> i32 {
     if check_units {
-        let show_info = get_from_memory::<u32>(this + 0x10);
-        let unit_type_id = get_from_memory::<u32>(this + 0x8);
+        let show_info = get_from_memory::<u32>(this + show_offsets::SHOW_INFO);
+        let unit_type_id = get_from_memory::<u32>(this + show_offsets::SPECIES_TYPE_ID);
         let list_ptr = unsafe { GET_SHOW_UNIT_LIST.hooked()(show_info as *const u32, unit_type_id) } as u32;
         let sentinel = get_from_memory::<u32>(list_ptr);
 
@@ -300,7 +302,7 @@ pub fn validate(this: u32, check_units: bool) -> i32 {
         }
     }
 
-    let script_id = get_from_memory::<u16>(this + 0x4);
+    let script_id = get_from_memory::<u16>(this + show_offsets::SCRIPT_ID);
     let handle = super::script::get_script(script_id);
     if handle != 0 {
         let count = super::script::size(handle);
@@ -333,14 +335,14 @@ fn run_validate_loop(item_count: i32, mut is_valid: impl FnMut(u16) -> i32, mut 
 }
 
 pub fn check_script(this: u32, param_1: u16) -> bool {
-    let id = if param_1 != 0 { param_1 } else { get_from_memory::<u16>(this + 0x4) };
+    let id = if param_1 != 0 { param_1 } else { get_from_memory::<u16>(this + show_offsets::SCRIPT_ID) };
     id != 0 && super::script::script_item_count_by_id(id) > 0
 }
 
 pub fn calculate_percent_adjustment(this: u32) -> i32 {
-    let script_id = get_from_memory::<u16>(this + 0x4);
+    let script_id = get_from_memory::<u16>(this + show_offsets::SCRIPT_ID);
     let item_count = super::script::script_item_count_by_id(script_id) as i32;
-    let threshold = get_from_memory::<i32>(this + 0x28);
+    let threshold = get_from_memory::<i32>(this + show_offsets::STATE + state_offsets::TRICKS_SCORED);
     if item_count > 0 && threshold <= item_count {
         let mgr_ptr = globals().ztshowmgr_ptr() as u32;
         let mgr_lower = get_from_memory::<i32>(mgr_ptr + 0x20);
@@ -365,7 +367,7 @@ pub fn start(this: u32) -> u32 {
         return 4;
     }
 
-    let show_info = get_from_memory::<u32>(this + 0x10);
+    let show_info = get_from_memory::<u32>(this + show_offsets::SHOW_INFO);
     let unit_count = unsafe { GET_NUM_UNITS.hooked()(show_info as *const u32, script_type) };
     if unit_count < 1 {
         return 1;
@@ -375,11 +377,11 @@ pub fn start(this: u32) -> u32 {
         return 10;
     }
 
-    save_to_memory(this + 0x8, script_type);
+    save_to_memory(this + show_offsets::SPECIES_TYPE_ID, script_type);
     let world = globals().ztworldmgr_ptr() as *const u32;
     let unit_type_ptr = unsafe { GET_TYPE.hooked()(world, script_type as i32) } as u32;
     if unit_type_ptr != 0 && unsafe { type_check(unit_type_ptr, RVA_ANIMAL_TYPE_CHECK) } {
-        save_to_memory(this + 0xc, 0x2550u32);
+        save_to_memory(this + show_offsets::KEEPER_TYPE_ID, 0x2550u32);
     }
 
     stop_with_id(this, script_id);
@@ -389,7 +391,7 @@ pub fn start(this: u32) -> u32 {
     }
     clear_show_script_states(this);
 
-    let unit_type_for_list = get_from_memory::<u32>(this + 0x8);
+    let unit_type_for_list = get_from_memory::<u32>(this + show_offsets::SPECIES_TYPE_ID);
     let list_ptr = unsafe { GET_SHOW_UNIT_LIST.hooked()(show_info as *const u32, unit_type_for_list) } as u32;
     let sentinel = get_from_memory::<u32>(list_ptr);
     let mut node = get_from_memory::<u32>(sentinel);
@@ -406,7 +408,7 @@ pub fn start(this: u32) -> u32 {
             let needs_state = (!owning_show_info.is_null() && unsafe { IS_STARTED.hooked()(owning_show_info) } == 0)
                 || !unsafe { call_entity_vtable_noargs(unit_ptr, 0x22c) };
             if needs_state {
-                let show_id = get_from_memory::<u16>(this + 0x6);
+                let show_id = get_from_memory::<u16>(this + show_offsets::SHOW_INFO_ID);
                 let result = crate::ztshowscriptstate::create_show_script_state(this, unit_id);
                 if result != 0 {
                     return result;
@@ -420,13 +422,13 @@ pub fn start(this: u32) -> u32 {
     if no_units_gathered(this) {
         return 1;
     }
-    save_to_memory(this + 0x1e, 0u8);
-    save_to_memory(this + 0x1f, 1u8);
-    save_to_memory(this + 0x20, 0u8);
-    save_to_memory(this + 0x24, get_from_memory::<u32>(globals().ztaimgr_ptr() as u32 + 0xec));
-    let show_info = get_from_memory::<u32>(this + 0x10);
+    save_to_memory(this + show_offsets::STATE + state_offsets::READY, 0u8);
+    save_to_memory(this + show_offsets::STATE + state_offsets::STARTED, 1u8);
+    save_to_memory(this + show_offsets::STATE + state_offsets::STOPPED, 0u8);
+    save_to_memory(this + show_offsets::STATE + state_offsets::START_TIME, get_from_memory::<u32>(globals().ztaimgr_ptr() as u32 + 0xec));
+    let show_info = get_from_memory::<u32>(this + show_offsets::SHOW_INFO);
     unsafe { send_event(show_info, 0x2713, 0, 0x57, 0, 0, 1) };
-    let habitat = get_from_memory::<u32>(show_info + 0xa0);
+    let habitat = get_from_memory::<u32>(show_info + info_offsets::HABITAT);
     unsafe { PLAY_SHOW_START_SOUND.hooked()(habitat as *const u32) };
     crate::scripting::sources::show_started(this);
     0
@@ -527,16 +529,16 @@ pub(crate) mod live_support {
         let show_info = unsafe { OPERATOR_NEW.original()(0xa8) } as u32;
         unsafe { std::ptr::write_bytes(show_info as *mut u8, 0, 0xa8) };
 
-        super::super::info::construct_pending_script_tree(show_info + 0x44, 0);
+        super::super::info::construct_species_tree(show_info + info_offsets::SPECIES_MAP, 0);
 
         show_info
     }
 
-    pub(crate) fn collect_pending_script_nodes(show_info: u32) -> Vec<u32> {
-        let header = get_from_memory::<u32>(show_info + 0x44);
+    pub(crate) fn collect_species_nodes(show_info: u32) -> Vec<u32> {
+        let header = get_from_memory::<u32>(show_info + info_offsets::SPECIES_MAP);
         let root = get_from_memory::<u32>(header + 4);
         let mut nodes = Vec::new();
-        super::super::info::collect_pending_script_nodes(root, &mut nodes);
+        super::super::info::collect_species_nodes(root, &mut nodes);
         nodes
     }
 }

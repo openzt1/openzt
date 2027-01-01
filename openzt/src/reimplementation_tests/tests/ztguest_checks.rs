@@ -694,7 +694,7 @@ fn plant_state(guest: ZTGuest, guest_type: u32, rng: &mut Lcg) {
     }
     save_to_memory(guest.0 + 0x30c, 7i32);
     let period = [0i32, 1, 5, -2];
-    save_to_memory(guest.0 + guest_offsets::CHECK_COUNTDOWN, period[rng.next() as usize % period.len()]);
+    save_to_memory(guest.0 + guest_offsets::PREDATOR_SEEN_COUNTDOWN, period[rng.next() as usize % period.len()]);
     save_to_memory(guest.0 + 0x318, period[rng.next() as usize % period.len()]);
     for offset in [0x336u32, 0x337, 0x339, 0x33a, 0x33c, 0x33d, 0x33e, 0x33f, 0x24c, 0x20c, 0x25c] {
         save_to_memory(guest.0 + offset, (rng.next() % 3 == 0) as u8);

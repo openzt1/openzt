@@ -102,21 +102,12 @@ const ENTITY_ID_124: u32 = 0x124;
 const ENTITY_TYPE_128: u32 = 0x128;
 const ENTITY_ROTATION_12C: u32 = 0x12c;
 const ENTITY_SNAP_TO_GROUND_140: u32 = 0x140;
-const FOOD_UNITS_154: u32 = 0x154;
 const UNIT_TARGET_LIST_154: u32 = 0x154;
 const ANIMAL_MOVE_STATE_1BC: u32 = 0x1bc;
 const ANIMAL_UNKNOWN_22C: u32 = 0x22c;
 const ANIMAL_UNKNOWN_24C: u32 = 0x24c;
-const ANIMAL_FOOD_REF_38C: u32 = 0x38c;
-const ANIMAL_SEEKING_FOOD_39F: u32 = 0x39f;
-const ANIMAL_UNKNOWN_3A4: u32 = 0x3a4;
-const ANIMAL_SUPPRESS_EAT_3A9: u32 = 0x3a9;
 const ANIMAL_TYPE_FOOD_3C8: u32 = 0x3c8;
 const KEEPER_TARGET_POS_238: u32 = 0x238;
-const KEEPER_INVALID_TILES_BEGIN_27C: u32 = 0x27c;
-const KEEPER_INVALID_TILES_END_280: u32 = 0x280;
-const KEEPER_FOOD_TO_LEAVE_294: u32 = 0x294;
-const KEEPER_FOOD_CATEGORY_2A4: u32 = 0x2a4;
 const KEEPER_TYPE_FOOD_UNITS_200: u32 = 0x200;
 const FOOD_TYPE_DEPTH_68: u32 = 0x68;
 const TILE_GRID_POS_34: u32 = 0x34;
@@ -220,7 +211,7 @@ impl KeeperFoodGoal {
     pub fn init(self) -> bool {
         let animal = self.animal();
         save_to_memory::<u8>(animal + ANIMAL_UNKNOWN_24C, 0);
-        save_to_memory::<u8>(animal + ANIMAL_UNKNOWN_3A4, 0);
+        save_to_memory::<u8>(animal + crate::ztanimal::animal_offsets::CHASING, 0);
         let on_start = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(animal, ANIMAL_ON_START_FEED_258) };
         unsafe { on_start(animal) };
         save_to_memory::<u32>(animal + ANIMAL_UNKNOWN_22C, 0);
@@ -287,7 +278,7 @@ impl KeeperFoodGoal {
                 if ok {
                     unsafe { ZTANIMAL_SET_FOOD.hooked()(animal as *const u32, food as *const u32) };
                     // Vanilla builds and discards the stripped debug string "Going to keeper food".
-                    save_to_memory::<u8>(animal + ANIMAL_SEEKING_FOOD_39F, 0);
+                    save_to_memory::<u8>(animal + crate::ztanimal::animal_offsets::SEEKING_KEEPER_FOOD, 0);
                     return;
                 }
             }
@@ -295,16 +286,16 @@ impl KeeperFoodGoal {
 
         self.as_bf_goal().virtual_clear();
         // Vanilla builds and discards the stripped debug string "Stopped Going to keeper food".
-        save_to_memory::<u8>(animal + ANIMAL_SEEKING_FOOD_39F, 0);
+        save_to_memory::<u8>(animal + crate::ztanimal::animal_offsets::SEEKING_KEEPER_FOOD, 0);
     }
 
     /// `ZTGoalKeeperFood::complete()` (`0x004fd66a`).
     pub fn complete(self) {
         let animal = self.animal();
-        if get_from_memory::<u8>(animal + ANIMAL_SUPPRESS_EAT_3A9) != 0 {
+        if get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::EATING) != 0 {
             return;
         }
-        let food_ref = get_from_memory::<u32>(animal + ANIMAL_FOOD_REF_38C);
+        let food_ref = get_from_memory::<u32>(animal + crate::ztanimal::animal_offsets::EAT_CONTEXT);
         let food = if food_ref != 0 {
             let ent = get_from_memory::<u32>(food_ref + 0x10);
             if ent != 0 && entity_casts_to(ent, RVA_TAG_ZTFOOD) {
@@ -316,7 +307,7 @@ impl KeeperFoodGoal {
             0
         };
 
-        if food != 0 && entity_casts_to(food, RVA_TAG_ZTFOOD) && get_from_memory::<u32>(food + FOOD_UNITS_154) > 0 {
+        if food != 0 && entity_casts_to(food, RVA_TAG_ZTFOOD) && get_from_memory::<u32>(food + crate::ztscenery::FOOD_UNITS) > 0 {
             // Vanilla builds and discards the stripped debug string "Got to keeper food".
             let is_swimming = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(animal, UNIT_IS_SWIMMING_180) };
             if !low_byte_bool(unsafe { is_swimming(animal) }) {
@@ -380,7 +371,7 @@ impl PutFoodGoal {
             return;
         }
 
-        let food_category = get_from_memory::<i32>(keeper + KEEPER_FOOD_CATEGORY_2A4);
+        let food_category = get_from_memory::<i32>(keeper + crate::ztkeeper::FOOD_TYPE_TO_LEAVE_OFFSET);
         let food_type = unsafe { get_food_type(food_category) };
         if food_type == 0 || habitat == 0 {
             keeper_set_goal_tile(keeper, 0, 1);
@@ -439,16 +430,16 @@ impl PutFoodGoal {
         keeper_set_goal_tile(keeper, 0, 1);
         self.as_bf_goal().virtual_clear();
 
-        let invalid_begin = get_from_memory::<u32>(keeper + KEEPER_INVALID_TILES_BEGIN_27C);
-        let invalid_end = get_from_memory::<u32>(keeper + KEEPER_INVALID_TILES_END_280);
+        let invalid_begin = get_from_memory::<u32>(keeper + crate::ztstaff::staff_offsets::SKIP_TILES_BEGIN);
+        let invalid_end = get_from_memory::<u32>(keeper + crate::ztstaff::staff_offsets::SKIP_TILES_END);
         if ((invalid_end.wrapping_sub(invalid_begin) & !3) as i32) >= 0x50 {
             let animal_id = get_from_memory::<u32>(target + ENTITY_ID_124);
             let _ = unsafe { ZTSTAFF_ADD_INVALID_ENTITY.hooked()(keeper as *const u32, animal_id) };
 
-            let begin = get_from_memory::<u32>(keeper + KEEPER_INVALID_TILES_BEGIN_27C);
-            let end = get_from_memory::<u32>(keeper + KEEPER_INVALID_TILES_END_280);
+            let begin = get_from_memory::<u32>(keeper + crate::ztstaff::staff_offsets::SKIP_TILES_BEGIN);
+            let end = get_from_memory::<u32>(keeper + crate::ztstaff::staff_offsets::SKIP_TILES_END);
             let new_end = crate::std_vectors::copy_words(end, end, begin);
-            save_to_memory::<u32>(keeper + KEEPER_INVALID_TILES_END_280, new_end);
+            save_to_memory::<u32>(keeper + crate::ztstaff::staff_offsets::SKIP_TILES_END, new_end);
 
             let mut msg = VanillaString::rvo_target();
             let keeper_name = get_from_memory::<u32>(keeper + ENTITY_NAME_108);
@@ -476,10 +467,10 @@ impl PutFoodGoal {
             self.as_bf_goal().virtual_clear();
             return;
         }
-        let food_category = get_from_memory::<u32>(keeper + KEEPER_FOOD_CATEGORY_2A4);
+        let food_category = get_from_memory::<u32>(keeper + crate::ztkeeper::FOOD_TYPE_TO_LEAVE_OFFSET);
         let amount = unsafe { ZTHABITAT_GET_FOOD_TO_LEAVE.hooked()(habitat as *const u32, food_category, true) };
-        save_to_memory::<i32>(keeper + KEEPER_FOOD_TO_LEAVE_294, amount);
-        if get_from_memory::<i32>(keeper + KEEPER_FOOD_TO_LEAVE_294) <= 0 {
+        save_to_memory::<i32>(keeper + crate::ztkeeper::FOOD_TO_LEAVE_OFFSET, amount);
+        if get_from_memory::<i32>(keeper + crate::ztkeeper::FOOD_TO_LEAVE_OFFSET) <= 0 {
             self.as_bf_goal().virtual_clear();
             return;
         }
@@ -537,7 +528,7 @@ impl PuttingFoodGoal {
         let in_tank = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(keeper, KEEPER_IN_TANK_268) };
         let bs_name = if low_byte_bool(unsafe { in_tank(keeper) }) {
             "bFeedTank"
-        } else if get_from_memory::<i32>(keeper + KEEPER_FOOD_CATEGORY_2A4) == 1 {
+        } else if get_from_memory::<i32>(keeper + crate::ztkeeper::FOOD_TYPE_TO_LEAVE_OFFSET) == 1 {
             "bFeedCarn"
         } else {
             "bFeedHerb"
@@ -571,12 +562,12 @@ impl PuttingFoodGoal {
     pub fn complete(self) {
         let keeper = self.keeper();
         let habitat = unit_get_habitat(keeper);
-        let food_category = get_from_memory::<u32>(keeper + KEEPER_FOOD_CATEGORY_2A4);
+        let food_category = get_from_memory::<u32>(keeper + crate::ztkeeper::FOOD_TYPE_TO_LEAVE_OFFSET);
         let amount = unsafe { ZTHABITAT_GET_FOOD_TO_LEAVE.hooked()(habitat as *const u32, food_category, true) };
-        save_to_memory::<i32>(keeper + KEEPER_FOOD_TO_LEAVE_294, amount);
+        save_to_memory::<i32>(keeper + crate::ztkeeper::FOOD_TO_LEAVE_OFFSET, amount);
 
         let world_mgr = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR);
-        if get_from_memory::<i32>(keeper + KEEPER_FOOD_TO_LEAVE_294) > 0 {
+        if get_from_memory::<i32>(keeper + crate::ztkeeper::FOOD_TO_LEAVE_OFFSET) > 0 {
             let keeper_type = get_from_memory::<u32>(keeper + ENTITY_TYPE_128);
             let food_units = get_from_memory::<i32>(keeper_type + KEEPER_TYPE_FOOD_UNITS_200);
             let food = unsafe { create_food(food_category as i32) };

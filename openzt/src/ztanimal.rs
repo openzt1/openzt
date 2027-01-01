@@ -102,15 +102,15 @@ pub const ANIMAL_VTABLE_RVA: u32 = 0x0022_ff54;
 /// `this` addresses [`ANIMAL_SIZE`] writable bytes that hold no live animal.
 pub unsafe fn construct(this: u32, entity_type: u32) -> u32 {
     ZTUnit(this).construct(entity_type);
-    save_to_memory(this + 0x260, [0u32; 3]);
-    for string in [this + 0x26c, this + 0x278] {
+    save_to_memory(this + crate::ztanimal::animal_offsets::FACES, [0u32; 3]);
+    for string in [this + animal_offsets::GENDER_TEXT, this + animal_offsets::UNUSED_278] {
         save_to_memory(string, [0u32; 3]);
         vanilla_string::construct_buffer(string, 8);
         save_to_memory(get_from_memory::<u32>(string + 4), 0u8);
     }
-    save_to_memory(this + 0x384, 0u32);
+    save_to_memory(this + animal_offsets::ESCAPE_RECORD, 0u32);
     save_to_memory(this, get_module_base("zoo.exe") as u32 + ANIMAL_VTABLE_RVA);
-    save_to_memory(this + 0x388, [0u32; 2]);
+    save_to_memory(this + animal_offsets::CACHED_HABITAT, [0u32; 2]);
     this
 }
 
@@ -125,7 +125,7 @@ pub unsafe fn destruct(this: u32) -> u32 {
     if escape_record != 0 {
         unsafe { OPERATOR_DELETE.original()(escape_record) };
     }
-    for string in [this + 0x278, this + 0x26c] {
+    for string in [this + animal_offsets::UNUSED_278, this + animal_offsets::GENDER_TEXT] {
         let begin: u32 = get_from_memory(string);
         vanilla_pool::free(begin, get_from_memory::<u32>(string + 8).wrapping_sub(begin));
     }
@@ -141,108 +141,243 @@ const BUILDING_TYPE_TAG_RVA: u32 = 0x0023_8680;
 /// Class tag (RVA) the entity type's `isCastClass` takes to test for an animal type (`CAST_ZTAnimal`).
 pub const ANIMAL_TYPE_TAG_RVA: u32 = 0x0023_8690;
 
-/// Fields of an animal past the `ZTUnit` prefix. Roles marked "tentative" rest on a name or a neighbour only.
+/// Offsets of the fields of an animal past the `ZTUnit` prefix, derived from [`ZTAnimalLayout`].
 pub mod animal_offsets {
-    /// Happiness (`i32`), clamped each tick to the type's min/max; pending change at `+0x2ac`.
-    pub const HAPPINESS: u32 = 0x2a8;
-    pub const HAPPINESS_PENDING: u32 = 0x2ac;
-    /// Hunger (`i32`); pending change at `+0x2b4`.
-    pub const HUNGER: u32 = 0x2b0;
-    /// Health (`i32`); pending change at `+0x2bc`.
-    pub const HEALTH: u32 = 0x2b8;
-    pub const HEALTH_PENDING: u32 = 0x2bc;
-    /// The prey unit id (`clearPrey` zeroes it, `getPreyUnit` resolves it). Tentative.
-    pub const PREY_ID: u32 = 0x2e4;
-    /// Breath value `needsBreath` compares against the type's threshold.
-    pub const BREATH: u32 = 0x360;
-    /// Status flag words (low and critical bits for the happiness/hunger/health/... conditions); `setMaxHealth`
-    /// clears bit 1 of the first and third and passes the fourth to `animalinfo::forceUpdate`.
-    pub const STATUS_FLAGS: u32 = 0x298;
-    pub const STATUS_FLAGS_CRITICAL: u32 = 0x2a0;
-    pub const STATUS_FLAGS_UI: u32 = 0x2a4;
-    /// Byte `setMaxHealth` clears.
-    pub const FLAG_0X3A7: u32 = 0x3a7;
-    /// Mate's entity id; cleared on both animals when the mate is gone.
-    pub const MATE_ID: u32 = 0x2e8;
-    /// Habitat the animal last recorded (`calcHabitat`).
-    pub const CACHED_HABITAT: u32 = 0x388;
-    /// The home habitat's gate tile (`setHomeHabitat`).
-    pub const HOME_GATE_TILE: u32 = 0x3b4;
-    /// Escape-info record pointer: `+0x8` is the tile the animal is heading for.
-    pub const ESCAPE_RECORD: u32 = 0x384;
-    /// Eat-action context: `+0x10` is the food entity.
-    pub const EAT_CONTEXT: u32 = 0x38c;
-    /// Byte set once the animal has been captured by a keeper (`canCapture`), and the flag byte next to it.
-    pub const CAPTURE_FLAG: u32 = 0x3a3;
-    pub const CAPTURE_STAGE: u32 = 0x393;
-    /// Word `canSleepBeSickEat` compares with `1` and `2`.
-    pub const ACTIVITY_MODE: u32 = 0x380;
-    /// Bytes counted into the angry/sick neighbour totals.
-    pub const ANGRY: u32 = 0x3aa;
-    pub const SICK: u32 = 0x3a7;
-    /// Set while the animal is in a box; `unbox` clears it.
-    pub const BOXED: u32 = 0x394;
-    /// Set while the animal is still an egg (`isEgg`).
-    pub const EGG: u32 = 0x395;
-    /// "Has escape info" flag; `diagonalOK` is its negation.
-    pub const HAS_ESCAPE_INFO: u32 = 0x391;
-    /// Cleared for animals the player can select (`isSelectable`).
-    pub const NOT_SELECTABLE: u32 = 0x3a6;
+    use super::ZTAnimalLayout;
+    use std::mem::offset_of;
+
+    pub const FACES: u32 = offset_of!(ZTAnimalLayout, faces) as u32;
+    pub const GENDER_TEXT: u32 = offset_of!(ZTAnimalLayout, gender_text) as u32;
+    pub const UNUSED_278: u32 = offset_of!(ZTAnimalLayout, unused_278) as u32;
+    pub const UNKNOWN_284: u32 = offset_of!(ZTAnimalLayout, unknown_284) as u32;
+    pub const LAST_ATE_DATE: u32 = offset_of!(ZTAnimalLayout, last_ate_date) as u32;
+    pub const LAST_WOKE_DATE: u32 = offset_of!(ZTAnimalLayout, last_woke_date) as u32;
+    pub const STATUS_FLAGS: u32 = offset_of!(ZTAnimalLayout, status_flags) as u32;
+    pub const STATUS_FLAGS_HIGH: u32 = offset_of!(ZTAnimalLayout, status_flags_high) as u32;
+    pub const STATUS_FLAGS_CRITICAL: u32 = offset_of!(ZTAnimalLayout, status_flags_critical) as u32;
+    pub const STATUS_FLAGS_UI: u32 = offset_of!(ZTAnimalLayout, status_flags_ui) as u32;
+    pub const HAPPINESS: u32 = offset_of!(ZTAnimalLayout, happiness) as u32;
+    pub const HAPPINESS_PENDING: u32 = offset_of!(ZTAnimalLayout, happiness_pending) as u32;
+    pub const HUNGER: u32 = offset_of!(ZTAnimalLayout, hunger) as u32;
+    pub const HUNGER_PENDING: u32 = offset_of!(ZTAnimalLayout, hunger_pending) as u32;
+    pub const HEALTH: u32 = offset_of!(ZTAnimalLayout, health) as u32;
+    pub const HEALTH_PENDING: u32 = offset_of!(ZTAnimalLayout, health_pending) as u32;
+    pub const TIREDNESS: u32 = offset_of!(ZTAnimalLayout, tiredness) as u32;
+    pub const TIREDNESS_PENDING: u32 = offset_of!(ZTAnimalLayout, tiredness_pending) as u32;
+    pub const DIRT_COUNTER: u32 = offset_of!(ZTAnimalLayout, dirt_counter) as u32;
+    pub const DIRT_PENDING: u32 = offset_of!(ZTAnimalLayout, dirt_pending) as u32;
+    pub const UNUSED_2D0: u32 = offset_of!(ZTAnimalLayout, unused_2d0) as u32;
+    pub const HUNGER_MULTIPLIER: u32 = offset_of!(ZTAnimalLayout, hunger_multiplier) as u32;
+    pub const REST_MULTIPLIER: u32 = offset_of!(ZTAnimalLayout, rest_multiplier) as u32;
+    pub const UNUSED_2DC: u32 = offset_of!(ZTAnimalLayout, unused_2dc) as u32;
+    pub const HAPPINESS_DRAIN_MULTIPLIER: u32 = offset_of!(ZTAnimalLayout, happiness_drain_multiplier) as u32;
+    pub const TARGET_UNIT_ID: u32 = offset_of!(ZTAnimalLayout, target_unit_id) as u32;
+    pub const MATE_ID: u32 = offset_of!(ZTAnimalLayout, mate_id) as u32;
+    pub const PARENT_MATE_ID: u32 = offset_of!(ZTAnimalLayout, parent_mate_id) as u32;
+    pub const PARENT_ID: u32 = offset_of!(ZTAnimalLayout, parent_id) as u32;
+    pub const HUNGER_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, hunger_countdown) as u32;
+    pub const HEALTH_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, health_countdown) as u32;
+    pub const MURKY_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, murky_countdown) as u32;
+    pub const SLEEP_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, sleep_countdown) as u32;
+    pub const ESCAPED_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, escaped_countdown) as u32;
+    pub const ANGRY_CHECK_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, angry_check_countdown) as u32;
+    pub const KEEPER_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, keeper_countdown) as u32;
+    pub const PRESSURE_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, pressure_countdown) as u32;
+    pub const HABITAT_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, habitat_countdown) as u32;
+    pub const BORED_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, bored_countdown) as u32;
+    pub const ZAP_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, zap_countdown) as u32;
+    pub const WATER_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, water_countdown) as u32;
+    pub const SOCIAL_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, social_countdown) as u32;
+    pub const REPRODUCE_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, reproduce_countdown) as u32;
+    pub const BABY_TO_ADULT_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, baby_to_adult_countdown) as u32;
+    pub const REPRODUCTION_COOLDOWN: u32 = offset_of!(ZTAnimalLayout, reproduction_cooldown) as u32;
+    pub const UNUSED_334: u32 = offset_of!(ZTAnimalLayout, unused_334) as u32;
+    pub const UNUSED_338: u32 = offset_of!(ZTAnimalLayout, unused_338) as u32;
+    pub const MESSAGE_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, message_countdown) as u32;
+    pub const AIMGR_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, aimgr_countdown) as u32;
+    pub const BUILDING_USE_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, building_use_countdown) as u32;
+    pub const MATE_WAIT: u32 = offset_of!(ZTAnimalLayout, mate_wait) as u32;
+    pub const DEATH_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, death_countdown) as u32;
+    pub const UNUSED_350: u32 = offset_of!(ZTAnimalLayout, unused_350) as u32;
+    pub const BOXED_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, boxed_countdown) as u32;
+    pub const ZERO_HEALTH_TICKS: u32 = offset_of!(ZTAnimalLayout, zero_health_ticks) as u32;
+    pub const RAMPAGE_COUNTER: u32 = offset_of!(ZTAnimalLayout, rampage_counter) as u32;
+    pub const BREATH: u32 = offset_of!(ZTAnimalLayout, breath) as u32;
+    pub const BREATH_COUNTDOWN: u32 = offset_of!(ZTAnimalLayout, breath_countdown) as u32;
+    pub const GUEST_CROWDING: u32 = offset_of!(ZTAnimalLayout, guest_crowding) as u32;
+    pub const DIRECTION_A: u32 = offset_of!(ZTAnimalLayout, direction_a) as u32;
+    pub const DIRECTION_B: u32 = offset_of!(ZTAnimalLayout, direction_b) as u32;
+    pub const CAPTURED_BY_ID: u32 = offset_of!(ZTAnimalLayout, captured_by_id) as u32;
+    pub const KEEPER_COUNT: u32 = offset_of!(ZTAnimalLayout, keeper_count) as u32;
+    pub const DIRECTION_CODE: u32 = offset_of!(ZTAnimalLayout, direction_code) as u32;
+    pub const ACTIVITY_MODE: u32 = offset_of!(ZTAnimalLayout, activity_mode) as u32;
+    pub const ESCAPE_RECORD: u32 = offset_of!(ZTAnimalLayout, escape_record) as u32;
+    pub const CACHED_HABITAT: u32 = offset_of!(ZTAnimalLayout, cached_habitat) as u32;
+    pub const EAT_CONTEXT: u32 = offset_of!(ZTAnimalLayout, eat_context) as u32;
+    pub const UNUSED_390: u32 = offset_of!(ZTAnimalLayout, unused_390) as u32;
+    pub const HAS_ESCAPE_INFO: u32 = offset_of!(ZTAnimalLayout, has_escape_info) as u32;
+    pub const HAS_FACES: u32 = offset_of!(ZTAnimalLayout, has_faces) as u32;
+    pub const TRANQUILLISED: u32 = offset_of!(ZTAnimalLayout, tranquillised) as u32;
+    pub const BOXED: u32 = offset_of!(ZTAnimalLayout, boxed) as u32;
+    pub const EGG: u32 = offset_of!(ZTAnimalLayout, egg) as u32;
+    pub const EGG_TIMER: u32 = offset_of!(ZTAnimalLayout, egg_timer) as u32;
+    pub const KEEPER_ARRIVED: u32 = offset_of!(ZTAnimalLayout, keeper_arrived) as u32;
+    pub const DEATH_ARRIVED: u32 = offset_of!(ZTAnimalLayout, death_arrived) as u32;
+    pub const FOOD_NOT_FOUND: u32 = offset_of!(ZTAnimalLayout, food_not_found) as u32;
+    pub const SEEKING_KEEPER_FOOD: u32 = offset_of!(ZTAnimalLayout, seeking_keeper_food) as u32;
+    pub const UNKNOWN_3A0: u32 = offset_of!(ZTAnimalLayout, unknown_3a0) as u32;
+    pub const WANTS_WATER: u32 = offset_of!(ZTAnimalLayout, wants_water) as u32;
+    pub const DRINKING: u32 = offset_of!(ZTAnimalLayout, drinking) as u32;
+    pub const ESCAPED: u32 = offset_of!(ZTAnimalLayout, escaped) as u32;
+    pub const CHASING: u32 = offset_of!(ZTAnimalLayout, chasing) as u32;
+    pub const CAUGHT: u32 = offset_of!(ZTAnimalLayout, caught) as u32;
+    pub const DYING: u32 = offset_of!(ZTAnimalLayout, dying) as u32;
+    pub const SICK: u32 = offset_of!(ZTAnimalLayout, sick) as u32;
+    pub const SLEEPING: u32 = offset_of!(ZTAnimalLayout, sleeping) as u32;
+    pub const EATING: u32 = offset_of!(ZTAnimalLayout, eating) as u32;
+    pub const ANGRY: u32 = offset_of!(ZTAnimalLayout, angry) as u32;
+    pub const UNUSED_3AB: u32 = offset_of!(ZTAnimalLayout, unused_3ab) as u32;
+    pub const FENCE_CHANCE: u32 = offset_of!(ZTAnimalLayout, fence_chance) as u32;
+    pub const RAMPAGING: u32 = offset_of!(ZTAnimalLayout, rampaging) as u32;
+    pub const TARGETING_BUILDING: u32 = offset_of!(ZTAnimalLayout, targeting_building) as u32;
+    pub const HOME_GATE_TILE: u32 = offset_of!(ZTAnimalLayout, home_gate_tile) as u32;
 }
 
 /// The vanilla memory layout of a `ZTAnimal` (`ZTUnit` prefix, then the animal's own fields up to [`ANIMAL_SIZE`]). Ports
 /// read and write animals through the [`ZTAnimal`] address handle with volatile accesses, so this struct is never
-/// instantiated or dereferenced: it exists so the compiler checks the layout. Each offset in [`animal_offsets`] that
-/// names a whole field is asserted against `offset_of!` below, together with the total size; fields not yet given a
-/// role stay in the arrays (`countdowns`, `flag_bytes`) the save order treats as opaque. `_live` marks the struct
-/// `!Freeze` like every other vanilla-layout struct.
+/// instantiated or dereferenced: it exists so the compiler checks the layout. `_live` marks the struct `!Freeze` like
+/// every other vanilla-layout struct.
 #[repr(C)]
 #[allow(dead_code)]
 pub struct ZTAnimalLayout {
     /// `ZTUnit` and its bases (`0x000`-`0x25f`).
     unit: [u8; 0x260],
-    /// `(face byte, age)` entries of `addFace`/`update`: `{begin, end, capacity}` of a vanilla pool vector.
+    /// `{begin, end, capacity}` of the `(face byte, age)` vector of `addFace`.
     faces: [u32; 3],
-    /// The two strings (`{begin, end, capacity}` of vanilla pool `vector<byte>`s).
-    first_string: [u32; 3],
-    second_string: [u32; 3],
-    word_284: u32,
-    stamp_288: [u32; 2],
-    stamp_290: [u32; 2],
-    /// Low flag words, critical flag words (`+0x298`, `+0x29c`, `+0x2a0`, `+0x2a4`).
-    status_flags: [u32; 4],
+    /// "Male" or "Female", a vanilla string.
+    gender_text: [u32; 3],
+    /// A vanilla string `initStatusVars` sets empty.
+    unused_278: [u32; 3],
+    unknown_284: u32,
+    /// Date it last finished eating.
+    last_ate_date: [u32; 2],
+    /// Date it last woke.
+    last_woke_date: [u32; 2],
+    /// Low condition bits (happiness, hunger, health, ...).
+    status_flags: u32,
+    status_flags_high: u32,
+    /// Critical condition bits.
+    status_flags_critical: u32,
+    /// Passed to `animalinfo::forceUpdate`.
+    status_flags_ui: u32,
+    /// Clamped each tick to the type's min and max.
     happiness: i32,
     happiness_pending: i32,
     hunger: i32,
     hunger_pending: i32,
     health: i32,
     health_pending: i32,
-    need_c0: i32,
-    need_c0_pending: i32,
-    need_c8: i32,
-    need_c8_pending: i32,
-    words_2d0: [i32; 5],
-    prey_id: u32,
+    tiredness: i32,
+    tiredness_pending: i32,
+    dirt_counter: i32,
+    dirt_pending: i32,
+    unused_2d0: i32,
+    /// Hunger gain multiplier.
+    hunger_multiplier: i32,
+    /// Rest gain multiplier.
+    rest_multiplier: i32,
+    unused_2dc: i32,
+    happiness_drain_multiplier: i32,
+    /// Prey, playmate or chase target.
+    target_unit_id: u32,
     mate_id: u32,
-    /// Per-check countdowns and counters (`+0x2ec`-`+0x373`); `+0x34c` is the death countdown, `+0x360` the breath value.
-    countdowns: [i32; 34],
-    word_374: i32,
-    word_378: i32,
-    word_37c: i32,
+    /// The parent's mate, set at birth.
+    parent_mate_id: u32,
+    parent_id: u32,
+    hunger_countdown: i32,
+    health_countdown: i32,
+    murky_countdown: i32,
+    sleep_countdown: i32,
+    escaped_countdown: i32,
+    angry_check_countdown: i32,
+    keeper_countdown: i32,
+    pressure_countdown: i32,
+    habitat_countdown: i32,
+    bored_countdown: i32,
+    zap_countdown: i32,
+    water_countdown: i32,
+    social_countdown: i32,
+    reproduce_countdown: i32,
+    baby_to_adult_countdown: i32,
+    /// Counts up to the type limit; a birth zeroes it.
+    reproduction_cooldown: i32,
+    /// Saved; never initialised.
+    unused_334: i32,
+    /// Saved; never initialised.
+    unused_338: i32,
+    message_countdown: i32,
+    aimgr_countdown: i32,
+    building_use_countdown: i32,
+    mate_wait: i32,
+    death_countdown: i32,
+    /// Saved; never initialised.
+    unused_350: i32,
+    boxed_countdown: i32,
+    zero_health_ticks: i32,
+    rampage_counter: i32,
+    /// Compared by `needsBreath` with the type's threshold.
+    breath: i32,
+    breath_countdown: i32,
+    guest_crowding: i32,
+    direction_a: i32,
+    direction_b: i32,
+    /// The staff member coming to capture it.
+    captured_by_id: u32,
+    keeper_count: i32,
+    direction_code: u32,
+    /// Compared with `1` and `2` by `canSleepBeSickEat`.
     activity_mode: i32,
+    /// `+0x8` of the record is the tile the animal is heading for.
     escape_record: u32,
+    /// Habitat `calcHabitat` last recorded.
     cached_habitat: u32,
+    /// `+0x10` is the food entity.
     eat_context: u32,
-    byte_390: u8,
+    unused_390: u8,
+    /// `diagonalOK` is its negation.
     has_escape_info: u8,
-    byte_392: u8,
-    capture_stage: u8,
+    /// Set while the face vector has entries.
+    has_faces: u8,
+    tranquillised: u8,
     boxed: u8,
     egg: u8,
-    pad_396: [u8; 2],
+    _gap_396: [u8; 2],
     egg_timer: i32,
-    /// `+0x39c`-`+0x3b3`: the state bytes (`escaped` at `+0x3a3`, `sick` `+0x3a7`, `angry` `+0x3aa`, ...).
-    flag_bytes: [u8; 0x18],
+    keeper_arrived: u8,
+    death_arrived: u8,
+    /// The next failed search complains.
+    food_not_found: u8,
+    seeking_keeper_food: u8,
+    /// Read, but vanilla only writes 0.
+    unknown_3a0: u8,
+    wants_water: u8,
+    drinking: u8,
+    /// The animal is in the escaped list (`DAT_00638fb0`) while set.
+    escaped: u8,
+    chasing: u8,
+    caught: u8,
+    dying: u8,
+    sick: u8,
+    sleeping: u8,
+    eating: u8,
+    angry: u8,
+    unused_3ab: u8,
+    /// Counter `dropTestFenceChance` lowers.
+    fence_chance: i32,
+    rampaging: u8,
+    targeting_building: u8,
+    _gap_3b2: [u8; 2],
+    /// The home habitat's gate tile.
     home_gate_tile: u32,
     pub _live: crate::util::LiveMemory,
 }
@@ -250,54 +385,113 @@ pub struct ZTAnimalLayout {
 const _: () = {
     use std::mem::{offset_of, size_of};
     assert!(size_of::<ZTAnimalLayout>() == ANIMAL_SIZE as usize);
-    assert!(offset_of!(ZTAnimalLayout, faces) == lifecycle::VEC_BEGIN as usize);
-    assert!(offset_of!(ZTAnimalLayout, status_flags) == animal_offsets::STATUS_FLAGS as usize);
-    assert!(offset_of!(ZTAnimalLayout, status_flags) + 8 == animal_offsets::STATUS_FLAGS_CRITICAL as usize);
-    assert!(offset_of!(ZTAnimalLayout, status_flags) + 12 == animal_offsets::STATUS_FLAGS_UI as usize);
-    assert!(offset_of!(ZTAnimalLayout, happiness) == animal_offsets::HAPPINESS as usize);
-    assert!(offset_of!(ZTAnimalLayout, happiness_pending) == animal_offsets::HAPPINESS_PENDING as usize);
-    assert!(offset_of!(ZTAnimalLayout, hunger) == animal_offsets::HUNGER as usize);
-    assert!(offset_of!(ZTAnimalLayout, health) == animal_offsets::HEALTH as usize);
-    assert!(offset_of!(ZTAnimalLayout, health_pending) == animal_offsets::HEALTH_PENDING as usize);
-    assert!(offset_of!(ZTAnimalLayout, prey_id) == animal_offsets::PREY_ID as usize);
-    assert!(offset_of!(ZTAnimalLayout, mate_id) == animal_offsets::MATE_ID as usize);
-    assert!(offset_of!(ZTAnimalLayout, countdowns) == 0x2ec);
-    assert!(offset_of!(ZTAnimalLayout, countdowns) + 4 * 24 == lifecycle::DEATH_CHECK as usize);
-    assert!(offset_of!(ZTAnimalLayout, countdowns) + 4 * 29 == animal_offsets::BREATH as usize);
-    assert!(offset_of!(ZTAnimalLayout, activity_mode) == animal_offsets::ACTIVITY_MODE as usize);
-    assert!(offset_of!(ZTAnimalLayout, escape_record) == animal_offsets::ESCAPE_RECORD as usize);
-    assert!(offset_of!(ZTAnimalLayout, cached_habitat) == animal_offsets::CACHED_HABITAT as usize);
-    assert!(offset_of!(ZTAnimalLayout, eat_context) == animal_offsets::EAT_CONTEXT as usize);
-    assert!(offset_of!(ZTAnimalLayout, has_escape_info) == animal_offsets::HAS_ESCAPE_INFO as usize);
-    assert!(offset_of!(ZTAnimalLayout, capture_stage) == animal_offsets::CAPTURE_STAGE as usize);
-    assert!(offset_of!(ZTAnimalLayout, boxed) == animal_offsets::BOXED as usize);
-    assert!(offset_of!(ZTAnimalLayout, egg) == animal_offsets::EGG as usize);
-    assert!(offset_of!(ZTAnimalLayout, egg_timer) == lifecycle::EGG_TIMER as usize);
-    assert!(offset_of!(ZTAnimalLayout, flag_bytes) == 0x39c);
-    assert!(offset_of!(ZTAnimalLayout, flag_bytes) + (animal_offsets::CAPTURE_FLAG - 0x39c) as usize == lifecycle::ESCAPED as usize);
-    assert!(offset_of!(ZTAnimalLayout, flag_bytes) + (animal_offsets::SICK - 0x39c) as usize == animal_offsets::FLAG_0X3A7 as usize);
-    assert!(offset_of!(ZTAnimalLayout, home_gate_tile) == animal_offsets::HOME_GATE_TILE as usize);
+    assert!(offset_of!(ZTAnimalLayout, faces) == 0x260);
+    assert!(offset_of!(ZTAnimalLayout, gender_text) == 0x26c);
+    assert!(offset_of!(ZTAnimalLayout, unused_278) == 0x278);
+    assert!(offset_of!(ZTAnimalLayout, unknown_284) == 0x284);
+    assert!(offset_of!(ZTAnimalLayout, last_ate_date) == 0x288);
+    assert!(offset_of!(ZTAnimalLayout, last_woke_date) == 0x290);
+    assert!(offset_of!(ZTAnimalLayout, status_flags) == 0x298);
+    assert!(offset_of!(ZTAnimalLayout, status_flags_high) == 0x29c);
+    assert!(offset_of!(ZTAnimalLayout, status_flags_critical) == 0x2a0);
+    assert!(offset_of!(ZTAnimalLayout, status_flags_ui) == 0x2a4);
+    assert!(offset_of!(ZTAnimalLayout, happiness) == 0x2a8);
+    assert!(offset_of!(ZTAnimalLayout, happiness_pending) == 0x2ac);
+    assert!(offset_of!(ZTAnimalLayout, hunger) == 0x2b0);
+    assert!(offset_of!(ZTAnimalLayout, hunger_pending) == 0x2b4);
+    assert!(offset_of!(ZTAnimalLayout, health) == 0x2b8);
+    assert!(offset_of!(ZTAnimalLayout, health_pending) == 0x2bc);
+    assert!(offset_of!(ZTAnimalLayout, tiredness) == 0x2c0);
+    assert!(offset_of!(ZTAnimalLayout, tiredness_pending) == 0x2c4);
+    assert!(offset_of!(ZTAnimalLayout, dirt_counter) == 0x2c8);
+    assert!(offset_of!(ZTAnimalLayout, dirt_pending) == 0x2cc);
+    assert!(offset_of!(ZTAnimalLayout, unused_2d0) == 0x2d0);
+    assert!(offset_of!(ZTAnimalLayout, hunger_multiplier) == 0x2d4);
+    assert!(offset_of!(ZTAnimalLayout, rest_multiplier) == 0x2d8);
+    assert!(offset_of!(ZTAnimalLayout, unused_2dc) == 0x2dc);
+    assert!(offset_of!(ZTAnimalLayout, happiness_drain_multiplier) == 0x2e0);
+    assert!(offset_of!(ZTAnimalLayout, target_unit_id) == 0x2e4);
+    assert!(offset_of!(ZTAnimalLayout, mate_id) == 0x2e8);
+    assert!(offset_of!(ZTAnimalLayout, parent_mate_id) == 0x2ec);
+    assert!(offset_of!(ZTAnimalLayout, parent_id) == 0x2f0);
+    assert!(offset_of!(ZTAnimalLayout, hunger_countdown) == 0x2f4);
+    assert!(offset_of!(ZTAnimalLayout, health_countdown) == 0x2f8);
+    assert!(offset_of!(ZTAnimalLayout, murky_countdown) == 0x2fc);
+    assert!(offset_of!(ZTAnimalLayout, sleep_countdown) == 0x300);
+    assert!(offset_of!(ZTAnimalLayout, escaped_countdown) == 0x304);
+    assert!(offset_of!(ZTAnimalLayout, angry_check_countdown) == 0x308);
+    assert!(offset_of!(ZTAnimalLayout, keeper_countdown) == 0x30c);
+    assert!(offset_of!(ZTAnimalLayout, pressure_countdown) == 0x310);
+    assert!(offset_of!(ZTAnimalLayout, habitat_countdown) == 0x314);
+    assert!(offset_of!(ZTAnimalLayout, bored_countdown) == 0x318);
+    assert!(offset_of!(ZTAnimalLayout, zap_countdown) == 0x31c);
+    assert!(offset_of!(ZTAnimalLayout, water_countdown) == 0x320);
+    assert!(offset_of!(ZTAnimalLayout, social_countdown) == 0x324);
+    assert!(offset_of!(ZTAnimalLayout, reproduce_countdown) == 0x328);
+    assert!(offset_of!(ZTAnimalLayout, baby_to_adult_countdown) == 0x32c);
+    assert!(offset_of!(ZTAnimalLayout, reproduction_cooldown) == 0x330);
+    assert!(offset_of!(ZTAnimalLayout, unused_334) == 0x334);
+    assert!(offset_of!(ZTAnimalLayout, unused_338) == 0x338);
+    assert!(offset_of!(ZTAnimalLayout, message_countdown) == 0x33c);
+    assert!(offset_of!(ZTAnimalLayout, aimgr_countdown) == 0x340);
+    assert!(offset_of!(ZTAnimalLayout, building_use_countdown) == 0x344);
+    assert!(offset_of!(ZTAnimalLayout, mate_wait) == 0x348);
+    assert!(offset_of!(ZTAnimalLayout, death_countdown) == 0x34c);
+    assert!(offset_of!(ZTAnimalLayout, unused_350) == 0x350);
+    assert!(offset_of!(ZTAnimalLayout, boxed_countdown) == 0x354);
+    assert!(offset_of!(ZTAnimalLayout, zero_health_ticks) == 0x358);
+    assert!(offset_of!(ZTAnimalLayout, rampage_counter) == 0x35c);
+    assert!(offset_of!(ZTAnimalLayout, breath) == 0x360);
+    assert!(offset_of!(ZTAnimalLayout, breath_countdown) == 0x364);
+    assert!(offset_of!(ZTAnimalLayout, guest_crowding) == 0x368);
+    assert!(offset_of!(ZTAnimalLayout, direction_a) == 0x36c);
+    assert!(offset_of!(ZTAnimalLayout, direction_b) == 0x370);
+    assert!(offset_of!(ZTAnimalLayout, captured_by_id) == 0x374);
+    assert!(offset_of!(ZTAnimalLayout, keeper_count) == 0x378);
+    assert!(offset_of!(ZTAnimalLayout, direction_code) == 0x37c);
+    assert!(offset_of!(ZTAnimalLayout, activity_mode) == 0x380);
+    assert!(offset_of!(ZTAnimalLayout, escape_record) == 0x384);
+    assert!(offset_of!(ZTAnimalLayout, cached_habitat) == 0x388);
+    assert!(offset_of!(ZTAnimalLayout, eat_context) == 0x38c);
+    assert!(offset_of!(ZTAnimalLayout, unused_390) == 0x390);
+    assert!(offset_of!(ZTAnimalLayout, has_escape_info) == 0x391);
+    assert!(offset_of!(ZTAnimalLayout, has_faces) == 0x392);
+    assert!(offset_of!(ZTAnimalLayout, tranquillised) == 0x393);
+    assert!(offset_of!(ZTAnimalLayout, boxed) == 0x394);
+    assert!(offset_of!(ZTAnimalLayout, egg) == 0x395);
+    assert!(offset_of!(ZTAnimalLayout, egg_timer) == 0x398);
+    assert!(offset_of!(ZTAnimalLayout, keeper_arrived) == 0x39c);
+    assert!(offset_of!(ZTAnimalLayout, death_arrived) == 0x39d);
+    assert!(offset_of!(ZTAnimalLayout, food_not_found) == 0x39e);
+    assert!(offset_of!(ZTAnimalLayout, seeking_keeper_food) == 0x39f);
+    assert!(offset_of!(ZTAnimalLayout, unknown_3a0) == 0x3a0);
+    assert!(offset_of!(ZTAnimalLayout, wants_water) == 0x3a1);
+    assert!(offset_of!(ZTAnimalLayout, drinking) == 0x3a2);
+    assert!(offset_of!(ZTAnimalLayout, escaped) == 0x3a3);
+    assert!(offset_of!(ZTAnimalLayout, chasing) == 0x3a4);
+    assert!(offset_of!(ZTAnimalLayout, caught) == 0x3a5);
+    assert!(offset_of!(ZTAnimalLayout, dying) == 0x3a6);
+    assert!(offset_of!(ZTAnimalLayout, sick) == 0x3a7);
+    assert!(offset_of!(ZTAnimalLayout, sleeping) == 0x3a8);
+    assert!(offset_of!(ZTAnimalLayout, eating) == 0x3a9);
+    assert!(offset_of!(ZTAnimalLayout, angry) == 0x3aa);
+    assert!(offset_of!(ZTAnimalLayout, unused_3ab) == 0x3ab);
+    assert!(offset_of!(ZTAnimalLayout, fence_chance) == 0x3ac);
+    assert!(offset_of!(ZTAnimalLayout, rampaging) == 0x3b0);
+    assert!(offset_of!(ZTAnimalLayout, targeting_building) == 0x3b1);
+    assert!(offset_of!(ZTAnimalLayout, home_gate_tile) == 0x3b4);
 };
 
 /// Fields and addresses the lifecycle methods touch.
 mod lifecycle {
-    /// Byte set while the animal is outside its habitat; the animal is in `DAT_00638fb0`'s list while it is set.
-    pub const ESCAPED: u32 = 0x3a3;
     /// Bytes `clearGoal` zeroes.
-    pub const CLEAR_BYTES: [u32; 6] = [0x3a2, 0x39f, 0x3a0, 0x3a1, 0x3a4, 0x3a5];
-    pub const ESCAPE_STAGE_A: u32 = 0x3a1;
-    pub const ESCAPE_STAGE_B: u32 = 0x3a2;
-    pub const PENDING_TARGET_FLAG: u32 = 0x3a4;
+    pub const CLEAR_BYTES: [u32; 6] = [super::animal_offsets::DRINKING, super::animal_offsets::SEEKING_KEEPER_FOOD, super::animal_offsets::UNKNOWN_3A0, super::animal_offsets::WANTS_WATER, super::animal_offsets::CHASING, super::animal_offsets::CAUGHT];
     pub const UNIT_FLAG_24C: u32 = 0x24c;
     pub const UNIT_WORD_22C: u32 = 0x22c;
     /// Byte compared with `ZTWorldMgr::getNeedIndex`.
     pub const UNIT_NEED_BYTE: u32 = 0x24e;
     pub const UNIT_REST_TILE: u32 = 0x244;
     pub const UNIT_REST_POS: u32 = 0x214;
-    /// Death countdown `setDeathCheck` edits.
-    pub const DEATH_CHECK: u32 = 0x34c;
-    /// Hatch-countdown word `setEgg` seeds (`5` or the type's `+0x408`).
-    pub const EGG_TIMER: u32 = 0x398;
     /// Begin and end pointers of the vector at `+0x260`.
     pub const VEC_BEGIN: u32 = 0x260;
     pub const VEC_END: u32 = 0x264;
@@ -322,79 +516,81 @@ mod lifecycle {
 
 /// The `(offset, size)` writes of `ZTAnimal::save`, in stream order, split around the strings and the escape record.
 mod save_layout {
+    use super::animal_offsets;
+
     pub const BEFORE_STRINGS: &[(u32, u32)] = &[
-        (0x2a8, 4),
-        (0x2b0, 4),
-        (0x2b8, 4),
-        (0x2c0, 4),
-        (0x3a7, 1),
-        (0x3a8, 1),
-        (0x3a9, 1),
-        (0x3aa, 1),
-        (0x3ab, 1),
-        (0x378, 4),
-        (0x390, 1),
-        (0x2d0, 4),
-        (0x2d4, 4),
-        (0x2d8, 4),
-        (0x2dc, 4),
-        (0x2e0, 4),
+        (animal_offsets::HAPPINESS, 4),
+        (animal_offsets::HUNGER, 4),
+        (animal_offsets::HEALTH, 4),
+        (animal_offsets::TIREDNESS, 4),
+        (animal_offsets::SICK, 1),
+        (animal_offsets::SLEEPING, 1),
+        (animal_offsets::EATING, 1),
+        (animal_offsets::ANGRY, 1),
+        (animal_offsets::UNUSED_3AB, 1),
+        (animal_offsets::KEEPER_COUNT, 4),
+        (animal_offsets::UNUSED_390, 1),
+        (animal_offsets::UNUSED_2D0, 4),
+        (animal_offsets::HUNGER_MULTIPLIER, 4),
+        (animal_offsets::REST_MULTIPLIER, 4),
+        (animal_offsets::UNUSED_2DC, 4),
+        (animal_offsets::HAPPINESS_DRAIN_MULTIPLIER, 4),
     ];
     /// Between the strings and the has-escape-info dword.
     pub const AFTER_STRINGS_A: &[(u32, u32)] = &[
-        (0x2f4, 4),
-        (0x2f8, 4),
-        (0x300, 4),
-        (0x308, 4),
-        (0x30c, 4),
-        (0x310, 4),
-        (0x314, 4),
-        (0x318, 4),
-        (0x324, 4),
-        (0x328, 4),
-        (0x334, 4),
-        (0x338, 4),
-        (0x33c, 4),
-        (0x2c8, 4),
-        (0x39c, 1),
-        (0x39e, 1),
-        (0x3a3, 1),
-        (0x304, 4),
-        (0x3a4, 1),
-        (0x3a5, 1),
-        (0x2e4, 4),
-        (0x32c, 4),
-        (0x330, 4),
-        (0x2e8, 4),
-        (0x288, 8),
-        (0x290, 8),
-        (0x39f, 1),
-        (0x3a0, 1),
-        (0x2ec, 4),
-        (0x2f0, 4),
-        (0x348, 4),
-        (0x34c, 4),
-        (0x350, 4),
-        (0x3a6, 1),
-        (0x39d, 1),
-        (0x320, 4),
+        (animal_offsets::HUNGER_COUNTDOWN, 4),
+        (animal_offsets::HEALTH_COUNTDOWN, 4),
+        (animal_offsets::SLEEP_COUNTDOWN, 4),
+        (animal_offsets::ANGRY_CHECK_COUNTDOWN, 4),
+        (animal_offsets::KEEPER_COUNTDOWN, 4),
+        (animal_offsets::PRESSURE_COUNTDOWN, 4),
+        (animal_offsets::HABITAT_COUNTDOWN, 4),
+        (animal_offsets::BORED_COUNTDOWN, 4),
+        (animal_offsets::SOCIAL_COUNTDOWN, 4),
+        (animal_offsets::REPRODUCE_COUNTDOWN, 4),
+        (animal_offsets::UNUSED_334, 4),
+        (animal_offsets::UNUSED_338, 4),
+        (animal_offsets::MESSAGE_COUNTDOWN, 4),
+        (animal_offsets::DIRT_COUNTER, 4),
+        (animal_offsets::KEEPER_ARRIVED, 1),
+        (animal_offsets::FOOD_NOT_FOUND, 1),
+        (animal_offsets::ESCAPED, 1),
+        (animal_offsets::ESCAPED_COUNTDOWN, 4),
+        (animal_offsets::CHASING, 1),
+        (animal_offsets::CAUGHT, 1),
+        (animal_offsets::TARGET_UNIT_ID, 4),
+        (animal_offsets::BABY_TO_ADULT_COUNTDOWN, 4),
+        (animal_offsets::REPRODUCTION_COOLDOWN, 4),
+        (animal_offsets::MATE_ID, 4),
+        (animal_offsets::LAST_ATE_DATE, 8),
+        (animal_offsets::LAST_WOKE_DATE, 8),
+        (animal_offsets::SEEKING_KEEPER_FOOD, 1),
+        (animal_offsets::UNKNOWN_3A0, 1),
+        (animal_offsets::PARENT_MATE_ID, 4),
+        (animal_offsets::PARENT_ID, 4),
+        (animal_offsets::MATE_WAIT, 4),
+        (animal_offsets::DEATH_COUNTDOWN, 4),
+        (animal_offsets::UNUSED_350, 4),
+        (animal_offsets::DYING, 1),
+        (animal_offsets::DEATH_ARRIVED, 1),
+        (animal_offsets::WATER_COUNTDOWN, 4),
     ];
     /// After the escape record.
     pub const AFTER_STRINGS_B: &[(u32, u32)] = &[
-        (0x354, 4),
-        (0x374, 4),
-        (0x393, 1),
-        (0x394, 1),
-        (0x3a1, 1),
-        (0x3a2, 1),
-        (0x3b0, 1),
-        (0x358, 4),
-        (0x35c, 4),
-        (0x3b1, 1),
-        (0x395, 1),
-        (0x398, 4),
-        (0x360, 4),
-        (0x364, 4),
+        (animal_offsets::BOXED_COUNTDOWN, 4),
+        (animal_offsets::CAPTURED_BY_ID, 4),
+        (animal_offsets::TRANQUILLISED, 1),
+        (animal_offsets::BOXED, 1),
+        (animal_offsets::WANTS_WATER, 1),
+        (animal_offsets::DRINKING, 1),
+        (animal_offsets::RAMPAGING, 1),
+        (animal_offsets::ZERO_HEALTH_TICKS, 4),
+        (animal_offsets::RAMPAGE_COUNTER, 4),
+        (animal_offsets::TARGETING_BUILDING, 1),
+        (animal_offsets::EGG, 1),
+        (animal_offsets::EGG_TIMER, 4),
+        (animal_offsets::BREATH, 4),
+        (animal_offsets::BREATH_COUNTDOWN, 4),
     ];
     pub const DEFAULT_GATE_X: u32 = 0x0023_9370;
     pub const DEFAULT_GATE_Y: u32 = 0x0023_9374;
@@ -410,6 +606,8 @@ mod load_layout {
 
 /// Globals and type fields `ZTAnimal::initStatusVars` reads.
 mod init_layout {
+    use super::animal_offsets;
+
     /// `s_Female_006393d0`, `s_Male_006393d8` and `DAT_00639458` (the second string's text), as RVAs.
     pub const FEMALE_RVA: u32 = 0x0023_93d0;
     pub const MALE_RVA: u32 = 0x0023_93d8;
@@ -421,22 +619,22 @@ mod init_layout {
     pub const BLOCK_GATE: u32 = 0x84;
     /// `(period global RVA, animal field)`: the draws, in vanilla's order. A zero period stores `-1`.
     pub const PERIODS: &[(u32, u32)] = &[
-        (0x0023_940c, 0x2f4),
-        (0x0023_9450, 0x364),
-        (0x0023_941c, 0x2f8),
-        (0x0023_93fc, 0x300),
-        (0x0023_93e0, 0x304),
-        (0x0023_9424, 0x308),
-        (0x0023_9410, 0x30c),
-        (0x0023_93f8, 0x310),
-        (0x0023_9400, 0x314),
-        (0x0023_9414, 0x318),
-        (0x0023_9420, 0x324),
-        (0x0023_9404, 0x328),
-        (0x0023_93e8, 0x33c),
-        (0x0023_9408, 0x344),
-        (0x0023_9418, 0x320),
-        (0x0023_93e4, 0x2fc),
+        (0x0023_940c, animal_offsets::HUNGER_COUNTDOWN),
+        (0x0023_9450, animal_offsets::BREATH_COUNTDOWN),
+        (0x0023_941c, animal_offsets::HEALTH_COUNTDOWN),
+        (0x0023_93fc, animal_offsets::SLEEP_COUNTDOWN),
+        (0x0023_93e0, animal_offsets::ESCAPED_COUNTDOWN),
+        (0x0023_9424, animal_offsets::ANGRY_CHECK_COUNTDOWN),
+        (0x0023_9410, animal_offsets::KEEPER_COUNTDOWN),
+        (0x0023_93f8, animal_offsets::PRESSURE_COUNTDOWN),
+        (0x0023_9400, animal_offsets::HABITAT_COUNTDOWN),
+        (0x0023_9414, animal_offsets::BORED_COUNTDOWN),
+        (0x0023_9420, animal_offsets::SOCIAL_COUNTDOWN),
+        (0x0023_9404, animal_offsets::REPRODUCE_COUNTDOWN),
+        (0x0023_93e8, animal_offsets::MESSAGE_COUNTDOWN),
+        (0x0023_9408, animal_offsets::BUILDING_USE_COUNTDOWN),
+        (0x0023_9418, animal_offsets::WATER_COUNTDOWN),
+        (0x0023_93e4, animal_offsets::MURKY_COUNTDOWN),
     ];
 }
 
@@ -510,11 +708,6 @@ pub(crate) fn animal_set_insert(set: u32, out: u32, key: u32) {
 
 /// Fields, periods and slots the per-tick checks use.
 mod pipeline {
-    pub const BREATH_COUNTDOWN: u32 = 0x364;
-    pub const KEEPER_COUNTDOWN: u32 = 0x30c;
-    pub const OTHER_COUNTDOWN: u32 = 0x308;
-    /// Keeper-count word `doKeeperCheck` compares with the type's required keepers.
-    pub const KEEPER_COUNT: u32 = 0x378;
     pub const FLAG_WORDS_ANGER_BIT: u32 = 8;
     /// Process-global reload values (`DAT_00639450`, `DAT_00639410`, `DAT_00639424`) as RVAs.
     pub const BREATH_PERIOD: u32 = 0x0023_9450;
@@ -535,8 +728,6 @@ mod pipeline {
     pub const TYPE_EGG_HEALTH_BASE: u32 = 0x420;
     /// Byte of a habitat that suppresses egg hatching.
     pub const HABITAT_NO_HATCH: u32 = 0x2c;
-    pub const HABITAT_COUNTDOWN: u32 = 0x314;
-    pub const MURKY_COUNTDOWN: u32 = 0x2fc;
     /// `DAT_00639400` and `DAT_006393e4`.
     pub const HABITAT_PERIOD: u32 = 0x0023_9400;
     pub const MURKY_PERIOD: u32 = 0x0023_93e4;
@@ -568,28 +759,13 @@ mod pipeline {
 
 /// Fields the hunger check touches.
 mod hunger {
-    pub const COUNTDOWN: u32 = 0x2f4;
     /// `DAT_0063940c`.
     pub const PERIOD: u32 = 0x0023_940c;
-    /// Per-tick hunger gain multiplier on the unit's `+0x2d4`, added to the pending hunger (`+0x2b4`).
-    pub const HUNGER_RATE: u32 = 0x2d4;
-    pub const HUNGER_PENDING: u32 = 0x2b4;
-    /// Flag bytes: eating/seeking-food state.
-    pub const BYTE_EATING: u32 = 0x3a8;
-    pub const BYTE_FOOD_WANTED: u32 = 0x3a9;
-    pub const BYTE_BLOCKED: u32 = 0x3b0;
-    pub const BYTE_KEEPER_FOOD: u32 = 0x39f;
-    pub const BYTE_KEEPER_FOOD_2: u32 = 0x3a0;
-    pub const BYTE_KEEPER_FOOD_3: u32 = 0x3a1;
-    pub const BYTE_KEEPER_FOOD_4: u32 = 0x3a2;
-    pub const BYTE_NO_FOOD_SEEN: u32 = 0x39e;
     pub const UNIT_BYTES_MESSAGE_GATE: [u32; 2] = [0x24f, 0x250];
     pub const GOAL: u32 = 0x170;
     pub const GOALS_NO_EAT: [i32; 2] = [0x72, 0x73];
     pub const GOALS_SHOW: [i32; 2] = [0x85, 0x86];
     pub const MESSAGE_HUNGRY: u32 = 0x272e;
-    pub const DIRT_COUNTER: u32 = 0x2c8;
-    pub const DIRT_PENDING: u32 = 0x2cc;
     pub const TYPE_HUNGER_PENDING_STEP: u32 = 0x214;
     pub const TYPE_HUNGRY_AT: u32 = 0x20c;
     pub const TYPE_STARVING_AT: u32 = 0x240;
@@ -613,18 +789,11 @@ mod status {
 
 /// Fields and slots `doBoredCheck` touches.
 mod bored {
-    pub const COUNTDOWN: u32 = 0x318;
     /// `DAT_00639414`.
     pub const PERIOD: u32 = 0x0023_9414;
     pub const BIT_BORED: u32 = 0x40;
-    pub const NEED: u32 = 0x2c0;
     pub const TYPE_SLEEP_AT: u32 = 0x324;
     pub const BYTE_FLEEING: u32 = 0x24c;
-    pub const BYTE_PLAYMATE: u32 = 0x3a4;
-    pub const BYTE_ESCAPED: u32 = 0x3a3;
-    pub const BYTE_WANTS_WATER: u32 = 0x3a1;
-    pub const BYTE_BLOCKED: u32 = 0x3b0;
-    pub const ACTIVITY_MODE: u32 = 0x380;
     pub const GOAL_CHASE_PLAYMATE: i32 = 0x74;
     pub const GOAL_PLAYMATE: i32 = 0x75;
     pub const SLOT_CLEAR_GOAL: u32 = 0x174;
@@ -642,7 +811,6 @@ mod bored {
 /// Fields `doSocialCheck` touches. Status flags are 64-bit values split across two dwords: the low set is
 /// `+0x298` (low dword) and `+0x29c` (high), the critical set `+0x2a0` and `+0x2a4`.
 mod social {
-    pub const COUNTDOWN: u32 = 0x324;
     /// `DAT_00639420`.
     pub const PERIOD: u32 = 0x0023_9420;
     pub const BIT_LONELY: u32 = 0x10;
@@ -650,11 +818,6 @@ mod social {
     pub const BIT_CROWDED_TILES: u32 = 0x1_0000;
     /// Bit in the high dword (`+0x29c`/`+0x2a4`): crowded by guests.
     pub const BIT_CROWDED_GUESTS_HIGH: u32 = 0x100_0000;
-    /// Guest crowding the animal currently feels (`+0x368`), and the two direction components (`+0x36c`, `+0x370`).
-    pub const GUEST_CROWDING: u32 = 0x368;
-    pub const DIRECTION_A: u32 = 0x36c;
-    pub const DIRECTION_B: u32 = 0x370;
-    pub const DIRECTION_CODE: u32 = 0x37c;
     pub const TYPE_MIN_SAME_SPECIES: u32 = 0x29c;
     pub const TYPE_SPACE_FACTOR: u32 = 0x2a0;
     pub const TYPE_LONELY_HAPPINESS: u32 = 0x2ac;
@@ -669,7 +832,6 @@ mod social {
 
 /// Fields and slots `doWaterCheck` touches.
 mod water {
-    pub const COUNTDOWN: u32 = 0x320;
     /// `DAT_00639418`.
     pub const PERIOD: u32 = 0x0023_9418;
     /// Slots: wants land, wants water, mode-1 blocker, mode-2 blocker.
@@ -695,8 +857,6 @@ mod tick {
     /// Begin and end of the vector at `+0x260`: 8-byte `(id, age)` entries.
     pub const ENTRIES_BEGIN: u32 = 0x260;
     pub const ENTRIES_END: u32 = 0x264;
-    /// Byte: the entry vector is non-empty.
-    pub const ENTRIES_NONEMPTY: u32 = 0x392;
     pub const ENTRY_SIZE: u32 = 8;
     /// An entry whose age reaches this is dropped.
     pub const ENTRY_MAX_AGE: i32 = 0x4e2;
@@ -707,18 +867,12 @@ mod tick {
 
 /// Fields, globals and slots `doConditionals` touches.
 mod conditionals {
-    /// Countdowns: the per-tick drain (`+0x310`), the unhappiness message (`+0x33c`) and the AI-manager gate (`+0x340`).
-    pub const COUNTDOWN_PRESSURE: u32 = 0x310;
-    pub const COUNTDOWN_MESSAGE: u32 = 0x33c;
-    pub const COUNTDOWN_AIMGR: u32 = 0x340;
     /// Globals as RVAs: `DAT_006393f8`, `DAT_006393f4`, `DAT_006394ac`, `DAT_006393e8`, `DAT_00641564`.
     pub const PRESSURE_PERIOD: u32 = 0x0023_93f8;
     pub const ANGRY_BASE: u32 = 0x0023_93f4;
     pub const DIRT_CHANCE: u32 = 0x0023_94ac;
     pub const MESSAGE_PERIOD: u32 = 0x0023_93e8;
     pub const DEATH_UNHAPPINESS: u32 = 0x0024_1564;
-    /// `GLOBAL_ZTAIMgr` field tested before the AI slot call, `GLOBAL_ZTHabitatMgr`'s per-column cell table (`+0x28`).
-    pub const AIMGR_GATE: u32 = 0x138;
     pub const HABITAT_MGR_TABLE: u32 = 0x28;
     pub const TILE_X: u32 = 0x34;
     pub const TILE_Y: u32 = 0x38;
@@ -728,12 +882,6 @@ mod conditionals {
     /// habitat flag is set.
     pub const HABITAT_FLAG: u32 = 0x2c;
     pub const MARKER_HIGH: u32 = 0x4000_0000;
-    /// Animal fields: keeper-visit (`+0x39c`) and death-arrived (`+0x39d`) bytes, the hunger-stop flag byte (`+0x3a9`),
-    /// the date stamp (`+0x288`), the drain multiplier (`+0x2e0`), and the not-selectable byte (`+0x3a6`).
-    pub const BYTE_KEEPER_VISIT: u32 = 0x39c;
-    pub const BYTE_DEATH_ARRIVED: u32 = 0x39d;
-    pub const DATE_STAMP: u32 = 0x288;
-    pub const DRAIN_FACTOR: u32 = 0x2e0;
     /// Type fields: the drain multiplier (`+0x274`), the dirt-chance cap (`+0x38c`), keeper-visit happiness (`+0x2fc`,
     /// `+0x300` for a type whose vtable `+0xcc` answers true) and the hunger limit `doConditionals` compares (`+0x244`).
     pub const TYPE_DRAIN: u32 = 0x274;
@@ -753,7 +901,6 @@ mod conditionals {
 
 /// Fields `doBuildingUseCheck` touches.
 mod building_use {
-    pub const COUNTDOWN: u32 = 0x344;
     /// `DAT_00639408`, and `DAT_0063afc8` (the need-name global whose address the satisfier calls take).
     pub const PERIOD: u32 = 0x0023_9408;
     pub const NEED_NAME: u32 = 0x0023_afc8;
@@ -776,19 +923,10 @@ mod building_use {
 
 /// Fields `doEscapedCheck` touches.
 mod escaped {
-    pub const COUNTDOWN: u32 = 0x304;
     /// `DAT_006393e0`.
     pub const PERIOD: u32 = 0x0023_93e0;
-    /// Rampage counter (`+0x35c`), the rampage flag (`+0x3b0`) and its companion byte (`+0x3b1`).
-    pub const RAMPAGE_COUNTER: u32 = 0x35c;
-    pub const BYTE_RAMPAGING: u32 = 0x3b0;
-    pub const BYTE_RAMPAGE_AUX: u32 = 0x3b1;
-    pub const ESCAPE_TIMER: u32 = 0x374;
     pub const UNIT_WORD_22C: u32 = 0x22c;
     pub const BYTE_FLEEING: u32 = 0x24c;
-    pub const BYTE_PLAYMATE: u32 = 0x3a4;
-    pub const BYTE_CHASE_AUX: u32 = 0x3a5;
-    pub const BYTE_CAPTURE_STAGE: u32 = 0x393;
     pub const GOAL_CHASE_PLAYMATE: i32 = 0x74;
     pub const GOAL_PLAYMATE: i32 = 0x75;
     /// Type fields: rampage happiness ceiling (`+0x3f4`), start chance (`+0x3f8`), minimum (`+0x3fc`) and maximum
@@ -1008,7 +1146,7 @@ impl ZTAnimal {
 
     /// The gender text, `"Male"` or `"Female"` from `initStatusVars`.
     pub(crate) fn gender_text(self) -> Vec<u8> {
-        Self::range_bytes(self.read(baby_to_adult::GENDER_TEXT), self.read(baby_to_adult::GENDER_TEXT + 4))
+        Self::range_bytes(self.read(animal_offsets::GENDER_TEXT), self.read(animal_offsets::GENDER_TEXT + 4))
     }
 
     /// Whether the type is a young one, as `doBabyToAdultCheck` tests it: its subtype name starts with `y`.
@@ -1030,11 +1168,11 @@ impl ZTAnimal {
     }
 
     pub(crate) fn is_dying(self) -> bool {
-        self.flag(animal_offsets::NOT_SELECTABLE)
+        self.flag(animal_offsets::DYING)
     }
 
     pub(crate) fn is_escaped(self) -> bool {
-        self.flag(lifecycle::ESCAPED)
+        self.flag(animal_offsets::ESCAPED)
     }
 
     /// Whether the sleep behaviour is running, as `isDoingSomething` tests it. Byte `+0x3a8` is not used: eating sets it
@@ -1152,7 +1290,7 @@ impl ZTAnimal {
     }
 
     pub fn is_selectable(self) -> bool {
-        !self.flag(animal_offsets::NOT_SELECTABLE)
+        !self.flag(animal_offsets::DYING)
     }
 
     pub fn is_boxed(self) -> bool {
@@ -1234,7 +1372,7 @@ impl ZTAnimal {
     }
 
     pub fn clear_prey(self) {
-        save_to_memory(self.0 + animal_offsets::PREY_ID, 0u32);
+        save_to_memory(self.0 + animal_offsets::TARGET_UNIT_ID, 0u32);
     }
 
     /// `ZTAnimal::noShadowPart`: neither underwater (`4`) nor flying (`3`) and not boxed.
@@ -1496,7 +1634,7 @@ impl ZTAnimal {
     pub fn set_max_health(self) {
         let max_hits = self.animal_type().map_or(0, |ty| Self::type_field::<i32>(ty, type_offsets::MAX_HITS));
         save_to_memory(self.0 + animal_offsets::HEALTH, max_hits);
-        save_to_memory(self.0 + animal_offsets::FLAG_0X3A7, 0u8);
+        save_to_memory(self.0 + animal_offsets::SICK, 0u8);
         let flags: u32 = self.read(animal_offsets::STATUS_FLAGS);
         save_to_memory(self.0 + animal_offsets::STATUS_FLAGS, flags & !2);
         let critical: u32 = self.read(animal_offsets::STATUS_FLAGS_CRITICAL);
@@ -1572,7 +1710,7 @@ impl ZTAnimal {
 
     /// `ZTAnimal::getPreyUnit`: the prey id resolved to a live, non-removed unit, else `0`.
     pub fn get_prey_unit(self) -> u32 {
-        let id: u32 = self.read(animal_offsets::PREY_ID);
+        let id: u32 = self.read(animal_offsets::TARGET_UNIT_ID);
         if id == 0 {
             return 0;
         }
@@ -1731,7 +1869,7 @@ impl ZTAnimal {
         let ty = self.animal_type();
         let other_type: u32 = get_from_memory(other + unit_offsets::ENTITY_TYPE);
         let code = call_slot_0(other_type, slots::TYPE_ID);
-        if !self.flag(animal_offsets::CAPTURE_FLAG) {
+        if !self.flag(animal_offsets::ESCAPED) {
             return false;
         }
         let Some(ty) = ty else {
@@ -1741,7 +1879,7 @@ impl ZTAnimal {
         if Self::type_field::<u8>(ty, type_offsets::CAPTURE_TWO_STAGE) == 0 {
             return code == 0x251c && on_clear_tile();
         }
-        let staged = self.flag(animal_offsets::CAPTURE_STAGE);
+        let staged = self.flag(animal_offsets::TRANQUILLISED);
         match code {
             0x254e => !staged && on_clear_tile(),
             0x254f => staged && on_clear_tile(),
@@ -1965,25 +2103,25 @@ impl ZTAnimal {
             save_to_memory(self.0 + offset, 0u8);
         }
         save_to_memory(self.0 + lifecycle::UNIT_FLAG_24C, 0u8);
-        save_to_memory(self.0 + animal_offsets::PREY_ID, 0u32);
+        save_to_memory(self.0 + animal_offsets::TARGET_UNIT_ID, 0u32);
         save_to_memory(self.0 + lifecycle::UNIT_WORD_22C, 0u32);
         self.clear_escape_info();
     }
 
     /// `ZTAnimal::clearStateVariables` (`0x0046adf2`): the prey id is zeroed, then `ZTUnit::clearStateVariables`.
     pub fn clear_state_variables(self) {
-        save_to_memory(self.0 + animal_offsets::PREY_ID, 0u32);
+        save_to_memory(self.0 + animal_offsets::TARGET_UNIT_ID, 0u32);
         ZTUnit(self.0).clear_state_variables();
     }
 
     /// `ZTAnimal::setDeathCheck` (`0x0059b225`): `change_type` `0` adds `value` to the death countdown, `1` sets it, `2`
     /// (while it is positive) adds `value` percent of it (truncated toward zero); anything else does nothing.
     pub fn set_death_check(self, value: i32, change_type: i32) {
-        let current: i32 = self.read(lifecycle::DEATH_CHECK);
+        let current: i32 = self.read(animal_offsets::DEATH_COUNTDOWN);
         match change_type {
-            0 => save_to_memory(self.0 + lifecycle::DEATH_CHECK, current.wrapping_add(value)),
-            1 => save_to_memory(self.0 + lifecycle::DEATH_CHECK, value),
-            2 if current > 0 => save_to_memory(self.0 + lifecycle::DEATH_CHECK, current.wrapping_mul(value).wrapping_div(100).wrapping_add(current)),
+            0 => save_to_memory(self.0 + animal_offsets::DEATH_COUNTDOWN, current.wrapping_add(value)),
+            1 => save_to_memory(self.0 + animal_offsets::DEATH_COUNTDOWN, value),
+            2 if current > 0 => save_to_memory(self.0 + animal_offsets::DEATH_COUNTDOWN, current.wrapping_mul(value).wrapping_div(100).wrapping_add(current)),
             _ => {}
         }
     }
@@ -2006,7 +2144,7 @@ impl ZTAnimal {
             } else {
                 5
             };
-            save_to_memory(self.0 + lifecycle::EGG_TIMER, timer);
+            save_to_memory(self.0 + animal_offsets::EGG_TIMER, timer);
         }
         let max_hits = Self::type_field::<i32>(entity_type, type_offsets::MAX_HITS);
         let mut base_health = Self::type_field::<i32>(entity_type, lifecycle::EGG_TYPE_HEALTH_BASE);
@@ -2014,7 +2152,7 @@ impl ZTAnimal {
             let range = max_hits.wrapping_sub(Self::type_field::<i32>(entity_type, type_offsets::HEALTH_MIN));
             base_health = range.wrapping_mul(60).wrapping_div(100);
         }
-        let timer: i32 = self.read(lifecycle::EGG_TIMER);
+        let timer: i32 = self.read(animal_offsets::EGG_TIMER);
         let mut health = base_health.wrapping_add(timer).wrapping_sub(1);
         if max_hits < health {
             health = max_hits;
@@ -2031,8 +2169,8 @@ impl ZTAnimal {
     /// node holding this animal from the escaped-animal list (`DAT_00638fb0`) and a set flag appends it and clears
     /// `+0x3a1`/`+0x3a2`; the selection notifier (`ZTUI::animalinfo::setAnimalEscaped`, `0x00440a27`) always runs.
     pub fn set_escaped(self, flag: u8) {
-        if self.read::<u8>(lifecycle::ESCAPED) != flag {
-            save_to_memory(self.0 + lifecycle::ESCAPED, flag);
+        if self.read::<u8>(animal_offsets::ESCAPED) != flag {
+            save_to_memory(self.0 + animal_offsets::ESCAPED, flag);
             let sentinel: u32 = get_from_memory(base() + lifecycle::ESCAPE_LIST);
             if flag == 0 {
                 let mut node: u32 = get_from_memory(sentinel);
@@ -2049,8 +2187,8 @@ impl ZTAnimal {
                 crate::scripting::sources::animal_recaptured(self.0);
             } else {
                 crate::vanilla_list::push_back(sentinel, self.0);
-                save_to_memory(self.0 + lifecycle::ESCAPE_STAGE_A, 0u8);
-                save_to_memory(self.0 + lifecycle::ESCAPE_STAGE_B, 0u8);
+                save_to_memory(self.0 + animal_offsets::WANTS_WATER, 0u8);
+                save_to_memory(self.0 + animal_offsets::DRINKING, 0u8);
                 crate::scripting::sources::animal_escaped(self.0);
             }
         }
@@ -2103,7 +2241,7 @@ impl ZTAnimal {
         for &(offset, size) in save_layout::BEFORE_STRINGS {
             ok &= write(at(offset), size);
         }
-        for (begin_offset, end_offset) in [(0x26cu32, 0x270u32), (0x278, 0x27c)] {
+        for (begin_offset, end_offset) in [animal_offsets::GENDER_TEXT, animal_offsets::UNUSED_278].map(|string| (string, string + 4)) {
             let begin: u32 = self.read(begin_offset);
             let length = self.read::<u32>(end_offset).wrapping_sub(begin);
             if length < 0x1000 {
@@ -2193,96 +2331,96 @@ impl ZTAnimal {
                 ok &= read_field(self.0 + $offset, $size, file)
             };
         }
-        for offset in [0x2a8u32, 0x2b0, 0x2b8, 0x2c0] {
+        for offset in [animal_offsets::HAPPINESS, animal_offsets::HUNGER, animal_offsets::HEALTH, animal_offsets::TIREDNESS] {
             read!(offset, 4);
         }
-        for offset in [0x3a7u32, 0x3a8, 0x3a9, 0x3aa] {
+        for offset in [animal_offsets::SICK, animal_offsets::SLEEPING, animal_offsets::EATING, animal_offsets::ANGRY] {
             read!(offset, 1);
         }
         if version < 0x10 {
             read!(0x13c, 1);
         }
-        read!(0x3ab, 1);
-        read!(0x378, 4);
-        read!(0x390, 1);
-        for offset in [0x2d0u32, 0x2d4, 0x2d8, 0x2dc, 0x2e0] {
+        read!(animal_offsets::UNUSED_3AB, 1);
+        read!(animal_offsets::KEEPER_COUNT, 4);
+        read!(animal_offsets::UNUSED_390, 1);
+        for offset in [animal_offsets::UNUSED_2D0, animal_offsets::HUNGER_MULTIPLIER, animal_offsets::REST_MULTIPLIER, animal_offsets::UNUSED_2DC, animal_offsets::HAPPINESS_DRAIN_MULTIPLIER] {
             read!(offset, 4);
         }
-        ok &= self.load_string(0x26c, file);
-        ok &= self.load_string(0x278, file);
+        ok &= self.load_string(animal_offsets::GENDER_TEXT, file);
+        ok &= self.load_string(animal_offsets::UNUSED_278, file);
         if version >= 5 {
-            for offset in [0x2f4u32, 0x2f8, 0x300, 0x308, 0x30c, 0x310, 0x314, 0x318, 0x324, 0x328, 0x334] {
+            for offset in [animal_offsets::HUNGER_COUNTDOWN, animal_offsets::HEALTH_COUNTDOWN, animal_offsets::SLEEP_COUNTDOWN, animal_offsets::ANGRY_CHECK_COUNTDOWN, animal_offsets::KEEPER_COUNTDOWN, animal_offsets::PRESSURE_COUNTDOWN, animal_offsets::HABITAT_COUNTDOWN, animal_offsets::BORED_COUNTDOWN, animal_offsets::SOCIAL_COUNTDOWN, animal_offsets::REPRODUCE_COUNTDOWN, animal_offsets::UNUSED_334] {
                 read!(offset, 4);
             }
             if version < 0x36 {
                 let mut discarded: u32 = 0;
                 ok &= read_field(&mut discarded as *mut u32 as u32, 4, file);
             }
-            read!(0x338, 4);
-            read!(0x33c, 4);
+            read!(animal_offsets::UNUSED_338, 4);
+            read!(animal_offsets::MESSAGE_COUNTDOWN, 4);
         }
         if version >= 0xe {
-            read!(0x2c8, 4);
+            read!(animal_offsets::DIRT_COUNTER, 4);
         }
         if version >= 0x10 {
-            read!(0x39c, 1);
-            read!(0x39e, 1);
+            read!(animal_offsets::KEEPER_ARRIVED, 1);
+            read!(animal_offsets::FOOD_NOT_FOUND, 1);
         }
         if version >= 0x12 {
-            read!(lifecycle::ESCAPED, 1);
-            if self.flag(lifecycle::ESCAPED) {
+            read!(animal_offsets::ESCAPED, 1);
+            if self.flag(animal_offsets::ESCAPED) {
                 let sentinel: u32 = get_from_memory(base() + lifecycle::ESCAPE_LIST);
                 crate::vanilla_list::push_back(sentinel, self.0);
             }
         }
         if version >= 0x13 {
-            read!(0x304, 4);
+            read!(animal_offsets::ESCAPED_COUNTDOWN, 4);
         }
         if version >= 0x16 {
-            read!(0x3a4, 1);
-            read!(0x3a5, 1);
-            read!(0x2e4, 4);
+            read!(animal_offsets::CHASING, 1);
+            read!(animal_offsets::CAUGHT, 1);
+            read!(animal_offsets::TARGET_UNIT_ID, 4);
         }
         if version >= 0x1f {
-            read!(0x32c, 4);
-            read!(0x330, 4);
-            read!(0x2e8, 4);
+            read!(animal_offsets::BABY_TO_ADULT_COUNTDOWN, 4);
+            read!(animal_offsets::REPRODUCTION_COOLDOWN, 4);
+            read!(animal_offsets::MATE_ID, 4);
         }
         if version >= 0x21 {
-            read!(0x288, 8);
-            read!(0x290, 8);
+            read!(animal_offsets::LAST_ATE_DATE, 8);
+            read!(animal_offsets::LAST_WOKE_DATE, 8);
         }
         if version >= 0x23 {
-            read!(0x39f, 1);
-            read!(0x3a0, 1);
+            read!(animal_offsets::SEEKING_KEEPER_FOOD, 1);
+            read!(animal_offsets::UNKNOWN_3A0, 1);
         }
         if version >= 0x29 {
-            read!(0x2ec, 4);
-            read!(0x2f0, 4);
+            read!(animal_offsets::PARENT_MATE_ID, 4);
+            read!(animal_offsets::PARENT_ID, 4);
         }
         if version >= 0x2b {
             let entity_type = self.animal_type();
-            read!(0x348, 4);
+            read!(animal_offsets::MATE_WAIT, 4);
             let word_limit: i32 = get_from_memory::<i32>(base() + load_layout::MAX_WORD_RVA).wrapping_sub(1);
-            if self.read::<i32>(0x348) > word_limit {
-                save_to_memory(self.0 + 0x348, word_limit);
+            if self.read::<i32>(animal_offsets::MATE_WAIT) > word_limit {
+                save_to_memory(self.0 + animal_offsets::MATE_WAIT, word_limit);
             }
-            read!(0x34c, 4);
+            read!(animal_offsets::DEATH_COUNTDOWN, 4);
             // Vanilla reads the type unchecked here and faults on an animal without one.
             if let Some(entity_type) = entity_type {
                 let limit = Self::type_field::<i32>(entity_type, load_layout::TYPE_COUNTDOWN_LIMIT).wrapping_sub(1);
-                if self.read::<i32>(0x34c) > limit {
-                    save_to_memory(self.0 + 0x34c, limit);
+                if self.read::<i32>(animal_offsets::DEATH_COUNTDOWN) > limit {
+                    save_to_memory(self.0 + animal_offsets::DEATH_COUNTDOWN, limit);
                 }
             }
             ok &= read_field(&mut shared_slot as *mut u32 as u32, 4, file);
-            read!(0x3a6, 1);
+            read!(animal_offsets::DYING, 1);
         }
         if version >= 0x2c {
-            read!(0x39d, 1);
+            read!(animal_offsets::DEATH_ARRIVED, 1);
         }
         if version >= 0x2e {
-            read!(0x320, 4);
+            read!(animal_offsets::WATER_COUNTDOWN, 4);
         }
         save_to_memory(self.0 + animal_offsets::CACHED_HABITAT, 0u32);
         save_to_memory(self.0 + animal_offsets::EAT_CONTEXT, 0u32);
@@ -2325,34 +2463,34 @@ impl ZTAnimal {
             }
         }
         if version >= 0x34 {
-            read!(0x354, 4);
-            read!(0x374, 4);
-            read!(0x393, 1);
-            read!(0x394, 1);
+            read!(animal_offsets::BOXED_COUNTDOWN, 4);
+            read!(animal_offsets::CAPTURED_BY_ID, 4);
+            read!(animal_offsets::TRANQUILLISED, 1);
+            read!(animal_offsets::BOXED, 1);
         }
         if version >= 0x36 {
-            read!(0x3a1, 1);
+            read!(animal_offsets::WANTS_WATER, 1);
         }
         if version == 0x39 || version >= 0x3d {
-            read!(0x3a2, 1);
+            read!(animal_offsets::DRINKING, 1);
         }
         if version >= 0x4c {
-            read!(0x3b0, 1);
+            read!(animal_offsets::RAMPAGING, 1);
         }
         if version >= 0x4d {
-            read!(0x358, 4);
-            read!(0x35c, 4);
+            read!(animal_offsets::ZERO_HEALTH_TICKS, 4);
+            read!(animal_offsets::RAMPAGE_COUNTER, 4);
         }
         if version >= 0x4e {
-            read!(0x3b1, 1);
+            read!(animal_offsets::TARGETING_BUILDING, 1);
         }
         if version >= 0x4f {
-            read!(0x395, 1);
-            read!(0x398, 4);
+            read!(animal_offsets::EGG, 1);
+            read!(animal_offsets::EGG_TIMER, 4);
         }
         if version >= 0x57 {
-            read!(0x360, 4);
-            read!(0x364, 4);
+            read!(animal_offsets::BREATH, 4);
+            read!(animal_offsets::BREATH_COUNTDOWN, 4);
         }
         if version >= 0x65 {
             let default_x: u32 = get_from_memory(base() + save_layout::DEFAULT_GATE_X);
@@ -2408,29 +2546,29 @@ impl ZTAnimal {
         let put = |offset: u32, value: u32| save_to_memory(self.0 + offset, value);
         let put_byte = |offset: u32, value: u8| save_to_memory(self.0 + offset, value);
 
-        for offset in [0x298u32, 0x29c, 0x2a0, 0x2a4] {
+        for offset in [animal_offsets::STATUS_FLAGS, animal_offsets::STATUS_FLAGS_HIGH, animal_offsets::STATUS_FLAGS_CRITICAL, animal_offsets::STATUS_FLAGS_UI] {
             put(offset, 0);
         }
         put(animal_offsets::HAPPINESS, type_word(0x228));
         put(animal_offsets::HAPPINESS_PENDING, 0);
         put(animal_offsets::HUNGER, type_word(0x244));
-        put(0x2b4, 0);
+        put(animal_offsets::HUNGER_PENDING, 0);
         put(animal_offsets::HEALTH, type_word(0x234));
         put(animal_offsets::HEALTH_PENDING, 0);
-        put(0x2c0, type_word(0x24c));
-        for offset in [0x2c4u32, 0x2c8, 0x2cc] {
+        put(animal_offsets::TIREDNESS, type_word(0x24c));
+        for offset in [animal_offsets::TIREDNESS_PENDING, animal_offsets::DIRT_COUNTER, animal_offsets::DIRT_PENDING] {
             put(offset, 0);
         }
         put(animal_offsets::BREATH, type_word(0x208));
-        for offset in [0x368u32, 0x36c, 0x370] {
+        for offset in [animal_offsets::GUEST_CROWDING, animal_offsets::DIRECTION_A, animal_offsets::DIRECTION_B] {
             put(offset, 0);
         }
-        put(0x37c, u32::MAX);
-        for offset in [0x3a7u32, 0x3a8, 0x3a9, 0x3aa, 0x3ab, 0x3b0, 0x3b1] {
+        put(animal_offsets::DIRECTION_CODE, u32::MAX);
+        for offset in [animal_offsets::SICK, animal_offsets::SLEEPING, animal_offsets::EATING, animal_offsets::ANGRY, animal_offsets::UNUSED_3AB, animal_offsets::RAMPAGING, animal_offsets::TARGETING_BUILDING] {
             put_byte(offset, 0);
         }
-        put(0x378, 1);
-        put_byte(0x390, 0);
+        put(animal_offsets::KEEPER_COUNT, 1);
+        put_byte(animal_offsets::UNUSED_390, 0);
 
         let name: u32 = type_word(0xa4);
         let initial = get_from_memory::<u8>(name);
@@ -2439,55 +2577,55 @@ impl ZTAnimal {
             b'f' | b'p' => true,
             _ => next_game_random() & 1 == 0,
         };
-        self.assign_text(0x26c, base() + if female { init_layout::FEMALE_RVA } else { init_layout::MALE_RVA });
-        self.assign_text(0x278, base() + init_layout::SECOND_STRING_RVA);
+        self.assign_text(animal_offsets::GENDER_TEXT, base() + if female { init_layout::FEMALE_RVA } else { init_layout::MALE_RVA });
+        self.assign_text(animal_offsets::UNUSED_278, base() + init_layout::SECOND_STRING_RVA);
 
-        for offset in [0x2d0u32, 0x2d4, 0x2d8, 0x2dc, 0x2e0] {
+        for offset in [animal_offsets::UNUSED_2D0, animal_offsets::HUNGER_MULTIPLIER, animal_offsets::REST_MULTIPLIER, animal_offsets::UNUSED_2DC, animal_offsets::HAPPINESS_DRAIN_MULTIPLIER] {
             put(offset, 1);
         }
-        for offset in [0x39cu32, 0x39d, 0x39e, 0x39f, 0x3a0, 0x3a1, 0x3a2, 0x3a3, 0x3a4, 0x3a5] {
+        for offset in [animal_offsets::KEEPER_ARRIVED, animal_offsets::DEATH_ARRIVED, animal_offsets::FOOD_NOT_FOUND, animal_offsets::SEEKING_KEEPER_FOOD, animal_offsets::UNKNOWN_3A0, animal_offsets::WANTS_WATER, animal_offsets::DRINKING, animal_offsets::ESCAPED, animal_offsets::CHASING, animal_offsets::CAUGHT] {
             put_byte(offset, 0);
         }
-        for offset in [0x2e4u32, 0x2e8, 0x2ec, 0x2f0] {
+        for offset in [animal_offsets::TARGET_UNIT_ID, animal_offsets::MATE_ID, animal_offsets::PARENT_MATE_ID, animal_offsets::PARENT_ID] {
             put(offset, 0);
         }
-        put_byte(0x3a6, 0);
+        put_byte(animal_offsets::DYING, 0);
         put(animal_offsets::ACTIVITY_MODE, 0);
 
         let mut date = [0u32; 2];
         let stamp = unsafe { GAMEMGR_GET_DATE.hooked()(globals().ztgamemgr_ptr() as *const u32, date.as_mut_ptr() as *const _) } as *const u32;
         if !stamp.is_null() {
             let (low, high): (u32, u32) = (get_from_memory(stamp as u32), get_from_memory(stamp as u32 + 4));
-            put(0x288, low);
+            put(animal_offsets::LAST_ATE_DATE, low);
             put(0x28c, high);
-            put(0x290, low);
+            put(animal_offsets::LAST_WOKE_DATE, low);
             put(0x294, high);
         }
 
         for &(period_rva, offset) in init_layout::PERIODS {
             put(offset, Self::draw_period(period_rva) as u32);
         }
-        put(0x32c, type_word(0x344).wrapping_sub(1));
-        put(0x330, type_word(0x27c));
-        put(0x348, global_word(load_layout::MAX_WORD_RVA).wrapping_sub(1));
-        put(0x34c, type_word(load_layout::TYPE_COUNTDOWN_LIMIT).wrapping_sub(1));
-        put(0x354, global_word(init_layout::LIMIT_354_RVA).wrapping_sub(1));
-        put(0x358, 0);
-        put(0x35c, 0);
+        put(animal_offsets::BABY_TO_ADULT_COUNTDOWN, type_word(0x344).wrapping_sub(1));
+        put(animal_offsets::REPRODUCTION_COOLDOWN, type_word(0x27c));
+        put(animal_offsets::MATE_WAIT, global_word(load_layout::MAX_WORD_RVA).wrapping_sub(1));
+        put(animal_offsets::DEATH_COUNTDOWN, type_word(load_layout::TYPE_COUNTDOWN_LIMIT).wrapping_sub(1));
+        put(animal_offsets::BOXED_COUNTDOWN, global_word(init_layout::LIMIT_354_RVA).wrapping_sub(1));
+        put(animal_offsets::ZERO_HEALTH_TICKS, 0);
+        put(animal_offsets::RAMPAGE_COUNTER, 0);
         let aimgr = globals().ztaimgr_ptr() as u32;
         if aimgr != 0 {
-            put(0x340, get_from_memory::<u32>(aimgr + conditionals::AIMGR_GATE));
+            put(animal_offsets::AIMGR_COUNTDOWN, get_from_memory::<u32>(aimgr + crate::ztaimgr::manager::aimgr_offsets::ANIMAL_RESET_INTERVAL));
         }
         put(0x64, self.0);
         put(0x68, if type_word(init_layout::BLOCK_GATE) == 0 { 0 } else { entity_type + init_layout::BLOCK });
         put_byte(animal_offsets::HAS_ESCAPE_INFO, 0);
-        put(0x374, 0);
-        put_byte(0x393, 0);
-        put_byte(0x394, 0);
-        put_byte(0x395, 0);
-        put(0x398, 0);
-        put_byte(0x392, 0);
-        put(0x3ac, type_word(0x3e0));
+        put(animal_offsets::CAPTURED_BY_ID, 0);
+        put_byte(animal_offsets::TRANQUILLISED, 0);
+        put_byte(animal_offsets::BOXED, 0);
+        put_byte(animal_offsets::EGG, 0);
+        put(animal_offsets::EGG_TIMER, 0);
+        put_byte(animal_offsets::HAS_FACES, 0);
+        put(animal_offsets::FENCE_CHANCE, type_word(0x3e0));
         self.set_home_habitat(0);
     }
 
@@ -2540,7 +2678,7 @@ impl ZTAnimal {
         while node != 0 && node != head {
             let animal_ptr: u32 = get_from_memory(node + 0x10);
             if animal_ptr != 0 {
-                let entity_type: u32 = get_from_memory(animal_ptr + 0x128);
+                let entity_type: u32 = get_from_memory(animal_ptr + crate::ztunit::unit_offsets::ENTITY_TYPE);
                 if entity_type != 0 && type_is_animal(entity_type) {
                     let _ = ZTAnimal(animal_ptr).is_unhappy_with_habitat();
                 }
@@ -2592,7 +2730,7 @@ impl ZTAnimal {
     /// the tile (`1` when slot `+0xbc` holds and the tile's `+0x83 & 3` is set, `2` when slot `+0x16c` holds and its
     /// `+0x85` has bit 5, otherwise `0`; modes `1` and `2` only apply while `+0x3a7` is clear). Returns `ZTUnit`'s result.
     pub fn add_to_map(self) -> bool {
-        if self.flag(0x395) && self.flag(animal_offsets::NOT_SELECTABLE) {
+        if self.flag(animal_offsets::EGG) && self.flag(animal_offsets::DYING) {
             return false;
         }
         let added = ZTUnit(self.0).add_to_map();
@@ -2604,17 +2742,17 @@ impl ZTAnimal {
         if self.preys_on_man() {
             save_to_memory(tile + multianimal::TILE_FLAGS_B, get_from_memory::<u8>(tile + multianimal::TILE_FLAGS_B) | 8);
         }
-        if get_from_memory::<u8>(self.0 + 0x143) == 0 && get_from_memory::<u8>(self.0 + 0x142) == 0 && !self.flag(animal_offsets::NOT_SELECTABLE) {
+        if get_from_memory::<u8>(self.0 + 0x143) == 0 && get_from_memory::<u8>(self.0 + 0x142) == 0 && !self.flag(animal_offsets::DYING) {
             self.insert_into_multianimal_set();
             self.sync_multianimal_habitat_ratings();
             unsafe { MULTIANIMAL_ADD_ENTITY.original()(self.0 as *const i32) };
         }
         if low_byte_bool(call_slot_0(self.0, multianimal::SLOT_ON_LAND)) && get_from_memory::<u8>(tile + multianimal::TILE_FLAGS_A) & 3 != 0 {
-            if !self.flag(animal_offsets::FLAG_0X3A7) {
+            if !self.flag(animal_offsets::SICK) {
                 self.set_terrain_mode(1, 0);
             }
         } else if low_byte_bool(call_slot_0(self.0, multianimal::SLOT_IN_WATER)) && get_from_memory::<u8>(tile + multianimal::TILE_FLAGS_B) & 0x20 != 0 {
-            if !self.flag(animal_offsets::FLAG_0X3A7) {
+            if !self.flag(animal_offsets::SICK) {
                 self.set_terrain_mode(2, 0);
             }
         } else {
@@ -2655,13 +2793,13 @@ impl ZTAnimal {
         if flag {
             crate::scripting::sources::animal_dying(self.0);
         }
-        save_to_memory(self.0 + animal_offsets::NOT_SELECTABLE, flag as u8);
+        save_to_memory(self.0 + animal_offsets::DYING, flag as u8);
         crate::ztui_panels::set_animal_dying(self.0, flag as i8);
-        if self.flag(animal_offsets::NOT_SELECTABLE) {
+        if self.flag(animal_offsets::DYING) {
             self.remove_multianimal_row();
             self.erase_from_multianimal_set();
-            if self.flag(animal_offsets::NOT_SELECTABLE) && self.flag(0x395) {
-                save_to_memory(self.0 + 0x398, 0xfu32);
+            if self.flag(animal_offsets::DYING) && self.flag(animal_offsets::EGG) {
+                save_to_memory(self.0 + animal_offsets::EGG_TIMER, 0xfu32);
             }
         }
     }
@@ -2706,7 +2844,7 @@ impl ZTAnimal {
             call_slot_0(self.0, lifecycle::SLOT_CLEAR_GOAL);
         }
         save_to_memory(self.0 + lifecycle::UNIT_FLAG_24C, 0u8);
-        save_to_memory(self.0 + lifecycle::PENDING_TARGET_FLAG, 0u8);
+        save_to_memory(self.0 + animal_offsets::CHASING, 0u8);
         call_slot_0(self.0, lifecycle::SLOT_CLEAR_PREY);
         save_to_memory(self.0 + lifecycle::UNIT_WORD_22C, 0u32);
     }
@@ -2725,13 +2863,13 @@ impl ZTAnimal {
     /// moves by the type's step, clamped to the type's max then min. The countdown is only reloaded in that branch.
     pub fn do_breath_check(self) {
         let Some(ty) = self.animal_type() else { return };
-        let countdown: i32 = self.read(pipeline::BREATH_COUNTDOWN);
-        save_to_memory(self.0 + pipeline::BREATH_COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::BREATH_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::BREATH_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 || self.read::<u32>(unit_fields::TERRAIN_MODE) != pipeline::MODE_UNDERWATER {
             return;
         }
         let period: i32 = get_from_memory(base() + pipeline::BREATH_PERIOD);
-        save_to_memory(self.0 + pipeline::BREATH_COUNTDOWN, period.wrapping_sub(1));
+        save_to_memory(self.0 + animal_offsets::BREATH_COUNTDOWN, period.wrapping_sub(1));
         let mut breath: i32 = self.read::<i32>(animal_offsets::BREATH).wrapping_add(Self::type_field::<i32>(ty, pipeline::TYPE_BREATH_STEP));
         save_to_memory(self.0 + animal_offsets::BREATH, breath);
         let max = Self::type_field::<i32>(ty, pipeline::TYPE_BREATH_MAX);
@@ -2751,14 +2889,14 @@ impl ZTAnimal {
     /// "Not enough keepers" log string goes to a null sink and is not reproduced.
     pub fn do_keeper_check(self) {
         let Some(ty) = self.animal_type() else { return };
-        let countdown: i32 = self.read(pipeline::KEEPER_COUNTDOWN);
-        save_to_memory(self.0 + pipeline::KEEPER_COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::KEEPER_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::KEEPER_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 {
             return;
         }
         let period: i32 = get_from_memory(base() + pipeline::KEEPER_PERIOD);
-        save_to_memory(self.0 + pipeline::KEEPER_COUNTDOWN, period.wrapping_sub(1));
-        if self.read::<i32>(pipeline::KEEPER_COUNT) >= Self::type_field::<i32>(ty, pipeline::TYPE_KEEPERS_NEEDED) {
+        save_to_memory(self.0 + animal_offsets::KEEPER_COUNTDOWN, period.wrapping_sub(1));
+        if self.read::<i32>(animal_offsets::KEEPER_COUNT) >= Self::type_field::<i32>(ty, pipeline::TYPE_KEEPERS_NEEDED) {
             return;
         }
         if !self.flag(animal_offsets::EGG) && low_byte_bool(call_slot_0(self.0, pipeline::SLOT_IS_DOING_SHOW)) {
@@ -2776,15 +2914,15 @@ impl ZTAnimal {
     /// happiness and bit 3 of the low words is set (and of the critical words when the change is `-10` or lower).
     pub fn do_other_check(self) {
         let Some(ty) = self.animal_type() else { return };
-        let countdown: i32 = self.read(pipeline::OTHER_COUNTDOWN);
-        save_to_memory(self.0 + pipeline::OTHER_COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::ANGRY_CHECK_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::ANGRY_CHECK_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 {
             return;
         }
         let bit = pipeline::FLAG_WORDS_ANGER_BIT;
         self.update_flag_words(|v| v & !bit, &[animal_offsets::STATUS_FLAGS, animal_offsets::STATUS_FLAGS_CRITICAL]);
         let period: i32 = get_from_memory(base() + pipeline::OTHER_PERIOD);
-        save_to_memory(self.0 + pipeline::OTHER_COUNTDOWN, period.wrapping_sub(1));
+        save_to_memory(self.0 + animal_offsets::ANGRY_CHECK_COUNTDOWN, period.wrapping_sub(1));
         let change = Self::type_field::<i32>(ty, pipeline::TYPE_OTHER_ANGRY_HAPPINESS);
         if !self.f_other_animal_angry() || change >= 0 {
             return;
@@ -2803,7 +2941,7 @@ impl ZTAnimal {
     /// exists and its `+0x2c` byte is clear, a not-selectable egg is removed and any other hatches (`hatchEgg`).
     pub fn do_egg_check(self) {
         let Some(ty) = self.animal_type() else { return };
-        if !self.flag(animal_offsets::NOT_SELECTABLE) {
+        if !self.flag(animal_offsets::DYING) {
             let mut threshold = Self::type_field::<i32>(ty, pipeline::TYPE_EGG_HEALTH_BASE);
             if threshold == 0 {
                 let range = Self::type_field::<i32>(ty, type_offsets::MAX_HITS).wrapping_sub(Self::type_field::<i32>(ty, type_offsets::HEALTH_MIN));
@@ -2816,8 +2954,8 @@ impl ZTAnimal {
         if !self.flag(animal_offsets::EGG) {
             return;
         }
-        let timer: i32 = self.read(lifecycle::EGG_TIMER);
-        save_to_memory(self.0 + lifecycle::EGG_TIMER, timer.wrapping_sub(1));
+        let timer: i32 = self.read(animal_offsets::EGG_TIMER);
+        save_to_memory(self.0 + animal_offsets::EGG_TIMER, timer.wrapping_sub(1));
         if timer > 0 {
             return;
         }
@@ -2825,7 +2963,7 @@ impl ZTAnimal {
         if habitat == 0 || get_from_memory::<u8>(habitat + pipeline::HABITAT_NO_HATCH) != 0 {
             return;
         }
-        if self.flag(animal_offsets::NOT_SELECTABLE) {
+        if self.flag(animal_offsets::DYING) {
             ZTUnit(self.0).set_is_removed(1);
         } else {
             self.hatch_egg();
@@ -2859,11 +2997,11 @@ impl ZTAnimal {
                 self.update_flag_words(|v| v | bit, &[animal_offsets::STATUS_FLAGS_CRITICAL]);
             }
         }
-        let countdown: i32 = self.read(pipeline::HABITAT_COUNTDOWN);
-        save_to_memory(self.0 + pipeline::HABITAT_COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::HABITAT_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::HABITAT_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown == 0 {
             let period: i32 = get_from_memory(base() + pipeline::HABITAT_PERIOD);
-            save_to_memory(self.0 + pipeline::HABITAT_COUNTDOWN, period.wrapping_sub(1));
+            save_to_memory(self.0 + animal_offsets::HABITAT_COUNTDOWN, period.wrapping_sub(1));
             let habitat = call_slot_0(self.0, pipeline::SLOT_HABITAT);
             let rating = self.habitat_rating_in(habitat);
             if self.flag(animal_offsets::EGG) {
@@ -2901,13 +3039,13 @@ impl ZTAnimal {
     /// happiness and `+0x36c` health.
     pub fn do_murky_water_check(self) {
         let Some(ty) = self.animal_type() else { return };
-        let countdown: i32 = self.read(pipeline::MURKY_COUNTDOWN);
-        save_to_memory(self.0 + pipeline::MURKY_COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::MURKY_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::MURKY_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 {
             return;
         }
         let period: i32 = get_from_memory(base() + pipeline::MURKY_PERIOD);
-        save_to_memory(self.0 + pipeline::MURKY_COUNTDOWN, period.wrapping_sub(1));
+        save_to_memory(self.0 + animal_offsets::MURKY_COUNTDOWN, period.wrapping_sub(1));
         let habitat = call_slot_0(self.0, pipeline::SLOT_HABITAT);
         if habitat == 0 || !low_byte_bool(call_slot_0(habitat, pipeline::HABITAT_SLOT_IS_TANK)) {
             return;
@@ -2964,29 +3102,29 @@ impl ZTAnimal {
         if self.flag(animal_offsets::EGG) {
             return;
         }
-        let countdown: i32 = self.read(hunger::COUNTDOWN);
-        save_to_memory(self.0 + hunger::COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::HUNGER_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::HUNGER_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 {
             return;
         }
         let period: i32 = get_from_memory(base() + hunger::PERIOD);
-        save_to_memory(self.0 + hunger::COUNTDOWN, period.wrapping_sub(1));
-        let step = self.read::<i32>(hunger::HUNGER_RATE).wrapping_mul(Self::type_field::<i32>(ty, hunger::TYPE_HUNGER_PENDING_STEP));
-        self.add_pending(hunger::HUNGER_PENDING, step);
-        let hungry = !self.flag(hunger::BYTE_EATING) && self.hunger() >= Self::type_field::<i32>(ty, hunger::TYPE_HUNGRY_AT);
-        if hungry && !self.flag(hunger::BYTE_FOOD_WANTED) {
-            if !self.flag(hunger::BYTE_KEEPER_FOOD) && !hunger::GOALS_NO_EAT.contains(&goal) && !self.flag(hunger::BYTE_BLOCKED) {
+        save_to_memory(self.0 + animal_offsets::HUNGER_COUNTDOWN, period.wrapping_sub(1));
+        let step = self.read::<i32>(animal_offsets::HUNGER_MULTIPLIER).wrapping_mul(Self::type_field::<i32>(ty, hunger::TYPE_HUNGER_PENDING_STEP));
+        self.add_pending(animal_offsets::HUNGER_PENDING, step);
+        let hungry = !self.flag(animal_offsets::SLEEPING) && self.hunger() >= Self::type_field::<i32>(ty, hunger::TYPE_HUNGRY_AT);
+        if hungry && !self.flag(animal_offsets::EATING) {
+            if !self.flag(animal_offsets::SEEKING_KEEPER_FOOD) && !hunger::GOALS_NO_EAT.contains(&goal) && !self.flag(animal_offsets::RAMPAGING) {
                 if self.f_is_there_keeper_food() {
                     if self.hunger_gate_open(goal) {
-                        save_to_memory(self.0 + hunger::BYTE_KEEPER_FOOD, 1u8);
-                        save_to_memory(self.0 + hunger::BYTE_KEEPER_FOOD_2, 0u8);
-                        save_to_memory(self.0 + hunger::BYTE_KEEPER_FOOD_3, 0u8);
-                        save_to_memory(self.0 + hunger::BYTE_KEEPER_FOOD_4, 0u8);
+                        save_to_memory(self.0 + animal_offsets::SEEKING_KEEPER_FOOD, 1u8);
+                        save_to_memory(self.0 + animal_offsets::UNKNOWN_3A0, 0u8);
+                        save_to_memory(self.0 + animal_offsets::WANTS_WATER, 0u8);
+                        save_to_memory(self.0 + animal_offsets::DRINKING, 0u8);
                     }
                 } else {
-                    if !self.flag(hunger::BYTE_NO_FOOD_SEEN) {
-                        save_to_memory(self.0 + hunger::BYTE_NO_FOOD_SEEN, 1u8);
-                        save_to_memory(self.0 + hunger::BYTE_FOOD_WANTED, 0u8);
+                    if !self.flag(animal_offsets::FOOD_NOT_FOUND) {
+                        save_to_memory(self.0 + animal_offsets::FOOD_NOT_FOUND, 1u8);
+                        save_to_memory(self.0 + animal_offsets::EATING, 0u8);
                     } else {
                         if self.hunger_gate_open(goal) {
                             ZTUnit(self.0).f_zoo_message_name(hunger::MESSAGE_HUNGRY, 2, 0);
@@ -2997,20 +3135,20 @@ impl ZTAnimal {
                             self.add_pending(animal_offsets::HEALTH_PENDING, Self::type_field::<i32>(ty, hunger::TYPE_STARVING_HEALTH).wrapping_neg());
                         }
                     }
-                    save_to_memory(self.0 + hunger::BYTE_KEEPER_FOOD, 0u8);
-                    save_to_memory(self.0 + hunger::BYTE_KEEPER_FOOD_2, 0u8);
+                    save_to_memory(self.0 + animal_offsets::SEEKING_KEEPER_FOOD, 0u8);
+                    save_to_memory(self.0 + animal_offsets::UNKNOWN_3A0, 0u8);
                     // The log branch only evaluates the show gate (a vtable call) before building a discarded string.
                     let _ = self.hunger_gate_open(goal);
                 }
             }
-        } else if self.flag(hunger::BYTE_FOOD_WANTED) {
+        } else if self.flag(animal_offsets::EATING) {
             self.f_eat();
         }
-        self.add_pending(hunger::DIRT_PENDING, Self::type_field(ty, hunger::TYPE_DIRT_STEP));
-        if self.read::<i32>(hunger::DIRT_COUNTER) >= Self::type_field::<i32>(ty, hunger::TYPE_DIRT_AT)
+        self.add_pending(animal_offsets::DIRT_PENDING, Self::type_field(ty, hunger::TYPE_DIRT_STEP));
+        if self.read::<i32>(animal_offsets::DIRT_COUNTER) >= Self::type_field::<i32>(ty, hunger::TYPE_DIRT_AT)
             && self.put_down_dirt(0)
         {
-            save_to_memory(self.0 + hunger::DIRT_COUNTER, 0u32);
+            save_to_memory(self.0 + animal_offsets::DIRT_COUNTER, 0u32);
         }
     }
 }
@@ -3086,16 +3224,16 @@ impl ZTAnimal {
         if self.flag(animal_offsets::EGG) || low_byte_bool(call_slot_0(self.0, pipeline::SLOT_IS_DOING_SHOW)) {
             return;
         }
-        let countdown: i32 = self.read(bored::COUNTDOWN);
-        save_to_memory(self.0 + bored::COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::BORED_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::BORED_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 {
             return;
         }
         let bit = bored::BIT_BORED;
         self.update_flag_words(|v| v & !bit, &[animal_offsets::STATUS_FLAGS, animal_offsets::STATUS_FLAGS_CRITICAL]);
         let period: i32 = get_from_memory(base() + bored::PERIOD);
-        save_to_memory(self.0 + bored::COUNTDOWN, period.wrapping_sub(1));
-        if self.read::<i32>(bored::NEED) >= Self::type_field::<i32>(ty, bored::TYPE_SLEEP_AT) {
+        save_to_memory(self.0 + animal_offsets::BORED_COUNTDOWN, period.wrapping_sub(1));
+        if self.read::<i32>(animal_offsets::TIREDNESS) >= Self::type_field::<i32>(ty, bored::TYPE_SLEEP_AT) {
             self.do_sleep_check();
             return;
         }
@@ -3109,17 +3247,17 @@ impl ZTAnimal {
                 return;
             }
             if !self.flag(bored::BYTE_FLEEING)
-                && !self.flag(bored::BYTE_PLAYMATE)
-                && !self.flag(bored::BYTE_ESCAPED)
+                && !self.flag(animal_offsets::CHASING)
+                && !self.flag(animal_offsets::ESCAPED)
                 && !low_byte_bool(call_slot_0(self.0, bored::SLOT_HAS_PRESSING_NEED))
                 && call_slot_1(self.0, bored::SLOT_FIND_PREDATOR, 1) != 0
-                && !self.flag(bored::BYTE_BLOCKED)
+                && !self.flag(animal_offsets::RAMPAGING)
             {
                 set(bored::BYTE_FLEEING, 1);
                 return;
             }
         }
-        if low_byte_bool(call_slot_0(self.0, bored::SLOT_HAS_PRESSING_NEED)) || self.flag(bored::BYTE_BLOCKED) || self.is_hungry() {
+        if low_byte_bool(call_slot_0(self.0, bored::SLOT_HAS_PRESSING_NEED)) || self.flag(animal_offsets::RAMPAGING) || self.is_hungry() {
             return;
         }
         let habitat = call_slot_0(self.0, pipeline::SLOT_HABITAT);
@@ -3137,7 +3275,7 @@ impl ZTAnimal {
             extra = 0;
             if goal == bored::GOAL_CHASE_PLAYMATE && ZTUnit(self.0).in_friendly_chase() {
                 call_slot_0(self.0, bored::SLOT_CLEAR_GOAL);
-                set(bored::BYTE_PLAYMATE, 0);
+                set(animal_offsets::CHASING, 0);
             }
         }
         let limit = base_roll.wrapping_add(extra);
@@ -3150,7 +3288,7 @@ impl ZTAnimal {
             return;
         }
         let roll = (next_game_random() as i32).wrapping_rem(limit).wrapping_add(1);
-        let busy = |this: Self| this.flag(bored::BYTE_PLAYMATE) || this.flag(bored::BYTE_FLEEING) || this.flag(bored::BYTE_ESCAPED);
+        let busy = |this: Self| this.flag(animal_offsets::CHASING) || this.flag(bored::BYTE_FLEEING) || this.flag(animal_offsets::ESCAPED);
         if roll <= base_roll {
             if busy(self) || get_from_memory::<u8>(tile + bored::TILE_FLAGS) & 3 != 0 || self.read::<i32>(animal_offsets::ACTIVITY_MODE) == 1 {
                 return;
@@ -3162,43 +3300,32 @@ impl ZTAnimal {
             {
                 return;
             }
-            set(bored::BYTE_WANTS_WATER, 1);
+            set(animal_offsets::WANTS_WATER, 1);
         } else {
             if roll > limit || busy(self) || call_slot_1(self.0, bored::SLOT_FIND_PLAYMATE, 1) == 0 {
                 return;
             }
-            set(bored::BYTE_PLAYMATE, 1);
+            set(animal_offsets::CHASING, 1);
         }
     }
 }
 
 /// Offsets and behaviour-set names of the `BFBSCall`-driven checks (`doSleepCheck`, `doZapCheck`).
 mod behaviour_checks {
-    pub const SLEEP_COUNTDOWN: u32 = 0x300;
     /// `DAT_006393fc`: the sleep check's period.
     pub const SLEEP_PERIOD_RVA: u32 = 0x0023_93fc;
-    pub const BYTE_SLEEPING: u32 = 0x3a8;
-    pub const BYTE_ESCAPED: u32 = 0x3a3;
-    pub const BYTE_ESCAPE_ARRIVED: u32 = 0x393;
-    pub const BYTE_PLAYMATE: u32 = 0x3a4;
-    pub const NEED: u32 = 0x2c0;
     pub const TYPE_SLEEP_AT: u32 = 0x324;
     pub const TYPE_WAKE_NEED: u32 = 0x24c;
-    pub const REST_PENDING: u32 = 0x2c4;
-    pub const REST_RATE: u32 = 0x2d8;
     pub const TYPE_REST_STEP: u32 = 0x320;
-    pub const WOKE_DATE: u32 = 0x290;
     /// The embedded set's name string and the queued call's string, as `{begin, end}` word pairs.
     pub const SET_NAME_BEGIN: u32 = 0x54;
     pub const QUEUED_CALL_BEGIN: u32 = 0xdc;
     pub const SLEEP_SET: &[u8] = b"bSleep";
 
-    pub const ZAP_COUNTDOWN: u32 = 0x31c;
     /// `DAT_00639520`: the zap check's period.
     pub const ZAP_PERIOD_RVA: u32 = 0x0023_9520;
     pub const SLOT_HAS_PRESSING_NEED: u32 = 0x288;
     pub const SLOT_STOP_EVERYTHING: u32 = 0x198;
-    pub const FENCE_TEST_ARMED: u32 = 0x3ac;
     pub const TYPE_ZAP_CHANCE: u32 = 0x3e0;
     pub const TYPE_ZAP_HAPPINESS: u32 = 0x270;
     pub const TEST_FENCE_SET: &[u8] = b"bTestFence";
@@ -3218,30 +3345,30 @@ impl ZTAnimal {
     pub fn do_sleep_check(self) {
         use behaviour_checks as sleep;
         let Some(ty) = self.animal_type() else { return };
-        let asleep = self.flag(sleep::BYTE_SLEEPING);
+        let asleep = self.flag(animal_offsets::SLEEPING);
         if !asleep {
-            let countdown: i32 = self.read(sleep::SLEEP_COUNTDOWN);
-            save_to_memory(self.0 + sleep::SLEEP_COUNTDOWN, countdown.wrapping_sub(1));
+            let countdown: i32 = self.read(animal_offsets::SLEEP_COUNTDOWN);
+            save_to_memory(self.0 + animal_offsets::SLEEP_COUNTDOWN, countdown.wrapping_sub(1));
             if countdown != 0 {
                 return;
             }
         }
         let period: i32 = get_from_memory(base() + sleep::SLEEP_PERIOD_RVA);
-        save_to_memory(self.0 + sleep::SLEEP_COUNTDOWN, period.wrapping_sub(1));
+        save_to_memory(self.0 + animal_offsets::SLEEP_COUNTDOWN, period.wrapping_sub(1));
         let mut able = self.can_sleep_be_sick_eat();
-        if able && ((self.flag(sleep::BYTE_ESCAPED) && !self.flag(sleep::BYTE_ESCAPE_ARRIVED)) || self.flag(sleep::BYTE_PLAYMATE)) {
+        if able && ((self.flag(animal_offsets::ESCAPED) && !self.flag(animal_offsets::TRANQUILLISED)) || self.flag(animal_offsets::CHASING)) {
             able = false;
         }
         if !asleep {
-            if able && self.read::<i32>(sleep::NEED) >= Self::type_field::<i32>(ty, sleep::TYPE_SLEEP_AT) {
+            if able && self.read::<i32>(animal_offsets::TIREDNESS) >= Self::type_field::<i32>(ty, sleep::TYPE_SLEEP_AT) {
                 let name = unsafe { new_owned_name(sleep::SLEEP_SET) };
                 if unsafe { set_queued_call_new(self.0, name, 0, 0) } {
-                    save_to_memory(self.0 + sleep::BYTE_SLEEPING, 1u8);
+                    save_to_memory(self.0 + animal_offsets::SLEEPING, 1u8);
                 }
                 return;
             }
-            let rest = Self::type_field::<i32>(ty, sleep::TYPE_REST_STEP).wrapping_mul(self.read::<i32>(sleep::REST_RATE));
-            self.add_pending(sleep::REST_PENDING, rest);
+            let rest = Self::type_field::<i32>(ty, sleep::TYPE_REST_STEP).wrapping_mul(self.read::<i32>(animal_offsets::REST_MULTIPLIER));
+            self.add_pending(animal_offsets::TIREDNESS_PENDING, rest);
             return;
         }
         let words_bytes = |offset: u32| -> Vec<u8> {
@@ -3251,14 +3378,14 @@ impl ZTAnimal {
         if words_bytes(sleep::SET_NAME_BEGIN) == sleep::SLEEP_SET || words_bytes(sleep::QUEUED_CALL_BEGIN) == sleep::SLEEP_SET {
             return;
         }
-        save_to_memory(self.0 + sleep::NEED, Self::type_field::<i32>(ty, sleep::TYPE_WAKE_NEED));
-        save_to_memory(self.0 + sleep::BYTE_ESCAPE_ARRIVED, 0u8);
-        save_to_memory(self.0 + sleep::BYTE_SLEEPING, 0u8);
+        save_to_memory(self.0 + animal_offsets::TIREDNESS, Self::type_field::<i32>(ty, sleep::TYPE_WAKE_NEED));
+        save_to_memory(self.0 + animal_offsets::TRANQUILLISED, 0u8);
+        save_to_memory(self.0 + animal_offsets::SLEEPING, 0u8);
         let mut date = [0u32; 2];
         let stamp = unsafe { GAMEMGR_GET_DATE.hooked()(globals().ztgamemgr_ptr() as *const u32, date.as_mut_ptr() as *const _) } as *const u32;
         if !stamp.is_null() {
-            save_to_memory(self.0 + sleep::WOKE_DATE, get_from_memory::<u32>(stamp as u32));
-            save_to_memory(self.0 + sleep::WOKE_DATE + 4, get_from_memory::<u32>(stamp as u32 + 4));
+            save_to_memory(self.0 + animal_offsets::LAST_WOKE_DATE, get_from_memory::<u32>(stamp as u32));
+            save_to_memory(self.0 + animal_offsets::LAST_WOKE_DATE + 4, get_from_memory::<u32>(stamp as u32 + 4));
         }
     }
 
@@ -3274,14 +3401,14 @@ impl ZTAnimal {
         if self.flag(animal_offsets::EGG) || low_byte_bool(call_slot_0(self.0, pipeline::SLOT_IS_DOING_SHOW)) {
             return;
         }
-        let countdown: i32 = self.read(zap::ZAP_COUNTDOWN);
-        save_to_memory(self.0 + zap::ZAP_COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::ZAP_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::ZAP_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown > 0 {
             return;
         }
         let period: i32 = get_from_memory(base() + zap::ZAP_PERIOD_RVA);
-        save_to_memory(self.0 + zap::ZAP_COUNTDOWN, period.wrapping_sub(1));
-        if low_byte_bool(call_slot_0(self.0, zap::SLOT_HAS_PRESSING_NEED)) || self.read::<u32>(zap::FENCE_TEST_ARMED) == 0 {
+        save_to_memory(self.0 + animal_offsets::ZAP_COUNTDOWN, period.wrapping_sub(1));
+        if low_byte_bool(call_slot_0(self.0, zap::SLOT_HAS_PRESSING_NEED)) || self.read::<u32>(animal_offsets::FENCE_CHANCE) == 0 {
             return;
         }
         let world: u32 = get_from_memory(base() + globals_rva::WORLD_MGR);
@@ -3306,8 +3433,6 @@ impl ZTAnimal {
 
 /// Offsets of `doBoxedCheck`.
 mod boxed_check {
-    pub const BYTE_BOXED: u32 = 0x394;
-    pub const COUNTDOWN: u32 = 0x354;
     /// `DAT_00639448`: the period; `DAT_0063944c`: the rattle chance in percent.
     pub const PERIOD_RVA: u32 = 0x0023_9448;
     pub const RATTLE_CHANCE_RVA: u32 = 0x0023_944c;
@@ -3336,16 +3461,16 @@ impl ZTAnimal {
     /// through `setQueuedCallNew` (flag 0, force 1). The leading entity-type cast has no effect and is dropped.
     pub fn do_boxed_check(self) {
         use boxed_check as boxed;
-        if !self.flag(boxed::BYTE_BOXED) {
+        if !self.flag(animal_offsets::BOXED) {
             return;
         }
-        let countdown: i32 = self.read(boxed::COUNTDOWN);
-        save_to_memory(self.0 + boxed::COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::BOXED_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::BOXED_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 {
             return;
         }
         let period: i32 = get_from_memory(base() + boxed::PERIOD_RVA);
-        save_to_memory(self.0 + boxed::COUNTDOWN, period.wrapping_sub(1));
+        save_to_memory(self.0 + animal_offsets::BOXED_COUNTDOWN, period.wrapping_sub(1));
         let habitat = call_slot_0(self.0, boxed::SLOT_HABITAT);
         let tank = call_slot_1(self.0, boxed::SLOT_TANK, 0);
         if habitat != 0 && get_from_memory::<u8>(habitat + boxed::HABITAT_BLOCK) == 0 {
@@ -3377,15 +3502,8 @@ impl ZTAnimal {
 
 /// Offsets and messages of `doHealthCheck`.
 mod health_check {
-    pub const COUNTDOWN: u32 = 0x2f8;
     /// `DAT_0063941c`: the period.
     pub const PERIOD_RVA: u32 = 0x0023_941c;
-    /// Consecutive-ticks-at-zero-health counter and the `+0x3a7` "sick" byte.
-    pub const ZERO_HEALTH_TICKS: u32 = 0x358;
-    pub const BYTE_SICK: u32 = 0x3a7;
-    pub const BYTE_ESCAPED: u32 = 0x3a3;
-    pub const BYTE_PLAYMATE: u32 = 0x3a4;
-    pub const HUNGER: u32 = 0x2b0;
     pub const BITS_SICK: u32 = 0x2;
     pub const BITS_OTHER_SICK: u32 = 0x4;
     pub const TYPE_SICK_HEALTH: u32 = 0x238;
@@ -3419,15 +3537,15 @@ impl ZTAnimal {
     pub fn do_health_check(self) {
         use health_check as health;
         let Some(ty) = self.animal_type() else { return };
-        let countdown: i32 = self.read(health::COUNTDOWN);
-        save_to_memory(self.0 + health::COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::HEALTH_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::HEALTH_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 {
             return;
         }
         let words = [animal_offsets::STATUS_FLAGS, animal_offsets::STATUS_FLAGS_CRITICAL];
         self.update_flag_words(|v| v & !(health::BITS_SICK | health::BITS_OTHER_SICK), &words);
         let period: i32 = get_from_memory(base() + health::PERIOD_RVA);
-        save_to_memory(self.0 + health::COUNTDOWN, period.wrapping_sub(1));
+        save_to_memory(self.0 + animal_offsets::HEALTH_COUNTDOWN, period.wrapping_sub(1));
         let name_message = |id: u32| ZTUnit(self.0).f_zoo_message_name(id, 2, 0);
         let get_sick = |this: Self| {
             this.write_sick(true);
@@ -3436,22 +3554,22 @@ impl ZTAnimal {
         };
         if self.health() == 0 {
             get_sick(self);
-            if self.read::<i32>(health::HUNGER) == Self::type_field::<i32>(ty, health::TYPE_HUNGER_AT_ZERO) {
-                let ticks: i32 = self.read(health::ZERO_HEALTH_TICKS);
-                save_to_memory(self.0 + health::ZERO_HEALTH_TICKS, ticks.wrapping_add(1));
+            if self.read::<i32>(animal_offsets::HUNGER) == Self::type_field::<i32>(ty, health::TYPE_HUNGER_AT_ZERO) {
+                let ticks: i32 = self.read(animal_offsets::ZERO_HEALTH_TICKS);
+                save_to_memory(self.0 + animal_offsets::ZERO_HEALTH_TICKS, ticks.wrapping_add(1));
             } else {
-                save_to_memory(self.0 + health::ZERO_HEALTH_TICKS, 0i32);
+                save_to_memory(self.0 + animal_offsets::ZERO_HEALTH_TICKS, 0i32);
             }
         } else {
-            save_to_memory(self.0 + health::ZERO_HEALTH_TICKS, 0i32);
+            save_to_memory(self.0 + animal_offsets::ZERO_HEALTH_TICKS, 0i32);
         }
-        if self.read::<i32>(health::ZERO_HEALTH_TICKS) >= Self::type_field::<i32>(ty, health::TYPE_TICKS_LIMIT) {
+        if self.read::<i32>(animal_offsets::ZERO_HEALTH_TICKS) >= Self::type_field::<i32>(ty, health::TYPE_TICKS_LIMIT) {
             self.f_remove_animal();
-        } else if self.flag(health::BYTE_SICK) {
+        } else if self.flag(animal_offsets::SICK) {
             name_message(health::MESSAGE_VERY_SICK);
         }
-        if !self.flag(health::BYTE_ESCAPED)
-            && !self.flag(health::BYTE_PLAYMATE)
+        if !self.flag(animal_offsets::ESCAPED)
+            && !self.flag(animal_offsets::CHASING)
             && self.health().wrapping_mul(100) <= Self::type_field::<i32>(ty, health::TYPE_PERCENT_BASE).wrapping_mul(Self::type_field::<i32>(ty, health::TYPE_PERCENT_FACTOR))
         {
             let queued = !self.can_sleep_be_sick_eat() || {
@@ -3467,7 +3585,7 @@ impl ZTAnimal {
             if self.f_other_animal_sick() {
                 self.add_pending(animal_offsets::HAPPINESS_PENDING, Self::type_field(ty, health::TYPE_CONTAGION_HAPPINESS));
                 self.update_flag_words(|v| v | health::BITS_OTHER_SICK, &words);
-                if !self.flag(health::BYTE_SICK)
+                if !self.flag(animal_offsets::SICK)
                     && Self::type_field::<i32>(ty, health::TYPE_CONTAGION_CHANCE) > (next_game_random() % 100) as i32
                     && ((next_game_random() % 100) as i32) < 4
                 {
@@ -3476,7 +3594,7 @@ impl ZTAnimal {
                     name_message(health::MESSAGE_CONTAGION);
                 }
             } else if !self.flag(animal_offsets::EGG)
-                && !self.flag(health::BYTE_SICK)
+                && !self.flag(animal_offsets::SICK)
                 && Self::type_field::<i32>(ty, health::TYPE_SICK_CHANCE) > (next_game_random() % 100) as i32
                 && (next_game_random() % 100) < 1
             {
@@ -3494,21 +3612,11 @@ impl ZTAnimal {
 
 /// Offsets of `doAmbientAnims`.
 mod ambient {
-    pub const BYTE_DYING: u32 = 0x3a6;
-    pub const BYTE_BOXED: u32 = 0x394;
-    pub const BYTE_PLAYMATE: u32 = 0x3a4;
     pub const BYTE_FLEEING: u32 = 0x24c;
-    pub const BYTE_ESCAPE_ARRIVED: u32 = 0x393;
-    pub const BYTE_EGG: u32 = 0x395;
-    pub const BYTE_ESCAPED: u32 = 0x3a3;
-    pub const BYTE_RAMPAGE: u32 = 0x3b0;
-    pub const BYTE_RAMPAGE_2: u32 = 0x3b1;
-    pub const BYTE_SICK: u32 = 0x3a7;
     pub const BYTE_NO_ESCAPE_SET: u32 = 0x20c;
     pub const BYTE_HAS_PENDING_SET: u32 = 0x6d;
     pub const GOAL: u32 = 0x170;
     pub const GOALS_CHASE: [i32; 2] = [0x74, 0x75];
-    pub const NEED: u32 = 0x2c0;
     pub const TYPE_SLEEP_AT: u32 = 0x324;
     pub const SLOT_SHOW_ACTIVE: u32 = 0x230;
     pub const SLOT_HABITAT: u32 = 0x24c;
@@ -3554,7 +3662,7 @@ impl ZTAnimal {
     /// tile) or 0, skipped when the animal is sick. The log strings are dropped; the failure slot's result is unused.
     pub fn do_ambient_anims(self) {
         use ambient as amb;
-        if [amb::BYTE_DYING, amb::BYTE_BOXED, amb::BYTE_PLAYMATE, amb::BYTE_FLEEING, amb::BYTE_ESCAPE_ARRIVED, amb::BYTE_EGG].into_iter().any(|offset| self.flag(offset)) {
+        if [animal_offsets::DYING, animal_offsets::BOXED, animal_offsets::CHASING, amb::BYTE_FLEEING, animal_offsets::TRANQUILLISED, animal_offsets::EGG].into_iter().any(|offset| self.flag(offset)) {
             return;
         }
         if low_byte_bool(call_slot_0(self.0, pipeline::SLOT_IS_DOING_SHOW)) && !low_byte_bool(call_slot_0(self.0, amb::SLOT_SHOW_ACTIVE)) {
@@ -3567,8 +3675,8 @@ impl ZTAnimal {
         let name = self.string_bytes_at(amb::SET_NAME_BEGIN);
         let queued = self.string_bytes_at(amb::QUEUED_CALL_BEGIN);
         if amb::RESET_NAMES[..2].iter().any(|reset| name == *reset || queued == *reset) || name == amb::RESET_NAMES[2] {
-            save_to_memory(self.0 + amb::BYTE_RAMPAGE, 0u8);
-            save_to_memory(self.0 + amb::BYTE_RAMPAGE_2, 0u8);
+            save_to_memory(self.0 + animal_offsets::RAMPAGING, 0u8);
+            save_to_memory(self.0 + animal_offsets::TARGETING_BUILDING, 0u8);
             return;
         }
         let ty = self.animal_type();
@@ -3578,10 +3686,10 @@ impl ZTAnimal {
             let habitat = call_slot_0(this.0, amb::SLOT_HABITAT);
             habitat != 0 && get_from_memory::<u8>(habitat + amb::HABITAT_BLOCK) != 0
         };
-        let escaped_on_open_ground = self.flag(amb::BYTE_ESCAPED) && !tile_flag(amb::TILE_FLAGS, amb::TILE_WATERISH) && !tile_flag(amb::TILE_FLAGS_2, amb::TILE_EDGE);
+        let escaped_on_open_ground = self.flag(animal_offsets::ESCAPED) && !tile_flag(amb::TILE_FLAGS, amb::TILE_WATERISH) && !tile_flag(amb::TILE_FLAGS_2, amb::TILE_EDGE);
         let ty_or_zero = ty.unwrap_or(0);
         if !escaped_on_open_ground {
-            if self.flag(amb::BYTE_RAMPAGE) && !habitat_blocks(self) {
+            if self.flag(animal_offsets::RAMPAGING) && !habitat_blocks(self) {
                 if name == amb::HABITAT_RAMPAGE {
                     if queued != amb::HABITAT_RAMPAGE {
                         unsafe { set_pending_bs(self.0, new_owned_name(amb::HABITAT_RAMPAGE), 0, 1) };
@@ -3590,7 +3698,7 @@ impl ZTAnimal {
                     self.force_set_or_note_failure(ty_or_zero, amb::HABITAT_RAMPAGE);
                 }
             }
-        } else if !self.flag(amb::BYTE_RAMPAGE) {
+        } else if !self.flag(animal_offsets::RAMPAGING) {
             if !self.flag(amb::BYTE_NO_ESCAPE_SET) {
                 let words = unsafe { new_owned_name(amb::ESCAPED) };
                 unsafe { set_bs_new(self.0, words, 1, 1, 2) };
@@ -3605,11 +3713,11 @@ impl ZTAnimal {
         if self.flag(amb::BYTE_HAS_PENDING_SET) || !self.string_bytes_at(amb::QUEUED_CALL_BEGIN).is_empty() {
             return;
         }
-        if self.can_sleep_be_sick_eat() && ty.is_some_and(|ty| self.read::<i32>(amb::NEED) >= Self::type_field::<i32>(ty, amb::TYPE_SLEEP_AT)) {
+        if self.can_sleep_be_sick_eat() && ty.is_some_and(|ty| self.read::<i32>(animal_offsets::TIREDNESS) >= Self::type_field::<i32>(ty, amb::TYPE_SLEEP_AT)) {
             self.do_sleep_check();
             return;
         }
-        if self.flag(amb::BYTE_RAMPAGE) && !habitat_blocks(self) {
+        if self.flag(animal_offsets::RAMPAGING) && !habitat_blocks(self) {
             self.force_set_or_note_failure(ty_or_zero, amb::HABITAT_RAMPAGE);
             return;
         }
@@ -3617,12 +3725,12 @@ impl ZTAnimal {
         let run_ambient = || ZTUnit(self.0).do_ambient_anims(no_ambient as u32);
         if low_byte_bool(call_slot_0(self.0, amb::SLOT_ON_LAND)) && tile_flag(amb::TILE_FLAGS, amb::TILE_WATERISH) {
             run_ambient();
-            if !self.flag(amb::BYTE_SICK) {
+            if !self.flag(animal_offsets::SICK) {
                 self.set_terrain_mode(1, 0);
             }
         } else if low_byte_bool(call_slot_0(self.0, amb::SLOT_AT_EDGE)) && tile_flag(amb::TILE_FLAGS_2, amb::TILE_EDGE) {
             run_ambient();
-            if !self.flag(amb::BYTE_SICK) {
+            if !self.flag(animal_offsets::SICK) {
                 self.set_terrain_mode(2, 0);
             }
         } else {
@@ -3634,15 +3742,11 @@ impl ZTAnimal {
 
 /// Offsets of `doBabyToAdultCheck`.
 mod baby_to_adult {
-    pub const COUNTDOWN: u32 = 0x32c;
     pub const TYPE_PERIOD: u32 = 0x344;
     pub const TYPE_NAME: u32 = 0xa4;
     /// The type's own name string (`{begin, end}` at `+0x98`).
     pub const TYPE_TEXT: u32 = 0x98;
-    /// The animal's gender text (`{begin, ..}` at `+0x26c`); anything not starting with `M` selects the female set.
-    pub const GENDER_TEXT: u32 = 0x26c;
     pub const ENTITY_TYPE: u32 = 0x128;
-    pub const FIELD_3AC: u32 = 0x3ac;
     pub const TYPE_FIELD_3E0: u32 = 0x3e0;
     /// The global string `{begin, end}` pair (`0x638690`/`0x638694`) the first search string copies.
     pub const GLOBAL_STRING_RVA: u32 = 0x0023_8690;
@@ -3675,12 +3779,12 @@ impl ZTAnimal {
     pub fn do_baby_to_adult_check(self) {
         use baby_to_adult as baby;
         let Some(ty) = self.animal_type() else { return };
-        let countdown: i32 = self.read(baby::COUNTDOWN);
-        save_to_memory(self.0 + baby::COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::BABY_TO_ADULT_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::BABY_TO_ADULT_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 {
             return;
         }
-        save_to_memory(self.0 + baby::COUNTDOWN, Self::type_field::<i32>(ty, baby::TYPE_PERIOD).wrapping_sub(1));
+        save_to_memory(self.0 + animal_offsets::BABY_TO_ADULT_COUNTDOWN, Self::type_field::<i32>(ty, baby::TYPE_PERIOD).wrapping_sub(1));
         if get_from_memory::<u8>(Self::type_field::<u32>(ty, baby::TYPE_NAME)) != b'y' {
             return;
         }
@@ -3688,7 +3792,7 @@ impl ZTAnimal {
         let global = base() + baby::GLOBAL_STRING_RVA;
         let search_class = VanillaString::from_bytes(&range_bytes(get_from_memory(global), get_from_memory(global + 4)));
         let search_name = VanillaString::from_bytes(&range_bytes(get_from_memory(ty + baby::TYPE_TEXT), get_from_memory(ty + baby::TYPE_TEXT + 4)));
-        let male = get_from_memory::<u8>(self.read::<u32>(baby::GENDER_TEXT)) == b'M';
+        let male = get_from_memory::<u8>(self.read::<u32>(animal_offsets::GENDER_TEXT)) == b'M';
         let search_gender = VanillaString::from_bytes(&Self::c_string_bytes(base() + if male { baby::MALE_RVA } else { baby::FEMALE_RVA }));
         let world: u32 = get_from_memory(base() + globals_rva::WORLD_MGR);
         let find_types = unsafe {
@@ -3703,7 +3807,7 @@ impl ZTAnimal {
             call_slot_2(self.0, baby::SLOT_UNKNOWN_110, 0, 0);
             call_slot_3(self.0, baby::SLOT_STOP_EVERYTHING, 1, 1, 1);
             if adult != 0 && type_is_animal(adult) {
-                save_to_memory(self.0 + baby::FIELD_3AC, Self::type_field::<u32>(adult, baby::TYPE_FIELD_3E0));
+                save_to_memory(self.0 + animal_offsets::FENCE_CHANCE, Self::type_field::<u32>(adult, baby::TYPE_FIELD_3E0));
             }
             crate::scripting::sources::animal_grew_up(self.0);
         }
@@ -3713,19 +3817,12 @@ impl ZTAnimal {
 
 /// Offsets of `doReproduceCheck`.
 mod reproduce_check {
-    pub const COUNTDOWN: u32 = 0x328;
     /// `DAT_00639404`: the period; the death timer (`+0x34c`) drops by it each firing.
     pub const PERIOD_RVA: u32 = 0x0023_9404;
-    pub const DEATH_TIMER: u32 = 0x34c;
-    pub const BYTE_DYING: u32 = 0x3a6;
-    /// Ticks since the last birth, against the type's cooldown.
-    pub const TICKS: u32 = 0x330;
     pub const TYPE_TICKS_LIMIT: u32 = 0x27c;
     pub const TYPE_DEATH_CHANCE: u32 = 0x388;
     pub const TYPE_NAME: u32 = 0xa4;
-    pub const MATE_ID: u32 = 0x2e8;
     pub const TYPE_MATE_MODE: u32 = 0x280;
-    pub const MATE_WAIT: u32 = 0x348;
     /// `DAT_00639454`: the mate-search period.
     pub const MATE_PERIOD_RVA: u32 = 0x0023_9454;
     pub const TYPE_MATE_HAPPINESS: u32 = 0x380;
@@ -3761,22 +3858,22 @@ impl ZTAnimal {
     pub fn do_reproduce_check(self) {
         use reproduce_check as repro;
         let Some(ty) = self.animal_type() else { return };
-        let ticks: i32 = self.read(repro::TICKS);
+        let ticks: i32 = self.read(animal_offsets::REPRODUCTION_COOLDOWN);
         let waited = ticks >= Self::type_field::<i32>(ty, repro::TYPE_TICKS_LIMIT);
         if !waited {
-            save_to_memory(self.0 + repro::TICKS, ticks.wrapping_add(1));
+            save_to_memory(self.0 + animal_offsets::REPRODUCTION_COOLDOWN, ticks.wrapping_add(1));
         }
-        let countdown: i32 = self.read(repro::COUNTDOWN);
-        save_to_memory(self.0 + repro::COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::REPRODUCE_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::REPRODUCE_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 {
             return;
         }
         let period: i32 = get_from_memory(base() + repro::PERIOD_RVA);
-        save_to_memory(self.0 + repro::COUNTDOWN, period.wrapping_sub(1));
-        let timer = self.read::<i32>(repro::DEATH_TIMER).wrapping_sub(period);
-        save_to_memory(self.0 + repro::DEATH_TIMER, timer);
+        save_to_memory(self.0 + animal_offsets::REPRODUCE_COUNTDOWN, period.wrapping_sub(1));
+        let timer = self.read::<i32>(animal_offsets::DEATH_COUNTDOWN).wrapping_sub(period);
+        save_to_memory(self.0 + animal_offsets::DEATH_COUNTDOWN, timer);
         let habitat = call_slot_0(self.0, repro::SLOT_HABITAT);
-        if timer <= 0 && !self.flag(repro::BYTE_DYING) {
+        if timer <= 0 && !self.flag(animal_offsets::DYING) {
             let roll = (next_game_random() % 100) as i32;
             if Self::type_field::<i32>(ty, repro::TYPE_DEATH_CHANCE) > roll {
                 self.start_dying(ty, habitat);
@@ -3784,7 +3881,7 @@ impl ZTAnimal {
         }
         let first_letter = |ty: u32| get_from_memory::<u8>(Self::type_field::<u32>(ty, repro::TYPE_NAME));
         let letter = first_letter(ty);
-        if (letter != b'm' && letter != b'f') || self.flag(repro::BYTE_DYING) {
+        if (letter != b'm' && letter != b'f') || self.flag(animal_offsets::DYING) {
             return;
         }
         if habitat != 0 && low_byte_bool(call_slot_0(habitat, repro::SLOT_HABITAT_BLOCKS)) && get_from_memory::<u32>(habitat + repro::HABITAT_BLOCK_WORD) != 0 {
@@ -3799,7 +3896,7 @@ impl ZTAnimal {
         let wait_period = || get_from_memory::<i32>(base() + repro::MATE_PERIOD_RVA);
         let mate_mode = Self::type_field::<i32>(ty, repro::TYPE_MATE_MODE);
         let mut skip_to_mating = false;
-        if self.read::<u32>(repro::MATE_ID) == 0 {
+        if self.read::<u32>(animal_offsets::MATE_ID) == 0 {
             if mate_gone {
                 skip_to_mating = true;
             } else if !self.f_mate_available(found_address) && mate_mode == 1 {
@@ -3811,18 +3908,18 @@ impl ZTAnimal {
         if skip_to_mating {
             if mate_mode != 1 {
                 self.f_mate_available(found_address);
-                save_to_memory(self.0 + repro::MATE_WAIT, wait_period().wrapping_sub(1));
+                save_to_memory(self.0 + animal_offsets::MATE_WAIT, wait_period().wrapping_sub(1));
                 return;
             }
-            let wait: i32 = self.read(repro::MATE_WAIT);
+            let wait: i32 = self.read(animal_offsets::MATE_WAIT);
             if wait == wait_period().wrapping_sub(1) {
                 self.add_pending(animal_offsets::HAPPINESS_PENDING, Self::type_field(ty, repro::TYPE_MATE_HAPPINESS));
                 self.update_flag_words(|v| v | repro::BITS_MATING, &[animal_offsets::STATUS_FLAGS, animal_offsets::STATUS_FLAGS_CRITICAL]);
             }
-            save_to_memory(self.0 + repro::MATE_WAIT, wait.wrapping_sub(1));
+            save_to_memory(self.0 + animal_offsets::MATE_WAIT, wait.wrapping_sub(1));
             if wait == 0 {
                 self.f_mate_available(found_address);
-                save_to_memory(self.0 + repro::MATE_WAIT, wait_period().wrapping_sub(1));
+                save_to_memory(self.0 + animal_offsets::MATE_WAIT, wait_period().wrapping_sub(1));
             }
             return;
         }
@@ -3836,7 +3933,7 @@ impl ZTAnimal {
             }
         }
         if first_letter(ty) == b'm' && waited && self.f_mate_available(found_address) && self.f_check_reproduction() {
-            save_to_memory(self.0 + repro::TICKS, 0u32);
+            save_to_memory(self.0 + animal_offsets::REPRODUCTION_COOLDOWN, 0u32);
             let habitat = call_slot_0(self.0, repro::SLOT_HABITAT);
             if habitat != 0 {
                 unsafe { ref_from_memory::<ZTHabitat>(habitat) }.add_baby_born_bonus(ty);
@@ -3851,7 +3948,7 @@ impl ZTAnimal {
     fn start_dying(self, ty: u32, habitat: u32) {
         use reproduce_check as repro;
         crate::scripting::sources::animal_dying(self.0);
-        save_to_memory(self.0 + repro::BYTE_DYING, 1u8);
+        save_to_memory(self.0 + animal_offsets::DYING, 1u8);
         let name = VanillaString::from_bytes(repro::DIE_SET);
         let mut functions = PoolVec::four_byte_elements();
         let load = unsafe {
@@ -3938,20 +4035,20 @@ impl ZTAnimal {
         }
         if !self.flag(animal_offsets::EGG)
             && !low_byte_bool(call_slot_0(self.0, pipeline::SLOT_IS_DOING_SHOW))
-            && self.read::<i32>(social::GUEST_CROWDING) > field(social::TYPE_GUEST_TOLERANCE)
+            && self.read::<i32>(animal_offsets::GUEST_CROWDING) > field(social::TYPE_GUEST_TOLERANCE)
         {
             self.update_flag_words(|v| v | social::BIT_CROWDED_GUESTS_HIGH, &[0x29c]);
             if field(social::TYPE_CROWDED_GUESTS_HAPPINESS) < social::CRITICAL_BELOW {
                 self.update_flag_words(|v| v | social::BIT_CROWDED_GUESTS_HIGH, &[0x2a4]);
             }
         }
-        let countdown: i32 = self.read(social::COUNTDOWN);
-        save_to_memory(self.0 + social::COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::SOCIAL_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::SOCIAL_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 || self.flag(animal_offsets::EGG) || low_byte_bool(call_slot_0(self.0, pipeline::SLOT_IS_DOING_SHOW)) {
             return;
         }
         let period: i32 = get_from_memory(base() + social::PERIOD);
-        save_to_memory(self.0 + social::COUNTDOWN, period.wrapping_sub(1));
+        save_to_memory(self.0 + animal_offsets::SOCIAL_COUNTDOWN, period.wrapping_sub(1));
         let flags: u32 = self.read(animal_offsets::STATUS_FLAGS);
         if flags & social::BIT_LONELY != 0 {
             self.add_pending(animal_offsets::HAPPINESS_PENDING, field(social::TYPE_LONELY_HAPPINESS));
@@ -3961,12 +4058,12 @@ impl ZTAnimal {
         if self.read::<u32>(animal_offsets::STATUS_FLAGS) & social::BIT_CROWDED_TILES != 0 {
             self.add_pending(animal_offsets::HAPPINESS_PENDING, field(social::TYPE_CROWDED_TILES_HAPPINESS));
         }
-        if self.read::<u32>(0x29c) & social::BIT_CROWDED_GUESTS_HIGH == 0 {
+        if self.read::<u32>(crate::ztanimal::animal_offsets::STATUS_FLAGS_HIGH) & social::BIT_CROWDED_GUESTS_HIGH == 0 {
             return;
         }
         self.add_pending(animal_offsets::HAPPINESS_PENDING, field(social::TYPE_CROWDED_GUESTS_HAPPINESS));
-        let a: i32 = self.read(social::DIRECTION_A);
-        let b: i32 = self.read(social::DIRECTION_B);
+        let a: i32 = self.read(animal_offsets::DIRECTION_A);
+        let b: i32 = self.read(animal_offsets::DIRECTION_B);
         let code = match (a.signum(), b.signum()) {
             (0, 1) => 4,
             (0, -1) => 0,
@@ -3978,7 +4075,7 @@ impl ZTAnimal {
             (-1, -1) => 1,
             _ => return,
         };
-        save_to_memory(self.0 + social::DIRECTION_CODE, code as u32);
+        save_to_memory(self.0 + animal_offsets::DIRECTION_CODE, code as u32);
     }
 }
 
@@ -4021,7 +4118,7 @@ impl ZTAnimal {
     fn water_branch(self, ty: u32) {
         if self.flag(animal_offsets::SICK)
             || !low_byte_bool(call_slot_0(self.0, water::SLOT_WANTS_WATER))
-            || self.flag(lifecycle::ESCAPED)
+            || self.flag(animal_offsets::ESCAPED)
             || !Self::percent_roll(Self::type_field(ty, water::TYPE_WATER_CHANCE))
         {
             return;
@@ -4041,19 +4138,19 @@ impl ZTAnimal {
         if self.flag(animal_offsets::EGG) || low_byte_bool(call_slot_0(self.0, pipeline::SLOT_IS_DOING_SHOW)) {
             return;
         }
-        let countdown: i32 = self.read(water::COUNTDOWN);
-        save_to_memory(self.0 + water::COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::WATER_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::WATER_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 {
             return;
         }
         let period: i32 = get_from_memory(base() + water::PERIOD);
-        save_to_memory(self.0 + water::COUNTDOWN, period.wrapping_sub(1));
+        save_to_memory(self.0 + animal_offsets::WATER_COUNTDOWN, period.wrapping_sub(1));
         let mode: i32 = self.read(animal_offsets::ACTIVITY_MODE);
-        let escaped_or_sick = |this: Self| this.flag(lifecycle::ESCAPED) || this.flag(animal_offsets::SICK);
+        let escaped_or_sick = |this: Self| this.flag(animal_offsets::ESCAPED) || this.flag(animal_offsets::SICK);
         let land_tail = |this: Self| {
             if !this.flag(animal_offsets::SICK)
                 && low_byte_bool(call_slot_0(this.0, water::SLOT_WANTS_LAND))
-                && !this.flag(lifecycle::ESCAPED)
+                && !this.flag(animal_offsets::ESCAPED)
                 && Self::percent_roll(Self::type_field(ty, water::TYPE_LAND_CHANCE))
             {
                 this.switch_terrain(ty, Terrain::Land);
@@ -4065,7 +4162,7 @@ impl ZTAnimal {
                     return;
                 }
                 if low_byte_bool(call_slot_0(self.0, water::SLOT_WANTS_LAND))
-                    && !self.flag(lifecycle::ESCAPED)
+                    && !self.flag(animal_offsets::ESCAPED)
                     && Self::percent_roll(Self::type_field(ty, water::TYPE_LAND_CHANCE))
                     && self.switch_terrain(ty, Terrain::Land)
                 {
@@ -4106,7 +4203,7 @@ impl ZTAnimal {
     /// moves back, memory is not freed) once its age reaches `0x4e2`; the byte becomes whether any entry remains.
     pub fn update(self, dt: u32) {
         unsafe { BFENTITY_UPDATE.hooked()(self.0 as *const u32, dt) };
-        if !self.flag(tick::ENTRIES_NONEMPTY) {
+        if !self.flag(animal_offsets::HAS_FACES) {
             return;
         }
         let mut entry: u32 = self.read(tick::ENTRIES_BEGIN);
@@ -4131,7 +4228,7 @@ impl ZTAnimal {
             }
         }
         let remaining = (self.read::<u32>(tick::ENTRIES_END).wrapping_sub(self.read::<u32>(tick::ENTRIES_BEGIN)) as i32) >> 3;
-        save_to_memory(self.0 + tick::ENTRIES_NONEMPTY, (remaining != 0) as u8);
+        save_to_memory(self.0 + animal_offsets::HAS_FACES, (remaining != 0) as u8);
     }
 
     /// `ZTAnimal::updatePosition` (`0x00436f32`): `BFUnit::updatePosition(arg)`, then a man-eating animal
@@ -4150,8 +4247,8 @@ impl ZTAnimal {
     fn set_status_words(self, low: u32, high: u32) {
         save_to_memory(self.0 + animal_offsets::STATUS_FLAGS, low);
         save_to_memory(self.0 + animal_offsets::STATUS_FLAGS_CRITICAL, low);
-        save_to_memory(self.0 + 0x29c, high);
-        save_to_memory(self.0 + 0x2a4, high);
+        save_to_memory(self.0 + animal_offsets::STATUS_FLAGS_HIGH, high);
+        save_to_memory(self.0 + animal_offsets::STATUS_FLAGS_UI, high);
     }
 
     /// The habitat record in the habitat manager's cell table at the animal's tile: `table[x * 12][y * 40]`, null for
@@ -4204,9 +4301,9 @@ impl ZTAnimal {
             }
             return;
         }
-        if aimgr != 0 && get_from_memory::<u32>(aimgr + conditionals::AIMGR_GATE) != 0 {
-            let remaining = self.read::<i32>(conditionals::COUNTDOWN_AIMGR).wrapping_sub(1);
-            save_to_memory(self.0 + conditionals::COUNTDOWN_AIMGR, remaining);
+        if aimgr != 0 && get_from_memory::<u32>(aimgr + crate::ztaimgr::manager::aimgr_offsets::ANIMAL_RESET_INTERVAL) != 0 {
+            let remaining = self.read::<i32>(animal_offsets::AIMGR_COUNTDOWN).wrapping_sub(1);
+            save_to_memory(self.0 + animal_offsets::AIMGR_COUNTDOWN, remaining);
             if remaining <= 0 {
                 call_slot_0(self.0, conditionals::SLOT_AIMGR_NOTIFY);
             }
@@ -4215,7 +4312,7 @@ impl ZTAnimal {
             DO_BABY_TO_ADULT_CHECK.hooked()(this);
             DO_REPRODUCE_CHECK.hooked()(this);
         }
-        if self.flag(animal_offsets::NOT_SELECTABLE) {
+        if self.flag(animal_offsets::DYING) {
             if !low_byte_bool(call_slot_0(self.0, conditionals::SLOT_UNKNOWN_0XAC)) {
                 let begin: u32 = self.read(unit_fields::BEHAVIOUR_BEGIN);
                 let end: u32 = self.read(unit_fields::BEHAVIOUR_END);
@@ -4226,27 +4323,27 @@ impl ZTAnimal {
             }
             return;
         }
-        if self.flag(conditionals::BYTE_KEEPER_VISIT) {
+        if self.flag(animal_offsets::KEEPER_ARRIVED) {
             let alternate = low_byte_bool(call_slot_0(ty, conditionals::TYPE_SLOT_ALT));
             let field = if alternate { conditionals::TYPE_KEEPER_HAPPINESS_ALT } else { conditionals::TYPE_KEEPER_HAPPINESS };
             self.add_pending(animal_offsets::HAPPINESS_PENDING, Self::type_field(ty, field));
-            save_to_memory(self.0 + conditionals::BYTE_KEEPER_VISIT, 0u8);
+            save_to_memory(self.0 + animal_offsets::KEEPER_ARRIVED, 0u8);
         }
-        if self.flag(conditionals::BYTE_DEATH_ARRIVED) {
+        if self.flag(animal_offsets::DEATH_ARRIVED) {
             self.add_pending(animal_offsets::HAPPINESS_PENDING, get_from_memory::<i32>(base() + conditionals::DEATH_UNHAPPINESS));
-            save_to_memory(self.0 + conditionals::BYTE_DEATH_ARRIVED, 0u8);
+            save_to_memory(self.0 + animal_offsets::DEATH_ARRIVED, 0u8);
         }
-        if self.flag(hunger::BYTE_FOOD_WANTED) && self.hunger() <= Self::type_field::<i32>(ty, conditionals::TYPE_HUNGER_LIMIT) {
+        if self.flag(animal_offsets::EATING) && self.hunger() <= Self::type_field::<i32>(ty, conditionals::TYPE_HUNGER_LIMIT) {
             ZTAnimal(this as u32).stop_eating(0);
             let mut date = [0u32; 2];
             let stamp = unsafe { GAMEMGR_GET_DATE.hooked()(globals().ztgamemgr_ptr() as *const u32, date.as_mut_ptr() as *const _) } as *const u32;
             if !stamp.is_null() {
-                save_to_memory(self.0 + conditionals::DATE_STAMP, get_from_memory::<u32>(stamp as u32));
-                save_to_memory(self.0 + conditionals::DATE_STAMP + 4, get_from_memory::<u32>(stamp as u32 + 4));
+                save_to_memory(self.0 + animal_offsets::LAST_ATE_DATE, get_from_memory::<u32>(stamp as u32));
+                save_to_memory(self.0 + animal_offsets::LAST_ATE_DATE + 4, get_from_memory::<u32>(stamp as u32 + 4));
             }
         }
         unsafe { DO_ESCAPED_CHECK.hooked()(this) };
-        if self.flag(hunger::BYTE_FOOD_WANTED) {
+        if self.flag(animal_offsets::EATING) {
             unsafe { F_EAT.hooked()(this) };
         }
         unsafe {
@@ -4256,8 +4353,8 @@ impl ZTAnimal {
             DO_HEALTH_CHECK.hooked()(this);
             DO_SLEEP_CHECK.hooked()(this);
         }
-        let countdown: i32 = self.read(conditionals::COUNTDOWN_PRESSURE);
-        save_to_memory(self.0 + conditionals::COUNTDOWN_PRESSURE, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::PRESSURE_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::PRESSURE_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown == 0 {
             self.pressure_tick(ty);
         }
@@ -4271,11 +4368,11 @@ impl ZTAnimal {
             DO_OTHER_CHECK.hooked()(this);
             DO_ZAP_CHECK.hooked()(this);
         }
-        let countdown: i32 = self.read(conditionals::COUNTDOWN_MESSAGE);
-        save_to_memory(self.0 + conditionals::COUNTDOWN_MESSAGE, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::MESSAGE_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::MESSAGE_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown == 0 {
             let period: i32 = get_from_memory(base() + conditionals::MESSAGE_PERIOD);
-            save_to_memory(self.0 + conditionals::COUNTDOWN_MESSAGE, period.wrapping_sub(1));
+            save_to_memory(self.0 + animal_offsets::MESSAGE_COUNTDOWN, period.wrapping_sub(1));
             if self.happiness() <= conditionals::MESSAGE_HAPPINESS {
                 ZTUnit(this as u32).f_zoo_message_name(conditionals::MESSAGE_ID, 2, 0);
             }
@@ -4300,8 +4397,8 @@ impl ZTAnimal {
     fn pressure_tick(self, ty: u32) {
         let this = self.0 as *const u32;
         let period: i32 = get_from_memory(base() + conditionals::PRESSURE_PERIOD);
-        save_to_memory(self.0 + conditionals::COUNTDOWN_PRESSURE, period.wrapping_sub(1));
-        let drain = self.read::<i32>(conditionals::DRAIN_FACTOR).wrapping_mul(Self::type_field::<i32>(ty, conditionals::TYPE_DRAIN));
+        save_to_memory(self.0 + animal_offsets::PRESSURE_COUNTDOWN, period.wrapping_sub(1));
+        let drain = self.read::<i32>(animal_offsets::HAPPINESS_DRAIN_MULTIPLIER).wrapping_mul(Self::type_field::<i32>(ty, conditionals::TYPE_DRAIN));
         let pending: i32 = self.read(animal_offsets::HAPPINESS_PENDING);
         save_to_memory(self.0 + animal_offsets::HAPPINESS_PENDING, pending.wrapping_sub(drain));
         let cap = Self::type_field::<i32>(ty, conditionals::TYPE_DIRT_CAP);
@@ -4343,13 +4440,13 @@ impl ZTAnimal {
     /// The "Looking for Building"/"Found a building" log strings are dropped.
     pub fn do_building_use_check(self) {
         let Some(ty) = self.animal_type() else { return };
-        let countdown: i32 = self.read(building_use::COUNTDOWN);
-        save_to_memory(self.0 + building_use::COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::BUILDING_USE_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::BUILDING_USE_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 {
             return;
         }
         let period: i32 = get_from_memory(base() + building_use::PERIOD);
-        save_to_memory(self.0 + building_use::COUNTDOWN, period.wrapping_sub(1));
+        save_to_memory(self.0 + animal_offsets::BUILDING_USE_COUNTDOWN, period.wrapping_sub(1));
         let chance = Self::type_field::<i32>(ty, building_use::TYPE_CHANCE);
         if chance <= 0 || chance <= (next_game_random() % 100) as i32 {
             return;
@@ -4416,13 +4513,13 @@ impl ZTAnimal {
         let goal: i32 = self.read(hunger::GOAL);
         let field = |offset: u32| Self::type_field::<i32>(ty, offset);
         let set = |offset: u32, value: u8| save_to_memory(self.0 + offset, value);
-        let reset_rampage = || save_to_memory(self.0 + escaped::RAMPAGE_COUNTER, 0u32);
-        if self.flag(escaped::BYTE_RAMPAGING) {
-            let counter = self.read::<i32>(escaped::RAMPAGE_COUNTER).wrapping_add(1);
-            save_to_memory(self.0 + escaped::RAMPAGE_COUNTER, counter);
+        let reset_rampage = || save_to_memory(self.0 + animal_offsets::RAMPAGE_COUNTER, 0u32);
+        if self.flag(animal_offsets::RAMPAGING) {
+            let counter = self.read::<i32>(animal_offsets::RAMPAGE_COUNTER).wrapping_add(1);
+            save_to_memory(self.0 + animal_offsets::RAMPAGE_COUNTER, counter);
             if self.happiness() > field(escaped::TYPE_RAMPAGE_HAPPINESS) || counter > field(escaped::TYPE_RAMPAGE_MAX) {
-                set(escaped::BYTE_RAMPAGING, 0);
-                set(escaped::BYTE_RAMPAGE_AUX, 0);
+                set(animal_offsets::RAMPAGING, 0);
+                set(animal_offsets::TARGETING_BUILDING, 0);
                 if self.behaviour_is_rampage() {
                     unsafe {
                         BFENTITY_CLEAR_QUEUE.hooked()(self.0 as *const u32);
@@ -4440,28 +4537,28 @@ impl ZTAnimal {
         {
             let span = field(escaped::TYPE_RAMPAGE_MAX).wrapping_sub(field(escaped::TYPE_RAMPAGE_MIN));
             if span < 0 {
-                set(escaped::BYTE_RAMPAGING, 0);
-                set(escaped::BYTE_RAMPAGE_AUX, 0);
+                set(animal_offsets::RAMPAGING, 0);
+                set(animal_offsets::TARGETING_BUILDING, 0);
                 reset_rampage();
             } else {
-                set(escaped::BYTE_RAMPAGING, 1);
+                set(animal_offsets::RAMPAGING, 1);
                 let draw = (next_game_random() as i32).wrapping_rem(span.wrapping_add(1));
-                save_to_memory(self.0 + escaped::RAMPAGE_COUNTER, span.wrapping_sub(draw));
+                save_to_memory(self.0 + animal_offsets::RAMPAGE_COUNTER, span.wrapping_sub(draw));
             }
         } else {
             reset_rampage();
         }
-        let countdown: i32 = self.read(escaped::COUNTDOWN);
-        save_to_memory(self.0 + escaped::COUNTDOWN, countdown.wrapping_sub(1));
+        let countdown: i32 = self.read(animal_offsets::ESCAPED_COUNTDOWN);
+        save_to_memory(self.0 + animal_offsets::ESCAPED_COUNTDOWN, countdown.wrapping_sub(1));
         if countdown != 0 {
             return;
         }
         let period: i32 = get_from_memory(base() + escaped::PERIOD);
-        save_to_memory(self.0 + escaped::COUNTDOWN, period.wrapping_sub(1));
+        save_to_memory(self.0 + animal_offsets::ESCAPED_COUNTDOWN, period.wrapping_sub(1));
         let habitat = call_slot_0(self.0, pipeline::SLOT_HABITAT);
         let inside = habitat != 0 && get_from_memory::<u8>(habitat + pipeline::HABITAT_NO_HATCH) != 0;
         if inside {
-            let first_escape = !self.flag(lifecycle::ESCAPED);
+            let first_escape = !self.flag(animal_offsets::ESCAPED);
             self.set_escaped(1);
             self.call_set_terrain_mode(0, 1);
             if first_escape {
@@ -4471,7 +4568,7 @@ impl ZTAnimal {
             unsafe { ZOOSTATUS_ANIMAL_ESCAPED.hooked()(status as i32) };
         } else {
             self.set_escaped(0);
-            save_to_memory(self.0 + escaped::ESCAPE_TIMER, 0u32);
+            save_to_memory(self.0 + animal_offsets::CAPTURED_BY_ID, 0u32);
         }
         if call_slot_1(self.0, escaped::SLOT_FIND_PREDATOR, 0) != 0 {
             if self.flag(escaped::BYTE_FLEEING) {
@@ -4483,10 +4580,10 @@ impl ZTAnimal {
         }
         if call_slot_1(self.0, escaped::SLOT_FIND_PREDATOR, 1) != 0 {
             if self.flag(escaped::BYTE_FLEEING)
-                || self.flag(escaped::BYTE_PLAYMATE)
-                || self.flag(lifecycle::ESCAPED)
+                || self.flag(animal_offsets::CHASING)
+                || self.flag(animal_offsets::ESCAPED)
                 || low_byte_bool(call_slot_0(self.0, escaped::SLOT_HAS_PRESSING_NEED))
-                || self.flag(escaped::BYTE_RAMPAGING)
+                || self.flag(animal_offsets::RAMPAGING)
             {
                 return;
             }
@@ -4500,9 +4597,9 @@ impl ZTAnimal {
         if goal == escaped::GOAL_PLAYMATE {
             call_slot_0(self.0, escaped::SLOT_CLEAR_GOAL);
         }
-        if self.flag(escaped::BYTE_CHASE_AUX)
-            || self.flag(escaped::BYTE_PLAYMATE)
-            || self.flag(escaped::BYTE_CAPTURE_STAGE)
+        if self.flag(animal_offsets::CAUGHT)
+            || self.flag(animal_offsets::CHASING)
+            || self.flag(animal_offsets::TRANQUILLISED)
             || goal == escaped::GOAL_CHASE_PLAYMATE
             || self.flag(escaped::BYTE_FLEEING)
             || goal == escaped::GOAL_PLAYMATE
@@ -4513,7 +4610,7 @@ impl ZTAnimal {
             return;
         }
         call_slot_0(self.0, escaped::SLOT_NOTIFY_PREDATOR);
-        set(escaped::BYTE_PLAYMATE, 1);
+        set(animal_offsets::CHASING, 1);
     }
 }
 
@@ -4524,17 +4621,8 @@ mod feeding {
     /// Type fields `dropTestFenceChance` subtracts and clamps against.
     pub const TYPE_FENCE_STEP: u32 = 0x3e4;
     pub const TYPE_FENCE_FLOOR: u32 = 0x3e8;
-    /// Counter `dropTestFenceChance` lowers.
-    pub const FENCE_CHANCE: u32 = 0x3ac;
-    /// Byte `setKeeperArrives` sets once a keeper can service the animal.
-    pub const KEEPER_ARRIVES: u32 = 0x39c;
-    /// Pending hunger change and the fifth need's pending change (`addChanges`).
-    pub const HUNGER_PENDING: u32 = 0x2b4;
-    pub const NEED5_PENDING: u32 = 0x2c4;
     /// Food entity pointer inside the eat context.
     pub const CONTEXT_FOOD: u32 = 0x10;
-    /// Remaining food units of a food entity.
-    pub const FOOD_UNITS: u32 = 0x154;
     /// Habitat byte `fRemoveAnimal` tests, and the animal count it compares with `1`.
     pub const HABITAT_DIRTY_BYTE: u32 = 0x2d;
     pub const HABITAT_ANIMAL_COUNT: u32 = 0xf0;
@@ -4587,7 +4675,7 @@ impl ZTAnimal {
     /// `ZTAnimal::setKeeperArrives` (`0x0049f55d`): flags the arrival when the keeper can service this animal.
     pub fn set_keeper_arrives(self, staff: u32) {
         if self.can_service(staff) {
-            save_to_memory(self.0 + feeding::KEEPER_ARRIVES, 1u8);
+            save_to_memory(self.0 + animal_offsets::KEEPER_ARRIVED, 1u8);
         }
     }
 
@@ -4619,7 +4707,7 @@ impl ZTAnimal {
         }
         unsafe { SET_AMOUNT_FOOD_UNITS_DELTA.hooked()(food as *const u32, units.wrapping_neg()) };
         unsafe { ref_from_memory::<ZTHabitat>(habitat) }.set_dirty_characteristics();
-        let left: u32 = get_from_memory(food + feeding::FOOD_UNITS);
+        let left: u32 = get_from_memory(food + crate::ztscenery::FOOD_UNITS);
         if left == 0 {
             let again = self.food_entity();
             self.remove_food_target_for_all(again);
@@ -4648,10 +4736,10 @@ impl ZTAnimal {
         let Some(ty) = self.animal_type() else {
             return;
         };
-        let lowered = self.read::<i32>(feeding::FENCE_CHANCE).wrapping_sub(Self::type_field::<i32>(ty, feeding::TYPE_FENCE_STEP));
-        save_to_memory(self.0 + feeding::FENCE_CHANCE, lowered);
+        let lowered = self.read::<i32>(animal_offsets::FENCE_CHANCE).wrapping_sub(Self::type_field::<i32>(ty, feeding::TYPE_FENCE_STEP));
+        save_to_memory(self.0 + animal_offsets::FENCE_CHANCE, lowered);
         if lowered < Self::type_field::<i32>(ty, feeding::TYPE_FENCE_FLOOR) {
-            save_to_memory(self.0 + feeding::FENCE_CHANCE, 0i32);
+            save_to_memory(self.0 + animal_offsets::FENCE_CHANCE, 0i32);
         }
     }
 
@@ -4670,10 +4758,10 @@ impl ZTAnimal {
             let pending: i32 = self.read(animal_offsets::HAPPINESS_PENDING);
             save_to_memory(self.0 + animal_offsets::HAPPINESS_PENDING, pending.wrapping_add(delta));
         }
-        let hunger: i32 = self.read(feeding::HUNGER_PENDING);
-        save_to_memory(self.0 + feeding::HUNGER_PENDING, hunger.wrapping_add(word(2)));
-        let need5: i32 = self.read(feeding::NEED5_PENDING);
-        save_to_memory(self.0 + feeding::NEED5_PENDING, need5.wrapping_add(word(5)));
+        let hunger: i32 = self.read(animal_offsets::HUNGER_PENDING);
+        save_to_memory(self.0 + animal_offsets::HUNGER_PENDING, hunger.wrapping_add(word(2)));
+        let need5: i32 = self.read(animal_offsets::TIREDNESS_PENDING);
+        save_to_memory(self.0 + animal_offsets::TIREDNESS_PENDING, need5.wrapping_add(word(5)));
         true
     }
 
@@ -4698,9 +4786,6 @@ impl ZTAnimal {
 
 /// Fields the eating, chasing, boxing and dirt helpers touch.
 mod handling {
-    /// Byte `stopEating` stores its argument in, and the byte that marks the animal as eating.
-    pub const STOP_EATING_FLAG: u32 = 0x39e;
-    pub const EATING: u32 = 0x3a9;
     /// Begin and end of the behaviour name; `stopEating` empties it.
     pub const NAME_BEGIN: u32 = 0xdc;
     pub const NAME_END: u32 = 0xe0;
@@ -4721,8 +4806,6 @@ mod handling {
     pub const SLOT_REFRESH_B: u32 = 0x74;
     pub const SLOT_AFTER_BOX: u32 = 0x254;
     pub const UNBOX_BYTE: u32 = 0x211;
-    pub const CAPTURE_STAGE: u32 = 0x393;
-    pub const ESCAPE_WORD: u32 = 0x374;
     /// Begin and end of the 8-byte `(id, age)` vector `box` empties.
     pub const VEC_BEGIN: u32 = 0x260;
     pub const VEC_END: u32 = 0x264;
@@ -4739,8 +4822,8 @@ impl ZTAnimal {
     /// `ZTAnimal::stopEating` (`0x004fd86e`): records `flag`, clears the eating byte, clears the goal through the vtable
     /// and empties the behaviour name. (The "Stopped Eating" log string vanilla builds and frees is dropped.)
     pub fn stop_eating(self, flag: u8) {
-        save_to_memory(self.0 + handling::STOP_EATING_FLAG, flag);
-        save_to_memory(self.0 + handling::EATING, 0u8);
+        save_to_memory(self.0 + animal_offsets::FOOD_NOT_FOUND, flag);
+        save_to_memory(self.0 + animal_offsets::EATING, 0u8);
         call_slot_0(self.0, handling::SLOT_CLEAR_GOAL);
         let begin: u32 = self.read(handling::NAME_BEGIN);
         if begin != self.read::<u32>(handling::NAME_END) {
@@ -4831,7 +4914,7 @@ impl ZTAnimal {
     /// `ZTAnimal::resetAdultCheck` (the tail of the baby loop): the baby's growth countdown restarts from its type's period.
     fn reset_adult_check(self) {
         if let Some(ty) = self.animal_type() {
-            save_to_memory(self.0 + baby_to_adult::COUNTDOWN, Self::type_field::<i32>(ty, baby_to_adult::TYPE_PERIOD).wrapping_sub(1));
+            save_to_memory(self.0 + animal_offsets::BABY_TO_ADULT_COUNTDOWN, Self::type_field::<i32>(ty, baby_to_adult::TYPE_PERIOD).wrapping_sub(1));
         }
     }
 
@@ -4941,8 +5024,8 @@ impl ZTAnimal {
                 break;
             }
             if baby.0 != 0 {
-                save_to_memory(baby.0 + birth::BABY_PARENT_ID, self.read::<u32>(birth::PARENT_ID));
-                save_to_memory(baby.0 + birth::BABY_PARENT_MATE, self.read::<u32>(birth::PARENT_MATE));
+                save_to_memory(baby.0 + animal_offsets::PARENT_ID, self.read::<u32>(birth::PARENT_ID));
+                save_to_memory(baby.0 + animal_offsets::PARENT_MATE_ID, self.read::<u32>(animal_offsets::MATE_ID));
             }
             crate::scripting::sources::animal_born(baby.0, self.0, Self::type_field::<u8>(baby_type, birth::TYPE_LAYS_EGGS) != 0);
             if index == 0 {
@@ -4963,8 +5046,8 @@ impl ZTAnimal {
     /// goes out and the animal-info panel refreshes. The link and the one-entry vector the mixer copies from live in Rust
     /// memory; vanilla builds the vector in its pool and frees it again, which the mixer never sees.
     pub fn finish_hatch(self) {
-        let was_egg = self.flag(eating::BYTE_EGG);
-        save_to_memory(self.0 + eating::BYTE_EGG, 0u8);
+        let was_egg = self.flag(animal_offsets::EGG);
+        save_to_memory(self.0 + animal_offsets::EGG, 0u8);
         self.rebase_mixer_on_idle_anim();
         if was_egg {
             crate::scripting::sources::egg_hatched(self.0);
@@ -4999,7 +5082,7 @@ impl ZTAnimal {
     pub fn f_eat(self) -> u32 {
         let units = self.f_food_units_actually_eaten() as u32;
         let tile = (unsafe { GET_TILE.hooked()(self.0 as *const u32) }) as u32;
-        if self.flag(eating::BYTE_ESCAPED) || units == 0 || tile_byte(tile, eating::TILE_BLOCK_BYTE) & eating::TILE_BLOCK_BITS != 0 {
+        if self.flag(animal_offsets::ESCAPED) || units == 0 || tile_byte(tile, eating::TILE_BLOCK_BYTE) & eating::TILE_BLOCK_BITS != 0 {
             self.stop_eating(0);
             return units;
         }
@@ -5013,22 +5096,22 @@ impl ZTAnimal {
         if ty == 0 || !type_is_animal(ty) {
             return units;
         }
-        save_to_memory(self.0 + eating::BYTE_EAT_FLAG, 0u8);
+        save_to_memory(self.0 + animal_offsets::FOOD_NOT_FOUND, 0u8);
         let keep_moving = Self::type_field::<u8>(ty, type_offsets::KEEP_MOVING) != 0;
         if keep_moving {
             call_slot_2(self.0, eating::SLOT_START_EATING, 1, 0);
         } else {
-            save_to_memory(self.0 + eating::BYTE_EATING, 1u8);
+            save_to_memory(self.0 + animal_offsets::EATING, 1u8);
         }
-        for offset in [eating::STATUS_LOW_A, eating::STATUS_LOW_B] {
+        for offset in [animal_offsets::STATUS_FLAGS, animal_offsets::STATUS_FLAGS_CRITICAL] {
             save_to_memory(self.0 + offset, self.read::<u32>(offset) & !1);
         }
-        for offset in [eating::STATUS_HIGH_A, eating::STATUS_HIGH_B] {
+        for offset in [animal_offsets::STATUS_FLAGS_HIGH, animal_offsets::STATUS_FLAGS_UI] {
             save_to_memory(self.0 + offset, self.read::<u32>(offset));
         }
         let left = self.f_reduce_food(units as i32);
         let cost = Self::type_field::<i32>(ty, eating::TYPE_HUNGER_COST).wrapping_mul(units as i32).wrapping_neg();
-        save_to_memory(self.0 + eating::HUNGER_PENDING, cost);
+        save_to_memory(self.0 + animal_offsets::HUNGER_PENDING, cost);
         if left < 1 || keep_moving {
             return units;
         }
@@ -5133,8 +5216,8 @@ impl ZTAnimal {
         save_to_memory(self.0 + animal_offsets::BOXED, 1u8);
         self.refresh_after_boxing_change();
         self.set_escaped(0);
-        save_to_memory(self.0 + handling::CAPTURE_STAGE, 0u8);
-        save_to_memory(self.0 + handling::ESCAPE_WORD, 0u32);
+        save_to_memory(self.0 + animal_offsets::TRANQUILLISED, 0u8);
+        save_to_memory(self.0 + animal_offsets::CAPTURED_BY_ID, 0u32);
         self.stop_chase(true);
         call_slot_0(self.0, handling::SLOT_AFTER_BOX);
         save_to_memory(self.0 + handling::VEC_END, self.read::<u32>(handling::VEC_BEGIN));
@@ -5197,9 +5280,6 @@ mod birth {
     pub const EXTENT: [i32; 3] = [0x20, 0x20, 0];
     /// The baby records its parent: the parent's id (`+0x124`) at `+0x2f0` and the parent's mate id (`+0x2e8`) at `+0x2ec`.
     pub const PARENT_ID: u32 = 0x124;
-    pub const PARENT_MATE: u32 = 0x2e8;
-    pub const BABY_PARENT_ID: u32 = 0x2f0;
-    pub const BABY_PARENT_MATE: u32 = 0x2ec;
 }
 
 /// Fields `fEat`, `hatchEgg` and `finishHatch` touch.
@@ -5209,23 +5289,12 @@ mod eating {
     /// Begin of the embedded behaviour set's name (`+0x54`) and of the queued call string (`+0xdc`).
     pub const SET_NAME_BEGIN: u32 = 0x54;
     pub const QUEUED_CALL_BEGIN: u32 = 0xdc;
-    /// Bytes: escaped-and-not-arrived (`+0x3a3`), the eat flag cleared on entry (`+0x39e`), the eating byte (`+0x3a9`) and
-    /// the egg byte `finishHatch` clears (`+0x395`).
-    pub const BYTE_ESCAPED: u32 = 0x3a3;
-    pub const BYTE_EAT_FLAG: u32 = 0x39e;
-    pub const BYTE_EATING: u32 = 0x3a9;
-    pub const BYTE_EGG: u32 = 0x395;
     /// Tile blocking bits (`+0x83`), type fields: the keep-moving byte (`type_offsets::KEEP_MOVING`, `cKeepMoving`) and the per-unit hunger cost (`+0x218`).
     pub const TILE_BLOCK_BYTE: u32 = 0x83;
     pub const TILE_BLOCK_BITS: u8 = 0x3;
     pub const TYPE_HUNGER_COST: u32 = 0x218;
     /// Slot `+0x1d8(1, 0)` when the type has the byte set, status words cleared of bit 0, the hunger pending word.
     pub const SLOT_START_EATING: u32 = 0x1d8;
-    pub const STATUS_LOW_A: u32 = 0x298;
-    pub const STATUS_LOW_B: u32 = 0x2a0;
-    pub const STATUS_HIGH_A: u32 = 0x29c;
-    pub const STATUS_HIGH_B: u32 = 0x2a4;
-    pub const HUNGER_PENDING: u32 = 0x2b4;
     /// The mixer `finishHatch` rebases (`+0x74`), the idle-animation slot (`+0x8c`) and the hatch message.
     pub const MIXER: u32 = 0x74;
     pub const SLOT_IDLE_ANIM: u32 = 0x8c;
@@ -5286,8 +5355,6 @@ mod faces_prey {
     pub const VEC_BEGIN: u32 = 0x260;
     pub const VEC_END: u32 = 0x264;
     pub const VEC_CAP: u32 = 0x268;
-    /// Byte raised whenever the vector gains an entry.
-    pub const FACES_PENDING: u32 = 0x392;
     pub const ENTRY_SIZE: u32 = 8;
     /// `CAST_ZTGuest` and `CAST_ZTStaff` as RVAs.
     pub const GUEST_TAG: u32 = 0x0023_8700;
@@ -5298,8 +5365,6 @@ mod faces_prey {
     pub const TYPE_EGG_PROTECT: u32 = 0x405;
     pub const TYPE_SPECIES: u32 = 0x1ec;
     pub const TYPE_PREY_GATE: u32 = 0x3d4;
-    /// Guest byte that makes the guest unpreyable, and the habitat byte that makes a keeper preyable.
-    pub const GUEST_PROTECTED: u32 = 0x33b;
     pub const HABITAT_FLAG: u32 = 0x2c;
     /// Entity id word.
     pub const ENTITY_ID: u32 = 0x124;
@@ -5322,7 +5387,7 @@ impl ZTAnimal {
                 save_to_memory(end + 4, 0u32);
             }
             save_to_memory(self.0 + faces_prey::VEC_END, end.wrapping_add(faces_prey::ENTRY_SIZE));
-            save_to_memory(self.0 + faces_prey::FACES_PENDING, 1u8);
+            save_to_memory(self.0 + animal_offsets::HAS_FACES, 1u8);
             return;
         }
         let size = (end.wrapping_sub(begin) as i32) >> 3;
@@ -5347,7 +5412,7 @@ impl ZTAnimal {
         save_to_memory(self.0 + faces_prey::VEC_END, destination.wrapping_add(faces_prey::ENTRY_SIZE));
         save_to_memory(self.0 + faces_prey::VEC_BEGIN, storage);
         save_to_memory(self.0 + faces_prey::VEC_CAP, storage.wrapping_add(new_len.wrapping_mul(faces_prey::ENTRY_SIZE)));
-        save_to_memory(self.0 + faces_prey::FACES_PENDING, 1u8);
+        save_to_memory(self.0 + animal_offsets::HAS_FACES, 1u8);
     }
 
     /// `ZTAnimal::checkPrey` (`0x0043971c`): whether `target` is a valid prey for this animal. `force` skips the prey list
@@ -5403,7 +5468,7 @@ impl ZTAnimal {
     fn prey_target_allowed(target: u32, target_type: u32) -> bool {
         let guest = if Self::type_is_cast(target_type, faces_prey::GUEST_TAG) { target } else { 0 };
         let staff = if Self::type_is_cast(target_type, faces_prey::STAFF_TAG) { target } else { 0 };
-        if guest != 0 && get_from_memory::<u8>(guest + faces_prey::GUEST_PROTECTED) == 0 {
+        if guest != 0 && get_from_memory::<u8>(guest + crate::ztguest::guest_offsets::SCREAMING) == 0 {
             return true;
         }
         if staff != 0 {
@@ -5418,9 +5483,6 @@ impl ZTAnimal {
 
 /// Fields `fGetMate` touches.
 mod mating {
-    /// Entity ids an animal must not be paired with (its previous partners).
-    pub const AVOID_ID_A: u32 = 0x2ec;
-    pub const AVOID_ID_B: u32 = 0x2f0;
     /// Habitat byte that stops mate searching.
     pub const HABITAT_NO_MATING: u32 = 0x2c;
     /// Bits cleared in the low and critical status words of both animals once paired.
@@ -5433,7 +5495,7 @@ mod mating {
 impl ZTAnimal {
     /// Whether the animal's own text (`+0x26c`..`+0x270`) is exactly `"Female"`.
     fn gender_text_is_female(self) -> bool {
-        let begin: u32 = self.read(0x26c);
+        let begin: u32 = self.read(animal_offsets::GENDER_TEXT);
         let end: u32 = self.read(0x270);
         end.wrapping_sub(begin) as usize == mating::FEMALE.len() && mating::FEMALE.iter().enumerate().all(|(i, &byte)| get_from_memory::<u8>(begin + i as u32) == byte)
     }
@@ -5465,15 +5527,15 @@ impl ZTAnimal {
         let species = if own_type != 0 && Self::type_is_cast(own_type, ANIMAL_TAG) { Self::type_field::<i32>(own_type, type_offsets::SPECIES) } else { 0 };
         let adults = unsafe { ref_from_memory::<ZTHabitat>(habitat) }.adult_gender_species_animals(target_gender, species);
         let own_id: u32 = self.read(faces_prey::ENTITY_ID);
-        let own_avoid = [self.read::<u32>(mating::AVOID_ID_B), self.read::<u32>(mating::AVOID_ID_A)];
+        let own_avoid = [self.read::<u32>(animal_offsets::PARENT_ID), self.read::<u32>(animal_offsets::PARENT_MATE_ID)];
         let mut candidates: Vec<u32> = Vec::new();
         for animal in adults {
             if get_from_memory::<u32>(animal + animal_offsets::MATE_ID) != 0 {
                 continue;
             }
             let animal_id: u32 = get_from_memory(animal + faces_prey::ENTITY_ID);
-            if get_from_memory::<u32>(animal + mating::AVOID_ID_A) == own_id
-                || get_from_memory::<u32>(animal + mating::AVOID_ID_B) == own_id
+            if get_from_memory::<u32>(animal + animal_offsets::PARENT_MATE_ID) == own_id
+                || get_from_memory::<u32>(animal + animal_offsets::PARENT_ID) == own_id
                 || own_avoid.contains(&animal_id)
             {
                 continue;
@@ -5531,9 +5593,6 @@ mod movement {
     pub const UNIT_GOAL_TARGET: u32 = 0x178;
     pub const UNIT_PATH_COUNTER: u32 = 0x150;
     pub const UNIT_GOAL_BLOCK: u32 = 0x15c;
-    pub const UNIT_TARGET_FLAG: u32 = 0x3b0;
-    /// The animal's "pending flag" byte `stopEverything` clears.
-    pub const UNIT_STOP_FLAG: u32 = 0x3a8;
     /// Goal ids: a show goal (`0x85`/`0x86`), the chase-a-target goal and the goal `targetBuilding` sets.
     pub const GOAL_SHOW: [i32; 2] = [0x85, 0x86];
     pub const GOAL_FOLLOW: i32 = 0x74;
@@ -5562,13 +5621,6 @@ mod movement {
     /// Tile position words (x, y).
     pub const TILE_X: u32 = 0x34;
     pub const TILE_Y: u32 = 0x38;
-    /// `fencesOK` fence fields. Fence entity: strength (`+0x15c`), the open-state word (`+0x160`, zero means "not
-    /// built up") and virtual `+0x144` (a show-goal gate predicate). Fence type: `+0x190` blocks everything, `+0x191`
-    /// passes everything, `+0x193` marks a type that may be a tank wall, `+0x195`/`+0x196` are the jump/climb
-    /// permissions the animal type's `+0x3cd`/`+0x3cc` flags match, `+0x64` the height compared with the animal type's
-    /// `+0x3dc`; `+0xa4`/`+0xa8` is the type-name string.
-    pub const FENCE_STRENGTH: u32 = 0x15c;
-    pub const FENCE_OPEN_WORD: u32 = 0x160;
     pub const SLOT_FENCE_SHOW_GATE: u32 = 0x144;
     pub const FTYPE_BLOCKS: u32 = 0x190;
     pub const FTYPE_PASSES: u32 = 0x191;
@@ -5581,8 +5633,6 @@ mod movement {
     /// The cast tag (`DAT_00638720`) that marks a fence type as a tank wall, and the tank-wall entity bytes `fencesOK`
     /// reads (`+0x466` blocks, `+0x464` lets an animal that passes the type checks through).
     pub const TANK_WALL_TAG_RVA: u32 = 0x0023_8720;
-    pub const TANK_WALL_BLOCKS: u32 = 0x466;
-    pub const TANK_WALL_OPEN: u32 = 0x464;
     /// Animal type: `+0x3cc`/`+0x3cd` climb/jump flags, `+0x3dc` height limit; virtual `+0xcc` is the tank-wall
     /// exemption predicate.
     pub const ATYPE_CLIMBS: u32 = 0x3cc;
@@ -5594,8 +5644,6 @@ mod movement {
     /// while a show runs (`+0x22c`), the habitat virtual `+0x20` (land-roaming predicate) and the unit virtual `+0x1f8`
     /// every destination goes through.
     pub const HABITAT_ESCAPE_TREE: u32 = 0x16c;
-    pub const UNIT_ESCAPE_PENDING: u32 = 0x395;
-    pub const UNIT_PENDING_DIRECTION: u32 = 0x37c;
     pub const SLOT_IS_SHOWING: u32 = 0x22c;
     pub const SLOT_HABITAT_LAND_ROAMER: u32 = 0x20;
     pub const SLOT_SET_DESTINATION: u32 = 0x1f8;
@@ -5629,7 +5677,6 @@ mod escape_eval {
     pub const PATHER_MAP_AREA: u32 = 0x10;
     pub const PATHER_MODE: u32 = 0x4c;
     pub const PATHER_RESULT: u32 = 0x70;
-    pub const UNIT_SEARCHING: u32 = 0x391;
     pub const SLOT_DIAGONAL_OK: u32 = 0x1ac;
     pub const SLOT_SET_GRID_DEST: u32 = 0x1a0;
     pub const SLOT_HABITAT_ROAMER: u32 = 0x20;
@@ -5709,7 +5756,7 @@ impl ZTAnimal {
 
     /// `ZTAnimal::stopEverything` (`0x00427664`): the pending-flag byte (`+0x3a8`) is cleared, then `ZTUnit::stopEverything`.
     pub fn stop_everything(self, a: bool, b: bool, c: bool) {
-        save_to_memory(self.0 + movement::UNIT_STOP_FLAG, 0u8);
+        save_to_memory(self.0 + animal_offsets::SLEEPING, 0u8);
         ZTUnit(self.0).stop_everything(a, b, c);
     }
 
@@ -5956,7 +6003,7 @@ impl ZTAnimal {
     /// `0x7b` is set (vtable `+0x1d8(0x7b, 1)`), the goal block's tile is set, the need byte is updated and the building's
     /// grandstands are emptied.
     pub fn target_building(self, nearest: bool) -> bool {
-        if !self.flag(movement::UNIT_TARGET_FLAG) {
+        if !self.flag(animal_offsets::RAMPAGING) {
             return false;
         }
         let this = self.0 as *const u32;
@@ -6013,7 +6060,7 @@ impl ZTAnimal {
             if prey_tile != 0 {
                 let (prey_x, prey_y) = tile_position(prey_tile);
                 if prey_x.wrapping_sub(x).wrapping_abs() <= radius && prey_y.wrapping_sub(y).wrapping_abs() <= radius {
-                    return if check_prey(prey) { self.read::<i32>(animal_offsets::PREY_ID) } else { 0 };
+                    return if check_prey(prey) { self.read::<i32>(animal_offsets::TARGET_UNIT_ID) } else { 0 };
                 }
             }
         }
@@ -6027,8 +6074,8 @@ impl ZTAnimal {
         }
         let (map_x, map_y): (i32, i32) = (get_from_memory(map + movement::MAP_X_SIZE), get_from_memory(map + movement::MAP_Y_SIZE));
         let tiles: u32 = get_from_memory(map + movement::MAP_TILES);
-        let has_target_flag = self.flag(movement::UNIT_TARGET_FLAG);
-        let held_prey: i32 = self.read(animal_offsets::PREY_ID);
+        let has_target_flag = self.flag(animal_offsets::RAMPAGING);
+        let held_prey: i32 = self.read(animal_offsets::TARGET_UNIT_ID);
         let mut scan_x = x.wrapping_sub(radius);
         while scan_x <= x.wrapping_add(radius) {
             let mut scan_y = y.wrapping_sub(radius);
@@ -6198,8 +6245,8 @@ impl ZTAnimal {
         save_to_memory(pather + escape_eval::PATHER_MAP, map);
         save_to_memory(pather + escape_eval::PATHER_MAP_HEIGHT, height);
         save_to_memory(pather + escape_eval::PATHER_MAP_AREA, (width as i32).wrapping_mul(height as i32));
-        let saved: u8 = self.read(escape_eval::UNIT_SEARCHING);
-        save_to_memory(self.0 + escape_eval::UNIT_SEARCHING, flag);
+        let saved: u8 = self.read(animal_offsets::HAS_ESCAPE_INFO);
+        save_to_memory(self.0 + animal_offsets::HAS_ESCAPE_INFO, flag);
         let mode = call_slot_0(self.0, escape_eval::SLOT_DIAGONAL_OK) & 0xff;
         save_to_memory(pather + escape_eval::PATHER_MODE, mode);
         saved
@@ -6213,7 +6260,7 @@ impl ZTAnimal {
             virtual_method::<extern "thiscall" fn(u32, *const i32, *const i32, u32, u32) -> u32>(pather, 0)
         };
         let found = low_byte_bool(search(pather, from.as_ptr(), to.as_ptr(), self.0, 0));
-        save_to_memory(self.0 + escape_eval::UNIT_SEARCHING, saved);
+        save_to_memory(self.0 + animal_offsets::HAS_ESCAPE_INFO, saved);
         found
     }
 
@@ -6241,16 +6288,16 @@ impl ZTAnimal {
     /// fence type's jumpable byte is kind `1`, the climb flag with the climbable byte `2`, a fence weaker than the
     /// type's strength `3`, and a height limit at or above the fence type's height `3`. Neither fence counting is kind `0`.
     fn escape_kind_for_fences(animal_type: u32, near: u32, far: u32) -> Option<i32> {
-        let counts = |fence: u32| fence != 0 && get_from_memory::<u32>(fence + movement::FENCE_OPEN_WORD) != 0;
+        let counts = |fence: u32| fence != 0 && get_from_memory::<u32>(fence + crate::ztfence::CONDITION) != 0;
         let judge = |fence: u32| -> Option<i32> {
-            let fence_type: u32 = get_from_memory(fence + 0x128);
+            let fence_type: u32 = get_from_memory(fence + crate::ztunit::unit_offsets::ENTITY_TYPE);
             if get_from_memory::<u8>(animal_type + movement::ATYPE_JUMPS) != 0 && get_from_memory::<u8>(fence_type + movement::FTYPE_JUMPABLE) != 0 {
                 return Some(1);
             }
             if get_from_memory::<u8>(animal_type + movement::ATYPE_CLIMBS) != 0 && get_from_memory::<u8>(fence_type + movement::FTYPE_CLIMBABLE) != 0 {
                 return Some(2);
             }
-            if get_from_memory::<i32>(animal_type + movement::TYPE_FENCE_STRENGTH) > get_from_memory::<i32>(fence + movement::FENCE_STRENGTH) {
+            if get_from_memory::<i32>(animal_type + movement::TYPE_FENCE_STRENGTH) > get_from_memory::<i32>(fence + crate::ztfence::STRENGTH) {
                 return Some(3);
             }
             let limit: i32 = get_from_memory(animal_type + movement::ATYPE_HEIGHT_LIMIT);
@@ -6412,7 +6459,7 @@ impl ZTAnimal {
         let habitat_ref = unsafe { ref_from_memory::<ZTHabitat>(habitat) };
         let mut target = 0u32;
         let mut found = false;
-        if !self.flag(movement::UNIT_ESCAPE_PENDING) && !low_byte_bool(call_slot_0(this, movement::SLOT_IS_SHOWING)) {
+        if !self.flag(animal_offsets::EGG) && !low_byte_bool(call_slot_0(this, movement::SLOT_IS_SHOWING)) {
             let key: u32 = self.read(unit_offsets::ENTITY_TYPE);
             let entry = std_trees::tree36_value(habitat + movement::HABITAT_ESCAPE_TREE, key);
             if get_from_memory::<u8>(entry) != 0 {
@@ -6445,10 +6492,10 @@ impl ZTAnimal {
             }
         }
         if !found {
-            let direction: i32 = self.read(movement::UNIT_PENDING_DIRECTION);
+            let direction: i32 = self.read(animal_offsets::DIRECTION_CODE);
             if direction != -1 {
                 target = habitat_ref.get_random_tile_in_direction(self.own_tile(), direction as u32);
-                save_to_memory(this + movement::UNIT_PENDING_DIRECTION, -1i32);
+                save_to_memory(this + animal_offsets::DIRECTION_CODE, -1i32);
             } else {
                 match self.read::<i32>(animal_offsets::ACTIVITY_MODE) {
                     1 => target = habitat_ref.get_random_water_tile(),
@@ -6513,14 +6560,14 @@ impl ZTAnimal {
         if name_end != name_begin && get_from_memory::<u8>(name_begin) == b'g' {
             return false;
         }
-        if get_from_memory::<i32>(fence + movement::FENCE_OPEN_WORD) == 0 {
+        if get_from_memory::<i32>(fence + crate::ztfence::CONDITION) == 0 {
             return true;
         }
         let escaping = self.flag(animal_offsets::HAS_ESCAPE_INFO);
         if tank_wall != 0
             && self.animal_type().is_some_and(|ty| low_byte_bool(call_slot_0(ty, movement::SLOT_ANIMAL_TYPE_TANK_EXEMPT)))
             && !escaping
-            && tile_byte(tank_wall, movement::TANK_WALL_BLOCKS) != 0
+            && tile_byte(tank_wall, crate::zttankwall::COMBINED_CONNECTOR) != 0
         {
             return true;
         }
@@ -6535,10 +6582,10 @@ impl ZTAnimal {
             return false;
         }
         if tank_wall != 0 {
-            if tile_byte(tank_wall, movement::TANK_WALL_BLOCKS) != 0 {
+            if tile_byte(tank_wall, crate::zttankwall::COMBINED_CONNECTOR) != 0 {
                 return false;
             }
-            if tile_byte(tank_wall, movement::TANK_WALL_OPEN) == 0 {
+            if tile_byte(tank_wall, crate::zttankwall::HAS_HEIGHT) == 0 {
                 return true;
             }
         }
@@ -6549,7 +6596,7 @@ impl ZTAnimal {
         let height_limit = Self::type_field::<i32>(own_type, movement::ATYPE_HEIGHT_LIMIT);
         (tile_byte(own_type, movement::ATYPE_CLIMBS) != 0 && tile_byte(fence_type, movement::FTYPE_CLIMBABLE) != 0)
             || (tile_byte(own_type, movement::ATYPE_JUMPS) != 0 && tile_byte(fence_type, movement::FTYPE_JUMPABLE) != 0)
-            || Self::type_field::<i32>(own_type, movement::TYPE_FENCE_STRENGTH) > get_from_memory::<i32>(fence + movement::FENCE_STRENGTH)
+            || Self::type_field::<i32>(own_type, movement::TYPE_FENCE_STRENGTH) > get_from_memory::<i32>(fence + crate::ztfence::STRENGTH)
             || (height_limit != 0 && height_limit >= get_from_memory::<i32>(fence_type + movement::FTYPE_HEIGHT))
     }
 
@@ -6605,7 +6652,6 @@ impl ZTAnimal {
 mod goal_flow {
     /// `GLOBAL_ZTAIMgr` and the word it hands the unit at `+0x138` after a threat goal starts.
     pub const AIMGR_RVA: u32 = 0x0023_8098;
-    pub const AIMGR_GATE_WORD: u32 = 0xec;
     /// `DAT_00639360`: the second argument of every `BFCogGoal::set`/`setID` call here.
     pub const GOAL_ARG_RVA: u32 = 0x0023_9360;
     /// `DAT_00639370`: three words, the "no position" value `decide` compares the walk target against.
@@ -6615,7 +6661,6 @@ mod goal_flow {
     pub const GOAL_LIST: u32 = 0x154;
     pub const WALK_TARGET: u32 = 0x1dc;
     pub const THREAT_ID: u32 = 0x22c;
-    pub const PREY_ID: u32 = 0x2e4;
     pub const GATE_WORD: u32 = 0x138;
     /// A goal-list node's size class: vanilla pushes freed nodes onto `DAT_00638008`, bucket `(size - 1) >> 3 == 2`, so
     /// the nodes are 17-24 bytes; `24` frees into that same bucket.
@@ -6625,16 +6670,6 @@ mod goal_flow {
     pub const BYTE_24F: u32 = 0x24f;
     pub const BYTE_250: u32 = 0x250;
     pub const BYTE_25C: u32 = 0x25c;
-    pub const BYTE_CAPTURED: u32 = 0x3a3;
-    pub const BYTE_CHASING: u32 = 0x3a4;
-    pub const NOT_SELECTABLE: u32 = 0x3a6;
-    pub const BOXED: u32 = 0x394;
-    pub const EGG: u32 = 0x395;
-    pub const CAPTURE_STAGE: u32 = 0x393;
-    pub const BYTE_39F: u32 = 0x39f;
-    pub const BYTE_3A0: u32 = 0x3a0;
-    pub const BYTE_3A1: u32 = 0x3a1;
-    pub const BYTE_3A2: u32 = 0x3a2;
     /// Word at `+0x1a8` of a unit using a building (`isUsingBuilding`).
     pub const BUILDING_WORD: u32 = 0x1a8;
     /// The cog goal's byte at `+0x4c`.
@@ -6660,7 +6695,7 @@ mod goal_flow {
     pub const TYPE_TRAMPLE_FLAG: u32 = 0x59;
     pub const SLOT_TRAMPLE: u32 = 0x124;
     /// Escape record byte `+2`: with `+1` set it keeps firing the transition handler on the destination tile.
-    pub const REC_TRANSITION_AGAIN: u32 = 0x2;
+    pub const REC_STEP_IS_DESTINATION: u32 = 0x2;
     /// The animal's name word, the habitat's name word, the "left habitat" message id and its priority.
     pub const ANIMAL_NAME_WORD: u32 = 0x108;
     pub const HABITAT_NAME_WORD: u32 = 0x154;
@@ -6729,7 +6764,7 @@ impl ZTAnimal {
     /// The goal-gate word the AI manager hands the unit once a threat goal starts (`+0x138 = ZTAIMgr[+0xec]`).
     fn refresh_gate_word(self) {
         let aimgr: u32 = get_from_memory(base() + goal_flow::AIMGR_RVA);
-        save_to_memory(self.0 + goal_flow::GATE_WORD, get_from_memory::<u32>(aimgr + goal_flow::AIMGR_GATE_WORD));
+        save_to_memory(self.0 + goal_flow::GATE_WORD, get_from_memory::<u32>(aimgr + crate::ztaimgr::manager::aimgr_offsets::CLOCK));
     }
 
     /// Starts the avoid goal against `threat`: goal `0x75`, the cog goal's id, the threat id, the prey cleared and a
@@ -6738,10 +6773,10 @@ impl ZTAnimal {
         self.set_goal(goal_flow::GOAL_AVOID, 3);
         self.set_cog_goal_id(threat);
         save_to_memory(self.0 + goal_flow::THREAT_ID, threat);
-        let chasing = self.flag(goal_flow::BYTE_CHASING);
-        save_to_memory(self.0 + goal_flow::PREY_ID, 0u32);
+        let chasing = self.flag(animal_offsets::CHASING);
+        save_to_memory(self.0 + animal_offsets::TARGET_UNIT_ID, 0u32);
         if chasing {
-            save_to_memory(self.0 + goal_flow::BYTE_CHASING, 0u8);
+            save_to_memory(self.0 + animal_offsets::CHASING, 0u8);
         }
         self.refresh_gate_word();
     }
@@ -6756,7 +6791,7 @@ impl ZTAnimal {
                 self.start_avoiding(threat);
                 return GoalFlow::Done;
             }
-            if !self.flag(goal_flow::BYTE_CAPTURED) && !self.flag(goal_flow::BYTE_CHASING) && !low_byte_bool(call_slot_0(this, escaped::SLOT_HAS_PRESSING_NEED)) {
+            if !self.flag(animal_offsets::ESCAPED) && !self.flag(animal_offsets::CHASING) && !low_byte_bool(call_slot_0(this, escaped::SLOT_HAS_PRESSING_NEED)) {
                 let second = call_slot_1(this, escaped::SLOT_FIND_PREDATOR, 1);
                 if second != 0 {
                     self.start_avoiding(second);
@@ -6773,31 +6808,31 @@ impl ZTAnimal {
                 let threat = call_slot_1(this, escaped::SLOT_FIND_PREDATOR, 0);
                 if threat != 0 {
                     save_to_memory(this + goal_flow::THREAT_ID, threat);
-                    save_to_memory(this + goal_flow::PREY_ID, 0u32);
+                    save_to_memory(this + animal_offsets::TARGET_UNIT_ID, 0u32);
                 }
             }
             self.set_goal(goal_flow::GOAL_AVOID, 3);
-            if self.flag(goal_flow::BYTE_CHASING) {
-                save_to_memory(this + goal_flow::BYTE_CHASING, 0u8);
+            if self.flag(animal_offsets::CHASING) {
+                save_to_memory(this + animal_offsets::CHASING, 0u8);
             }
             self.set_cog_goal_id(self.read(goal_flow::THREAT_ID));
             self.refresh_gate_word();
             return GoalFlow::Done;
         }
-        if self.flag(goal_flow::BYTE_CAPTURED) || self.flag(goal_flow::BYTE_CHASING) {
+        if self.flag(animal_offsets::ESCAPED) || self.flag(animal_offsets::CHASING) {
             if saved == goal_flow::GOAL_CHASE {
                 return GoalFlow::Tail;
             }
             if !self.current_goal_is_building_use() {
                 let mate = call_slot_1(this, escaped::SLOT_FIND_PLAYMATE, 0);
-                if mate != 0 && self.read::<u32>(goal_flow::PREY_ID) != mate && call_slot_1(this, escaped::SLOT_FIND_PREDATOR, 0) == 0 {
+                if mate != 0 && self.read::<u32>(animal_offsets::TARGET_UNIT_ID) != mate && call_slot_1(this, escaped::SLOT_FIND_PREDATOR, 0) == 0 {
                     call_slot_0(this, escaped::SLOT_NOTIFY_PREDATOR);
                     self.set_cog_goal(goal_flow::GOAL_CHASE, mate);
                     return GoalFlow::Done;
                 }
-                if !self.flag(goal_flow::BYTE_CAPTURED) && !self.flag(goal_flow::BYTE_FLEEING) && !low_byte_bool(call_slot_0(this, escaped::SLOT_HAS_PRESSING_NEED)) {
+                if !self.flag(animal_offsets::ESCAPED) && !self.flag(goal_flow::BYTE_FLEEING) && !low_byte_bool(call_slot_0(this, escaped::SLOT_HAS_PRESSING_NEED)) {
                     let other = call_slot_1(this, escaped::SLOT_FIND_PLAYMATE, 1);
-                    if other != 0 && self.read::<u32>(goal_flow::PREY_ID) == 0 {
+                    if other != 0 && self.read::<u32>(animal_offsets::TARGET_UNIT_ID) == 0 {
                         self.set_cog_goal(goal_flow::GOAL_CHASE, other);
                         return GoalFlow::Done;
                     }
@@ -6813,7 +6848,7 @@ impl ZTAnimal {
         if saved == goal_flow::GOAL_CHASE
             || saved == goal_flow::GOAL_AVOID
             || self.flag(goal_flow::BYTE_FLEEING)
-            || self.flag(goal_flow::BYTE_CHASING)
+            || self.flag(animal_offsets::CHASING)
             || movement::GOAL_SHOW.contains(&self.current_goal())
         {
             return GoalFlow::Tail;
@@ -6833,14 +6868,14 @@ impl ZTAnimal {
             self.set_goal(goal_flow::GOAL_SHOW_B, 1);
             return GoalFlow::Tail;
         }
-        if self.flag(goal_flow::BYTE_39F) && saved != goal_flow::GOAL_WANDER_OUT && !self.current_goal_is_building_use() && !self.flag(goal_flow::BYTE_3A2) {
+        if self.flag(animal_offsets::SEEKING_KEEPER_FOOD) && saved != goal_flow::GOAL_WANDER_OUT && !self.current_goal_is_building_use() && !self.flag(animal_offsets::DRINKING) {
             self.set_goal(goal_flow::GOAL_WANDER_OUT, 1);
             return GoalFlow::Tail;
         }
-        if self.flag(goal_flow::BYTE_3A0)
+        if self.flag(animal_offsets::UNKNOWN_3A0)
             && saved != goal_flow::GOAL_SLEEP
             && !ZTUnit(this as u32).has_building_use_goal()
-            && !self.flag(goal_flow::BYTE_3A2)
+            && !self.flag(animal_offsets::DRINKING)
         {
             self.set_goal(goal_flow::GOAL_SLEEP, 1);
             return GoalFlow::Tail;
@@ -6859,7 +6894,7 @@ impl ZTAnimal {
                 return GoalFlow::Tail;
             }
         }
-        if self.flag(goal_flow::BYTE_3A1) && saved != goal_flow::GOAL_REST && !self.flag(goal_flow::BYTE_3A2) && !self.current_goal_is_building_use() {
+        if self.flag(animal_offsets::WANTS_WATER) && saved != goal_flow::GOAL_REST && !self.flag(animal_offsets::DRINKING) && !self.current_goal_is_building_use() {
             self.set_goal(goal_flow::GOAL_REST, 1);
             return GoalFlow::Tail;
         }
@@ -6875,7 +6910,7 @@ impl ZTAnimal {
     /// ends in `ZTUnit::updateGoals`. The log strings vanilla builds around goal changes feed a no-op and are dropped.
     pub fn update_goals(self) {
         let saved = self.current_goal();
-        if self.flag(goal_flow::NOT_SELECTABLE) || self.flag(goal_flow::CAPTURE_STAGE) || self.flag(goal_flow::BOXED) || self.flag(goal_flow::EGG) {
+        if self.flag(animal_offsets::DYING) || self.flag(animal_offsets::TRANQUILLISED) || self.flag(animal_offsets::BOXED) || self.flag(animal_offsets::EGG) {
             unsafe { BFCOGGOAL_CLEAR.hooked()(self.goal_block() as *const c_void) };
             return;
         }
@@ -6973,7 +7008,7 @@ impl ZTAnimal {
         if tile == get_from_memory::<u32>(record + movement::REC_FROM_TILE) {
             self.set_reached_escape_tile();
         } else if get_from_memory::<u8>(record + movement::REC_REACHED) != 0
-            && (tile != get_from_memory::<u32>(record + movement::REC_TO_TILE) || get_from_memory::<u8>(record + goal_flow::REC_TRANSITION_AGAIN) != 0)
+            && (tile != get_from_memory::<u32>(record + movement::REC_TO_TILE) || get_from_memory::<u8>(record + goal_flow::REC_STEP_IS_DESTINATION) != 0)
         {
             self.set_reached_escape_transition_tile();
         }
@@ -7018,7 +7053,7 @@ impl ZTAnimal {
         let neighbour = bfmap::get_neighbor(world + 8, tile, direction);
         if self.flag(animal_offsets::HAS_ESCAPE_INFO) {
             self.escape_tile_events(tile, neighbour);
-        } else if self.flag(escaped::BYTE_RAMPAGING) {
+        } else if self.flag(animal_offsets::RAMPAGING) {
             self.trample_scenery(tile);
         }
         ZTUnit(self.0).into_new_tile(direction);

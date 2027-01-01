@@ -114,7 +114,6 @@ const SUITABLE_OBJECTS_NAMES: u32 = offset_of!(ZTAnimalType, suitable_objects_na
 
 const VTABLE_GET_CLASS: u32 = 0x14;
 const VTABLE_IS_AMPHIBIOUS: u32 = 0x44;
-const AI_MGR_PREFS_ENABLED_OFFSET: u32 = 0xf4;
 const SHOW_ITEM_SIZE: usize = 0x7c;
 const SHOW_ITEM_STRING_OFFSETS: [u32; 6] = [0x70, 0x64, 0x34, 0x28, 0x1c, 0x10];
 
@@ -683,7 +682,7 @@ pub(crate) unsafe fn load_icons_noargs(this: u32) -> bool {
 /// `ZTAnimalType::loadAIPrefs` (`0x4b647c`).
 pub(crate) unsafe fn load_ai_prefs(this: u32) -> bool {
     let ai_mgr = read_u32(rva(names::GLOBAL_AI_MGR_RVA));
-    if ai_mgr == 0 || read_u32(ai_mgr + AI_MGR_PREFS_ENABLED_OFFSET) == 0 {
+    if ai_mgr == 0 || read_u32(ai_mgr + crate::ztaimgr::manager::aimgr_offsets::SHOW_AI_INFO) == 0 {
         return true;
     }
     let key = VanillaString::from_bytes(&c_string_bytes(rva(names::INI_KEY_SHOW_ANIMAL_AI_INFO_RVA)));
@@ -1488,7 +1487,7 @@ pub(crate) mod live_support {
         if ai_mgr == 0 {
             0
         } else {
-            ai_mgr + AI_MGR_PREFS_ENABLED_OFFSET
+            ai_mgr + crate::ztaimgr::manager::aimgr_offsets::SHOW_AI_INFO
         }
     }
 }

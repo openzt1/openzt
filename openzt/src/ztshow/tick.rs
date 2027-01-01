@@ -41,35 +41,11 @@ use super::{
 /// `ZTShow::runCurrentItem` (`0x005a24be`). `run` reads the status it returns.
 pub(crate) use openzt_detour::generated::ztshow::RUN_CURRENT_ITEM;
 
-const SHOW_SCRIPT_ID: u32 = 0x4;
-const SHOW_ID: u32 = 0x6;
-const SHOW_UNIT_TYPE: u32 = 0x8;
-const SHOW_KEEPER_TYPE: u32 = 0xc;
-const SHOW_INFO: u32 = 0x10;
-const SHOW_ANNOUNCED: u32 = 0x1e;
-const SHOW_STARTED: u32 = 0x1f;
-/// Set on a started show that is to stop at its next tick.
-const SHOW_STOPPED: u32 = 0x20;
 
-const STATE_TRICK_INDEX: u32 = 0xc;
-/// The unit has finished its current trick.
-const STATE_TRICK_OVER: u32 = 0xe;
-/// The current trick was aborted, and is not scored.
-const STATE_ABORTED: u32 = 0xf;
-/// The current trick has been announced.
-const STATE_CUED: u32 = 0x10;
-/// The unit is in place to perform.
-const STATE_READY: u32 = 0x11;
-/// The unit is through its script.
-const STATE_SCRIPT_OVER: u32 = 0x13;
 
-const INFO_FREQUENCY: u32 = 0x68;
-const INFO_START_TIME: u32 = 0x6c;
-const INFO_HABITAT: u32 = 0xa0;
 const HABITAT_NAME: u32 = 0x154;
 const HABITAT_END_SOUND: u32 = 0x164;
 const UNIT_SHOW_ID: u32 = 0x254;
-const AI_MGR_TIME: u32 = 0xec;
 
 const SHOW_SLOT_START: u32 = 0x10;
 const SHOW_SLOT_STOP: u32 = 0x14;
@@ -108,16 +84,16 @@ pub fn prepare_current_item(this: u32, unit_id: u32, perform: u32) -> i32 {
     if state == 0 {
         return NO_SCRIPT_STATE;
     }
-    if get_from_memory::<u8>(state + STATE_TRICK_OVER) != 0 {
+    if get_from_memory::<u8>(state + crate::ztshow::script_state::script_state_offsets::TRICK_OVER) != 0 {
         save_to_memory(perform, 1u8);
         return 0;
     }
-    let ready = get_from_memory::<u8>(state + STATE_READY);
+    let ready = get_from_memory::<u8>(state + crate::ztshow::script_state::script_state_offsets::UNIT_IN_PLACE);
     save_to_memory(perform, ready);
-    if get_from_memory::<u8>(state + STATE_CUED) != 0 {
+    if get_from_memory::<u8>(state + crate::ztshow::script_state::script_state_offsets::TRICK_ANNOUNCED) != 0 {
         return 0;
     }
-    let trick_index = get_from_memory::<u16>(state + STATE_TRICK_INDEX);
+    let trick_index = get_from_memory::<u16>(state + crate::ztshow::script_state::script_state_offsets::TRICK_INDEX);
     let reason = validate_item(this, trick_index);
     if reason != 0 {
         abort_current_item(this, unit_id, reason as u32);
@@ -128,13 +104,13 @@ pub fn prepare_current_item(this: u32, unit_id: u32, perform: u32) -> i32 {
     }
     if trick_index == 0xffff {
         send_event_to_unit(this, EVENT_NO_TRICK, unit_id);
-        save_to_memory(state + STATE_CUED, 1u8);
+        save_to_memory(state + crate::ztshow::script_state::script_state_offsets::TRICK_ANNOUNCED, 1u8);
     } else {
         send_event_to_unit(this, EVENT_TRICK_CUE, unit_id);
-        save_to_memory(state + STATE_CUED, 1u8);
+        save_to_memory(state + crate::ztshow::script_state::script_state_offsets::TRICK_ANNOUNCED, 1u8);
         send_event_generic(this, EVENT_TRICK_CALLED);
         send_event_to_unit(this, EVENT_TRICK_CALLED, unit_id);
-        let show_id = get_from_memory::<u16>(this + SHOW_ID);
+        let show_id = get_from_memory::<u16>(this + crate::ztshow::layout::show_offsets::SHOW_INFO_ID);
         post_event(this, EVENT_TRICK_CALLED, show_id.into(), CATEGORY_SHOW_UNIT, 0, 0);
     }
     0
@@ -167,18 +143,18 @@ fn next_trick_events(this: u32, unit_id: u32) {
 
 /// One unit's share of `ZTShow::run`, returning the status `run` carries to its next unit.
 fn tick_unit(this: u32, world: u32, unit_id: u32, state: u32, mut status: i32, none_started: bool) -> i32 {
-    if get_from_memory::<u8>(state + STATE_SCRIPT_OVER) != 0 {
+    if get_from_memory::<u8>(state + crate::ztshow::script_state::script_state_offsets::SCRIPT_DONE) != 0 {
         return 0;
     }
-    if get_from_memory::<u16>(state + STATE_TRICK_INDEX) != 0xffff
-        && (get_from_memory::<u8>(state + STATE_TRICK_OVER) != 0 || get_from_memory::<u8>(state + STATE_ABORTED) != 0)
+    if get_from_memory::<u16>(state + crate::ztshow::script_state::script_state_offsets::TRICK_INDEX) != 0xffff
+        && (get_from_memory::<u8>(state + crate::ztshow::script_state::script_state_offsets::TRICK_OVER) != 0 || get_from_memory::<u8>(state + crate::ztshow::script_state::script_state_offsets::SKIP_SCORING) != 0)
     {
-        if get_from_memory::<u8>(state + STATE_ABORTED) == 0 {
+        if get_from_memory::<u8>(state + crate::ztshow::script_state::script_state_offsets::SKIP_SCORING) == 0 {
             do_trick_event(this, state);
         }
-        let trick_index = get_from_memory::<u16>(state + STATE_TRICK_INDEX);
+        let trick_index = get_from_memory::<u16>(state + crate::ztshow::script_state::script_state_offsets::TRICK_INDEX);
         if i32::from(trick_index) + 1 >= state_at(state).get_num_items() {
-            save_to_memory(state + STATE_SCRIPT_OVER, 1u8);
+            save_to_memory(state + crate::ztshow::script_state::script_state_offsets::SCRIPT_DONE, 1u8);
             return 0;
         }
         next_trick_events(this, unit_id);
@@ -190,13 +166,13 @@ fn tick_unit(this: u32, world: u32, unit_id: u32, state: u32, mut status: i32, n
     if unit == 0 || !unsafe { entity_type_matches(unit, RVA_SHOW_TRICK_TYPE_CHECK) } {
         return status;
     }
-    if get_from_memory::<u16>(state + STATE_TRICK_INDEX) == 0xffff && none_started {
+    if get_from_memory::<u16>(state + crate::ztshow::script_state::script_state_offsets::TRICK_INDEX) == 0xffff && none_started {
         state_at(state).set_next_item_current();
         next_trick_events(this, unit_id);
         do_keeper_event(this, EVENT_NEXT_TRICK, state);
     }
     let handle = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32)>(unit, UNIT_SLOT_HANDLE_SHOW_EVENTS) };
-    unsafe { handle(unit, state, get_from_memory::<u16>(this + SHOW_ID).into()) };
+    unsafe { handle(unit, state, get_from_memory::<u16>(this + crate::ztshow::layout::show_offsets::SHOW_INFO_ID).into()) };
     let result = run_current_item(this, unit_id);
     if result != 0 {
         abort_current_item(this, unit_id, result as u32);
@@ -207,14 +183,14 @@ fn tick_unit(this: u32, world: u32, unit_id: u32, state: u32, mut status: i32, n
 /// `ZTShow::run` (`0x005a21c5`): one tick of a running show. Stops the show once every unit is through its script.
 /// `1` no units, `4` a unit is missing or none performs, `6` no script, `9` no keeper, `10` empty tank.
 pub fn run_show(this: u32) -> i32 {
-    let show_info = get_from_memory::<u32>(this + SHOW_INFO);
+    let show_info = get_from_memory::<u32>(this + crate::ztshow::layout::show_offsets::SHOW_INFO);
     if check_owning_habitat(show_info) {
         return EMPTY_TANK;
     }
-    if get_num_units(show_info, get_from_memory(this + SHOW_UNIT_TYPE)) < 1 {
+    if get_num_units(show_info, get_from_memory(this + crate::ztshow::layout::show_offsets::SPECIES_TYPE_ID)) < 1 {
         return NO_UNITS;
     }
-    if get_num_units(show_info, get_from_memory(this + SHOW_KEEPER_TYPE)) < 1 {
+    if get_num_units(show_info, get_from_memory(this + crate::ztshow::layout::show_offsets::KEEPER_TYPE_ID)) < 1 {
         return NO_KEEPER;
     }
     if !check_script(this, 0) {
@@ -222,7 +198,7 @@ pub fn run_show(this: u32) -> i32 {
     }
 
     let world = globals().ztworldmgr_ptr() as u32;
-    let list = get_show_unit_list(show_info, get_from_memory(this + SHOW_UNIT_TYPE));
+    let list = get_show_unit_list(show_info, get_from_memory(this + crate::ztshow::layout::show_offsets::SPECIES_TYPE_ID));
     let sentinel = || get_from_memory::<u32>(list);
     let first = || get_from_memory::<u32>(sentinel());
     let get_entity =
@@ -241,10 +217,10 @@ pub fn run_show(this: u32) -> i32 {
             if state_at(state).get_num_items() < 1 {
                 return NO_SCRIPT;
             }
-            if get_from_memory::<u8>(state + STATE_SCRIPT_OVER) == 0 {
+            if get_from_memory::<u8>(state + crate::ztshow::script_state::script_state_offsets::SCRIPT_DONE) == 0 {
                 all_over = false;
-                if get_from_memory::<u16>(state + STATE_TRICK_INDEX) == 0xffff {
-                    none_started &= get_from_memory::<u8>(state + STATE_READY) != 0;
+                if get_from_memory::<u16>(state + crate::ztshow::script_state::script_state_offsets::TRICK_INDEX) == 0xffff {
+                    none_started &= get_from_memory::<u8>(state + crate::ztshow::script_state::script_state_offsets::UNIT_IN_PLACE) != 0;
                 }
             }
         }
@@ -264,7 +240,7 @@ pub fn run_show(this: u32) -> i32 {
         let unit = get_unit(world, get_from_memory(node + 0x8));
         if unit != 0
             && unsafe { entity_type_matches(unit, RVA_SHOW_TRICK_TYPE_CHECK) }
-            && get_from_memory::<u16>(unit + UNIT_SHOW_ID) == get_from_memory::<u16>(this + SHOW_ID)
+            && get_from_memory::<u16>(unit + UNIT_SHOW_ID) == get_from_memory::<u16>(this + crate::ztshow::layout::show_offsets::SHOW_INFO_ID)
         {
             break;
         }
@@ -328,8 +304,8 @@ fn play_show_end_sound(habitat: u32) {
 /// `ZTShow::stop` (`0x005a85e9`): ends the show and schedules the next. A running show is also heard and reported to end.
 /// Vanilla dereferences a show's habitat unchecked; without one there is no sound or message.
 pub fn stop_show(this: u32) -> u32 {
-    if get_from_memory::<u8>(this + SHOW_STARTED) != 0 {
-        let habitat = get_from_memory::<u32>(get_from_memory::<u32>(this + SHOW_INFO) + INFO_HABITAT);
+    if get_from_memory::<u8>(this + (crate::ztshow::layout::show_offsets::STATE + crate::ztshow::layout::state_offsets::STARTED)) != 0 {
+        let habitat = get_from_memory::<u32>(get_from_memory::<u32>(this + crate::ztshow::layout::show_offsets::SHOW_INFO) + crate::ztshow::layout::info_offsets::HABITAT);
         if habitat != 0 {
             play_show_end_sound(habitat);
             post_habitat_message(habitat, MESSAGE_SHOW_OVER, PRIORITY_SHOW_OVER);
@@ -337,7 +313,7 @@ pub fn stop_show(this: u32) -> u32 {
     }
     send_show_ended_event(this);
     reinit(this);
-    let show_info = get_from_memory::<u32>(this + SHOW_INFO);
+    let show_info = get_from_memory::<u32>(this + crate::ztshow::layout::show_offsets::SHOW_INFO);
     if show_info != 0 {
         recalculate_schedule(show_info, true);
         check_pending_scripts(show_info);
@@ -347,26 +323,26 @@ pub fn stop_show(this: u32) -> u32 {
 
 /// `ZTShow::started(unsigned short)` (`0x0059e08e`): whether the show is running `script_id`.
 fn started(this: u32, script_id: u16) -> bool {
-    get_from_memory::<u8>(this + SHOW_STARTED) != 0 && get_from_memory::<u16>(this + SHOW_SCRIPT_ID) == script_id
+    get_from_memory::<u8>(this + (crate::ztshow::layout::show_offsets::STATE + crate::ztshow::layout::state_offsets::STARTED)) != 0 && get_from_memory::<u16>(this + crate::ztshow::layout::show_offsets::SCRIPT_ID) == script_id
 }
 
 /// A tick that ends in a non-zero `status` aborts a started show.
 fn give_up(this: u32, status: i32) -> i32 {
-    if status != 0 && get_from_memory::<u8>(this + SHOW_STARTED) != 0 {
+    if status != 0 && get_from_memory::<u8>(this + (crate::ztshow::layout::show_offsets::STATE + crate::ztshow::layout::state_offsets::STARTED)) != 0 {
         abort_show(this);
     }
     status
 }
 
 fn is_start_due(show_info: u32) -> bool {
-    if get_from_memory::<u32>(show_info + INFO_FREQUENCY) == u32::MAX {
+    if get_from_memory::<u32>(show_info + crate::ztshow::layout::info_offsets::FREQUENCY) == u32::MAX {
         return false;
     }
-    let now = get_from_memory::<u32>(globals().ztaimgr_ptr() as u32 + AI_MGR_TIME);
+    let now = get_from_memory::<u32>(globals().ztaimgr_ptr() as u32 + crate::ztaimgr::manager::aimgr_offsets::CLOCK);
     let start = if globals().ztshowmgr_ptr().is_null() || show_info == 0 {
         0
     } else {
-        get_from_memory::<u32>(show_info + INFO_START_TIME)
+        get_from_memory::<u32>(show_info + crate::ztshow::layout::info_offsets::NEXT_SHOW_TIME)
     };
     start <= now
 }
@@ -390,23 +366,23 @@ fn start_scheduled_show(this: u32, show_info: u32, script_id: u16) -> i32 {
 
 /// The warning ahead of a show: its units are called for, and a manned show is reported.
 fn announce_show(this: u32) -> i32 {
-    let info = || get_from_memory::<u32>(this + SHOW_INFO);
+    let info = || get_from_memory::<u32>(this + crate::ztshow::layout::show_offsets::SHOW_INFO);
     if get_num_units(info(), scheduled_unit_type_id(info())) < 1 {
         recalculate_schedule(info(), true);
         return give_up(this, NO_UNITS);
     }
-    save_to_memory(this + SHOW_ANNOUNCED, 1u8);
+    save_to_memory(this + (crate::ztshow::layout::show_offsets::STATE + crate::ztshow::layout::state_offsets::READY), 1u8);
     post_event(this, EVENT_ANNOUNCED, 0, CATEGORY_SHOW, 0, 1);
 
     let unit_type_id = scheduled_unit_type_id(info());
-    save_to_memory(this + SHOW_UNIT_TYPE, unit_type_id);
+    save_to_memory(this + crate::ztshow::layout::show_offsets::SPECIES_TYPE_ID, unit_type_id);
     let unit_type = get_type(globals().ztworldmgr_ptr() as u32, unit_type_id);
     if unit_type != 0 && unsafe { type_check(unit_type, RVA_ANIMAL_TYPE_CHECK) } {
-        save_to_memory(this + SHOW_KEEPER_TYPE, 0x2550u32);
+        save_to_memory(this + crate::ztshow::layout::show_offsets::KEEPER_TYPE_ID, 0x2550u32);
     }
 
     if get_num_units(info(), scheduled_unit_type_id(info())) >= 1 && has_keeper(info()) {
-        let habitat = get_from_memory::<u32>(info() + INFO_HABITAT);
+        let habitat = get_from_memory::<u32>(info() + crate::ztshow::layout::info_offsets::HABITAT);
         if habitat != 0 {
             post_habitat_message(habitat, MESSAGE_SHOW_ANNOUNCED, PRIORITY_SHOW_ANNOUNCED);
         }
@@ -416,24 +392,24 @@ fn announce_show(this: u32) -> i32 {
 
 /// `ZTShow::update` (`0x0059e773`): one tick of the show. Returns `0`, or the status that stopped it going ahead.
 pub fn update_show(this: u32) -> i32 {
-    let show_info = get_from_memory::<u32>(this + SHOW_INFO);
+    let show_info = get_from_memory::<u32>(this + crate::ztshow::layout::show_offsets::SHOW_INFO);
     let script_id = get_scheduled_show_script(show_info);
     if script_id == 0 {
         return give_up(this, NO_SCRIPT);
     }
     if started(this, script_id) {
-        let status = if get_from_memory::<u8>(this + SHOW_STOPPED) != 0 { call_stop(this) as i32 } else { run_show(this) };
+        let status = if get_from_memory::<u8>(this + (crate::ztshow::layout::show_offsets::STATE + crate::ztshow::layout::state_offsets::STOPPED)) != 0 { call_stop(this) as i32 } else { run_show(this) };
         return give_up(this, status);
     }
 
     if check_owning_habitat(show_info) {
         return give_up(this, EMPTY_TANK);
     }
-    if get_from_memory::<u8>(this + SHOW_ANNOUNCED) == 1
+    if get_from_memory::<u8>(this + (crate::ztshow::layout::show_offsets::STATE + crate::ztshow::layout::state_offsets::READY)) == 1
         && get_num_units(show_info, scheduled_unit_type_id(show_info)) < 1
     {
         abort_show(this);
-        save_to_memory(this + SHOW_ANNOUNCED, 0u8);
+        save_to_memory(this + (crate::ztshow::layout::show_offsets::STATE + crate::ztshow::layout::state_offsets::READY), 0u8);
         return give_up(this, NO_UNITS);
     }
     if is_start_due(show_info) {

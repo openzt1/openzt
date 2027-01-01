@@ -42,7 +42,7 @@ pub const BFEVENT_SIZE: u32 = 0x1c;
 /// The first save-file version that carries `BFEvent` payloads.
 const MIN_SAVE_VERSION_EXCLUSIVE: u32 = 0x60;
 
-/// Default for [`BFEvent::field_18`] and the two trailing bytes, as installed by `init`.
+/// Default for [`BFEvent::ticks_left`] and the two trailing bytes, as installed by `init`.
 const DEFAULT_FIELD_18: u16 = 1;
 const DEFAULT_TRAILING_BYTE: u8 = 0x58;
 
@@ -51,14 +51,14 @@ const DEFAULT_TRAILING_BYTE: u8 = 0x58;
 pub struct BFEvent {
     vtable: u32,       // 0x00
     info_vtable: u32,  // 0x04 - embedded BFEventInfo's vtable
-    field_08: u32,     // 0x08
+    source_id: u32,     // 0x08
     target_id: u32,    // 0x0c - `ZTShowInfo::listen` matches this against the show's own id (`ZTShowInfo+0x70`)
-    field_10: u32,     // 0x10
-    field_14: u16,     // 0x14
+    value: u32,     // 0x10
+    second_value: u16,     // 0x14
     event_id: u16,     // 0x16 - `ZTShowInfo::listen` switches on this (0x2714 start, 0x2716 abort)
-    field_18: u16,     // 0x18 - defaults to 1
-    field_1a: u8,      // 0x1a - defaults to 0x58
-    field_1b: u8,      // 0x1b - defaults to 0x58
+    ticks_left: u16,     // 0x18 - defaults to 1
+    source_tag: u8,      // 0x1a - defaults to 0x58
+    audience: u8,      // 0x1b - defaults to 0x58
     pub _live: crate::util::LiveMemory,
 }
 
@@ -270,13 +270,13 @@ mod tests {
     #[test]
     fn layout_offsets_match_vanilla() {
         assert_eq!(std::mem::offset_of!(BFEvent, info_vtable), 0x04);
-        assert_eq!(std::mem::offset_of!(BFEvent, field_08), 0x08);
+        assert_eq!(std::mem::offset_of!(BFEvent, source_id), 0x08);
         assert_eq!(std::mem::offset_of!(BFEvent, target_id), 0x0c);
-        assert_eq!(std::mem::offset_of!(BFEvent, field_10), 0x10);
-        assert_eq!(std::mem::offset_of!(BFEvent, field_14), 0x14);
+        assert_eq!(std::mem::offset_of!(BFEvent, value), 0x10);
+        assert_eq!(std::mem::offset_of!(BFEvent, second_value), 0x14);
         assert_eq!(std::mem::offset_of!(BFEvent, event_id), 0x16);
-        assert_eq!(std::mem::offset_of!(BFEvent, field_18), 0x18);
-        assert_eq!(std::mem::offset_of!(BFEvent, field_1a), 0x1a);
-        assert_eq!(std::mem::offset_of!(BFEvent, field_1b), 0x1b);
+        assert_eq!(std::mem::offset_of!(BFEvent, ticks_left), 0x18);
+        assert_eq!(std::mem::offset_of!(BFEvent, source_tag), 0x1a);
+        assert_eq!(std::mem::offset_of!(BFEvent, audience), 0x1b);
     }
 }

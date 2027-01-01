@@ -659,7 +659,7 @@ pub(crate) fn run_ztunit_update_building_tiles_live_test(failure_log: &mut Optio
                             save_to_memory(unit.0 + unit_offsets::NEED_INDEX, if need_building { building_need } else { 0 });
                             save_to_memory(unit.0 + BUILDING_SLOT, 0xffu8);
                             save_to_memory(unit.0 + unit_offsets::NON_PATH_COST, 0u32);
-                            save_to_memory(unit.0 + GUEST_GAVE_UP, 0u8);
+                            save_to_memory(unit.0 + crate::ztguest::guest_offsets::STAND_DOWN, 0u8);
                         }
                         OPEN_SLOT_ANSWER.store(u32::from(open), Ordering::SeqCst);
                         OPEN_SLOT_BYTE.store(slot_byte, Ordering::SeqCst);
@@ -681,7 +681,7 @@ pub(crate) fn run_ztunit_update_building_tiles_live_test(failure_log: &mut Optio
                         check(&mut failures, &format!("{case} value"), real_value, port_value);
                         compare_log(&case, &real_calls, &port_calls, &mut failures);
                         compare_memory(&case, twins.real, twins.port, &mut failures);
-                        let gave_up = [get_from_memory::<u8>(twins.real.0 + GUEST_GAVE_UP), get_from_memory::<u8>(twins.port.0 + GUEST_GAVE_UP)];
+                        let gave_up = [get_from_memory::<u8>(twins.real.0 + crate::ztguest::guest_offsets::STAND_DOWN), get_from_memory::<u8>(twins.port.0 + crate::ztguest::guest_offsets::STAND_DOWN)];
                         check(&mut failures, &format!("{case} guest gave-up byte"), gave_up[0], gave_up[1]);
                         guest_gave_up += u32::from(is_guest_type && gave_up[1] != 0);
                         check(&mut failures, &format!("{case} path steps"), path_steps(lists[0]), path_steps(lists[1]));
@@ -762,7 +762,6 @@ const BUILDING_OCCUPANCY: u32 = building_offsets::OCCUPANCY;
 const TYPE_FULL_COUNT: u32 = offset_of!(ZTBuildingType, i_capacity) as u32;
 /// `BFUnit` word the guest-thought check reads, and the `ZTGuest` byte set when a guest gives up on a building.
 const UNIT_THOUGHT_STATE: u32 = 0x180;
-const GUEST_GAVE_UP: u32 = 0x33e;
 
 /// The "building full" branch of `updateBuildingTiles` for a unit that is a guest: the building is made to look full (one
 /// slot record, occupancy at the type's limit; restored afterwards) and the guest-thought override logs the call, so the
@@ -789,19 +788,19 @@ fn guest_thought_cases(twins: &Twins, buildings: &[(u32, u32)], failures: &mut V
         save_to_memory(building + BUILDING_SLOTS_BEGIN, records);
         save_to_memory(building + BUILDING_SLOTS_END, records + 0x24);
         save_to_memory(building + BUILDING_OCCUPANCY, get_from_memory::<u32>(building_type + TYPE_FULL_COUNT));
-        for thought_state in [0u32, 1] {
+        for cog_target_tile in [0u32, 1] {
             for abort in [false, true] {
                 for unit in twins.both() {
                     set_offset(unit, tile, QUADRANTS[0]);
                     save_to_memory(unit.0 + unit_offsets::GOAL_ID, 0x40u32);
                     save_to_memory(unit.0 + unit_offsets::NEED_INDEX, 0u8);
-                    save_to_memory(unit.0 + UNIT_THOUGHT_STATE, thought_state);
-                    save_to_memory(unit.0 + GUEST_GAVE_UP, 0u8);
+                    save_to_memory(unit.0 + UNIT_THOUGHT_STATE, cog_target_tile);
+                    save_to_memory(unit.0 + crate::ztguest::guest_offsets::STAND_DOWN, 0u8);
                 }
                 OPEN_SLOT_ANSWER.store(0, Ordering::SeqCst);
                 NEED_OR_FUN_ANSWER.store(1, Ordering::SeqCst);
                 IS_RETURNING.store(0, Ordering::SeqCst);
-                let case = format!("guest full building {building:#x} thought state {thought_state} abort {abort}");
+                let case = format!("guest full building {building:#x} thought state {cog_target_tile} abort {abort}");
                 take_log();
                 let real_value = real_buildings::update_building_tiles(twins.real.0, abort);
                 let real_calls = take_log();
@@ -811,7 +810,7 @@ fn guest_thought_cases(twins: &Twins, buildings: &[(u32, u32)], failures: &mut V
                 compare_log(&case, &real_calls, &port_calls, failures);
                 compare_memory(&case, twins.real, twins.port, failures);
                 let raised_here = port_calls.iter().any(|call| call.starts_with("guestThought 0x2803"));
-                check(failures, &format!("{case} thought raised"), thought_state != 0, raised_here);
+                check(failures, &format!("{case} thought raised"), cog_target_tile != 0, raised_here);
                 raised += u32::from(raised_here);
             }
         }

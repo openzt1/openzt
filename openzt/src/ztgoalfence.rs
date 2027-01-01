@@ -51,8 +51,7 @@ use crate::{
     vanilla_string::{self, VanillaString},
     ztgoalmaint::{
         base, construct_maint_goal, destruct_maint_goal, entity_casts_to, goal_offsets, type_casts_to,
-        unit_set_goal_tile, ENTITY_BS_NAME_54, ENTITY_TYPE_128, MAINT_TARGET_TILE_234, MAINT_TASK_2C0,
-        MAINT_TASK_FAILED_2A4, RVA_GLOBAL_ZTWORLDMGR, RVA_TAG_ZTMAINT, TASK_ASSIGNED_UNIT_8, WORLDMGR_MAP_OFFSET,
+        unit_set_goal_tile, ENTITY_BS_NAME_54, ENTITY_TYPE_128, MAINT_TARGET_TILE_234, RVA_GLOBAL_ZTWORLDMGR, RVA_TAG_ZTMAINT, TASK_ASSIGNED_UNIT_8, WORLDMGR_MAP_OFFSET,
     },
 };
 
@@ -76,13 +75,10 @@ const RVA_TAG_ZTFENCE: u32 = 0x0023_8660;
 
 /// `ZTFence` (entity) fields.
 const FENCE_ROTATION_12C: u32 = 0x12c;
-const FENCE_URGENT_164: u32 = 0x164;
 /// `ZTFenceType` byte that, with a non-electrified fence, makes a repair urgent.
 const FENCE_TYPE_URGENT_198: u32 = 0x198;
 /// Tile edge slots: the fence entities on the four edges at `+0x14 + (direction / 2) * 4`.
 const TILE_EDGE_SLOTS_14: u32 = 0x14;
-/// `ZTMaint` fields.
-const MAINT_PREV_TASK_BIT_298: u32 = 0x298;
 const MAINT_FENCE_DIRECTION_12C: u32 = 0x12c;
 /// `ZTMaintType` value `> 0` makes a repair also cover the two edges either side of the fixed one.
 const MAINT_TYPE_REPAIR_WIDE_1F8: u32 = 0x1f8;
@@ -122,10 +118,10 @@ fn get_deterioration(fence: u32) -> i32 {
 }
 
 fn release_task(maint: u32) {
-    let task = get_from_memory::<u32>(maint + MAINT_TASK_2C0);
+    let task = get_from_memory::<u32>(maint + crate::ztmaint::CURRENT_TASK_OFFSET);
     if task != 0 {
         save_to_memory(task + TASK_ASSIGNED_UNIT_8, 0u32);
-        save_to_memory(maint + MAINT_TASK_2C0, 0u32);
+        save_to_memory(maint + crate::ztmaint::CURRENT_TASK_OFFSET, 0u32);
     }
 }
 
@@ -227,7 +223,7 @@ impl GoToFenceGoal {
                     unsafe { ZTFENCE_GET_MWTILE.hooked()(fence as *const u32, maint as i32) } as u32;
                 let path_tile = if mw_tile != 0 { mw_tile } else { target_tile };
                 if unsafe { BFUNIT_GET_PATH_TILE.hooked()(maint as *const u32, path_tile as *const u32, false) } {
-                    let task = get_from_memory::<u32>(maint + MAINT_TASK_2C0);
+                    let task = get_from_memory::<u32>(maint + crate::ztmaint::CURRENT_TASK_OFFSET);
                     if task != 0 {
                         urgent = get_from_memory::<u8>(task + 0xc);
                     }
@@ -251,7 +247,7 @@ impl GoToFenceGoal {
         }
 
         unit_set_goal_tile(maint, 0, 1);
-        save_to_memory(maint + MAINT_TASK_FAILED_2A4, 1u8);
+        save_to_memory(maint + crate::ztmaint::TASK_FAILED_OFFSET, 1u8);
         self.as_bf_goal().virtual_clear();
         if finish_task {
             unsafe { ZTMAINT_FINISH_TASK.hooked()(maint as *const c_void) };
@@ -278,10 +274,10 @@ impl GoToFenceGoal {
         save_to_memory(urgent, 0u8);
         let mut best_tile: u32 = 0;
         let mut best_distance: i32 = 0x7fff_ffff;
-        let maint_state = get_from_memory::<i32>(maint + MAINT_PREV_TASK_BIT_298);
+        let maint_state = get_from_memory::<i32>(maint + crate::ztmaint::PREVIOUS_TASK_KIND_OFFSET);
 
         for fence in fences {
-            let mut fence_urgent = get_from_memory::<u8>(fence + FENCE_URGENT_164) != 0;
+            let mut fence_urgent = get_from_memory::<u8>(fence + crate::ztfence::BROKEN) != 0;
             let fence_type = get_from_memory::<u32>(fence + ENTITY_TYPE_128);
             // Vanilla reads `+0x198` of the cast result unchecked; a fence whose type is not a fence type reads as 0.
             let mut electrifiable = type_casts_to(fence_type, RVA_TAG_ZTFENCE)
@@ -309,7 +305,7 @@ impl GoToFenceGoal {
                 let across = if rotation == NO_DIRECTION { 0 } else { edge_fence(neighbor, rotation.wrapping_sub(4) & 7) };
                 if across != 0 && is_fence(across) {
                     across_wear = get_deterioration(across);
-                    fence_urgent |= get_from_memory::<u8>(across + FENCE_URGENT_164) != 0;
+                    fence_urgent |= get_from_memory::<u8>(across + crate::ztfence::BROKEN) != 0;
                     let across_type = get_from_memory::<u32>(across + ENTITY_TYPE_128);
                     electrifiable |= get_from_memory::<u8>(across_type + FENCE_TYPE_URGENT_198) != 0
                         && !is_electrified(fence);

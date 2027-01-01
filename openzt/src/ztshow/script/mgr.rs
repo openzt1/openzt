@@ -24,15 +24,47 @@ const RVA_SHOW_SCRIPT_VTABLE: u32 = 0x0023_55e4;
 const RVA_SHOW_SCRIPT_MGR_VTABLE: u32 = 0x0023_0d28;
 /// Node size of the script manager's (empty, vanilla-layout) id map.
 const SCRIPT_MAP_NODE_SIZE: u32 = 0x18;
+/// The script map object inside a `ZTShowScriptMgr`.
+const SCRIPT_MAP: u32 = 0x4;
+
+/// The vanilla layout of a `ZTShowScript`.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct ZTShowScriptLayout {
+    vtable: u32,
+    pub id: u16,
+    _gap_6: [u8; 2],
+    pub unused_8: u32,
+    pub species_type_id: u32,
+    /// The `list<ZTShowScriptItem>` object.
+    pub items: u32,
+    pub _live: crate::util::LiveMemory,
+}
+
+pub(crate) mod script_offsets {
+    use super::ZTShowScriptLayout;
+    use std::mem::offset_of;
+
+    pub const ID: u32 = offset_of!(ZTShowScriptLayout, id) as u32;
+    pub const UNUSED_8: u32 = offset_of!(ZTShowScriptLayout, unused_8) as u32;
+    pub const SPECIES_TYPE_ID: u32 = offset_of!(ZTShowScriptLayout, species_type_id) as u32;
+    pub const ITEMS: u32 = offset_of!(ZTShowScriptLayout, items) as u32;
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTShowScriptLayout>() == 0x14);
+    assert!(script_offsets::ID == 0x4 && script_offsets::UNUSED_8 == 0x8);
+    assert!(script_offsets::SPECIES_TYPE_ID == 0xc && script_offsets::ITEMS == 0x10);
+};
 
 /// Ports `ZTShowScript`'s constructor (`0x0059f837`) over the `0x14`-byte object at `this`: no id, the unit type,
 /// an empty item list, and registration with the show manager when `register` is set and one exists. Items live
 /// in the Rust store, so the list stays empty.
 pub fn construct_script(this: u32, script_type: u32, register: bool) -> u32 {
-    save_to_memory(this + 0x4, 0u16);
-    save_to_memory(this + 0x8, 0xffff_ffffu32);
-    save_to_memory(this + 0xc, script_type);
-    vanilla_list::construct(this + 0x10, WORD_NODE_SIZE);
+    save_to_memory(this + script_offsets::ID, 0u16);
+    save_to_memory(this + script_offsets::UNUSED_8, 0xffff_ffffu32);
+    save_to_memory(this + script_offsets::SPECIES_TYPE_ID, script_type);
+    vanilla_list::construct(this + script_offsets::ITEMS, WORD_NODE_SIZE);
     save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_SCRIPT_VTABLE);
     if register && !globals().ztshowmgr_ptr().is_null() {
         register_script_object(this);
@@ -42,9 +74,9 @@ pub fn construct_script(this: u32, script_type: u32, register: bool) -> u32 {
 
 /// `ZTShowScript::init` (`0x0061c812`, vtable `+0x0`): no id, no show-info id and no unit type. The items stay.
 pub fn init_script(this: u32) -> bool {
-    save_to_memory(this + 0x4, 0u16);
-    save_to_memory(this + 0x8, 0xffff_ffffu32);
-    save_to_memory(this + 0xc, 0u32);
+    save_to_memory(this + script_offsets::ID, 0u16);
+    save_to_memory(this + script_offsets::UNUSED_8, 0xffff_ffffu32);
+    save_to_memory(this + script_offsets::SPECIES_TYPE_ID, 0u32);
     let mut state = STATE.lock().unwrap();
     if let Some(id) = resolve(&state, this)
         && let Some(script) = state.scripts.get_mut(&id)
@@ -62,7 +94,7 @@ pub fn destruct_script(this: u32) -> u32 {
     if !globals().ztshowmgr_ptr().is_null() {
         unregister_script(this);
     }
-    for node in vanilla_list::nodes(get_from_memory(this + 0x10)) {
+    for node in vanilla_list::nodes(get_from_memory(this + script_offsets::ITEMS)) {
         let item = vanilla_list::value(node);
         if item != 0 {
             release_item(item);
@@ -70,7 +102,7 @@ pub fn destruct_script(this: u32) -> u32 {
             save_to_memory(node + vanilla_list::NODE_VALUE_OFFSET, 0u32);
         }
     }
-    vanilla_list::destroy(this + 0x10, WORD_NODE_SIZE);
+    vanilla_list::destroy(this + script_offsets::ITEMS, WORD_NODE_SIZE);
     this
 }
 
@@ -80,9 +112,9 @@ pub fn register_script_object(script: u32) -> u32 {
     if script == 0 {
         return 0;
     }
-    match register_script(script, get_from_memory(script + 0xc)) {
+    match register_script(script, get_from_memory(script + script_offsets::SPECIES_TYPE_ID)) {
         Some(id) => {
-            save_to_memory::<u16>(script + 4, id);
+            save_to_memory::<u16>(script + script_offsets::ID, id);
             1
         }
         None => 0,
@@ -93,7 +125,7 @@ pub fn register_script_object(script: u32) -> u32 {
 /// `this`.
 pub(crate) fn construct_script_mgr(this: u32) -> u32 {
     // The comparator byte is the top byte of `this`, left on vanilla's stack.
-    crate::std_trees::construct_tree24(this + 0x4, (this >> 24) as u8);
+    crate::std_trees::construct_tree24(this + SCRIPT_MAP, (this >> 24) as u8);
     save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_SCRIPT_MGR_VTABLE);
     this
 }
@@ -103,7 +135,7 @@ pub(crate) fn construct_script_mgr(this: u32) -> u32 {
 pub fn destruct_script_mgr(this: u32) {
     save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_SCRIPT_MGR_VTABLE);
     clear_all_scripts();
-    rb_tree_destroy(this + 0x4, SCRIPT_MAP_NODE_SIZE);
+    rb_tree_destroy(this + SCRIPT_MAP, SCRIPT_MAP_NODE_SIZE);
 }
 
 pub(crate) struct ShowScriptMgrState {
@@ -142,7 +174,7 @@ pub fn register_script(ctor_ptr: u32, script_type: u32) -> Option<u16> {
     }
     let mut state = STATE.lock().unwrap();
     let id = next_script_id(&mut state.next_id_counter);
-    state.scripts.insert(id, ShowScriptData { sentinel: 0xffff_ffff, script_type, items: Vec::new() });
+    state.scripts.insert(id, ShowScriptData { unused_8: 0xffff_ffff, script_type, items: Vec::new() });
     state.aliases.insert(ctor_ptr, id);
     Some(id)
 }
@@ -222,7 +254,7 @@ pub fn remove_item(this_ptr: u32, index: u16) -> bool {
 pub fn item_snapshot_by_id(id: u16, index: u16) -> Option<ItemSnapshot> {
     let state = STATE.lock().unwrap();
     let item = state.scripts.get(&id)?.items.get(index as usize)?;
-    Some(ItemSnapshot { id: item.id, item_type: item.sentinel, satisfaction: item.satisfaction, satisfaction_mirror: item.satisfaction_mirror })
+    Some(ItemSnapshot { id: item.id, trick_type: item.trick_type, satisfaction: item.satisfaction, current_satisfaction: item.current_satisfaction })
 }
 
 /// The "return to keeper" trick's id.
@@ -240,13 +272,13 @@ fn recalc_items(items: &mut [ShowScriptItem], keeper_trick: Option<u32>, budget:
         let count = uses.entry(item.id).or_insert(0);
         *count += 1;
         if *count == 1 {
-            item.satisfaction_mirror = item.satisfaction;
+            item.current_satisfaction = item.satisfaction;
         } else if count.is_multiple_of(3) || previous == item.id {
-            item.satisfaction_mirror = item.satisfaction_mirror.wrapping_sub(item.satisfaction_delta);
+            item.current_satisfaction = item.current_satisfaction.wrapping_sub(item.satisfaction_delta);
         }
         previous = item.id;
         complexity = complexity.wrapping_add(item.complexity as i32);
-        total = total.wrapping_add(item.satisfaction_mirror as i32);
+        total = total.wrapping_add(item.current_satisfaction as i32);
         if budget > complexity {
             continue;
         }
@@ -303,7 +335,7 @@ pub fn add_item(this_ptr: u32, item: &ZTShowScriptItemRaw) -> u32 {
     let mut state = STATE.lock().unwrap();
     if let Some(id) = resolve(&state, this_ptr)
         && let Some(script) = state.scripts.get_mut(&id)
-        && item.item_type == script.script_type
+        && item.species_type_id == script.script_type
     {
         script.items.push(item.to_owned_item());
     }

@@ -121,10 +121,6 @@ mod entity_offsets {
     pub const TYPE_FIELD_1F8: u32 = 0x1f8;
     /// A byte of the animal type `eval04`'s last case compares.
     pub const TYPE_BYTE_54: u32 = 0x54;
-    /// Bytes of the animal entity `eval04` sums.
-    pub const ANIMAL_BYTE_394: u32 = 0x394;
-    pub const ANIMAL_BYTE_395: u32 = 0x395;
-    pub const ANIMAL_BYTE_3A3: u32 = 0x3a3;
     /// An entity type's "is available" byte (`eval08`), and `BFWorldMgr`'s `getType` slot.
     pub const TYPE_AVAILABLE: u32 = 0xcc;
     pub const WORLD_GET_TYPE_SLOT: u32 = 0xc;
@@ -329,15 +325,15 @@ pub(crate) fn eval04(goal: u32) -> i32 {
             7 => (family == arga && field_1f0 == argb) as i32,
             8 => (genus == arga && field_1f0 == argb) as i32,
             9 => (field_1f0 == arga && field_1f4 == argb) as i32,
-            10 => get_from_memory::<u8>(animal + ANIMAL_BYTE_394) as i32,
-            11 => (flag(ANIMAL_BYTE_394) && family == arga) as i32,
-            12 => (flag(ANIMAL_BYTE_394) && genus == arga) as i32,
-            13 => get_from_memory::<u8>(animal + ANIMAL_BYTE_395) as i32,
-            14 => (flag(ANIMAL_BYTE_395) && family == arga) as i32,
-            15 => (flag(ANIMAL_BYTE_395) && genus == arga) as i32,
-            16 => get_from_memory::<u8>(animal + ANIMAL_BYTE_3A3) as i32,
-            17 => (flag(ANIMAL_BYTE_3A3) && family == arga) as i32,
-            18 => (flag(ANIMAL_BYTE_3A3) && genus == arga) as i32,
+            10 => get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::BOXED) as i32,
+            11 => (flag(crate::ztanimal::animal_offsets::BOXED) && family == arga) as i32,
+            12 => (flag(crate::ztanimal::animal_offsets::BOXED) && genus == arga) as i32,
+            13 => get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::EGG) as i32,
+            14 => (flag(crate::ztanimal::animal_offsets::EGG) && family == arga) as i32,
+            15 => (flag(crate::ztanimal::animal_offsets::EGG) && genus == arga) as i32,
+            16 => get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::ESCAPED) as i32,
+            17 => (flag(crate::ztanimal::animal_offsets::ESCAPED) && family == arga) as i32,
+            18 => (flag(crate::ztanimal::animal_offsets::ESCAPED) && genus == arga) as i32,
             19 => (get_from_memory::<u8>(animal_type + TYPE_BYTE_54) as i32 == arga) as i32,
             _ => 0,
         };

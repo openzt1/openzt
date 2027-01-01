@@ -144,7 +144,7 @@ pub(crate) fn run_ztanimal_lifecycle_live_test(failure_log: &mut Option<std::fs:
                     for offset in [0x3a2u32, 0x39f, 0x3a0, 0x3a1, 0x3a4, 0x3a5, 0x24c, 0x3a7, 0x3aa] {
                         save_to_memory(animal.0 + offset, (local.next() & 0x7f) as u8 | 1);
                     }
-                    save_to_memory(animal.0 + animal_offsets::PREY_ID, local.next());
+                    save_to_memory(animal.0 + animal_offsets::TARGET_UNIT_ID, local.next());
                     save_to_memory(animal.0 + 0x22c, local.next());
                 };
                 poles(
@@ -166,7 +166,7 @@ pub(crate) fn run_ztanimal_lifecycle_live_test(failure_log: &mut Option<std::fs:
         poles(
             ty,
             "clearStateVariables",
-            &|animal| save_to_memory(animal.0 + animal_offsets::PREY_ID, seed),
+            &|animal| save_to_memory(animal.0 + animal_offsets::TARGET_UNIT_ID, seed),
             &|animal, pole| unsafe {
                 match pole {
                     0 => real::clear_state_variables(animal.0),

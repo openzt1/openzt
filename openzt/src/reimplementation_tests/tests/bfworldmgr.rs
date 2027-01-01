@@ -6388,7 +6388,7 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
 
     const FUZZ_CASE_CAP: usize = 200;
     const DEFAULT_FUZZ_SEED: u64 = 0x5A54_BF08_0000_0001;
-    const WORLD_SAVE_TAG_RVA: u32 = 0x0023_8738;
+    const ENTITY_ID_COUNTER_RVA: u32 = 0x0023_8738;
     const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x0023_8ff8;
     const ZTSCENARIOMGR_VTABLE_LOAD: u32 = 0x28;
     const ZTHABITATMGR_MAP_SIZE_X_OFFSET: u32 = 0x08;
@@ -6503,7 +6503,7 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
     let megatile_mgr = globals().ztmegatilemgr_ptr() as *const u32;
     let scen_mgr: u32 = get_from_memory(static_addr(GLOBAL_ZTSCENARIOMGR_RVA));
     let loading_flag = static_addr(LOADING_FLAG_RVA) as *mut u8;
-    let saved_tag: u32 = get_from_memory(static_addr(WORLD_SAVE_TAG_RVA));
+    let saved_tag: u32 = get_from_memory(static_addr(ENTITY_ID_COUNTER_RVA));
 
     // Helper: cheaply reset BFWorldMgr + BFMap + ZTHabitatMgr + ZTMegaTileMgr + ZTScenarioMgr +
     // counter map to a clean pre-BFWorldMgr::load state matching ZTWorldMgr::load's setup.
@@ -6543,7 +6543,7 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
         // Clear both counter maps and pin deterministic globals.
         counter_map::clear_rust_store();
         counter_map::clear_vanilla_map();
-        save_to_memory(static_addr(WORLD_SAVE_TAG_RVA), saved_tag);
+        save_to_memory(static_addr(ENTITY_ID_COUNTER_RVA), saved_tag);
         save_to_memory(static_addr(GAME_RNG_RVA), baseline.load_rng_seed);
     };
 
@@ -6696,7 +6696,7 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
 
     if trace_cases {
         let max_ent_id = baseline.digest.entities.iter().map(|e| e.id).max().unwrap_or(0);
-        let post_tag: u32 = get_from_memory(static_addr(WORLD_SAVE_TAG_RVA));
+        let post_tag: u32 = get_from_memory(static_addr(ENTITY_ID_COUNTER_RVA));
         if let Some(log_file) = failure_log.as_mut() {
             use std::io::Write;
             let _ = writeln!(

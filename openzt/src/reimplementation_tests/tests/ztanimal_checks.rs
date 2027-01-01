@@ -180,7 +180,7 @@ pub(crate) fn run_ztanimal_checks_live_test(failure_log: &mut Option<std::fs::Fi
                             for timer in [-1i32, 0, 1, 2] {
                                 let prepare = |animal: ZTAnimal| {
                                     HABITAT.store(habitat, Ordering::SeqCst);
-                                    save_to_memory(animal.0 + animal_offsets::NOT_SELECTABLE, not_selectable);
+                                    save_to_memory(animal.0 + animal_offsets::DYING, not_selectable);
                                     save_to_memory(animal.0 + animal_offsets::HEALTH, health);
                                     save_to_memory(animal.0 + animal_offsets::EGG, egg);
                                     save_to_memory(animal.0 + 0x398, timer);
@@ -1018,7 +1018,7 @@ pub(crate) fn run_ztanimal_conditionals_live_test(failure_log: &mut Option<std::
                 save_to_memory(animal.0 + 0x398, 1_000_000i32);
                 save_to_memory(animal.0 + animal_offsets::BOXED, boxed as u8);
                 save_to_memory(animal.0 + animal_offsets::EGG, egg as u8);
-                save_to_memory(animal.0 + animal_offsets::NOT_SELECTABLE, not_selectable as u8);
+                save_to_memory(animal.0 + animal_offsets::DYING, not_selectable as u8);
                 save_to_memory(animal.0 + 0x39c, keeper_visit as u8);
                 save_to_memory(animal.0 + 0x39d, death_arrived as u8);
                 save_to_memory(animal.0 + 0x3a9, 0u8);

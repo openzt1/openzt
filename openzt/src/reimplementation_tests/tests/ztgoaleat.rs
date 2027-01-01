@@ -47,15 +47,7 @@ const ENTITY_TYPE: u32 = 0x128;
 const UNIT_TARGET_LIST: u32 = 0x154;
 const UNIT_BUILDING_SUB_POS: u32 = 0x214;
 const UNIT_NEED_INDEX: u32 = 0x24e;
-const GUEST_FIELD_2AC: u32 = 0x2ac;
 const GUEST_TYPE_FIELD_2AC: u32 = 0x2ac;
-const GUEST_FLAG_33E: u32 = 0x33e;
-const GUEST_FLAG_33F: u32 = 0x33f;
-const ANIMAL_STATE_380: u32 = 0x380;
-const ANIMAL_DRINK_TILE_38C: u32 = 0x38c;
-const ANIMAL_FLAG_3A1: u32 = 0x3a1;
-const ANIMAL_FLAG_3A2: u32 = 0x3a2;
-const ANIMAL_FLAG_3A3: u32 = 0x3a3;
 
 const TILE_GRID_POS: u32 = 0x34;
 const TILE_WATER_FLAGS: u32 = 0x83;
@@ -688,7 +680,7 @@ pub(crate) fn run_ztgoaleat_live_test(failure_log: &mut Option<std::fs::File>) -
         let snap = |f: &Fixture| {
             (
                 get_from_memory::<u8>(f.unit_addr() + UNIT_NEED_INDEX),
-                get_from_memory::<u8>(f.unit_addr() + GUEST_FLAG_33F),
+                get_from_memory::<u8>(f.unit_addr() + crate::ztguest::guest_offsets::JUST_ATE),
             )
         };
         if rc != pc || snap(&real_f) != snap(&port_f) {
@@ -774,8 +766,8 @@ pub(crate) fn run_ztgoaleatingstanding_live_test(failure_log: &mut Option<std::f
     ] {
         let real_f = Fixture::new(EatGoalClass::EatingStanding, false);
         let port_f = Fixture::new(EatGoalClass::EatingStanding, false);
-        save_to_memory(real_f.unit_addr() + GUEST_FIELD_2AC, 100i32);
-        save_to_memory(port_f.unit_addr() + GUEST_FIELD_2AC, 100i32);
+        save_to_memory(real_f.unit_addr() + crate::ztguest::guest_offsets::HAPPINESS_DELTA, 100i32);
+        save_to_memory(port_f.unit_addr() + crate::ztguest::guest_offsets::HAPPINESS_DELTA, 100i32);
         save_to_memory(real_f.unit_type_addr() + GUEST_TYPE_FIELD_2AC, 25i32);
         save_to_memory(port_f.unit_type_addr() + GUEST_TYPE_FIELD_2AC, 25i32);
 
@@ -794,8 +786,8 @@ pub(crate) fn run_ztgoaleatingstanding_live_test(failure_log: &mut Option<std::f
         let pr = port_f.goal.eating_standing_init();
         let pc = take_calls();
 
-        let rv: i32 = get_from_memory(real_f.unit_addr() + GUEST_FIELD_2AC);
-        let pv: i32 = get_from_memory(port_f.unit_addr() + GUEST_FIELD_2AC);
+        let rv: i32 = get_from_memory(real_f.unit_addr() + crate::ztguest::guest_offsets::HAPPINESS_DELTA);
+        let pv: i32 = get_from_memory(port_f.unit_addr() + crate::ztguest::guest_offsets::HAPPINESS_DELTA);
         if rr != pr || rc != pc || rv != pv {
             failures.push(format!(
                 "init {label}: ret real={rr} port={pr}; calls real={rc:?} port={pc:?}; +0x2ac real={rv} port={pv}"
@@ -838,8 +830,8 @@ pub(crate) fn run_ztgoaleatingstanding_live_test(failure_log: &mut Option<std::f
         drop(reset_fake());
         port_f.goal.eating_standing_complete();
         let pc = take_calls();
-        let rf: u8 = get_from_memory(real_f.unit_addr() + GUEST_FLAG_33E);
-        let pf: u8 = get_from_memory(port_f.unit_addr() + GUEST_FLAG_33E);
+        let rf: u8 = get_from_memory(real_f.unit_addr() + crate::ztguest::guest_offsets::STAND_DOWN);
+        let pf: u8 = get_from_memory(port_f.unit_addr() + crate::ztguest::guest_offsets::STAND_DOWN);
         if rc != pc || rf != pf || pf != 1 {
             failures.push(format!("complete: calls real={rc:?} port={pc:?}; +0x33e real={rf} port={pf}"));
         }
@@ -888,8 +880,8 @@ pub(crate) fn run_ztgoaldrinkwater_live_test(failure_log: &mut Option<std::fs::F
     ] {
         let real_f = Fixture::new(EatGoalClass::DrinkWater, false);
         let port_f = Fixture::new(EatGoalClass::DrinkWater, false);
-        save_to_memory(real_f.unit_addr() + ANIMAL_FLAG_3A1, 1u8);
-        save_to_memory(port_f.unit_addr() + ANIMAL_FLAG_3A1, 1u8);
+        save_to_memory(real_f.unit_addr() + crate::ztanimal::animal_offsets::WANTS_WATER, 1u8);
+        save_to_memory(port_f.unit_addr() + crate::ztanimal::animal_offsets::WANTS_WATER, 1u8);
 
         let setup = || {
             let mut g = reset_fake();
@@ -909,8 +901,8 @@ pub(crate) fn run_ztgoaldrinkwater_live_test(failure_log: &mut Option<std::fs::F
 
         let snap = |f: &Fixture| {
             (
-                get_from_memory::<u32>(f.unit_addr() + ANIMAL_DRINK_TILE_38C),
-                get_from_memory::<u8>(f.unit_addr() + ANIMAL_FLAG_3A1),
+                get_from_memory::<u32>(f.unit_addr() + crate::ztanimal::animal_offsets::EAT_CONTEXT),
+                get_from_memory::<u8>(f.unit_addr() + crate::ztanimal::animal_offsets::WANTS_WATER),
             )
         };
         if rc != pc || snap(&real_f) != snap(&port_f) {
@@ -1052,9 +1044,9 @@ pub(crate) fn run_ztgoaldrinkwater_live_test(failure_log: &mut Option<std::fs::F
         let mut real_f = Fixture::new(EatGoalClass::DrinkWater, false);
         let mut port_f = Fixture::new(EatGoalClass::DrinkWater, false);
         for f in [&mut real_f, &mut port_f] {
-            save_to_memory(f.unit_addr() + ANIMAL_FLAG_3A2, c.flag_3a2);
-            save_to_memory(f.unit_addr() + ANIMAL_FLAG_3A3, c.flag_3a3);
-            save_to_memory(f.unit_addr() + ANIMAL_STATE_380, c.state_380);
+            save_to_memory(f.unit_addr() + crate::ztanimal::animal_offsets::DRINKING, c.flag_3a2);
+            save_to_memory(f.unit_addr() + crate::ztanimal::animal_offsets::ESCAPED, c.flag_3a3);
+            save_to_memory(f.unit_addr() + crate::ztanimal::animal_offsets::ACTIVITY_MODE, c.state_380);
             f.set_bs(c.bs);
             f.set_queued_bs(c.queued_bs);
         }
@@ -1072,7 +1064,7 @@ pub(crate) fn run_ztgoaldrinkwater_live_test(failure_log: &mut Option<std::fs::F
         port_f.goal.drink_water_complete();
         let pc = take_calls();
 
-        let snap = |f: &Fixture| (get_from_memory::<u8>(f.unit_addr() + ANIMAL_FLAG_3A2), f.queued_bs_bytes());
+        let snap = |f: &Fixture| (get_from_memory::<u8>(f.unit_addr() + crate::ztanimal::animal_offsets::DRINKING), f.queued_bs_bytes());
         if rc != pc || snap(&real_f) != snap(&port_f) {
             failures.push(format!(
                 "complete {}: calls real={rc:?} port={pc:?}; state real={:?} port={:?}",

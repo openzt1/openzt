@@ -46,9 +46,7 @@ const TARGET_TILE: u32 = 0x234;
 const PREDATOR_CHECK: u32 = 0x24c;
 const SHOW_ID: u32 = 0x254;
 const COUNTDOWN: u32 = 0x28c;
-const ESCAPED_ANIMAL: u32 = 0x290;
 const BEHAVIOR_NAME: u32 = 0x54;
-const ANIMAL_CARE_FLAG: u32 = 0x395;
 const TILE_FLAGS_85: u32 = 0x85;
 
 const ANIMAL_TAG_RVA: u32 = 0x0023_8690;
@@ -194,7 +192,7 @@ fn compare_goal_texts(staff: &Staff, failures: &mut Vec<String>) -> String {
     };
     for &goal in &goals {
         for id in ids {
-            case(format!("ZTHelicopter goal {goal:#x} animal {id}"), poles!(HELICOPTER_GOAL_TEXT), staff.helicopter, vec![(GOAL, goal), (ESCAPED_ANIMAL, id)], 1);
+            case(format!("ZTHelicopter goal {goal:#x} animal {id}"), poles!(HELICOPTER_GOAL_TEXT), staff.helicopter, vec![(GOAL, goal), (crate::ztstaff::staff_offsets::ESCAPED_ANIMAL, id)], 1);
         }
     }
     for state in 0..=0x1cu32 {
@@ -207,7 +205,7 @@ fn compare_goal_texts(staff: &Staff, failures: &mut Vec<String>) -> String {
             }
             for id in ids {
                 let mut writes = writes.clone();
-                writes.extend([(COG_TARGET_ID, id), (ESCAPED_ANIMAL, id)]);
+                writes.extend([(COG_TARGET_ID, id), (crate::ztstaff::staff_offsets::ESCAPED_ANIMAL, id)]);
                 case(format!("ZTKeeper goal {goal:#x} state {state:#x} target {id}"), poles!(KEEPER_GOAL_TEXT), staff.keeper, writes, 1);
             }
         }
@@ -310,10 +308,10 @@ fn compare_goal_texts(staff: &Staff, failures: &mut Vec<String>) -> String {
         lock_show_store().registered_shows.insert(id, show.as_ptr() as u32);
     }
     let flags = [0u8, 1];
-    let saved_flag: u8 = get_from_memory(animal + ANIMAL_CARE_FLAG);
+    let saved_flag: u8 = get_from_memory(animal + crate::ztanimal::animal_offsets::EGG);
     let (mut compared, mut texts) = (0, std::collections::BTreeSet::new());
     for flag in flags {
-        save_to_memory(animal + ANIMAL_CARE_FLAG, flag);
+        save_to_memory(animal + crate::ztanimal::animal_offsets::EGG, flag);
         let real: Vec<Text> = with_ports_off(PORTS, || cases.iter().map(|case| case.run(case.real)).collect());
         for (case, real) in cases.iter().zip(real) {
             let port = case.run(case.port);
@@ -325,7 +323,7 @@ fn compare_goal_texts(staff: &Staff, failures: &mut Vec<String>) -> String {
             }
         }
     }
-    save_to_memory(animal + ANIMAL_CARE_FLAG, saved_flag);
+    save_to_memory(animal + crate::ztanimal::animal_offsets::EGG, saved_flag);
     for id in show_cases {
         lock_show_store().registered_shows.remove(&id);
     }

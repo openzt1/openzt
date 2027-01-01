@@ -166,14 +166,7 @@ const UNIT_STOP_EVERYTHING_SLOT: u32 = 0x198;
 const UNIT_SET_SPEED_SLOT: u32 = 0x1c0;
 const ANIMAL_GET_HABITAT_SLOT: u32 = 0x24c;
 const WORLD_FIND_TYPES_SLOT: u32 = 0x14;
-const GUEST_ZETA_FLAG_A: u32 = 0x320;
-const GUEST_ZETA_FLAG_B: u32 = 0x324;
-const GUEST_SCARED_FLAG: u32 = 0x336;
-const GUEST_HITCHCOCK_FLAG: u32 = 0x33b;
-const GUEST_CHEAT_BITS: u32 = 0x340;
 const UNIT_SPEED: u32 = 0x1f8;
-const FENCE_STRENGTH: u32 = 0x160;
-const FENCE_BROKEN: u32 = 0x164;
 const FENCE_TYPE_MAX_STRENGTH: u32 = 0x170;
 const BUILDING_TYPE_RUBBLABLE: u32 = 0x59;
 const ENTITY_TYPE_FAMILY_ID: u32 = 0x54;
@@ -186,7 +179,6 @@ const ENTITY_TYPE: u32 = 0x128;
 /// An entity's `vector<uint8_t>` of chosen colour replacements.
 const COLOURS_BEGIN: u32 = 0xfc;
 const COLOURS_END: u32 = 0x100;
-const GUEST_ALTERNATE: u32 = 0x320;
 const BUILDING_RECOLOURABLE: u32 = 0x5a;
 const COLOUR_SETS_BEGIN: u32 = 0x28;
 const COLOUR_SETS_END: u32 = 0x2c;
@@ -299,7 +291,7 @@ pub(crate) fn set_all_guest_colors(first: u8, second: u8, alternate: u8) {
         if colour_count(entity) > 0 {
             set_colour(entity, 0, first);
         }
-        let second = if get_from_memory::<u32>(entity + GUEST_ALTERNATE) == 0 { second } else { alternate };
+        let second = if get_from_memory::<u32>(entity + crate::ztguest::guest_offsets::FEMALE) == 0 { second } else { alternate };
         if colour_count(entity) > 1 {
             set_colour(entity, 1, second);
         }
@@ -549,7 +541,7 @@ pub(crate) fn colloseum() {
 pub(crate) fn hitchcock() {
     for_each_entity(|entity| {
         if is_cast_class(get_from_memory(entity + ENTITY_TYPE), GUEST_TAG_RVA) {
-            save_to_memory(entity + GUEST_HITCHCOCK_FLAG, 1u8);
+            save_to_memory(entity + crate::ztguest::guest_offsets::SCREAMING, 1u8);
         }
     });
     for _ in 0..HITCHCOCK_WAVE_COUNT {
@@ -585,9 +577,9 @@ fn fix_all_fences() {
         if !is_cast_class(entity_type, FENCE_TAG_RVA) {
             return;
         }
-        let broken = get_from_memory::<u8>(entity + FENCE_BROKEN) != 0;
+        let broken = get_from_memory::<u8>(entity + crate::ztfence::BROKEN) != 0;
         if !broken {
-            let strength: i32 = get_from_memory(entity + FENCE_STRENGTH);
+            let strength: i32 = get_from_memory(entity + crate::ztfence::CONDITION);
             let max_strength: i32 = get_from_memory(entity_type + FENCE_TYPE_MAX_STRENGTH);
             if strength > max_strength {
                 return;
@@ -603,8 +595,8 @@ fn zeta_psi() {
     for_each_entity(|entity| {
         let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
         if !is_cast_class(entity_type, GUEST_TAG_RVA)
-            || get_from_memory::<u32>(entity + GUEST_ZETA_FLAG_A) != 0
-            || get_from_memory::<u32>(entity + GUEST_ZETA_FLAG_B) != 0
+            || get_from_memory::<u32>(entity + crate::ztguest::guest_offsets::FEMALE) != 0
+            || get_from_memory::<u32>(entity + crate::ztguest::guest_offsets::CHILD) != 0
         {
             return;
         }
@@ -617,7 +609,7 @@ fn zeta_psi() {
         if !ZTUnit(entity).has_building_use_goal() {
             let stop = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32, u32)>(entity, UNIT_STOP_EVERYTHING_SLOT) };
             unsafe { stop(entity, 1, 0, 1) };
-            save_to_memory(entity + GUEST_SCARED_FLAG, 1u8);
+            save_to_memory(entity + crate::ztguest::guest_offsets::SMELL_NOTICED, 1u8);
             let reset = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(entity, ENTITY_VTABLE_RESET_SLOT) };
             unsafe { reset(entity) };
         }
@@ -693,8 +685,8 @@ fn add_donation(game_mgr_ptr: u32, amount: f32) {
 }
 
 fn set_guest_cheat_bit(entity: u32, bit: u8) {
-    let bits: u8 = get_from_memory(entity + GUEST_CHEAT_BITS);
-    save_to_memory(entity + GUEST_CHEAT_BITS, bits | bit);
+    let bits: u8 = get_from_memory(entity + crate::ztguest::guest_offsets::CHEAT_BITS);
+    save_to_memory(entity + crate::ztguest::guest_offsets::CHEAT_BITS, bits | bit);
 }
 
 /// `ZTCheat::renameEntity` (`0x0044940b`): runs any hardcoded entity-rename cheat matching `entity` and `new_name`,

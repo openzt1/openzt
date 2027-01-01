@@ -82,8 +82,6 @@ const TYPE_FULL_COUNT: u32 = offset_of!(ZTBuildingType, i_capacity) as u32;
 const ENTITY_POS: u32 = 0x114;
 const TYPE_NAME_BEGIN: u32 = 0xa4;
 const TYPE_NAME_END: u32 = 0xa8;
-/// `ZTGuest` byte `updateBuildingTiles` sets when a guest that is not returning gives up on the building.
-const GUEST_GAVE_UP: u32 = 0x33e;
 
 /// The "building" need's name object.
 fn building_need_name() -> u32 {
@@ -337,7 +335,7 @@ impl ZTUnit {
             let handle = ZTBuilding(building);
             let building_type = handle.entity_type();
             if handle.slot_count() > 0 && building_type != 0 && handle.occupancy() >= get_from_memory::<i32>(building_type + TYPE_FULL_COUNT) {
-                if unsafe { entity_type_matches(self.0, GUEST_TAG_RVA) } && self.read::<u32>(unit_offsets::THOUGHT_STATE) != 0 {
+                if unsafe { entity_type_matches(self.0, GUEST_TAG_RVA) } && self.read::<u32>(unit_offsets::COG_TARGET_TILE) != 0 {
                     unsafe { F_GUEST_THOUGHT.hooked()(self.0 as *const u32, THOUGHT_BUILDING_FULL, building as *const i32, std::ptr::null()) };
                 }
             }
@@ -385,7 +383,7 @@ impl ZTUnit {
             return self.update_building_tiles_tail(abort, false, building);
         }
         for (index, value) in building_pos.into_iter().enumerate() {
-            self.write(unit_offsets::POSITION_B + index as u32 * 4, value);
+            self.write(unit_offsets::UNKNOWN_220 + index as u32 * 4, value);
         }
         true
     }
@@ -401,7 +399,7 @@ impl ZTUnit {
         if call_slot_0(self.0, slots::IS_RETURNING) & 0xff == 0 {
             call_slot_0(self.0, goal_slots::CLEAR_GOAL);
             if unsafe { entity_type_matches(self.0, GUEST_TAG_RVA) } {
-                self.write(GUEST_GAVE_UP, 1u8);
+                self.write(crate::ztguest::guest_offsets::STAND_DOWN, 1u8);
             }
             return started;
         }

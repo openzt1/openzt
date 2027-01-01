@@ -27,7 +27,6 @@ const POSITION: u32 = 0x114;
 const DESTINATION: u32 = 0x1dc;
 const BS_NAME_BEGIN: u32 = 0x54;
 const BS_NAME_END: u32 = 0x58;
-const ESCAPED_ANIMAL: u32 = 0x290;
 const GOAL_VTABLE_SLOTS: usize = 34;
 const HELICOPTER_VTABLE_SLOTS: usize = 0x330 / 4 + 1;
 
@@ -335,7 +334,7 @@ pub(crate) fn run_ztgoalheli_behavior_live_test(failure_log: &mut Option<std::fs
         }
         for found in [0u32, 1] {
             FOUND_ESCAPED.store(found, Ordering::SeqCst);
-            set_both(rig.helis, ESCAPED_ANIMAL, 0x1234u32);
+            set_both(rig.helis, crate::ztstaff::staff_offsets::ESCAPED_ANIMAL, 0x1234u32);
             rig.compare(&format!("Return decide found {found}"), |goal| live_support::real_return::decide(goal.0), |goal| goal.return_decide(), &mut failures);
         }
         rig.compare("Return complete", |goal| live_support::real_return::complete(goal.0), |goal| goal.return_complete(), &mut failures);
@@ -407,7 +406,7 @@ pub(crate) fn run_ztgoalheli_init_live_test(failure_log: &mut Option<std::fs::Fi
         if class == HeliGoalClass::Exit {
             // complete: the helicopter leaves the building and the goal moves on to the rescue goal.
             set_both(rig.helis, heli_offsets::HELIBASE, id);
-            set_both(rig.helis, ESCAPED_ANIMAL, 0x4321u32);
+            set_both(rig.helis, crate::ztstaff::staff_offsets::ESCAPED_ANIMAL, 0x4321u32);
             for heli in [rig.helis.0, rig.helis.1] {
                 crate::ztbuilding::ZTBuilding(building).add_user(heli.0, 0);
             }

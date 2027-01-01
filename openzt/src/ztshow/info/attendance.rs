@@ -1,22 +1,25 @@
+use crate::ztshow::layout::info_offsets;
+use crate::ztshow::layout::show_offsets;
+use crate::ztshow::layout::species_offsets;
 use crate::{
     globals::globals,
     util::{ftol_low32, get_from_memory, save_to_memory},
 };
 
-use super::pending_scripts::{collect_pending_script_nodes, find_or_insert_pending_script_node};
+use super::species_records::{collect_species_nodes, find_or_insert_species_node};
 
 const FILETIME_TICKS_PER_DAY: u64 = 864_000_000_000;
 
 /// `ZTShowInfo::setAdmission` (`0x0046ec56`): sets the per-species admission price at `node+0x24`.
 pub fn set_admission(this: u32, price: f32, unit_type_id: u32) {
-    let (node, _was_inserted) = find_or_insert_pending_script_node(this, unit_type_id);
-    save_to_memory(node + 0x24, price);
+    let (node, _was_inserted) = find_or_insert_species_node(this, unit_type_id);
+    save_to_memory(node + species_offsets::TICKET_PRICE, price);
 }
 
 /// `ZTShowInfo::getAdmission` (`0x00474f67`): returns the per-species admission price at `node+0x24`.
 pub fn get_admission(this: u32, unit_type_id: u32) -> f32 {
-    let (node, _was_inserted) = find_or_insert_pending_script_node(this, unit_type_id);
-    get_from_memory::<f32>(node + 0x24)
+    let (node, _was_inserted) = find_or_insert_species_node(this, unit_type_id);
+    get_from_memory::<f32>(node + species_offsets::TICKET_PRICE)
 }
 
 /// `ZTShowInfo::getMonthsOperating` (`0x00474d1f`): months elapsed since the current species' `ZTShowUnitTypeInfo`
@@ -24,9 +27,9 @@ pub fn get_admission(this: u32, unit_type_id: u32) -> f32 {
 /// clamped to at least `1`.
 pub fn get_months_operating(this: u32) -> i32 {
     let now_ticks = globals().ztgamemgr().get_date();
-    let unit_type_id = get_from_memory::<u32>(this + 0xc);
-    let (node, _was_inserted) = find_or_insert_pending_script_node(this, unit_type_id);
-    let start_lo = get_from_memory::<u32>(node + 0x40);
+    let unit_type_id = get_from_memory::<u32>(this + info_offsets::SHOW + show_offsets::SPECIES_TYPE_ID);
+    let (node, _was_inserted) = find_or_insert_species_node(this, unit_type_id);
+    let start_lo = get_from_memory::<u32>(node + species_offsets::FIRST_SCRIPT_DATE);
     let start_hi = get_from_memory::<u32>(node + 0x44);
     let start_ticks = ((start_hi as u64) << 32) | (start_lo as u64);
     let days = (now_ticks.wrapping_sub(start_ticks) / FILETIME_TICKS_PER_DAY) as u32 as i32;
@@ -37,43 +40,43 @@ pub fn get_months_operating(this: u32) -> i32 {
 /// `ZTShowInfo::getAverageReceipts` (`0x00474e4a`): total receipts (`this+0x9c`) divided by months operating.
 pub fn get_average_receipts(this: u32) -> f32 {
     let months = get_months_operating(this);
-    get_from_memory::<f32>(this + 0x9c) / (months as f32)
+    get_from_memory::<f32>(this + info_offsets::TOTAL_RECEIPTS) / (months as f32)
 }
 
 /// `ZTShowInfo::getAverageAttendance` (`0x00474e76`): total attendance (`this+0x84`) divided by months operating.
 pub fn get_average_attendance(this: u32) -> i32 {
     let months = get_months_operating(this);
-    get_from_memory::<i32>(this + 0x84) / months
+    get_from_memory::<i32>(this + info_offsets::TOTAL_ATTENDANCE) / months
 }
 
 /// `ZTShowInfo::getAverageUpkeep` (`0x00474ea0`): total upkeep (`this+0x90`) divided by months operating.
 pub fn get_average_upkeep(this: u32) -> f32 {
     let months = get_months_operating(this);
-    get_from_memory::<f32>(this + 0x90) / (months as f32)
+    get_from_memory::<f32>(this + info_offsets::TOTAL_UPKEEP) / (months as f32)
 }
 
 pub fn increment_attendance(this: u32, amount: i32) {
-    let (node, _was_inserted) = find_or_insert_pending_script_node(this, get_from_memory::<u32>(this + 0xc));
-    save_to_memory(node + 0x34, get_from_memory::<i32>(node + 0x34).wrapping_add(amount));
-    save_to_memory(node + 0x3c, get_from_memory::<i32>(node + 0x3c).wrapping_add(amount));
-    save_to_memory(this + 0x7c, get_from_memory::<i32>(this + 0x7c).wrapping_add(amount));
-    save_to_memory(this + 0x84, get_from_memory::<i32>(this + 0x84).wrapping_add(amount));
+    let (node, _was_inserted) = find_or_insert_species_node(this, get_from_memory::<u32>(this + info_offsets::SHOW + show_offsets::SPECIES_TYPE_ID));
+    save_to_memory(node + species_offsets::ATTENDANCE_THIS_MONTH, get_from_memory::<i32>(node + species_offsets::ATTENDANCE_THIS_MONTH).wrapping_add(amount));
+    save_to_memory(node + species_offsets::TOTAL_ATTENDANCE, get_from_memory::<i32>(node + species_offsets::TOTAL_ATTENDANCE).wrapping_add(amount));
+    save_to_memory(this + info_offsets::ATTENDANCE_THIS_MONTH, get_from_memory::<i32>(this + info_offsets::ATTENDANCE_THIS_MONTH).wrapping_add(amount));
+    save_to_memory(this + info_offsets::TOTAL_ATTENDANCE, get_from_memory::<i32>(this + info_offsets::TOTAL_ATTENDANCE).wrapping_add(amount));
 }
 
 pub fn increment_receipts(this: u32, amount: f32) {
-    let (node, _was_inserted) = find_or_insert_pending_script_node(this, get_from_memory::<u32>(this + 0xc));
-    save_to_memory(node + 0x28, get_from_memory::<f32>(node + 0x28) + amount);
-    save_to_memory(node + 0x30, get_from_memory::<f32>(node + 0x30) + amount);
-    save_to_memory(this + 0x94, get_from_memory::<f32>(this + 0x94) + amount);
-    save_to_memory(this + 0x9c, get_from_memory::<f32>(this + 0x9c) + amount);
+    let (node, _was_inserted) = find_or_insert_species_node(this, get_from_memory::<u32>(this + info_offsets::SHOW + show_offsets::SPECIES_TYPE_ID));
+    save_to_memory(node + species_offsets::RECEIPTS_THIS_MONTH, get_from_memory::<f32>(node + species_offsets::RECEIPTS_THIS_MONTH) + amount);
+    save_to_memory(node + species_offsets::TOTAL_RECEIPTS, get_from_memory::<f32>(node + species_offsets::TOTAL_RECEIPTS) + amount);
+    save_to_memory(this + info_offsets::RECEIPTS_THIS_MONTH, get_from_memory::<f32>(this + info_offsets::RECEIPTS_THIS_MONTH) + amount);
+    save_to_memory(this + info_offsets::TOTAL_RECEIPTS, get_from_memory::<f32>(this + info_offsets::TOTAL_RECEIPTS) + amount);
 }
 
 /// `ZTShowInfo::calculateAllFromTypes` (`0x0048a1d7`): rebuilds the instance totals as the sums of the per-unit-type
 /// records, added in ascending key order.
 pub fn calculate_all_from_types(this: u32) {
-    let header = get_from_memory::<u32>(this + 0x44);
+    let header = get_from_memory::<u32>(this + info_offsets::SPECIES_MAP);
     let mut nodes = Vec::new();
-    collect_pending_script_nodes(get_from_memory::<u32>(header + 4), &mut nodes);
+    collect_species_nodes(get_from_memory::<u32>(header + 4), &mut nodes);
 
     for field in [0x94, 0x98, 0x9c] {
         save_to_memory(this + field, 0f32);
@@ -93,27 +96,27 @@ pub fn calculate_all_from_types(this: u32) {
 }
 
 pub(crate) fn apply_engagement_sample(this: u32, sample: f32) {
-    save_to_memory(this + 0x88, sample);
-    save_to_memory(this + 0x90, sample + get_from_memory::<f32>(this + 0x90));
+    save_to_memory(this + info_offsets::UPKEEP_THIS_MONTH, sample);
+    save_to_memory(this + info_offsets::TOTAL_UPKEEP, sample + get_from_memory::<f32>(this + info_offsets::TOTAL_UPKEEP));
 }
 
 pub(crate) fn roll_monthly_totals(this: u32) {
-    save_to_memory(this + 0x98, get_from_memory::<f32>(this + 0x94));
-    save_to_memory(this + 0x80, get_from_memory::<i32>(this + 0x7c));
-    save_to_memory(this + 0x7c, 0i32);
-    save_to_memory(this + 0x94, 0f32);
+    save_to_memory(this + info_offsets::RECEIPTS_LAST_MONTH, get_from_memory::<f32>(this + info_offsets::RECEIPTS_THIS_MONTH));
+    save_to_memory(this + info_offsets::ATTENDANCE_LAST_MONTH, get_from_memory::<i32>(this + info_offsets::ATTENDANCE_THIS_MONTH));
+    save_to_memory(this + info_offsets::ATTENDANCE_THIS_MONTH, 0i32);
+    save_to_memory(this + info_offsets::RECEIPTS_THIS_MONTH, 0f32);
 
-    let header = get_from_memory::<u32>(this + 0x44);
+    let header = get_from_memory::<u32>(this + info_offsets::SPECIES_MAP);
     let root = get_from_memory::<u32>(header + 4);
     let mut nodes = Vec::new();
-    collect_pending_script_nodes(root, &mut nodes);
+    collect_species_nodes(root, &mut nodes);
     for node in nodes {
-        let attendance = get_from_memory::<i32>(node + 0x34);
-        save_to_memory(node + 0x34, 0i32);
-        save_to_memory(node + 0x38, attendance);
-        let receipts = get_from_memory::<f32>(node + 0x28);
-        save_to_memory(node + 0x2c, receipts);
-        save_to_memory(node + 0x28, 0f32);
+        let attendance = get_from_memory::<i32>(node + species_offsets::ATTENDANCE_THIS_MONTH);
+        save_to_memory(node + species_offsets::ATTENDANCE_THIS_MONTH, 0i32);
+        save_to_memory(node + species_offsets::ATTENDANCE_LAST_MONTH, attendance);
+        let receipts = get_from_memory::<f32>(node + species_offsets::RECEIPTS_THIS_MONTH);
+        save_to_memory(node + species_offsets::RECEIPTS_LAST_MONTH, receipts);
+        save_to_memory(node + species_offsets::RECEIPTS_THIS_MONTH, 0f32);
     }
 }
 

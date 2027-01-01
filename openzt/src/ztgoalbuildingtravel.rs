@@ -124,7 +124,6 @@ const UNIT_TARGET_SUBPOS: u32 = 0x214;
 const UNIT_ENTRANCE_POS: u32 = 0x220;
 const UNIT_SHOW_TIMER: u32 = 0x230;
 const UNIT_TARGET_TILE: u32 = 0x244;
-const ANIMAL_TARGETING_BUILDING_FLAG: u32 = 0x3b1;
 
 const BUILDING_PRICE: u32 = 0x1ac;
 
@@ -144,7 +143,6 @@ const WORLD_MAP_WIDTH: u32 = 0x34;
 const WORLD_MAP_HEIGHT: u32 = 0x38;
 const WORLD_MAP_TILES: u32 = 0x40;
 const GAMEMGR_MAX_PRICE_MULTIPLIER: u32 = 0x118;
-const AIMGR_CLOCK: u32 = 0xec;
 
 /// Vtable slot offsets on `BFEntityType`, `BFWorldMgr`, and `BFUnit`/`ZTUnit`.
 const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;
@@ -272,7 +270,7 @@ impl BuildingTravelGoal {
         self.as_goal().construct_subclass(BuildingTravelGoalClass::Return.vtable_rva(), unit, id);
         self.write(goal_offsets::RETURN_MOVES_REMAINING, 0i32);
         let aimgr: u32 = get_from_memory(base() + GLOBAL_ZTAIMGR_RVA);
-        let clock: u32 = get_from_memory(aimgr + AIMGR_CLOCK);
+        let clock: u32 = get_from_memory(aimgr + crate::ztaimgr::manager::aimgr_offsets::CLOCK);
         self.write(goal_offsets::RETURN_IDLE_END_TIME, clock);
         self.write(goal_offsets::RETURN_HAS_IDLE_BEHAVIOR, 0u8);
         self.write(goal_offsets::RETURN_IS_IDLING, 0u8);
@@ -456,7 +454,7 @@ impl BuildingTravelGoal {
     pub fn return_check_done(self) {
         let idle_expired = if self.read::<u8>(goal_offsets::RETURN_HAS_IDLE_BEHAVIOR) != 0 && self.read::<u8>(goal_offsets::RETURN_IS_IDLING) != 0 {
             let aimgr: u32 = get_from_memory(base() + GLOBAL_ZTAIMGR_RVA);
-            let clock: u32 = get_from_memory(aimgr + AIMGR_CLOCK);
+            let clock: u32 = get_from_memory(aimgr + crate::ztaimgr::manager::aimgr_offsets::CLOCK);
             clock >= self.read::<u32>(goal_offsets::RETURN_IDLE_END_TIME)
         } else {
             false
@@ -492,7 +490,7 @@ impl BuildingTravelGoal {
                 self.write(goal_offsets::RETURN_IS_IDLING, 0u8);
             } else if next_idle {
                 let aimgr: u32 = get_from_memory(base() + GLOBAL_ZTAIMGR_RVA);
-                let clock: u32 = get_from_memory(aimgr + AIMGR_CLOCK);
+                let clock: u32 = get_from_memory(aimgr + crate::ztaimgr::manager::aimgr_offsets::CLOCK);
                 let delay = (lcg_next() % 7) + 6;
                 self.write(goal_offsets::RETURN_IDLE_END_TIME, clock.wrapping_add(delay));
                 let tile = unsafe { bfentity_get_tile(self.typed_unit()) };
@@ -580,7 +578,7 @@ impl BuildingTravelGoal {
 
     /// `ZTGoalTargetBuilding::complete` (`0x0061ad83`).
     pub fn target_building_complete(self) {
-        save_to_memory::<u8>(self.typed_unit() + ANIMAL_TARGETING_BUILDING_FLAG, 0);
+        save_to_memory::<u8>(self.typed_unit() + crate::ztanimal::animal_offsets::TARGETING_BUILDING, 0);
         self.as_goal().virtual_clear();
     }
 }

@@ -67,8 +67,6 @@ const ENTITY_MIXER: u32 = 0x74;
 const ENTITY_VIRTUAL_POS: u32 = 0xb4;
 const ENTITY_TYPE: u32 = 0x128;
 const ENTITY_ROTATION: u32 = 0x12c;
-const ANIMAL_BOXED: u32 = 0x394;
-const ANIMAL_EGG: u32 = 0x395;
 
 const BUYA_INFO_PLAQUE_ID: i32 = 0x802;
 const HIRESTAFF_INFO_PLAQUE_ID: i32 = 0xe73;
@@ -572,13 +570,13 @@ pub(crate) fn set_entity_position(map_view: u32, temp_entry: u32, pos_x: i32, po
                 let is_aquatic = low_byte_bool(unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(entity, 0x170)(entity) });
                 save_to_memory::<u8>(temp_entry + 8, 0);
                 if !is_aquatic {
-                    set_error_if_unset(temp_entry, if get_from_memory::<u8>(entity + ANIMAL_EGG) == 0 { 0x2949 } else { 0x294a });
+                    set_error_if_unset(temp_entry, if get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::EGG) == 0 { 0x2949 } else { 0x294a });
                 } else {
                     set_error_if_unset(temp_entry, 0x293a);
                 }
             }
             if fp_x > 2 || fp_y > 2 {
-                let ignore_occ = get_from_memory::<u8>(entity + ANIMAL_BOXED) == 0;
+                let ignore_occ = get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::BOXED) == 0;
                 let can_add = bfmap::occupancy::can_add_entity(
                     get_from_memory(map_view + MAPVIEW_MAP),
                     get_from_memory(temp_entry + 0x10),
@@ -589,7 +587,7 @@ pub(crate) fn set_entity_position(map_view: u32, temp_entry: u32, pos_x: i32, po
                 let prev = get_from_memory::<u8>(temp_entry + 8);
                 save_to_memory::<u8>(temp_entry + 8, prev & u8::from(can_add));
             }
-            if get_from_memory::<u8>(entity + ANIMAL_BOXED) == 0 && (habitat == 0 || get_from_memory::<u8>(habitat + 0x2c) != 0) {
+            if get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::BOXED) == 0 && (habitat == 0 || get_from_memory::<u8>(habitat + 0x2c) != 0) {
                 let is_aquatic = low_byte_bool(unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(entity, 0x170)(entity) });
                 save_to_memory::<u8>(temp_entry + 8, 0);
                 set_error_if_unset(temp_entry, if is_aquatic { 0x293a } else { 0x277c });
@@ -609,7 +607,7 @@ pub(crate) fn set_entity_position(map_view: u32, temp_entry: u32, pos_x: i32, po
             }
             if get_from_memory::<u8>(temp_entry + 8) != 0
                 && low_byte_bool(unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(entity, 0x170)(entity) })
-                && (!is_animal || get_from_memory::<u8>(entity + ANIMAL_BOXED) == 0)
+                && (!is_animal || get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::BOXED) == 0)
                 && !is_tank_habitat(habitat)
             {
                 save_to_memory::<u8>(temp_entry + 8, 0);

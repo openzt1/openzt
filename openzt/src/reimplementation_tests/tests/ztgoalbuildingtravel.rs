@@ -41,7 +41,6 @@ const UNIT_TARGET_SUBPOS: u32 = 0x214;
 const UNIT_ENTRANCE_POS: u32 = 0x220;
 const UNIT_SHOW_TIMER: u32 = 0x230;
 const UNIT_TARGET_TILE: u32 = 0x244;
-const ANIMAL_TARGETING_BUILDING_FLAG: u32 = 0x3b1;
 
 const BUILDING_PRICE: u32 = 0x1ac;
 const BTYPE_BASE_PRICE: u32 = 0x178;
@@ -61,9 +60,7 @@ const WORLD_MAP_WIDTH: u32 = 0x34;
 const WORLD_MAP_HEIGHT: u32 = 0x38;
 const WORLD_MAP_TILES: u32 = 0x40;
 const GAMEMGR_MAX_PRICE_MULTIPLIER: u32 = 0x118;
-const AIMGR_CLOCK: u32 = 0xec;
 const GUEST_TYPE_ANGRY_PRICE: u32 = 0x248;
-const GUEST_SITE_COUNTER: u32 = 0x334;
 
 const MAP_W: usize = 12;
 const MAP_H: usize = 12;
@@ -417,7 +414,7 @@ impl FakeManagers {
     }
 
     fn set_clock(&mut self, clock: u32) {
-        save_to_memory(self.ai.as_ptr() as u32 + AIMGR_CLOCK, clock);
+        save_to_memory(self.ai.as_ptr() as u32 + crate::ztaimgr::manager::aimgr_offsets::CLOCK, clock);
     }
 
     fn set_price_mult(&mut self, mult: f32) {
@@ -816,7 +813,7 @@ pub(crate) fn run_ztgoalbuildingentrance_live_test(failure_log: &mut Option<std:
 /// The visited-site counter and records of the guest at `unit`.
 fn visited_sites(unit: u32) -> (u16, Vec<u32>) {
     let (begin, end): (u32, u32) = (get_from_memory(unit + guest_offsets::VISITED_SITES), get_from_memory(unit + guest_offsets::VISITED_SITES + 4));
-    (get_from_memory(unit + GUEST_SITE_COUNTER), (begin..end).step_by(4).map(get_from_memory::<u32>).collect())
+    (get_from_memory(unit + crate::ztguest::guest_offsets::SITES_VISITED), (begin..end).step_by(4).map(get_from_memory::<u32>).collect())
 }
 
 // ---- Test 4: ZTGoalBuildingReturn (init, invalidateTarget, checkDone, decide, complete) -----------------------------
@@ -1057,18 +1054,18 @@ pub(crate) fn run_ztgoaltargetbuilding_live_test(failure_log: &mut Option<std::f
     let real_fx = Fixture::new(BuildingTravelGoalClass::TargetBuilding);
     let port_fx = Fixture::new(BuildingTravelGoalClass::TargetBuilding);
     for fx in [&real_fx, &port_fx] {
-        save_to_memory::<u8>(fx.unit_addr() + ANIMAL_TARGETING_BUILDING_FLAG, 1);
+        save_to_memory::<u8>(fx.unit_addr() + crate::ztanimal::animal_offsets::TARGETING_BUILDING, 1);
     }
 
     drop(reset_fake());
     live_support::real_target_building_complete(real_fx.goal);
     let r_calls = take_calls();
-    let r_flag: u8 = get_from_memory(real_fx.unit_addr() + ANIMAL_TARGETING_BUILDING_FLAG);
+    let r_flag: u8 = get_from_memory(real_fx.unit_addr() + crate::ztanimal::animal_offsets::TARGETING_BUILDING);
 
     drop(reset_fake());
     port_fx.goal.target_building_complete();
     let p_calls = take_calls();
-    let p_flag: u8 = get_from_memory(port_fx.unit_addr() + ANIMAL_TARGETING_BUILDING_FLAG);
+    let p_flag: u8 = get_from_memory(port_fx.unit_addr() + crate::ztanimal::animal_offsets::TARGETING_BUILDING);
 
     if r_calls != p_calls || r_flag != 0 || p_flag != 0 {
         failures.push(format!(

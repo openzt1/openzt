@@ -401,7 +401,6 @@ const SPARKLE_MAX_AGE_RVA: u32 = 0x0023_90b4;
 /// A `BFTile`'s four per-direction wall entity slots start here (indexed by `direction / 2`), and a tank
 /// wall entity's own byte at `+0x464` gates whether it gets a ripple.
 const TILE_WALL_SLOTS_OFFSET: u32 = 0x14;
-const TANK_WALL_RIPPLE_FLAG_OFFSET: u32 = 0x464;
 
 /// Entity-type lookup names: `findTypes` takes the category, subcategory and type name.
 const ENTITY_TYPE_CATEGORY: &[u8] = b"objects";
@@ -468,8 +467,6 @@ const ENTITY_TYPE_MODE2_ALLOWED_OFFSET: u32 = 0x6f;
 const SCENERY_TYPE_TANK_SAFE_A_OFFSET: u32 = 0x130;
 const SCENERY_TYPE_TANK_SAFE_B_OFFSET: u32 = 0x131;
 
-/// `ZTAnimal` byte (`+0x395`) that makes `canBeInTank` reject the animal when non-zero.
-const ANIMAL_NOT_IN_TANK_OFFSET: u32 = 0x395;
 
 /// `BFEntity`'s owner link (`+0x158`): `[[[entity+0x158]]]` is the owner's entity id.
 const ENTITY_OWNER_LINK_OFFSET: u32 = 0x158;
@@ -742,7 +739,7 @@ impl ZTTankExhibit {
             let wall_id: i32 = get_from_memory(wall_id_ptr);
             let wall = globals().ztworldmgr().resolve_entity_by_id(wall_id as u32) as u32;
             if wall != 0 && unsafe { entity_type_matches(wall, RVA_TANK_WALL_TYPE_CHECK_ARG) } {
-                let wall_type: u32 = get_from_memory(wall + 0x128);
+                let wall_type: u32 = get_from_memory(wall + crate::ztunit::unit_offsets::ENTITY_TYPE);
                 let vtable: u32 = get_from_memory(wall_type);
                 let get_purchase_cost: extern "thiscall" fn(u32) -> f32 =
                     unsafe { function_at(get_from_memory::<u32>(vtable + WALL_TYPE_GET_PURCHASE_COST_VTABLE_OFFSET)) };
@@ -1024,7 +1021,7 @@ impl ZTTankExhibit {
                 let wall = get_from_memory::<u32>(tile + TILE_WALL_SLOTS_OFFSET + (direction / 2) * 4);
                 if wall != 0
                     && unsafe { entity_type_matches(wall, RVA_TANK_WALL_TYPE_CHECK_ARG) }
-                    && get_from_memory::<u8>(wall + TANK_WALL_RIPPLE_FLAG_OFFSET) != 0
+                    && get_from_memory::<u8>(wall + crate::zttankwall::HAS_HEIGHT) != 0
                 {
                     self.add_water_ripple(tile, direction, wall);
                 }
@@ -1344,7 +1341,7 @@ impl ZTTankExhibit {
                 return false;
             }
         }
-        if is_animal && get_from_memory::<u8>(entity + ANIMAL_NOT_IN_TANK_OFFSET) != 0 {
+        if is_animal && get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::EGG) != 0 {
             return false;
         }
         match scenery_type {

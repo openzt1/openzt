@@ -23,7 +23,6 @@ const ANIMAL_VTABLE_SLOTS: usize = 0x260 / 4;
 const ENTITY_TYPE_128: u32 = 0x128;
 const ANIMAL_FOOD_TARGET_22C: u32 = 0x22c;
 const ANIMAL_DEFENSE_FLAG_24C: u32 = 0x24c;
-const ANIMAL_PREATTACK_FLAG_3A4: u32 = 0x3a4;
 
 struct FakeState {
     calls: Vec<String>,
@@ -189,7 +188,7 @@ pub fn run_ztgoalotherfood_live_test(failure_log: &mut Option<std::fs::File>) ->
         let p = AnimalFixture::new();
         for addr in [r.animal_addr(), p.animal_addr()] {
             save_to_memory(addr + ANIMAL_DEFENSE_FLAG_24C, 1u8);
-            save_to_memory(addr + ANIMAL_PREATTACK_FLAG_3A4, 1u8);
+            save_to_memory(addr + crate::ztanimal::animal_offsets::CHASING, 1u8);
             save_to_memory(addr + ANIMAL_FOOD_TARGET_22C, 0x1234_5678u32);
         }
 
@@ -203,12 +202,12 @@ pub fn run_ztgoalotherfood_live_test(failure_log: &mut Option<std::fs::File>) ->
 
         let r_state = (
             get_from_memory::<u8>(r.animal_addr() + ANIMAL_DEFENSE_FLAG_24C),
-            get_from_memory::<u8>(r.animal_addr() + ANIMAL_PREATTACK_FLAG_3A4),
+            get_from_memory::<u8>(r.animal_addr() + crate::ztanimal::animal_offsets::CHASING),
             get_from_memory::<u32>(r.animal_addr() + ANIMAL_FOOD_TARGET_22C),
         );
         let p_state = (
             get_from_memory::<u8>(p.animal_addr() + ANIMAL_DEFENSE_FLAG_24C),
-            get_from_memory::<u8>(p.animal_addr() + ANIMAL_PREATTACK_FLAG_3A4),
+            get_from_memory::<u8>(p.animal_addr() + crate::ztanimal::animal_offsets::CHASING),
             get_from_memory::<u32>(p.animal_addr() + ANIMAL_FOOD_TARGET_22C),
         );
         if !r_ok || !p_ok || r_calls != p_calls || r_state != p_state || p_state != (0, 0, 0) {

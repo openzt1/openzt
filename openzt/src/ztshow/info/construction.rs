@@ -2,6 +2,10 @@
 //! `+0x4`, the map of per-unit-type show scripts at `+0x44`, three vanilla vectors (`+0x50` unit types, `+0x5c`
 //! events) and scalar counters. Every block comes from and returns to vanilla's allocator.
 
+use crate::ztshow::layout::info_offsets;
+use crate::ztshow::layout::show_offsets;
+use crate::ztshow::layout::species_offsets;
+use crate::ztshow::layout::state_offsets;
 use openzt_detour::generated::standalone::OPERATOR_DELETE;
 
 use crate::{
@@ -15,7 +19,7 @@ use crate::{
 
 use super::{
     super::show::{construct_show, destruct_show},
-    pending_scripts::{clear_pending_script_tree, PENDING_SCRIPT_NODE_SIZE},
+    species_records::{clear_species_tree, SPECIES_NODE_SIZE},
     schedule::{ai_time, set_show_frequency},
 };
 
@@ -32,9 +36,9 @@ const DEFAULT_SHOW_FREQUENCY: i32 = 0x5a;
 const EVENT_SIZE: i32 = 0x1c;
 
 /// The map constructor (`0x004cc976`) for the per-unit-type show scripts at `tree` (`{header, size, byte}`).
-pub(crate) fn construct_pending_script_tree(tree: u32, tag: u8) {
+pub(crate) fn construct_species_tree(tree: u32, tag: u8) {
     save_to_memory(tree, 0u32);
-    let header = vanilla_pool::allocate_small(PENDING_SCRIPT_NODE_SIZE);
+    let header = vanilla_pool::allocate_small(SPECIES_NODE_SIZE);
     save_to_memory(tree, header);
     save_to_memory(tree + 0x4, 0u32);
     save_to_memory(tree + 0x8, tag);
@@ -46,14 +50,14 @@ pub(crate) fn construct_pending_script_tree(tree: u32, tag: u8) {
 
 /// Ports the constructor (`0x004cc890`).
 pub fn construct_show_info(this: u32) -> u32 {
-    construct_show(this + 0x4);
-    construct_pending_script_tree(this + 0x44, (this >> 24) as u8);
+    construct_show(this + info_offsets::SHOW);
+    construct_species_tree(this + info_offsets::SPECIES_MAP, (this >> 24) as u8);
     for offset in (0x50..=0x64u32).step_by(4) {
         save_to_memory(this + offset, 0u32);
     }
-    save_to_memory(this + 0x68, 1i32);
-    save_to_memory(this + 0x6c, 0u32);
-    save_to_memory(this + 0x70, 0u16);
+    save_to_memory(this + info_offsets::FREQUENCY, 1i32);
+    save_to_memory(this + info_offsets::NEXT_SHOW_TIME, 0u32);
+    save_to_memory(this + info_offsets::ID, 0u16);
     for offset in (0x74..=0xa4u32).step_by(4) {
         save_to_memory(this + offset, 0u32);
     }
@@ -66,9 +70,9 @@ pub fn construct_show_info(this: u32) -> u32 {
 /// `ZTShowInfo::init` (`0x00610052`, vtable `+0x1c`): clears the id and the scheduled slot, then sets the next show
 /// time to now and the frequency to the default, which reschedules when the frequency changes.
 pub fn init_show_info(this: u32) -> bool {
-    save_to_memory(this + 0x70, 0u16);
-    save_to_memory(this + 0xa4, 0u32);
-    save_to_memory(this + 0x6c, ai_time());
+    save_to_memory(this + info_offsets::ID, 0u16);
+    save_to_memory(this + info_offsets::SCHEDULE_INDEX, 0u32);
+    save_to_memory(this + info_offsets::NEXT_SHOW_TIME, ai_time());
     set_show_frequency(this, DEFAULT_SHOW_FREQUENCY);
     true
 }
@@ -123,7 +127,7 @@ fn copy_tree(tree: u32, source: u32, size: u32, copy_value: fn(u32, u32)) {
     let header = vanilla_pool::allocate_small(size);
     save_to_memory(tree, header);
     save_to_memory(tree + 0x4, 0u32);
-    save_to_memory(tree + 0x8, get_from_memory::<u8>(source + 0x8));
+    save_to_memory(tree + 0x8, get_from_memory::<u8>(source + info_offsets::SHOW + show_offsets::SCRIPT_ID));
     save_to_memory(header, 0u8);
     let source_root: u32 = get_from_memory(get_from_memory::<u32>(source) + NODE_PARENT);
     if source_root == 0 {
@@ -135,26 +139,26 @@ fn copy_tree(tree: u32, source: u32, size: u32, copy_value: fn(u32, u32)) {
         save_to_memory(header + NODE_LEFT, outermost(root, NODE_LEFT));
         save_to_memory(header + NODE_RIGHT, outermost(root, NODE_RIGHT));
     }
-    save_to_memory(tree + 0x4, get_from_memory::<u32>(source + 0x4));
+    save_to_memory(tree + 0x4, get_from_memory::<u32>(source + info_offsets::SHOW));
 }
 
 /// The value of a script-state map node: the unit type and its state pointer, which the copy shares.
 pub(in crate::ztshow) fn copy_state_value(node: u32, source: u32) {
-    save_to_memory(node + 0x10, get_from_memory::<[u32; 2]>(source + 0x10));
+    save_to_memory(node + 0x10, get_from_memory::<[u32; 2]>(source + info_offsets::SHOW + show_offsets::KEEPER_TYPE_ID));
 }
 
 /// The value of a pending-script node (`0x005ac00c`, `0x0046e067`): the unit type, then its `ZTShowUnitTypeInfo`, whose
 /// list of scripts is copied.
-fn copy_pending_script_value(node: u32, source: u32) {
-    save_to_memory(node + 0x10, get_from_memory::<u32>(source + 0x10));
-    vanilla_list::construct(node + 0x18, WORD_NODE_SIZE);
-    let list: u32 = get_from_memory(node + 0x18);
-    let source_list: u32 = get_from_memory(source + 0x18);
+fn copy_species_value(node: u32, source: u32) {
+    save_to_memory(node + species_offsets::UNIT_TYPE_ID, get_from_memory::<u32>(source + species_offsets::UNIT_TYPE_ID));
+    vanilla_list::construct(node + species_offsets::UNIT_LIST, WORD_NODE_SIZE);
+    let list: u32 = get_from_memory(node + species_offsets::UNIT_LIST);
+    let source_list: u32 = get_from_memory(source + species_offsets::UNIT_LIST);
     word_insert_range(list, get_from_memory(source_list), source_list);
-    save_to_memory(node + 0x1c, get_from_memory::<u16>(source + 0x1c));
-    save_to_memory(node + 0x1e, get_from_memory::<u16>(source + 0x1e));
-    save_to_memory(node + 0x20, get_from_memory::<u8>(source + 0x20));
-    save_to_memory(node + 0x24, get_from_memory::<[u32; 9]>(source + 0x24));
+    save_to_memory(node + species_offsets::CURRENT_SCRIPT_ID, get_from_memory::<u16>(source + species_offsets::CURRENT_SCRIPT_ID));
+    save_to_memory(node + species_offsets::PENDING_SCRIPT_ID, get_from_memory::<u16>(source + species_offsets::PENDING_SCRIPT_ID));
+    save_to_memory(node + species_offsets::NEEDS_DEFAULT_SCRIPT, get_from_memory::<u8>(source + species_offsets::NEEDS_DEFAULT_SCRIPT));
+    save_to_memory(node + species_offsets::TICKET_PRICE, get_from_memory::<[u32; 9]>(source + species_offsets::TICKET_PRICE));
 }
 
 /// Ports the copy constructor (`0x004c978e`). The `ZTShowScriptState`s are shared with `source`. Returns `this`.
@@ -166,31 +170,31 @@ pub fn copy_construct_show_info(this: u32, source: u32) -> u32 {
     for offset in [0x22u32, 0x23, 0x24] {
         save_to_memory(this + offset, get_from_memory::<u8>(source + offset));
     }
-    save_to_memory(this + 0xc, get_from_memory::<[u32; 4]>(source + 0xc));
-    save_to_memory(this + 0x28, get_from_memory::<[u32; 4]>(source + 0x28));
-    copy_tree(this + 0x38, source + 0x38, STATE_NODE_SIZE, copy_state_value);
-    save_to_memory(this + 0x1c, base + RVA_SHOW_STATE_VTABLE);
-    save_to_memory(this + 0x4, base + RVA_SHOW_VTABLE);
-    copy_tree(this + 0x44, source + 0x44, PENDING_SCRIPT_NODE_SIZE, copy_pending_script_value);
+    save_to_memory(this + info_offsets::SHOW + show_offsets::SPECIES_TYPE_ID, get_from_memory::<[u32; 4]>(source + info_offsets::SHOW + show_offsets::SPECIES_TYPE_ID));
+    save_to_memory(this + info_offsets::SHOW + show_offsets::STATE + state_offsets::START_TIME, get_from_memory::<[u32; 4]>(source + info_offsets::SHOW + show_offsets::STATE + state_offsets::START_TIME));
+    copy_tree(this + info_offsets::SHOW + show_offsets::STATE + state_offsets::SCRIPT_STATES, source + info_offsets::SHOW + show_offsets::STATE + state_offsets::SCRIPT_STATES, STATE_NODE_SIZE, copy_state_value);
+    save_to_memory(this + info_offsets::SHOW + show_offsets::STATE, base + RVA_SHOW_STATE_VTABLE);
+    save_to_memory(this + info_offsets::SHOW, base + RVA_SHOW_VTABLE);
+    copy_tree(this + info_offsets::SPECIES_MAP, source + info_offsets::SPECIES_MAP, SPECIES_NODE_SIZE, copy_species_value);
 
-    let (begin, end): (u32, u32) = (get_from_memory(source + 0x50), get_from_memory(source + 0x54));
+    let (begin, end): (u32, u32) = (get_from_memory(source + info_offsets::SPECIES_IDS), get_from_memory(source + 0x54));
     let bytes = (end.wrapping_sub(begin) as i32 >> 2) as u32 * 4;
     let buffer = std_vectors::allocate(bytes);
-    save_to_memory(this + 0x50, [buffer, buffer, buffer.wrapping_add(bytes)]);
+    save_to_memory(this + info_offsets::SPECIES_IDS, [buffer, buffer, buffer.wrapping_add(bytes)]);
     if bytes != 0 {
         unsafe { std::ptr::copy(begin as *const u8, buffer as *mut u8, bytes as usize) };
         save_to_memory(this + 0x54, buffer + bytes);
     }
 
-    let (begin, end): (u32, u32) = (get_from_memory(source + 0x5c), get_from_memory(source + 0x60));
+    let (begin, end): (u32, u32) = (get_from_memory(source + info_offsets::EVENTS), get_from_memory(source + 0x60));
     let count = (end.wrapping_sub(begin) as i32 / EVENT_SIZE) as u32;
     let bytes = count * EVENT_SIZE as u32;
     let buffer = std_vectors::events_allocate_and_copy(count, begin, end);
-    save_to_memory(this + 0x5c, [buffer, buffer.wrapping_add(bytes), buffer.wrapping_add(bytes)]);
+    save_to_memory(this + info_offsets::EVENTS, [buffer, buffer.wrapping_add(bytes), buffer.wrapping_add(bytes)]);
 
-    save_to_memory(this + 0x68, get_from_memory::<[u32; 2]>(source + 0x68));
-    save_to_memory(this + 0x70, get_from_memory::<u16>(source + 0x70));
-    save_to_memory(this + 0x74, get_from_memory::<[u32; 13]>(source + 0x74));
+    save_to_memory(this + info_offsets::FREQUENCY, get_from_memory::<[u32; 2]>(source + info_offsets::FREQUENCY));
+    save_to_memory(this + info_offsets::ID, get_from_memory::<u16>(source + info_offsets::ID));
+    save_to_memory(this + info_offsets::UNKNOWN_74, get_from_memory::<[u32; 13]>(source + info_offsets::UNKNOWN_74));
     save_to_memory(this, base + RVA_SHOW_INFO_VTABLE);
     this
 }
@@ -199,24 +203,24 @@ pub fn copy_construct_show_info(this: u32, source: u32) -> u32 {
 pub fn destruct_show_info(this: u32) {
     save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_INFO_VTABLE);
 
-    let events = get_from_memory::<u32>(this + 0x5c);
+    let events = get_from_memory::<u32>(this + info_offsets::EVENTS);
     if events != 0 {
         let capacity = get_from_memory::<u32>(this + 0x64).wrapping_sub(events) as i32;
         vanilla_pool::free(events, (capacity / EVENT_SIZE * EVENT_SIZE) as u32);
     }
-    let unit_types = get_from_memory::<u32>(this + 0x50);
+    let unit_types = get_from_memory::<u32>(this + info_offsets::SPECIES_IDS);
     if unit_types != 0 {
         let capacity = get_from_memory::<u32>(this + 0x58).wrapping_sub(unit_types) as i32;
         vanilla_pool::free(unit_types, (capacity >> 2 << 2) as u32);
     }
-    if get_from_memory::<u32>(this + 0x48) != 0 {
-        clear_pending_script_tree(this);
+    if get_from_memory::<u32>(this + info_offsets::SPECIES_COUNT) != 0 {
+        clear_species_tree(this);
     }
-    let header = get_from_memory::<u32>(this + 0x44);
+    let header = get_from_memory::<u32>(this + info_offsets::SPECIES_MAP);
     if header != 0 {
-        vanilla_pool::free(header, PENDING_SCRIPT_NODE_SIZE);
+        vanilla_pool::free(header, SPECIES_NODE_SIZE);
     }
-    destruct_show(this + 0x4);
+    destruct_show(this + info_offsets::SHOW);
 }
 
 /// The scalar deleting destructor (`0x005aad53`): [`destruct_show_info`], then `operator delete` when

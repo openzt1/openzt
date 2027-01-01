@@ -1,3 +1,5 @@
+use crate::ztshow::layout::info_offsets;
+use crate::ztshow::layout::species_offsets;
 use crate::{
     globals::globals,
     util::{get_from_memory, save_to_memory},
@@ -5,16 +7,16 @@ use crate::{
 
 use super::{
     lifecycle::is_started,
-    pending_scripts::find_or_insert_pending_script_node,
+    species_records::find_or_insert_species_node,
 };
 
 pub(crate) fn scheduled_unit_type_id(this: u32) -> u32 {
-    let begin = get_from_memory::<u32>(this + 0x50);
+    let begin = get_from_memory::<u32>(this + info_offsets::SPECIES_IDS);
     let end = get_from_memory::<u32>(this + 0x54);
     if begin == end {
         return 0;
     }
-    let slot = get_from_memory::<u32>(this + 0xa4);
+    let slot = get_from_memory::<u32>(this + info_offsets::SCHEDULE_INDEX);
     get_from_memory::<u32>(begin + slot * 4)
 }
 
@@ -23,8 +25,8 @@ pub fn get_scheduled_show_script(this: u32) -> u16 {
     if unit_type_id == 0 {
         return 0;
     }
-    let (node, _was_inserted) = find_or_insert_pending_script_node(this, unit_type_id);
-    get_from_memory::<u16>(node + 0x1c)
+    let (node, _was_inserted) = find_or_insert_species_node(this, unit_type_id);
+    get_from_memory::<u16>(node + species_offsets::CURRENT_SCRIPT_ID)
 }
 
 pub fn get_scheduled_show_keeper_type(this: u32) -> u32 {
@@ -43,34 +45,34 @@ pub(crate) fn ai_time() -> i32 {
     if ai_mgr == 0 {
         0
     } else {
-        get_from_memory(ai_mgr + 0xec)
+        get_from_memory(ai_mgr + crate::ztaimgr::manager::aimgr_offsets::CLOCK)
     }
 }
 
 pub fn recalculate_schedule(this: u32, advance_slot: bool) {
     if advance_slot {
-        let count = (get_from_memory::<i32>(this + 0x54) - get_from_memory::<i32>(this + 0x50)) >> 2;
+        let count = (get_from_memory::<i32>(this + 0x54) - get_from_memory::<i32>(this + info_offsets::SPECIES_IDS)) >> 2;
         if count > 0 {
-            let slot = get_from_memory::<i32>(this + 0xa4).wrapping_add(1);
-            save_to_memory(this + 0xa4, slot % count);
+            let slot = get_from_memory::<i32>(this + info_offsets::SCHEDULE_INDEX).wrapping_add(1);
+            save_to_memory(this + info_offsets::SCHEDULE_INDEX, slot % count);
         }
     }
-    let frequency = get_from_memory::<i32>(this + 0x68);
+    let frequency = get_from_memory::<i32>(this + info_offsets::FREQUENCY);
     if frequency == -1 {
-        save_to_memory(this + 0x6c, -1i32);
+        save_to_memory(this + info_offsets::NEXT_SHOW_TIME, -1i32);
     } else {
-        save_to_memory(this + 0x6c, ai_time().wrapping_add(frequency));
+        save_to_memory(this + info_offsets::NEXT_SHOW_TIME, ai_time().wrapping_add(frequency));
     }
 }
 
 pub fn set_show_frequency(this: u32, frequency: i32) {
-    if get_from_memory::<i32>(this + 0x68) == frequency {
+    if get_from_memory::<i32>(this + info_offsets::FREQUENCY) == frequency {
         return;
     }
-    save_to_memory(this + 0x68, frequency);
+    save_to_memory(this + info_offsets::FREQUENCY, frequency);
     recalculate_schedule(this, false);
-    if get_from_memory::<i32>(this + 0x68) == -1 && !is_started(this) {
-        crate::ztshow::abort_show(this + 0x4);
+    if get_from_memory::<i32>(this + info_offsets::FREQUENCY) == -1 && !is_started(this) {
+        crate::ztshow::abort_show(this + info_offsets::SHOW);
     }
 }
 

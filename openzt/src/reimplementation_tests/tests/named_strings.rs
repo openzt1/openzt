@@ -51,8 +51,6 @@ const FILES: [(&str, &str); 3] = [
 ];
 
 const TANK_WATER_PURITY_OFFSET: u32 = 0x1a8;
-/// An animal with this byte set may not stay in a filled tank.
-const ANIMAL_NOT_IN_TANK_OFFSET: u32 = 0x395;
 const ENTITY_TYPE_OFFSET: u32 = 0x128;
 const ENTITY_NAME_OFFSET: u32 = 0x108;
 
@@ -114,9 +112,9 @@ fn murky_water(tank: u32) -> Result<(), String> {
 /// Fills a tank in which an animal has been made unfit for it, under the mod's species name.
 fn blocked_fill(tank: u32, animal: u32, species: u32) -> Result<(), String> {
     let exhibit = unsafe { ref_from_memory::<ZTTankExhibit>(tank) };
-    let unfit: u8 = get_from_memory(animal + ANIMAL_NOT_IN_TANK_OFFSET);
+    let unfit: u8 = get_from_memory(animal + crate::ztanimal::animal_offsets::EGG);
     let filled: u8 = get_from_memory(tank + TANK_IS_FILLED_OFFSET);
-    save_to_memory(animal + ANIMAL_NOT_IN_TANK_OFFSET, 1u8);
+    save_to_memory(animal + crate::ztanimal::animal_offsets::EGG, 1u8);
     save_to_memory(tank + TANK_IS_FILLED_OFFSET, 0u8);
 
     let blocker = exhibit.check_entities_for_fill();
@@ -138,7 +136,7 @@ fn blocked_fill(tank: u32, animal: u32, species: u32) -> Result<(), String> {
     };
 
     save_to_memory(tank + TANK_IS_FILLED_OFFSET, filled);
-    save_to_memory(animal + ANIMAL_NOT_IN_TANK_OFFSET, unfit);
+    save_to_memory(animal + crate::ztanimal::animal_offsets::EGG, unfit);
     result
 }
 

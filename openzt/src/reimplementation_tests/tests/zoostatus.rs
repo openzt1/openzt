@@ -544,7 +544,7 @@ pub(crate) fn run_zoostatus_get_status_test(failure_log: &mut Option<std::fs::Fi
 /// state. Both poles still read that same live state identically, so whichever branch it steers them
 /// into (early return on no occupied habitats/an escaped animal, or the full price-tier write +
 /// band/tier dispatch), they take the *same* branch - giving a genuine byte-for-byte comparison of
-/// [`Self::newguest_check_elapsed`]'s reset and [`Self::field_0x48`]'s tier write whenever live state
+/// [`Self::newguest_check_elapsed`]'s reset and [`Self::admission_price_tier`]'s tier write whenever live state
 /// happens to reach that path, and of the early-return no-op otherwise. The band/tier dispatch
 /// *table* itself stays additionally covered independent of live state by `#[cfg(test)]`'s
 /// `price_tier_matches_the_confirmed_boundary_chain`/`newguest_dispatch_matches_the_derived_band_tier_table`.
@@ -613,7 +613,7 @@ pub(crate) fn run_zoostatus_newguest_checks_smoke_test(failure_log: &mut Option<
 /// Builds two standalone `ZTGameMgr` blocks (same harness `ZOOSTATUS_INIT`/`ZOOSTATUS_ACCUMULATORS`
 /// use), zeroes each one's embedded `ZooStatus` sub-region, seeds both identically with representative
 /// values for every field these two methods read (guest/animal counts, message thresholds,
-/// `species_rating_cap`, `field_0x4c`, a past escape timestamp, non-default
+/// `species_rating_cap`, `zoo_value`, a past escape timestamp, non-default
 /// `current_month_index`/`current_year_index`), then runs real vanilla
 /// `MESSAGE_CHECKS.vanilla()`/`RATING_CHECKS.vanilla()` against one and
 /// [`ZooStatus::message_checks`]/[`ZooStatus::rating_checks`] against the other, in the same order
@@ -684,7 +684,7 @@ pub(crate) fn run_zoostatus_checks_test(failure_log: &mut Option<std::fs::File>)
             status.guest_condition_counter_1 = 1;
             status.guest_condition_counter_2 = 2;
             status.guest_tile_count = 15;
-            status.field_0x4c = 12000;
+            status.zoo_value = 12000;
             status.animal_rating_metric = 20;
             // Kept clear of field_0xf4/field_0xfc below so no `fZooMessage` fires - see this
             // function's own doc comment.
@@ -1171,9 +1171,9 @@ fn seed_zoostatus_for_save_load(ptr: *mut ZooStatus) {
         (*ptr).newguest_check_elapsed = 333;
         (*ptr).finance_check_pending = true;
         (*ptr).zoo_rating_current = 42;
-        (*ptr).field_0x48 = 3;
-        (*ptr).field_0x50 = 555;
-        (*ptr).field_0x54 = 666;
+        (*ptr).admission_price_tier = 3;
+        (*ptr).unused_50 = 555;
+        (*ptr).unused_54 = 666;
         (*ptr).donation_count_this_period = 12.5;
         (*ptr).current_month_index = 5;
         (*ptr).current_year_index = 7;
@@ -1354,9 +1354,9 @@ fn build_legacy_load_bytes(version: u32, category_count: i32, year_count: i32) -
     }
 
     buf.extend_from_slice(&42i32.to_le_bytes()); // zoo_rating_current
-    buf.extend_from_slice(&3i32.to_le_bytes()); // field_0x48
-    buf.extend_from_slice(&555i32.to_le_bytes()); // field_0x50
-    buf.extend_from_slice(&666i32.to_le_bytes()); // field_0x54
+    buf.extend_from_slice(&3i32.to_le_bytes()); // admission_price_tier
+    buf.extend_from_slice(&555i32.to_le_bytes()); // unused_50
+    buf.extend_from_slice(&666i32.to_le_bytes()); // unused_54
 
     if version < 0x18 {
         buf.extend_from_slice(&0xdeadi32.to_le_bytes()); // discarded

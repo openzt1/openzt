@@ -72,7 +72,7 @@ struct CogSnapshot {
     target_pos: [i32; 3],
     sub_target_pos: [i32; 3],
     set_time: u32,
-    field_48: u32,
+    duration: u32,
     done: u8,
     sub_done: u8,
     goal_non_null: bool,
@@ -101,7 +101,7 @@ fn snapshot(addr: u32) -> CogSnapshot {
         target_pos: [get_from_memory(addr + 0x2c), get_from_memory(addr + 0x30), get_from_memory(addr + 0x34)],
         sub_target_pos: [get_from_memory(addr + 0x38), get_from_memory(addr + 0x3c), get_from_memory(addr + 0x40)],
         set_time: get_from_memory(addr + 0x44),
-        field_48: get_from_memory(addr + 0x48),
+        duration: get_from_memory(addr + 0x48),
         done: get_from_memory(addr + 0x4c),
         sub_done: get_from_memory(addr + 0x4d),
         goal_non_null: goal != 0,
@@ -712,7 +712,7 @@ pub(crate) fn run_bfcoggoal_save_load_live_test(failure_log: &mut Option<std::fs
         pb.as_ref().destruct();
     };
 
-    // Version <= 0x22: empty stream succeeds, zeroes set_time/field_48/goal/sub_goal
+    // Version <= 0x22: empty stream succeeds, zeroes set_time/duration/goal/sub_goal
     compare_load("below_0x22", &[], 0x20);
     compare_load("exact_0x22", &[], 0x22);
 
@@ -730,7 +730,7 @@ pub(crate) fn run_bfcoggoal_save_load_live_test(failure_log: &mut Option<std::fs
     v30.push(0);
     compare_load("v0x30_valid_tiles", &v30, 0x30);
 
-    // Version 0x40 (>= 0x35, < 0x48, < 0x56): adds set_time + field_48
+    // Version 0x40 (>= 0x35, < 0x48, < 0x56): adds set_time + duration
     let mut v40 = v30.clone();
     push_u32(&mut v40, 0x1234);
     push_u32(&mut v40, 0x5678);

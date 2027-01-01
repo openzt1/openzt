@@ -971,7 +971,7 @@ pub(crate) fn run_ztunit_tank_live_test(failure_log: &mut Option<std::fs::File>)
                 let ladder_height = (rng.next() % 4) as i32 * 16 - 16 + (rng.next() % 3) as i32;
                 let (tank_mode, target, direction, animating) = (rng.next() % 6, if rng.next() % 2 == 0 { 0u32 } else { 0x1000u32 }, (rng.next() % 3) as i32 - 1, (rng.next() % 2) as u8);
                 for unit in twins.both() {
-                    save_to_memory(unit.0 + unit_offsets::COG_GOAL_STATE, goal_state);
+                    save_to_memory(unit.0 + unit_offsets::SUB_GOAL_ID, goal_state);
                     save_to_memory(unit.0 + unit_offsets::TANK_MODE, tank_mode);
                     save_to_memory(unit.0 + unit_offsets::HEIGHT, ladder_height);
                     save_to_memory(unit.0 + unit_offsets::POS_Z, ladder_height);

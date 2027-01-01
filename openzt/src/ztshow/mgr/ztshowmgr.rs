@@ -1,3 +1,6 @@
+use crate::ztshow::layout::info_offsets;
+use crate::ztshow::script_state::script_state_offsets;
+use crate::ztshow::layout::show_offsets;
 use crate::util::function_at;
 use std::{
     collections::BTreeMap,
@@ -175,7 +178,7 @@ impl ZTShowMgr {
             return 0;
         }
         let show_addr = show as u32;
-        let current_id = get_from_memory::<u16>(show_addr + 0x70);
+        let current_id = get_from_memory::<u16>(show_addr + info_offsets::ID);
         let fresh_id = {
             let mut store = lock_show_store();
             if store.registered_shows.contains_key(&current_id) {
@@ -225,7 +228,7 @@ impl ZTShowMgr {
     pub fn get_script_id(id: u16) -> u32 {
         let show_info = Self::get_show_info(id);
         if show_info != 0 {
-            get_from_memory::<u16>(show_info + 0x8) as u32
+            get_from_memory::<u16>(show_info + info_offsets::SHOW + show_offsets::SCRIPT_ID) as u32
         } else {
             0
         }
@@ -280,7 +283,7 @@ impl ZTShowMgr {
     pub fn is_doing_show(unit_id: u32, show_id: u16) -> u32 {
         let show_info = Self::get_show_info(show_id);
         if show_info != 0 {
-            let state = crate::ztshow::get_show_script_state(show_info + 0x4, unit_id);
+            let state = crate::ztshow::get_show_script_state(show_info + info_offsets::SHOW, unit_id);
             (state != 0) as u32
         } else {
             0
@@ -290,9 +293,9 @@ impl ZTShowMgr {
     pub fn is_show_script_done(script_id: u32, show_id: u16) -> u32 {
         let show_info = Self::get_show_info(show_id);
         if show_info != 0 {
-            let state = crate::ztshow::get_show_script_state(show_info + 0x4, script_id);
+            let state = crate::ztshow::get_show_script_state(show_info + info_offsets::SHOW, script_id);
             if state != 0 {
-                get_from_memory::<u8>(state + 0x13) as u32
+                get_from_memory::<u8>(state + script_state_offsets::SCRIPT_DONE) as u32
             } else {
                 0
             }

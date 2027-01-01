@@ -19,7 +19,6 @@ use crate::ztscenery::ZTSCENERY_SIZE;
 
 const FOOD_TAG_RVA: u32 = 0x0023_86c0;
 const TYPE_MAX_UNITS: u32 = 0x118;
-const FOOD_UNITS: u32 = 0x154;
 const NAME: u32 = 0x108;
 const MIXER: u32 = 0x74;
 const MAX_FAILURES: usize = 40;
@@ -110,8 +109,8 @@ pub(crate) fn run_ztfood_live_test(failure_log: &mut Option<std::fs::File>) -> b
             save_to_memory(entity_type + TYPE_MAX_UNITS, max);
             let span = (max as i32).clamp(1, 100) * 2 + 4;
             for units in (-3..=span).chain([i32::MAX, i32::MIN]) {
-                save_to_memory(r + FOOD_UNITS, units as u32);
-                save_to_memory(p + FOOD_UNITS, units as u32);
+                save_to_memory(r + crate::ztscenery::FOOD_UNITS, units as u32);
+                save_to_memory(p + crate::ztscenery::FOOD_UNITS, units as u32);
                 let (real_level, port_level) = (real::get_fullness(r), unsafe { GET_FULLNESS.hooked()(p as *const u32) });
                 compare(&mut failures, &format!("{label} max {} units {units} getFullness", max as i32), real_level, port_level);
                 levels[(real_level as usize).min(2)] += 1;
@@ -120,8 +119,8 @@ pub(crate) fn run_ztfood_live_test(failure_log: &mut Option<std::fs::File>) -> b
         save_to_memory(entity_type + TYPE_MAX_UNITS, original_max);
 
         for units in [0, 1, 2, original_max as i32 / 2, original_max as i32, original_max as i32 + 3] {
-            save_to_memory(r + FOOD_UNITS, units as u32);
-            save_to_memory(p + FOOD_UNITS, units as u32);
+            save_to_memory(r + crate::ztscenery::FOOD_UNITS, units as u32);
+            save_to_memory(p + crate::ztscenery::FOOD_UNITS, units as u32);
             real::create_name(r);
             unsafe { CREATE_NAME.hooked()(p as *const u32) };
             compare(&mut failures, &format!("{label} units {units} createName"), object_bytes(r + NAME), object_bytes(p + NAME));

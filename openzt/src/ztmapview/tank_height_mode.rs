@@ -56,8 +56,6 @@ const MAPVIEW_MOVING_FLAG_45A: u32 = 0x45a;
 
 const ENTITY_POS: u32 = 0x114;
 const ENTITY_TYPE: u32 = 0x128;
-const FENCE_WALL_HEIGHT: u32 = 0x454;
-const FENCE_IN_TANK: u32 = 0x464;
 const FENCETYPE_IS_TANK_WALL: u32 = 0x193;
 const TANK_HEIGHT: u32 = 0x184;
 
@@ -79,7 +77,7 @@ pub(crate) fn activate(mode: u32) {
     save_to_memory(mode + MODE_ACTIVE, 1u8);
     let map_view = bfuimgr::map_view();
     let fence: u32 = get_from_memory(mode + MODE_FENCE);
-    if fence != 0 && get_from_memory::<u8>(fence + FENCE_IN_TANK) != 0 {
+    if fence != 0 && get_from_memory::<u8>(fence + crate::zttankwall::HAS_HEIGHT) != 0 {
         let tile = unsafe { geometry::get_tile(fence) };
         let hab = if tile == 0 {
             0
@@ -230,7 +228,7 @@ pub(crate) fn check_hit_test(_mode: u32, fence: u32) -> bool {
     if fence_type == 0 || !is_cast_class(fence_type, CAST_FENCE_RVA) {
         return false;
     }
-    if get_from_memory::<u8>(fence_type + FENCETYPE_IS_TANK_WALL) == 0 || get_from_memory::<u8>(fence + FENCE_IN_TANK) == 0 {
+    if get_from_memory::<u8>(fence_type + FENCETYPE_IS_TANK_WALL) == 0 || get_from_memory::<u8>(fence + crate::zttankwall::HAS_HEIGHT) == 0 {
         return false;
     }
     let map_view = bfuimgr::map_view();
@@ -240,7 +238,7 @@ pub(crate) fn check_hit_test(_mode: u32, fence: u32) -> bool {
     let fence_pos: [i32; 3] = get_from_memory(fence + ENTITY_POS);
     let virt = bfmap::world_to_virtual(map, fence_pos);
     let scroll_y: i32 = get_from_memory(map + 0x18);
-    let wall_h: i32 = get_from_memory(fence + FENCE_WALL_HEIGHT);
+    let wall_h: i32 = get_from_memory(fence + crate::zttankwall::WALL_HEIGHT);
     let step = zoom_step(get_from_memory::<i32>(map + 0xc));
     let top_y = virt[1].wrapping_sub(scroll_y).wrapping_sub(step.wrapping_mul(wall_h));
     mouse[1] <= top_y.wrapping_add(get_hit_buffer(0x14))

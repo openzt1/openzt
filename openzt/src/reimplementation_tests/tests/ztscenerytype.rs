@@ -103,7 +103,6 @@ const WALKABLE: u32 = offset_of!(BFEntityType, walkable) as u32;
 const WALKABLE_BY_TALL: u32 = offset_of!(BFEntityType, walkable_by_tall) as u32;
 const IS_TALL: u32 = offset_of!(BFEntityType, is_tall) as u32;
 const RUBBLEABLE: u32 = offset_of!(BFEntityType, rubbleable) as u32;
-const ANIMAL_BLOCKED_BYTE: u32 = 0x3b0;
 
 /// An id the type's own `getNameID` reports that `BFEntityType::isUserTypeID` accepts.
 pub(super) const USER_TYPE_NAME_ID: u32 = 19001;
@@ -534,7 +533,7 @@ fn fake_entity(entity_type: u32, move_mode: u32, blocked: u8) -> FakeObject<clas
     let address = words.as_mut_ptr() as u32;
     save_to_memory(address + ENTITY_TYPE, entity_type);
     save_to_memory(address + MOVE_MODE, move_mode);
-    save_to_memory(address + ANIMAL_BLOCKED_BYTE, blocked);
+    save_to_memory(address + crate::ztanimal::animal_offsets::RAMPAGING, blocked);
     words
 }
 

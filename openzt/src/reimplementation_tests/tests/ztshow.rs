@@ -147,7 +147,7 @@ pub(crate) fn run_ztshow_get_show_script_state_test(failure_log: &mut Option<std
 /// can be called at all - it's specifically this test harness's own early injection point that can
 /// reach `addScript` before `ZTGameMgr` exists. Worked around here (not "fixed" in `ztshow.rs`, since
 /// there's nothing wrong with the reimplementation) by pre-inserting the pending-scripts node directly
-/// via `find_or_insert_pending_script_node` *before* calling the hooked `ADD_SCRIPT`, so its own
+/// via `find_or_insert_species_node` *before* calling the hooked `ADD_SCRIPT`, so its own
 /// internal `find_or_insert` call finds an existing node (`was_inserted == false`) and never reaches
 /// the `GET_DATE` call at all.
 pub(crate) fn run_ztshowinfo_add_script_check_pending_scripts_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -159,7 +159,7 @@ pub(crate) fn run_ztshowinfo_add_script_check_pending_scripts_live_test(failure_
 
     // Pre-insert the pending-scripts node ourselves - see this function's own doc comment on why
     // `ADD_SCRIPT`'s own internal insert can't be allowed to run with GLOBAL_ZTGameMgr still null.
-    let _ = ztshow::find_or_insert_pending_script_node(show_info, UNIT_TYPE_ID);
+    let _ = ztshow::find_or_insert_species_node(show_info, UNIT_TYPE_ID);
 
     let script_a = make_registered_show_script(SCRIPT_TYPE, 1);
     let script_b = make_registered_show_script(SCRIPT_TYPE, 2);
@@ -290,13 +290,13 @@ pub(crate) fn run_ztshowinfo_add_script_new_entry_live_test(failure_log: &mut Op
     finish_test(test_name, failures, failure_log)
 }
 
-/// ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE: stress-tests `find_or_insert_pending_script_node` against a real,
+/// ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE: stress-tests `find_or_insert_species_node` against a real,
 /// standalone `ZTShowInfo` (`ztshow_live_support::build_standalone_show_info`). Inserts a fixed-seed-shuffled
 /// sequence of distinct `unit_type_id`s and after every insert asserts that the header's leftmost (`+0x8`) and
 /// rightmost (`+0xc`) links match the running minimum and maximum, and that the tree is a valid red-black tree.
 /// Finishes by re-inserting every id (asserting `was_inserted == false` and the same node address each time) and
-/// an in-order walk (`ztshow_live_support::collect_pending_script_nodes`) asserting strictly ascending key order.
-pub(crate) fn run_ztshowinfo_pending_script_tree_stress_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+/// an in-order walk (`ztshow_live_support::collect_species_nodes`) asserting strictly ascending key order.
+pub(crate) fn run_ztshowinfo_species_tree_stress_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE";
     let show_info = ztshow_live_support::build_standalone_show_info();
 
@@ -323,7 +323,7 @@ pub(crate) fn run_ztshowinfo_pending_script_tree_stress_live_test(failure_log: &
     let mut node_by_id: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
 
     for &id in &ids {
-        let (node, was_inserted) = ztshow::find_or_insert_pending_script_node(show_info, id);
+        let (node, was_inserted) = ztshow::find_or_insert_species_node(show_info, id);
         if !was_inserted {
             error!("{}: first insert of id {} unexpectedly reported was_inserted=false", test_name, id);
             fail_flag = true;
@@ -356,7 +356,7 @@ pub(crate) fn run_ztshowinfo_pending_script_tree_stress_live_test(failure_log: &
 
     // Re-inserting every id should now be a no-op find, returning the same node and was_inserted=false.
     for &id in &ids {
-        let (node, was_inserted) = ztshow::find_or_insert_pending_script_node(show_info, id);
+        let (node, was_inserted) = ztshow::find_or_insert_species_node(show_info, id);
         if was_inserted {
             error!("{}: re-inserting already-seen id {} reported was_inserted=true", test_name, id);
             fail_flag = true;
@@ -368,7 +368,7 @@ pub(crate) fn run_ztshowinfo_pending_script_tree_stress_live_test(failure_log: &
         }
     }
 
-    let in_order = ztshow_live_support::collect_pending_script_nodes(show_info);
+    let in_order = ztshow_live_support::collect_species_nodes(show_info);
     if in_order.len() != COUNT {
         error!("{}: in-order walk found {} nodes, expected {}", test_name, in_order.len(), COUNT);
         fail_flag = true;
@@ -441,7 +441,7 @@ fn describe_pending_tree(show_info: u32) -> Vec<String> {
 
 /// The node for `key` after the port's find-or-insert.
 fn port_pending_insert(show_info: u32, key: u32) -> u32 {
-    ztshow::find_or_insert_pending_script_node(show_info, key).0
+    ztshow::find_or_insert_species_node(show_info, key).0
 }
 
 /// The node for `key` after vanilla's find-or-insert.
@@ -487,7 +487,7 @@ fn compare_pending_inserts(keys: &[u32], port_takes: fn(usize, usize) -> bool) -
 
 /// `ZTSHOWINFO_PENDING_SCRIPT_TREE_INSERT_REAL_VS_PORT`: the port's insert into the map at `ZTShowInfo+0x44` leaves
 /// the tree vanilla's leaves, and vanilla's insert works on a tree the port built.
-pub(crate) fn run_ztshowinfo_pending_script_tree_insert_test(failure_log: &mut Option<std::fs::File>) -> bool {
+pub(crate) fn run_ztshowinfo_species_tree_insert_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSHOWINFO_PENDING_SCRIPT_TREE_INSERT_REAL_VS_PORT";
     // The default `ZTShowUnitTypeInfo` vanilla inserts is stamped with the game date.
     if globals().ztgamemgr_ptr().is_null() {
@@ -561,7 +561,7 @@ pub(crate) fn find_real_show_tank_habitat() -> Option<(u32, u32)> {
 
 /// ZTSHOW_PENDING_SCRIPT_TREE_REAL_ZOO_INTEGRITY_LIVE: diagnosing a real save-corruption report.
 /// The pending-scripts BST at the known show-tank's `ZTShowInfo+0x44`
-/// (`ztshow::find_or_insert_pending_script_node`) is real, live vanilla memory this crate's code
+/// (`ztshow::find_or_insert_species_node`) is real, live vanilla memory this crate's code
 /// writes to directly (unlike `ZTShowScriptMgr`'s independent store, already proven clean by
 /// `ZTSHOWSCRIPTMGR_REAL_ZOO_ROUNDTRIP_LIVE` above) - a corrupted node/cache here would silently
 /// keep the game running (nothing reads it except real, un-reimplemented `checkPendingScripts`/
@@ -573,7 +573,7 @@ pub(crate) fn find_real_show_tank_habitat() -> Option<(u32, u32)> {
 /// in-order traversal's keys (`+0x10`) come out strictly ascending (the BST invariant, not just "no
 /// cycle"), and (3) the header's own leftmost link (`+0x8`) - what `enterNewMonth`/`checkPendingScripts`
 /// start their own walk from - equals the address of whichever node the walk found with the smallest key.
-pub(crate) fn run_ztshow_pending_script_tree_real_zoo_integrity_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+pub(crate) fn run_ztshow_species_tree_real_zoo_integrity_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSHOW_PENDING_SCRIPT_TREE_REAL_ZOO_INTEGRITY_LIVE";
     let mut fail_flag = false;
 
@@ -649,8 +649,8 @@ pub(crate) fn run_ztshow_pending_script_tree_real_zoo_integrity_live_test(failur
 }
 /// ZTSHOWINFO_REAL_SAVE_LOAD_BYTE_COUNT_LIVE: diagnosing a real save-corruption report. Real, un-
 /// reimplemented `ZTShowInfo::save`/`load` (`ztshowinfo::SAVE`/`LOAD`) walk the pending-scripts tree
-/// at `ZTShowInfo+0x44` - the same tree `ztshow.rs`'s `find_or_insert_pending_script_node`/
-/// `allocate_pending_script_node` builds. This tests the real, un-reimplemented pair directly against
+/// at `ZTShowInfo+0x44` - the same tree `ztshow.rs`'s `find_or_insert_species_node`/
+/// `allocate_species_node` builds. This tests the real, un-reimplemented pair directly against
 /// each other on the real show-tank habitat's real `ZTShowInfo` (already carrying 3 real pending-
 /// script nodes from actual gameplay, per `ZTSHOW_PENDING_SCRIPT_TREE_REAL_ZOO_INTEGRITY_LIVE` above -
 /// deliberately not a synthetic/standalone object, which would confound the result with zeroed-out
@@ -660,7 +660,7 @@ pub(crate) fn run_ztshow_pending_script_tree_real_zoo_integrity_live_test(failur
 /// consumed) against the captured buffer's own length (bytes `SAVE` actually wrote). A mismatch here
 /// pinpoints a genuine save/load byte-count asymmetry for this exact real data - and since both `SAVE`
 /// and `LOAD` are real, untouched vanilla code, a mismatch would mean our own node construction
-/// (`allocate_pending_script_node`'s simplified `+0x18` sub-structure, standing in for whatever real
+/// (`allocate_species_node`'s simplified `+0x18` sub-structure, standing in for whatever real
 /// vanilla's own node constructor builds there) makes vanilla's real save/load disagree about how much
 /// data it wrote - not a defect in vanilla's own save/load pairing itself. Uses `version=106` (`0x6a`)
 /// - not an arbitrary/future value - to match the exact version boundary a real save actually uses
@@ -1023,19 +1023,19 @@ pub(crate) fn run_ztshow_group3_trick_live_test(failure_log: &mut Option<std::fs
             label: String,
             item_type: u32,
             satisfaction: u32,
-            satisfaction_mirror: u32,
+            current_satisfaction: u32,
             skip_scoring: bool,
         }
         let mut cases: Vec<Case> = mirror_cases
             .into_iter()
-            .map(|(label, mirror)| Case { label: label.to_string(), item_type: 1, satisfaction: 7, satisfaction_mirror: mirror, skip_scoring: false })
+            .map(|(label, mirror)| Case { label: label.to_string(), item_type: 1, satisfaction: 7, current_satisfaction: mirror, skip_scoring: false })
             .collect();
-        cases.push(Case { label: "skip_scoring".to_string(), item_type: 1, satisfaction: 7, satisfaction_mirror: 7, skip_scoring: true });
+        cases.push(Case { label: "skip_scoring".to_string(), item_type: 1, satisfaction: 7, current_satisfaction: 7, skip_scoring: true });
         cases.push(Case {
             label: "item_type==3 short-circuit".to_string(),
             item_type: 3,
             satisfaction: 7,
-            satisfaction_mirror: 7,
+            current_satisfaction: 7,
             skip_scoring: false,
         });
 
@@ -1044,12 +1044,12 @@ pub(crate) fn run_ztshow_group3_trick_live_test(failure_log: &mut Option<std::fs
             // each script with `case.item_type` itself as its type (rather than a fixed `SCRIPT_TYPE`)
             // so every case's item actually gets inserted, including the `item_type==3` short-circuit
             // case, which needs a genuine hit against `item_snapshot_by_id` to reach `do_trick_event`'s
-            // own `item.item_type == 3` check at all.
+            // own `item.species_type_id == 3` check at all.
             let script_id = ztshowscriptmgr::register_script(0x8000_0000 | case_index as u32, case.item_type)
                 .expect("register_script should never reject a non-null ctor_ptr");
-            let mut item = ztshowscriptmgr::live_support::raw_item_with_mirror(case.item_type, 1, case.satisfaction, case.satisfaction_mirror);
+            let mut item = ztshowscriptmgr::live_support::raw_item_with_mirror(case.item_type, 1, case.satisfaction, case.current_satisfaction);
             // `do_trick_event` short-circuits on the item's `+0xc` trick kind, not its `+8` unit-type id.
-            item.sentinel = case.item_type;
+            item.trick_type = case.item_type;
             ztshowscriptmgr::add_item(0x8000_0000 | case_index as u32, &item);
 
             save_to_memory(real_show + 0x4, script_id);
@@ -1094,14 +1094,14 @@ pub(crate) fn run_ztshow_group3_trick_live_test(failure_log: &mut Option<std::fs
                 // count/mirror_sum are written unconditionally before the threshold dispatch (which
                 // itself only changes which SEND_EVENT/DO_KEEPER_EVENT calls fire, not these two
                 // fields), so the same expectation holds whether or not GLOBAL_ZTShowMgr is live.
-                let expected_mirror_sum = mirror_sum_before.wrapping_add(case.satisfaction_mirror as i32);
+                let expected_mirror_sum = mirror_sum_before.wrapping_add(case.current_satisfaction as i32);
                 if count_after != count_before + 1 || mirror_sum_after != expected_mirror_sum {
                     error!("{}: case '{}' expected count {} -> {}, mirror_sum {} -> {}, got count={}, mirror_sum={}",
                         test_name, case.label, count_before, count_before + 1, mirror_sum_before, expected_mirror_sum, count_after, mirror_sum_after);
                     fail_flag = true;
                 }
             }
-            info!("{}: case '{}' completed without crashing (mirror={})", test_name, case.label, case.satisfaction_mirror);
+            info!("{}: case '{}' completed without crashing (mirror={})", test_name, case.label, case.current_satisfaction);
         }
     } else {
         info!("{}: skipping do_trick_event - no real ZTShowScriptState resolved for unit {:#x}", test_name, unit_id);

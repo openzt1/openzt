@@ -98,12 +98,6 @@ const UNIT_FIELD_230: u32 = 0x230;
 const UNIT_FLAG_24C: u32 = 0x24c;
 const UNIT_FLAG_25C: u32 = 0x25c;
 
-const GUEST_HAPPY_2A8: u32 = 0x2a8;
-const GUEST_GUIDE_ID_2E4: u32 = 0x2e4;
-const GUEST_ARRIVED_AT_VA_338: u32 = 0x338;
-const GUEST_FLAG_339: u32 = 0x339;
-const GUEST_PANICKED_33A: u32 = 0x33a;
-const GUEST_PANICKED_33B: u32 = 0x33b;
 
 const GAMEMGR_ZOOSTATUS_10: u32 = 0x10;
 const GAMEMGR_ENDOWMENT_THRESHOLD_148: u32 = 0x148;
@@ -267,10 +261,10 @@ impl GuestVAGoal {
     /// `ZTGoalGuestVA::complete()` (`0x0058d0cf`).
     pub fn complete(self) {
         let guest = self.guest();
-        if get_from_memory::<u8>(guest + GUEST_ARRIVED_AT_VA_338) != 0 {
+        if get_from_memory::<u8>(guest + crate::ztguest::guest_offsets::TOUR_BONUS_TAKEN) != 0 {
             return;
         }
-        let guide_id = get_from_memory::<i32>(guest + GUEST_GUIDE_ID_2E4);
+        let guide_id = get_from_memory::<i32>(guest + crate::ztguest::guest_offsets::GUIDE_ID);
         if guide_id == 0 {
             return;
         }
@@ -300,7 +294,7 @@ impl GuestVAGoal {
         unsafe { BFUNIT_FACE_TOWARD_ENTITY.hooked()(self.guest() as *const u32, guide as i32) };
         unsafe { ZTGUEST_DO_TOURGUIDE_BONUS.hooked()(self.guest() as *const u32) };
         // Vanilla constructs and immediately destroys the stripped debug string `"Arrived at VA with Tour Guide"` here.
-        save_to_memory(self.guest() + GUEST_ARRIVED_AT_VA_338, 1u8);
+        save_to_memory(self.guest() + crate::ztguest::guest_offsets::TOUR_BONUS_TAKEN, 1u8);
     }
 }
 
@@ -340,7 +334,7 @@ impl LeaveGoal {
     /// `ZTGoalLeave::init()` (`0x004a67eb`).
     pub fn init(self) -> bool {
         let guest = self.guest();
-        if get_from_memory::<u8>(guest + GUEST_PANICKED_33A) != 0 {
+        if get_from_memory::<u8>(guest + crate::ztguest::guest_offsets::PREDATOR_SEEN) != 0 {
             unsafe {
                 ZTGUEST_F_GUEST_THOUGHT.hooked()(
                     guest as *const u32,
@@ -389,8 +383,8 @@ impl LeaveGoal {
             };
             if got_path {
                 let guest = self.guest();
-                let panicked_a = get_from_memory::<u8>(guest + GUEST_PANICKED_33A) != 0;
-                let panicked_b = get_from_memory::<u8>(guest + GUEST_PANICKED_33B) != 0;
+                let panicked_a = get_from_memory::<u8>(guest + crate::ztguest::guest_offsets::PREDATOR_SEEN) != 0;
+                let panicked_b = get_from_memory::<u8>(guest + crate::ztguest::guest_offsets::SCREAMING) != 0;
                 if !panicked_a && !panicked_b {
                     moved = unsafe { BFUNIT_GO_TO_DEST_MOVING.hooked()(guest as *const u32, false, 1) };
                     // If moved, vanilla builds and immediately discards the stripped debug string `"Leaving Zoo"`.
@@ -405,7 +399,7 @@ impl LeaveGoal {
                 }
                 let dest_tile = unsafe { BFUNIT_GET_DEST_TILE.hooked()(self.guest() as *const u32) as u32 };
                 if dest_tile == entrance_tile && moved {
-                    save_to_memory(self.guest() + GUEST_FLAG_339, 0u8);
+                    save_to_memory(self.guest() + crate::ztguest::guest_offsets::LEAVING_ZOO, 0u8);
                 }
             }
         }
@@ -439,7 +433,7 @@ impl LeaveGoal {
     pub fn complete(self) {
         let game_mgr = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR);
         if game_mgr != 0 {
-            let guest_happy = get_from_memory::<i32>(self.guest() + GUEST_HAPPY_2A8);
+            let guest_happy = get_from_memory::<i32>(self.guest() + crate::ztguest::guest_offsets::HAPPINESS);
             let threshold = get_from_memory::<i32>(game_mgr + GAMEMGR_ENDOWMENT_THRESHOLD_148);
             if guest_happy > threshold {
                 let roll = (lcg_next() as i32) % 100;
@@ -466,7 +460,7 @@ impl LeaveGoal {
         }
         crate::scripting::sources::unit_leaving(self.guest());
         unsafe { ZTUNIT_SET_IS_REMOVED.hooked()(self.guest() as *const u32, 1) };
-        save_to_memory(self.guest() + GUEST_FLAG_339, 0u8);
+        save_to_memory(self.guest() + crate::ztguest::guest_offsets::LEAVING_ZOO, 0u8);
         self.as_bf_goal().virtual_clear();
     }
 }

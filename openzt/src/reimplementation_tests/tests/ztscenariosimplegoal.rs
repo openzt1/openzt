@@ -17,7 +17,7 @@ use crate::ztawardmgr::{self, live_support as award_live_support};
 use crate::ztscenario::goals::simple_offsets;
 use crate::ztscenario::live_support as scenario_live_support;
 use crate::ztshow::script::live_support as script_live_support;
-use crate::ztshow::{find_or_insert_pending_script_node, find_pending_script_node};
+use crate::ztshow::{find_or_insert_species_node, find_species_node};
 use crate::ztshowinfo::live_support as ztshow_live_support;
 use crate::ztshowmgr::{live_support as showmgr_live_support, ztshowmgr::lock_show_store};
 use crate::ztshowscriptmgr;
@@ -147,7 +147,7 @@ fn build_vanilla_show_mgr() -> u32 {
 
 /// A node of a show's `+0x44` map carrying `script_id`.
 fn show_map_node(show: u32, unit_type: u32, script_id: u16) -> u32 {
-    let (node, _) = find_or_insert_pending_script_node(show, unit_type);
+    let (node, _) = find_or_insert_species_node(show, unit_type);
     save_to_memory(node + 0x1c, script_id);
     node
 }
@@ -268,7 +268,7 @@ fn build_trick_shows(first_id: u16, three_tricks: u16, one_trick: u16) -> Vec<u3
 
 /// The fields vanilla initialises in a map node it inserts.
 fn unit_type_node_fields(show: u32, unit_type: u32) -> Option<(u32, u8, [u32; 7], u32, u32)> {
-    let node = find_pending_script_node(get_from_memory::<u32>(show + 0x44), unit_type)?;
+    let node = find_species_node(get_from_memory::<u32>(show + 0x44), unit_type)?;
     Some((
         get_from_memory(node + 0x1c),
         get_from_memory(node + 0x20),

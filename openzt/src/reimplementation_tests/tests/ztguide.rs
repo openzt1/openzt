@@ -19,7 +19,7 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     ztguide::{
         live_support::{self, real},
-        ZTGuide, CROWD_CHECK_COUNTDOWN_OFFSET, FIELD_0X298_OFFSET, FOLLOWERS_OFFSET, GUIDE_SIZE, GUIDE_VTABLE_RVA, VIEWING_AREA_INFORMED_OFFSET,
+        ZTGuide, CROWD_CHECK_COUNTDOWN_OFFSET, HABITAT_SELECTION_DISABLED_OFFSET, FOLLOWERS_OFFSET, GUIDE_SIZE, GUIDE_VTABLE_RVA, VIEWING_AREA_INFORMED_OFFSET,
     },
     ztkeeper::unit_offsets,
 };
@@ -106,7 +106,7 @@ pub(crate) fn run_ztguide_fixture_layout_live_test(failure_log: &mut Option<std:
     if raw != 77 || guide.crowd_check_countdown() != 77 {
         failures.push(format!("the countdown accessors wrote {raw}"));
     }
-    for offset in [FIELD_0X298_OFFSET, VIEWING_AREA_INFORMED_OFFSET] {
+    for offset in [HABITAT_SELECTION_DISABLED_OFFSET, VIEWING_AREA_INFORMED_OFFSET] {
         let value: u32 = get_from_memory(guide.0 + offset);
         if value != 0 {
             failures.push(format!("the constructor left +{offset:#x} at {value}"));

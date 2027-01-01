@@ -76,19 +76,12 @@ mod fields {
     pub const FLAG_0X24C: u32 = 0x24c;
     pub const FLAG_0X25C: u32 = 0x25c;
     pub const NEED_INDEX: u32 = 0x24e;
-    pub const WORD_0X334: u32 = 0x334;
-    pub const SCARED_FLAG: u32 = 0x336;
-    pub const LEAVING: u32 = 0x339;
-    pub const FORCE_CHECK: u32 = 0x33e;
-    pub const NEEDS_FLAG: u32 = 0x33f;
     /// Type field: percentage chance the guest chases after being startled.
     pub const TYPE_CHASE_PERCENT: u32 = 0x2b4;
     /// Show entity fields.
     pub const SHOW_X: u32 = 0x114;
     pub const SHOW_Y: u32 = 0x118;
     pub const SHOW_Z: u32 = 0x11c;
-    /// Puking/screaming source bits and the two animation-vector fields `update` reads.
-    pub const SOURCE_BITS: u32 = 0x340;
     pub const HIDDEN_A: u32 = 0x142;
     pub const HIDDEN_B: u32 = 0x143;
     pub const MARK_BEGIN: u32 = 0xfc;
@@ -230,7 +223,7 @@ impl ZTGuest {
             self.clear_goal_slot();
             self.take_over_grandstand(found);
             self.write(fields::GOAL_TARGET, found);
-            self.write(fields::LEAVING, 0u8);
+            self.write(crate::ztguest::guest_offsets::LEAVING_ZOO, 0u8);
             return self.finish_goals();
         }
 
@@ -247,7 +240,7 @@ impl ZTGuest {
             return self.finish_goals();
         }
 
-        if self.read::<u8>(fields::SCARED_FLAG) != 0
+        if self.read::<u8>(crate::ztguest::guest_offsets::SMELL_NOTICED) != 0
             && !matches!(entry_goal, goal::CHASE | goal::SCARED | goal::LEAVE)
             && !self.goal_is_exhibit()
         {
@@ -260,7 +253,7 @@ impl ZTGuest {
             }
         }
 
-        if self.read::<u8>(fields::NEEDS_FLAG) != 0 && !matches!(entry_goal, goal::SOUVENIR_ITEM | goal::SOUVENIR_ITEM_B) {
+        if self.read::<u8>(crate::ztguest::guest_offsets::JUST_ATE) != 0 && !matches!(entry_goal, goal::SOUVENIR_ITEM | goal::SOUVENIR_ITEM_B) {
             self.clear_goal_and_souvenir();
             return self.finish_goals();
         }
@@ -270,7 +263,7 @@ impl ZTGuest {
                 return self.finish_goals();
             }
             if self.first_item() == 0 {
-                self.write(fields::FORCE_CHECK, 1u8);
+                self.write(crate::ztguest::guest_offsets::STAND_DOWN, 1u8);
             } else {
                 self.set_goal_virtual(goal::SOUVENIR, 4);
             }
@@ -325,7 +318,7 @@ impl ZTGuest {
     /// The idle rungs: heading for a seat-less goal, a show, or the home search. Returns `true` when the method has
     /// already run its tail.
     fn take_idle_goal(self, entry_goal: u32) -> bool {
-        if self.read::<u8>(fields::NEEDS_FLAG) != 0 || matches!(entry_goal, goal::SEAT | goal::SCARED_B | goal::SCARED | goal::LEAVE) {
+        if self.read::<u8>(crate::ztguest::guest_offsets::JUST_ATE) != 0 || matches!(entry_goal, goal::SEAT | goal::SCARED_B | goal::SCARED | goal::LEAVE) {
             return false;
         }
         if crate::ztunit::ZTUnit(self.0).update_building_tiles(false) {
@@ -339,9 +332,9 @@ impl ZTGuest {
             return true;
         }
 
-        if self.read::<u8>(fields::FORCE_CHECK) != 0 {
+        if self.read::<u8>(crate::ztguest::guest_offsets::STAND_DOWN) != 0 {
             if next_game_random().is_multiple_of(0xf) {
-                self.write(fields::FORCE_CHECK, 0u8);
+                self.write(crate::ztguest::guest_offsets::STAND_DOWN, 0u8);
                 self.write(fields::FLAG_0X20E, 1u8);
                 self.finish_goals();
                 return true;
@@ -369,7 +362,7 @@ impl ZTGuest {
             self.finish_goals();
             return true;
         }
-        self.write(fields::WORD_0X334, 0u16);
+        self.write(crate::ztguest::guest_offsets::SITES_VISITED, 0u16);
         if self.check_leave_zoo() {
             return false;
         }
@@ -473,7 +466,7 @@ impl ZTGuest {
             return;
         }
         let tile = |this: ZTGuest| unsafe { BFENTITY_GET_TILE.hooked()(this.0 as *const u32) } as u32;
-        let bits = || self.read::<u8>(fields::SOURCE_BITS);
+        let bits = || self.read::<u8>(crate::ztguest::guest_offsets::CHEAT_BITS);
 
         if bits() & 2 != 0 {
             let tile = tile(self);

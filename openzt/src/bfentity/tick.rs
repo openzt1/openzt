@@ -34,7 +34,6 @@ const VTABLE_UPDATE_POSITION: u32 = 0x44;
 const TYPE_UPDATES: u32 = 0x84;
 const PAUSED: u32 = 0x142;
 const FROZEN: u32 = 0x143;
-const AIMGR_LISTENER: u32 = 0x8;
 const LISTENER_VTABLE_SEND_EVENT: u32 = 4;
 const AIMGR_SLOT_PERIOD: u32 = 0x124;
 
@@ -96,7 +95,7 @@ pub(crate) unsafe fn send_event(this: u32, words: [u32; 6]) {
     if manager == 0 {
         return;
     }
-    let listener = manager + AIMGR_LISTENER;
+    let listener = manager + crate::ztaimgr::manager::aimgr_offsets::LISTENER;
     type Send = unsafe extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32, u32, u32);
     let send: Send = unsafe { virtual_method(listener, LISTENER_VTABLE_SEND_EVENT) };
     let [kind, target, flag, value, extra, count] = words;

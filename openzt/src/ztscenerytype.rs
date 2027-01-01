@@ -146,9 +146,6 @@ const ONLY_SWIMS: u32 = offset_of!(ZTSceneryType, only_swims) as u32;
 const USED_THOUGHTS: u32 = offset_of!(ZTSceneryType, used_thoughts) as u32;
 const USER_DATA: u32 = offset_of!(BFEntityType, user_data) as u32;
 const RUBBLEABLE: u32 = offset_of!(BFEntityType, rubbleable) as u32;
-/// The rampage byte of a `ZTAnimal`: with the type's `rubbleable` byte set, it makes the animal able to walk where it
-/// otherwise could not.
-const ANIMAL_BLOCKED_BYTE: u32 = 0x3b0;
 
 const UPGRADES: u32 = offset_of!(ZTBuildingType, upgrades) as u32;
 /// A list node is `{next, prev, payload...}`; `getUpgrade` answers the payload address.
@@ -356,7 +353,7 @@ pub(crate) unsafe fn is_walkable_by(this: u32, entity: u32) -> u32 {
     if base() {
         return 1;
     }
-    (get_from_memory::<u8>(this + RUBBLEABLE) != 0 && get_from_memory::<u8>(entity + ANIMAL_BLOCKED_BYTE) != 0) as u32
+    (get_from_memory::<u8>(this + RUBBLEABLE) != 0 && get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::RAMPAGING) != 0) as u32
 }
 
 /// `ZTSceneryType::isZooGate` (`0x4a4389`): whether the type's animations file lists a key `zoogate` in its `Member` section.

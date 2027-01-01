@@ -72,9 +72,6 @@ const RVA_CAST_STAFF: u32 = 0x0023_8710;
 const RVA_CAST_KEEPER: u32 = 0x0023_8760;
 
 const ENTITY_TYPE: u32 = 0x128;
-/// Animal flag bytes: boxed, and an egg.
-const ANIMAL_BOXED: u32 = 0x394;
-const ANIMAL_EGG: u32 = 0x395;
 /// `BFEntityType` fields: the depth a surface object needs, and the show, underwater and surface flags.
 const TYPE_DEPTH: u32 = 0x68;
 const TYPE_SHOW: u32 = 0x6f;
@@ -137,12 +134,12 @@ impl ZTMapView {
             low_byte_bool(unsafe { underwater(entity_type) })
         };
         if is(RVA_CAST_ANIMAL) {
-            if get_from_memory::<u8>(entity + ANIMAL_EGG) != 0 {
+            if get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::EGG) != 0 {
                 return Err(ErrorStringId::EggsMustBePlacedOnLand);
             }
             if is_unit
                 && is_underwater_unit()
-                && get_from_memory::<u8>(entity + ANIMAL_BOXED) == 0
+                && get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::BOXED) == 0
                 && (get_from_memory::<u8>(habitat + TANK_FILLED) == 0 || water_level() < 1)
             {
                 return Err(ErrorStringId::AnimalMustBePlacedInATankWithWater);

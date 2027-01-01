@@ -25,7 +25,6 @@ const TYPE_VTABLE_SLOTS: usize = 0x24 / 4;
 
 const ENTITY_BS_NAME: u32 = 0x54;
 const ENTITY_TYPE: u32 = 0x128;
-const GUEST_SICK_DONE_FLAG_33E: u32 = 0x33e;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -322,18 +321,18 @@ pub(crate) fn run_ztgoalsick_live_test(failure_log: &mut Option<std::fs::File>) 
     {
         let f_real = SickFixture::new();
         let f_port = SickFixture::new();
-        save_to_memory(f_real.guest() + GUEST_SICK_DONE_FLAG_33E, 0u8);
-        save_to_memory(f_port.guest() + GUEST_SICK_DONE_FLAG_33E, 0u8);
+        save_to_memory(f_real.guest() + crate::ztguest::guest_offsets::STAND_DOWN, 0u8);
+        save_to_memory(f_port.guest() + crate::ztguest::guest_offsets::STAND_DOWN, 0u8);
 
         drop(reset_fake());
         live_support::real_complete(f_real.goal().0);
         let c_real = take_calls();
-        let flag_real = get_from_memory::<u8>(f_real.guest() + GUEST_SICK_DONE_FLAG_33E);
+        let flag_real = get_from_memory::<u8>(f_real.guest() + crate::ztguest::guest_offsets::STAND_DOWN);
 
         drop(reset_fake());
         f_port.goal().complete();
         let c_port = take_calls();
-        let flag_port = get_from_memory::<u8>(f_port.guest() + GUEST_SICK_DONE_FLAG_33E);
+        let flag_port = get_from_memory::<u8>(f_port.guest() + crate::ztguest::guest_offsets::STAND_DOWN);
 
         if c_real != c_port || flag_real != flag_port || flag_port != 1 {
             failures.push(format!("complete: flag=({flag_real},{flag_port}) calls=({c_real:?},{c_port:?})"));

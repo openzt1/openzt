@@ -992,7 +992,6 @@ const SLOT_WORDS: usize = 0x24 / 4;
 const USE_GOAL: u32 = 0x68;
 const AI_INFO_READ_FLAG_RVA: u32 = 0x0023_8fc0;
 const AI_INFO_SETTING_RVA: u32 = 0x0023_8fc8;
-const AI_MGR_BUILDING_INFO: u32 = 0xf4;
 const SCENERY_DRAW: u32 = 0x0043_306b;
 const BUILDING_DRAW: u32 = 0x0043_3aaf;
 /// The scenery classes' vtable slot `getSwims`.
@@ -1174,17 +1173,17 @@ fn underwater_draw(building: u32, occupied: bool, hide_building: u8, port: bool)
 fn ai_info_on(building: u32, read: bool, setting: u32, toggle: u32, port: bool) -> (u32, u8, u32) {
     let manager = word(module_address(AI_MGR_RVA));
     let (flag, value) = (module_address(AI_INFO_READ_FLAG_RVA), module_address(AI_INFO_SETTING_RVA));
-    let saved = (get_from_memory::<u8>(flag), word(value), word(manager + AI_MGR_BUILDING_INFO));
+    let saved = (get_from_memory::<u8>(flag), word(value), word(manager + crate::ztaimgr::manager::aimgr_offsets::SHOW_AI_INFO));
     save_to_memory(flag, saved.0 & !1 | u8::from(read));
     save_to_memory(value, setting);
-    save_to_memory(manager + AI_MGR_BUILDING_INFO, toggle);
+    save_to_memory(manager + crate::ztaimgr::manager::aimgr_offsets::SHOW_AI_INFO, toggle);
     let definition = openzt_detour::generated::ztbuilding::GET_AIINFO_ON;
     let target = unsafe { if port { definition.hooked() } else { definition.vanilla() } };
     let answer = unsafe { target(building as *const u32) };
     let outcome = (answer, get_from_memory::<u8>(flag) & 1, word(value));
     save_to_memory(flag, saved.0);
     save_to_memory(value, saved.1);
-    save_to_memory(manager + AI_MGR_BUILDING_INFO, saved.2);
+    save_to_memory(manager + crate::ztaimgr::manager::aimgr_offsets::SHOW_AI_INFO, saved.2);
     outcome
 }
 
@@ -1486,10 +1485,6 @@ pub(crate) fn run_building_ai_overlay_live_test(failure_log: &mut Option<std::fs
 
 const TANKWALL_DRAW_PORTS: &[&str] = &["zttankwall", "ztscenery", "bfentity::draw", "bfunit::draw", "bfentitytype::config", "bfentitytype::lookup", "gxmixer", "gxlle", "bfmap", "bfuimgr", "bfconfigfile"];
 const WALL_MIXERS: [u32; 7] = [0x178, 0x1e0, 0x248, 0x2b0, 0x318, 0x380, 0x3e8];
-const WALL_HEIGHT: u32 = 0x454;
-const WALL_PLATFORM_FLAG: u32 = 0x465;
-const WALL_EDGE_VARIANT: u32 = 0x468;
-const WALL_IS_PORTAL: u32 = 0x450;
 const DRAWN_WORD: u32 = 0x130;
 const MAX_WALLS: usize = 40;
 
@@ -1517,16 +1512,16 @@ fn wall_draw(wall: u32, scene: WallScene, tint: u32, platform_only: bool, port: 
     let Some(map) = crate::bfentity::geometry::world_map() else {
         return WallOutcome { canvas: 0, drew: false, drawn_word: 0, positions: Vec::new() };
     };
-    let bytes = [VISIBLE, DRAW_SELECTION, WALL_PLATFORM_FLAG, SHADOW_PENDING];
+    let bytes = [VISIBLE, DRAW_SELECTION, crate::zttankwall::FLAG_465, SHADOW_PENDING];
     let saved_bytes = bytes.map(|offset| get_from_memory::<u8>(wall + offset));
-    let saved_height = word(wall + WALL_HEIGHT);
+    let saved_height = word(wall + crate::zttankwall::WALL_HEIGHT);
     let saved_drawn = word(wall + DRAWN_WORD);
     let saved_positions = WALL_MIXERS.map(|mixer| words(wall + mixer + 0x40, 3));
     for (offset, value) in bytes.into_iter().zip([scene.visible, scene.selected, scene.platform, 0]) {
         save_to_memory(wall + offset, value);
     }
     if scene.flat {
-        save_to_memory(wall + WALL_HEIGHT, 0u32);
+        save_to_memory(wall + crate::zttankwall::WALL_HEIGHT, 0u32);
     }
     save_to_memory(wall + DRAWN_WORD, 0x55u32);
     let screen = crate::bfmap::world_to_virtual(map, get_from_memory(wall + POSITION));
@@ -1545,7 +1540,7 @@ fn wall_draw(wall: u32, scene: WallScene, tint: u32, platform_only: bool, port: 
     for (offset, value) in bytes.into_iter().zip(saved_bytes) {
         save_to_memory(wall + offset, value);
     }
-    save_to_memory(wall + WALL_HEIGHT, saved_height);
+    save_to_memory(wall + crate::zttankwall::WALL_HEIGHT, saved_height);
     save_to_memory(wall + DRAWN_WORD, saved_drawn);
     for (mixer, saved) in WALL_MIXERS.into_iter().zip(&saved_positions) {
         restore(wall + mixer + 0x40, saved);
@@ -1565,7 +1560,7 @@ pub(crate) fn run_zttankwall_draw_live_test(failure_log: &mut Option<std::fs::Fi
     let mut walls: Vec<u32> = live_entities()
         .into_iter()
         .filter(|&entity| word(entity) == crate::zttankwall::VTABLE_ZTTANKWALL)
-        .filter(|&wall| seen.insert((word(wall + ENTITY_TYPE), word(wall + WALL_EDGE_VARIANT), word(wall + WALL_HEIGHT), get_from_memory::<u8>(wall + WALL_IS_PORTAL))))
+        .filter(|&wall| seen.insert((word(wall + ENTITY_TYPE), word(wall + crate::zttankwall::EDGE_VARIANT), word(wall + crate::zttankwall::WALL_HEIGHT), get_from_memory::<u8>(wall + crate::zttankwall::IS_PORTAL_FIELD))))
         .collect();
     walls.sort_by_key(|&wall| !is_gate_wall(wall));
     walls.truncate(MAX_WALLS);

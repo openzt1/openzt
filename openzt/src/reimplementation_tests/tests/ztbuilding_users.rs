@@ -42,8 +42,6 @@ const GAME_BYTES: u32 = std::mem::size_of::<crate::ztgamemgr::ZTGameMgr>() as u3
 const GUESTS: usize = 3;
 /// How many vtable entries a scripted copy of a guest's or a building's vtable keeps.
 const VTABLE_SLOTS: u32 = 220;
-/// The guest's carried-item vector.
-const GUEST_ITEMS: u32 = 0x26c;
 
 // ---- scripted collaborators ----------------------------------------------------------------------------------------
 
@@ -301,7 +299,7 @@ impl Saved {
         }
         for &guest in guests {
             regions.push((guest, read_words(guest, GUEST_SIZE)));
-            let (begin, end) = (word(guest + GUEST_ITEMS), word(guest + GUEST_ITEMS + 4));
+            let (begin, end) = (word(guest + crate::ztguest::guest_offsets::ITEMS), word(guest + crate::ztguest::guest_offsets::ITEMS + 4));
             regions.push((begin, read_words(begin, end - begin)));
         }
         let game = globals().ztgamemgr_ptr() as u32;
@@ -370,7 +368,7 @@ fn observe(building: ZTBuilding, guests: &[u32]) -> Vec<(String, Vec<u32>)> {
     }
     for (index, &guest) in guests.iter().enumerate() {
         state.push((format!("guest {index}"), read_words(guest, GUEST_SIZE)));
-        state.push((format!("items {index}"), vector(guest + GUEST_ITEMS)));
+        state.push((format!("items {index}"), vector(guest + crate::ztguest::guest_offsets::ITEMS)));
     }
     let game = globals().ztgamemgr_ptr() as u32;
     state.push(("game".to_string(), read_words(game, GAME_BYTES)));
@@ -838,7 +836,7 @@ pub(crate) fn run_ztbuilding_items_live_test(failure_log: &mut Option<std::fs::F
                         save_to_memory(building.0 + building_offsets::PRICE, price);
                         let saved_prices = (price == BOUNDARY_PRICE.2).then(|| plant_boundary_price(building_type));
                         building.set_type_state(fill);
-                        let items = word(guest + GUEST_ITEMS);
+                        let items = word(guest + crate::ztguest::guest_offsets::ITEMS);
                         if items != 0 {
                             write_words(items, &carried);
                         }

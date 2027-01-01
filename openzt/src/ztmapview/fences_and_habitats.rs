@@ -550,7 +550,7 @@ pub(crate) fn check_fence_deletes_habitat(map_view: u32, fence: u32, out_hab1: &
 
     if fence != 0
         && is_cast_class(get_from_memory(fence + ENTITY_TYPE), TANK_WALL_TAG_RVA)
-        && get_from_memory::<u8>(fence + 0x464) != 0
+        && get_from_memory::<u8>(fence + crate::zttankwall::HAS_HEIGHT) != 0
     {
         if opp_fence != 0 {
             let opp_type_raw: u32 = get_from_memory(opp_fence + ENTITY_TYPE);
@@ -717,8 +717,8 @@ pub(crate) fn replace_fence(map_view: u32, old_fence: u32, new_fence_template: u
         }
     }
 
-    let saved_15c: u32 = get_from_memory(old_fence + 0x15c);
-    let saved_160: u32 = get_from_memory(old_fence + 0x160);
+    let saved_15c: u32 = get_from_memory(old_fence + crate::ztfence::STRENGTH);
+    let saved_160: u32 = get_from_memory(old_fence + crate::ztfence::CONDITION);
 
     let get_class_old: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(old_type, TYPE_VT_GET_CLASS) };
     let get_class_new: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(new_type, TYPE_VT_GET_CLASS) };

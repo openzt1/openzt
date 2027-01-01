@@ -34,7 +34,6 @@ const UNIT_MOVING_FLAG: u32 = 0x13c;
 const UNIT_TARGET_LIST: u32 = 0x154;
 const UNIT_LOCKED_FLAG_20D: u32 = 0x20d;
 const UNIT_DEFENSE_FLAG_24C: u32 = 0x24c;
-const ANIMAL_PREATTACK_FLAG_3A4: u32 = 0x3a4;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -339,7 +338,7 @@ pub(crate) fn run_ztgoalpreattack_live_test(failure_log: &mut Option<std::fs::Fi
             let f_port = PreattackFixture::new();
 
             for f in [&f_real, &f_port] {
-                save_to_memory(f.animal() + ANIMAL_PREATTACK_FLAG_3A4, flag_3a4);
+                save_to_memory(f.animal() + crate::ztanimal::animal_offsets::CHASING, flag_3a4);
                 save_to_memory(f.animal() + UNIT_DEFENSE_FLAG_24C, flag_24c);
                 save_to_memory(f.animal() + ENTITY_CLEAR_ON_STOP, 1u8);
                 save_to_memory(f.animal() + UNIT_MOVING_FLAG, 1u8);
@@ -395,7 +394,7 @@ pub(crate) fn run_ztgoalpreattack_live_test(failure_log: &mut Option<std::fs::Fi
         let mut f_real = PreattackFixture::new();
         let mut f_port = PreattackFixture::new();
         for f in [&mut f_real, &mut f_port] {
-            save_to_memory(f.animal() + ANIMAL_PREATTACK_FLAG_3A4, flag_3a4);
+            save_to_memory(f.animal() + crate::ztanimal::animal_offsets::CHASING, flag_3a4);
             save_to_memory(f.animal() + UNIT_DEFENSE_FLAG_24C, flag_24c);
             f.set_bs_name(bs_name);
         }

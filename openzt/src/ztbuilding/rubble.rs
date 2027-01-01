@@ -73,9 +73,6 @@ const BIG_RUBBLE: [&[u8]; 4] = [b"brubble1", b"brubble2", b"brubble3", b"brubble
 const ENTITY_NAME: u32 = 0x108;
 const ENTITY_POS: u32 = 0x114;
 const _: () = assert!(offset_of!(ZTSceneryType, forces_scenery_rubble) == 0x13a);
-/// Rubble fields: the shared id vector and the type id of what was destroyed.
-pub(crate) const RUBBLE_GROUP: u32 = 0x158;
-pub(crate) const RUBBLE_SOURCE_TYPE_ID: u32 = 0x15c;
 
 mod slots {
     /// Entities.
@@ -272,8 +269,8 @@ impl ZTBuilding {
                 continue;
             }
             unsafe { virtual_method::<extern "thiscall" fn(u32, *const u32)>(rubble, slots::SET_NAME)(rubble, name.as_ptr()) };
-            save_to_memory(rubble + RUBBLE_GROUP, group);
-            save_to_memory(rubble + RUBBLE_SOURCE_TYPE_ID, source_type_id);
+            save_to_memory(rubble + crate::ztrubble::PIECES, group);
+            save_to_memory(rubble + crate::ztrubble::DEMOLISHED_TYPE, source_type_id);
             unsafe { PLAY_EXPLOSION_ANIMATION.hooked()(rubble as *const u32) };
             group_push(group, word(rubble + ENTITY_ID));
             if first_of_column {

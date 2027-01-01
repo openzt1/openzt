@@ -148,8 +148,6 @@ const TILE_X: u32 = 0x34;
 const TILE_Y: u32 = 0x38;
 const TILE_Z: u32 = 0x3c;
 
-/// `ZTAIMgr` clock field read by `BFCogGoal::set`.
-const AIMGR_CLOCK: u32 = 0xec;
 
 /// `BFEntity` world coordinates and `BFUnit` movement/cog-invalid fields.
 const ENTITY_POS: u32 = 0x114;
@@ -252,7 +250,7 @@ pub(crate) struct BFCogGoal {
     /// The AI manager's clock (`ZTAIMgr+0xec`) when the goal was last set.
     pub set_time: u32,
     /// Duration threshold written by `BFGoal::setDuration` and compared against `clock - set_time` in `checkDuration`.
-    pub field_48: u32,
+    pub duration: u32,
     /// The goal's completion flag (`setDone`/`getDone`): `BFGoal::update` calls `complete` once it is set. `set` clears it.
     pub done: u8,
     /// The same for the sub-goal; `clearSub` clears it.
@@ -492,7 +490,7 @@ impl BFCogGoal {
     }
 
     fn read_duration(&self) -> u32 {
-        get_from_memory(self.addr() + offset_of!(Self, field_48) as u32)
+        get_from_memory(self.addr() + offset_of!(Self, duration) as u32)
     }
 
     fn read_done(&self) -> bool {
@@ -670,9 +668,9 @@ impl BFCogGoal {
         self.set_tile(tile);
         write_live!(self, done, 0u8);
         unsafe { assign_vanilla_string_bytes(self.addr() + offset_of!(Self, target_name) as u32, &[]) };
-        write_live!(self, field_48, 0);
+        write_live!(self, duration, 0);
         let ai_mgr: u32 = get_from_memory(base() + GLOBAL_ZTAIMGR_RVA);
-        let clock: u32 = if ai_mgr != 0 { get_from_memory(ai_mgr + AIMGR_CLOCK) } else { 0 };
+        let clock: u32 = if ai_mgr != 0 { get_from_memory(ai_mgr + crate::ztaimgr::manager::aimgr_offsets::CLOCK) } else { 0 };
         write_live!(self, set_time, clock);
         self.clear_sub();
     }
@@ -939,7 +937,7 @@ impl BFCogGoal {
         ok &= write(at(offset_of!(Self, done)), 1);
         ok &= write(at(offset_of!(Self, sub_done)), 1);
         ok &= write(at(offset_of!(Self, set_time)), 4);
-        ok &= write(at(offset_of!(Self, field_48)), 4);
+        ok &= write(at(offset_of!(Self, duration)), 4);
 
         let goal = self.read_goal();
         if goal == 0 {
@@ -1032,14 +1030,14 @@ impl BFCogGoal {
 
         if version < 0x35 {
             write_live!(self, set_time, 0);
-            write_live!(self, field_48, 0);
+            write_live!(self, duration, 0);
         } else {
             let mut set_time: u32 = get_from_memory(self.addr() + offset_of!(Self, set_time) as u32);
-            let mut field_48: u32 = get_from_memory(self.addr() + offset_of!(Self, field_48) as u32);
+            let mut duration: u32 = get_from_memory(self.addr() + offset_of!(Self, duration) as u32);
             ok &= read_u32(&mut set_time);
-            ok &= read_u32(&mut field_48);
+            ok &= read_u32(&mut duration);
             write_live!(self, set_time, set_time);
-            write_live!(self, field_48, field_48);
+            write_live!(self, duration, duration);
         }
 
         if version < 0x48 {
@@ -1482,7 +1480,7 @@ impl BFGoal {
     /// `BFGoal::setDuration(duration)` (`0x0042e8fc`).
     pub(crate) fn set_duration(&self, duration: u32) {
         let cog = self.cog_goal();
-        write_live!(cog, field_48, duration);
+        write_live!(cog, duration, duration);
     }
 
     /// `BFGoal::checkDuration()` (`0x0042323d`).
@@ -1492,7 +1490,7 @@ impl BFGoal {
         if ai_mgr == 0 {
             return false;
         }
-        let now: u32 = get_from_memory(ai_mgr + AIMGR_CLOCK);
+        let now: u32 = get_from_memory(ai_mgr + crate::ztaimgr::manager::aimgr_offsets::CLOCK);
         let elapsed = now.wrapping_sub(cog.read_set_time());
         elapsed > cog.read_duration()
     }

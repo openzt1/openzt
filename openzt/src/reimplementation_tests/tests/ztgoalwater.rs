@@ -43,10 +43,6 @@ const ENTITY_TYPE: u32 = 0x128;
 const UNIT_TARGET_LIST: u32 = 0x154;
 const UNIT_FIELD_22C: u32 = 0x22c;
 const UNIT_FLAG_24C: u32 = 0x24c;
-const GUEST_COMPANION_320: u32 = 0x320;
-const GUEST_COMPANION_324: u32 = 0x324;
-const ANIMAL_BREATH: u32 = 0x360;
-const ANIMAL_FLAG_3A4: u32 = 0x3a4;
 const ANIMAL_TYPE_MAX_BREATH: u32 = 0x208;
 
 const TILE_GRID_POS: u32 = 0x34;
@@ -499,9 +495,9 @@ impl Fixture {
         save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);
         save_to_memory(unit_addr + UNIT_TARGET_LIST, sentinel_addr);
         save_to_memory(unit_addr + UNIT_FLAG_24C, 1u8);
-        save_to_memory(unit_addr + ANIMAL_FLAG_3A4, 1u8);
+        save_to_memory(unit_addr + crate::ztanimal::animal_offsets::CHASING, 1u8);
         save_to_memory(unit_addr + UNIT_FIELD_22C, 99u32);
-        save_to_memory(unit_addr + ANIMAL_BREATH, 0x3F80_0000u32); // 1.0f
+        save_to_memory(unit_addr + crate::ztanimal::animal_offsets::BREATH, 0x3F80_0000u32); // 1.0f
 
         let goal = live_support::allocate_raw(class);
         save_to_memory(goal.0, goal_vt.as_ptr() as u32);
@@ -666,7 +662,7 @@ pub(crate) fn run_ztgoalsurfacebreath_live_test(failure_log: &mut Option<std::fs
         let state = |f: &Fixture| -> (u8, u8, u32) {
             (
                 get_from_memory(f.unit_addr() + UNIT_FLAG_24C),
-                get_from_memory(f.unit_addr() + ANIMAL_FLAG_3A4),
+                get_from_memory(f.unit_addr() + crate::ztanimal::animal_offsets::CHASING),
                 get_from_memory(f.unit_addr() + UNIT_FIELD_22C),
             )
         };
@@ -729,8 +725,8 @@ pub(crate) fn run_ztgoalsurfacebreath_live_test(failure_log: &mut Option<std::fs
         p.goal.surface_breath_complete();
         let pc = take_calls();
 
-        let rb: u32 = get_from_memory(r.unit_addr() + ANIMAL_BREATH);
-        let pb: u32 = get_from_memory(p.unit_addr() + ANIMAL_BREATH);
+        let rb: u32 = get_from_memory(r.unit_addr() + crate::ztanimal::animal_offsets::BREATH);
+        let pb: u32 = get_from_memory(p.unit_addr() + crate::ztanimal::animal_offsets::BREATH);
         if rc != pc || rb != pb {
             failures.push(format!("complete({label}): real=({rc:?},{rb:#x}) port=({pc:?},{pb:#x})"));
         }
@@ -812,8 +808,8 @@ pub(crate) fn run_ztgoalwaterdrown_live_test(failure_log: &mut Option<std::fs::F
         let mut p = Fixture::new(WaterGoalClass::WaterDrown);
         r.set_unit_tile_pos(2, 2);
         p.set_unit_tile_pos(2, 2);
-        save_to_memory(r.unit_addr() + GUEST_COMPANION_320, 1u32);
-        save_to_memory(p.unit_addr() + GUEST_COMPANION_324, 1u32);
+        save_to_memory(r.unit_addr() + crate::ztguest::guest_offsets::FEMALE, 1u32);
+        save_to_memory(p.unit_addr() + crate::ztguest::guest_offsets::CHILD, 1u32);
 
         let setup = || {
             let mut g = reset_fake();

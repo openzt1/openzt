@@ -102,27 +102,27 @@ pub(super) const RVA_MIN_UNREACHABLE_COUNT: u32 = 0x0023_9532;
 type AiParamAccessor = fn(&BfAiParams) -> i32;
 
 pub(super) const BF_AI_PARAM_OFFSETS: [(u32, AiParamAccessor); 19] = [
-    (0xd4, |p| p.base_x),
-    (0xd8, |p| p.base_y),
-    (0xdc, |p| p.random_x),
-    (0xe0, |p| p.random_y),
-    (0xf0, |p| p.how_often),
-    (0xe4, |p| p.tick),
-    (0x124, |p| p.status_period),
-    (0x128, |p| p.goal_period),
-    (0xf4, |p| p.show_ai_info),
-    (0xf8, |p| p.show_name),
-    (0xfc, |p| p.show_position),
-    (0x100, |p| p.show_status_vars),
-    (0x108, |p| p.show_function_call),
-    (0x10c, |p| p.show_events),
-    (0x110, |p| p.ai_info_nth),
-    (0x104, |p| p.show_selected),
-    (0x114, |p| p.show_frame),
-    (0x118, |p| p.show_goal),
-    (0x11c, |p| p.variable_unit_speeds),
+    (crate::ztaimgr::manager::aimgr_offsets::BASE_X, |p| p.base_x),
+    (crate::ztaimgr::manager::aimgr_offsets::BASE_Y, |p| p.base_y),
+    (crate::ztaimgr::manager::aimgr_offsets::RANDOM_X, |p| p.random_x),
+    (crate::ztaimgr::manager::aimgr_offsets::RANDOM_Y, |p| p.random_y),
+    (crate::ztaimgr::manager::aimgr_offsets::HOW_OFTEN, |p| p.how_often),
+    (crate::ztaimgr::manager::aimgr_offsets::TICK_LENGTH, |p| p.tick),
+    (crate::ztaimgr::manager::aimgr_offsets::STATUS_PERIOD, |p| p.status_period),
+    (crate::ztaimgr::manager::aimgr_offsets::GOAL_PERIOD, |p| p.goal_period),
+    (crate::ztaimgr::manager::aimgr_offsets::SHOW_AI_INFO, |p| p.show_ai_info),
+    (crate::ztaimgr::manager::aimgr_offsets::SHOW_NAME, |p| p.show_name),
+    (crate::ztaimgr::manager::aimgr_offsets::SHOW_POSITION, |p| p.show_position),
+    (crate::ztaimgr::manager::aimgr_offsets::SHOW_STATUS_VARS, |p| p.show_status_vars),
+    (crate::ztaimgr::manager::aimgr_offsets::SHOW_FUNCTION_CALL, |p| p.show_function_call),
+    (crate::ztaimgr::manager::aimgr_offsets::SHOW_EVENTS, |p| p.show_events),
+    (crate::ztaimgr::manager::aimgr_offsets::AI_INFO_NTH, |p| p.ai_info_nth),
+    (crate::ztaimgr::manager::aimgr_offsets::SHOW_SELECTED, |p| p.show_selected),
+    (crate::ztaimgr::manager::aimgr_offsets::SHOW_FRAME, |p| p.show_frame),
+    (crate::ztaimgr::manager::aimgr_offsets::SHOW_GOAL, |p| p.show_goal),
+    (crate::ztaimgr::manager::aimgr_offsets::VARIABLE_UNIT_SPEEDS, |p| p.variable_unit_speeds),
 ];
-pub(super) const OFFSET_ALLOW_DIAGONAL_MOVES: u32 = 0x120;
+pub(super) const OFFSET_ALLOW_DIAGONAL_MOVES: u32 = crate::ztaimgr::manager::aimgr_offsets::ALLOW_DIAGONAL_MOVES;
 
 /// `BFAIMgr::initAIParams()` (`0x005267ec`): loads the `[AI]` parameters (see [`compute_bf_ai_params`]) into the
 /// manager and the two globals. Vanilla writes each field's default before reading it, so a failed read keeps

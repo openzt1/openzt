@@ -41,7 +41,6 @@ const UNIT_SLOT_CHECK_ELEVATION: u32 = 0x154;
 const UNIT_SLOT_DIAGONAL_OK: u32 = 0x1ac;
 const FOOTPRINT_AREA: u32 = 0x150;
 const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
-const AIMGR_CORNER_CUTTING: u32 = 0x120;
 const UNIT_SLOT_VALIDATE_POSITION: u32 = 0x84;
 /// How far around a unit's first tile the tiles that can list it are looked at.
 const REACH: i32 = 12;
@@ -601,7 +600,7 @@ pub(crate) fn run_bfmove_path_progress_test(failure_log: &mut Option<std::fs::Fi
     if types.is_empty() || manager == 0 {
         return finish_test(test_name, vec!["no animal in the live zoo, or no GLOBAL_ZTAIMgr".to_string()], failure_log);
     }
-    let original_flag: u8 = get_from_memory(manager + AIMGR_CORNER_CUTTING);
+    let original_flag: u8 = get_from_memory(manager + crate::ztaimgr::manager::aimgr_offsets::ALLOW_DIAGONAL_MOVES);
     let (mut moves, mut pops, mut finishes, mut cleared_at_once, mut tile_changes, mut turns, mut stalls, mut cuts_differ) =
         (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let mut case = 0usize;
@@ -618,7 +617,7 @@ pub(crate) fn run_bfmove_path_progress_test(failure_log: &mut Option<std::fs::Fi
                         let mut without_cutting = None;
                         for (cutting, diagonal) in [(0u8, true), (1, false), (1, true)] {
                             let run = |port: bool| {
-                                save_to_memory(manager + AIMGR_CORNER_CUTTING, cutting);
+                                save_to_memory(manager + crate::ztaimgr::manager::aimgr_offsets::ALLOW_DIAGONAL_MOVES, cutting);
                                 let unit = unit_on(ty, tile);
                                 let own_vtable: u32 = get_from_memory(unit);
                                 save_to_memory(unit, path_vtable(unit, diagonal).as_ptr() as u32);
@@ -646,7 +645,7 @@ pub(crate) fn run_bfmove_path_progress_test(failure_log: &mut Option<std::fs::Fi
                                 });
                                 save_to_memory(unit, own_vtable);
                                 remove_unit(unit, tile);
-                                save_to_memory(manager + AIMGR_CORNER_CUTTING, original_flag);
+                                save_to_memory(manager + crate::ztaimgr::manager::aimgr_offsets::ALLOW_DIAGONAL_MOVES, original_flag);
                                 snapshots
                             };
                             let (real_run, port_run) = (run(false), run(true));

@@ -1,3 +1,4 @@
+pub(crate) mod layout;
 pub mod events;
 pub mod info;
 pub mod mgr;

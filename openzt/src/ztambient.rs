@@ -55,9 +55,29 @@ use crate::{
 pub(crate) const VTABLE_ZTAMBIENT: u32 = 0x0062_d6ec;
 pub(crate) const ZTAMBIENT_SIZE: usize = 0x160;
 
-const SPEED: u32 = 0x154;
-const ACCUMULATOR: u32 = 0x158;
-const AMBIENTS: u32 = 0x15c;
+/// The vanilla layout of a `ZTAmbient`.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct ZTAmbientLayout {
+    overlay: crate::bfoverlay::BFOverlayLayout,
+    pub speed: i32,
+    /// Movement remainder.
+    pub accumulator: i32,
+    /// Owned `Ambients`.
+    pub ambients: u32,
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTAmbientLayout>() == 0x160);
+    assert!(std::mem::offset_of!(ZTAmbientLayout, speed) == 0x154);
+    assert!(std::mem::offset_of!(ZTAmbientLayout, accumulator) == 0x158);
+    assert!(std::mem::offset_of!(ZTAmbientLayout, ambients) == 0x15c);
+};
+
+pub(crate) const SPEED: u32 = std::mem::offset_of!(ZTAmbientLayout, speed) as u32;
+pub(crate) const ACCUMULATOR: u32 = std::mem::offset_of!(ZTAmbientLayout, accumulator) as u32;
+pub(crate) const AMBIENTS: u32 = std::mem::offset_of!(ZTAmbientLayout, ambients) as u32;
 const AMBIENTS_SIZE: u32 = 0x18;
 /// The position `Ambients` plays its sounds from.
 const AMBIENTS_POSITION: u32 = 0xc;

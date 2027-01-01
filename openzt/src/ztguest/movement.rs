@@ -78,10 +78,6 @@ mod guest_fields {
     pub const WATER_FLAG: u32 = 0x210;
     pub const DEFAULT_COST: u32 = 0x230;
     pub const TILE_FILTER_MODE: u32 = 0x1bc;
-    /// Byte every search sets on failure so the need checks stand down for the tick.
-    pub const SEARCH_LOCK: u32 = 0x33e;
-    pub const TRASH_FLAG: u32 = 0x33d;
-    pub const LEAVING: u32 = 0x339;
 }
 
 /// Vtable slots the movement code dispatches.
@@ -115,8 +111,6 @@ const NEARBY_NEED_RANGE: i32 = 10;
 const TRASH_ITEM_ID: u32 = 0x18a6;
 const THOUGHT_NO_SEAT: u32 = 0x276d;
 const THOUGHT_CANNOT_LEAVE_WATER: u32 = 0x2948;
-/// Entity-type byte on an animal that flags a grandstand escape (`+0x3b0`).
-const ANIMAL_ESCAPE_FLAG_OFFSET: u32 = 0x3b0;
 /// A trash-can target holding less trash than this keeps a guest's trash search from throwing.
 const TRASH_TARGET_RANGE: i32 = 0x18;
 
@@ -160,7 +154,7 @@ fn edge_fence(tile: u32, direction: i32) -> u32 {
 
 /// Whether a fence's type name starts with `'g'`: a gate.
 fn is_gate(fence: u32) -> bool {
-    let entity_type: u32 = get_from_memory(fence + 0x128);
+    let entity_type: u32 = get_from_memory(fence + crate::ztunit::unit_offsets::ENTITY_TYPE);
     let name: u32 = get_from_memory(entity_type + 0xa4);
     name != 0 && get_from_memory::<u8>(name) == b'g'
 }
@@ -462,7 +456,7 @@ impl ZTGuest {
     pub fn trigger_grandstand_escape_for(self, id: i32) {
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
         let unit = call_slot_1(world, movement_slots::WORLD_GET_UNIT, id as u32);
-        if unit != 0 && unsafe { entity_type_matches(unit, ANIMAL_TAG_RVA) } && get_from_memory::<u8>(unit + ANIMAL_ESCAPE_FLAG_OFFSET) != 0 {
+        if unit != 0 && unsafe { entity_type_matches(unit, ANIMAL_TAG_RVA) } && get_from_memory::<u8>(unit + crate::ztanimal::animal_offsets::RAMPAGING) != 0 {
             self.trigger_grandstand_escape();
         }
     }
@@ -470,7 +464,7 @@ impl ZTGuest {
     /// Fails a search the way every search fails: the guest forgets its goal and the need checks stand down.
     fn abandon_search(self) {
         self.clear_goal_virtual();
-        self.write(guest_fields::SEARCH_LOCK, 1u8);
+        self.write(crate::ztguest::guest_offsets::STAND_DOWN, 1u8);
     }
 
     /// `ZTGuest::gotoNearbyNeed` (`0x0046b7d6`, virtual `+0x290`): asks the nearby-need slot (`+0x280`, range `10`) for
@@ -518,7 +512,7 @@ impl ZTGuest {
         } else {
             self.clear_goal_virtual();
         }
-        self.write(guest_fields::SEARCH_LOCK, 1u8);
+        self.write(crate::ztguest::guest_offsets::STAND_DOWN, 1u8);
         self.thought(THOUGHT_NO_SEAT, 0);
         false
     }
@@ -536,7 +530,7 @@ impl ZTGuest {
             self.abandon_search();
             return false;
         }
-        if self.read::<u8>(guest_fields::TRASH_FLAG) != 0 && !nearest && target != 0 {
+        if self.read::<u8>(crate::ztguest::guest_offsets::TRASH_NOT_PLACED) != 0 && !nearest && target != 0 {
             if ZTBuilding(target).type_state() < TRASH_TARGET_RANGE {
                 return true;
             }
@@ -591,7 +585,7 @@ impl ZTGuest {
         let in_tank = low_byte_bool(call_slot_0(self.0, movement_slots::IS_IN_TANK));
         let own = self.own_tile();
         if !in_tank && own != 0 && get_from_memory::<u8>(own + tile_fields::FLAGS_83) & 3 != 0 {
-            self.write(guest_fields::LEAVING, 0u8);
+            self.write(crate::ztguest::guest_offsets::LEAVING_ZOO, 0u8);
             call_slot_2(self.0, movement_slots::GOAL_SET, GOAL_LEAVING, 1);
             unsafe { F_GUEST_THOUGHT.hooked()(self.0 as *const u32, THOUGHT_CANNOT_LEAVE_WATER, std::ptr::null(), std::ptr::null()) };
             return;
@@ -599,7 +593,7 @@ impl ZTGuest {
         if low_byte_bool(call_slot_0(self.0, movement_slots::HAS_PRESSING_NEED)) && low_byte_bool(call_slot_0(self.0, movement_slots::GOTO_NEARBY_NEED)) {
             return;
         }
-        self.write(guest_fields::SEARCH_LOCK, 1u8);
+        self.write(crate::ztguest::guest_offsets::STAND_DOWN, 1u8);
     }
 
     /// `ZTGuest::findNearbyNeedSatisfier` (`0x0046b818`, virtual `+0x280`): among the buildings of the nearby-building

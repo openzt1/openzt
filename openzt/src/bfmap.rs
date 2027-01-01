@@ -251,7 +251,6 @@ const SLOT_DIAGONAL_OK: u32 = 0x1ac;
 
 /// `GLOBAL_ZTAIMgr`'s byte that lets units whose `diagonalOK` answers true cut corners.
 const AIMGR_RVA: u32 = 0x0023_8098;
-const AIMGR_CORNER_CUTTING: u32 = 0x120;
 /// The path-cost sentinel (`DAT_00635494`): a step that costs this much or more is not allowed.
 const MAX_COST_RVA: u32 = 0x0023_5494;
 
@@ -272,7 +271,7 @@ pub(crate) fn max_cost() -> i32 {
 /// Whether `unit` may cut corners on diagonal steps: the AI manager's corner-cutting byte is set and the unit's own
 /// `diagonalOK` agrees.
 pub(crate) fn corner_cutting(ai_manager: u32, unit: u32) -> bool {
-    get_from_memory::<u8>(ai_manager + AIMGR_CORNER_CUTTING) != 0 && low_byte_bool(unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(unit, SLOT_DIAGONAL_OK)(unit) })
+    get_from_memory::<u8>(ai_manager + crate::ztaimgr::manager::aimgr_offsets::ALLOW_DIAGONAL_MOVES) != 0 && low_byte_bool(unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(unit, SLOT_DIAGONAL_OK)(unit) })
 }
 
 fn on_map(map: u32, position: GridPos) -> bool {

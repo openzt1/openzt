@@ -45,11 +45,6 @@ const UNIT_BUILDING_SUB_POS_214: u32 = 0x214;
 const UNIT_SPEED_230: u32 = 0x230;
 const UNIT_NEED_INDEX_24E: u32 = 0x24e;
 
-const GUEST_VISITED_BEGIN_260: u32 = 0x260;
-const GUEST_VISITED_END_264: u32 = 0x264;
-const GUEST_FAV_SPECIES_31C: u32 = 0x31c;
-const GUEST_NUM_VISITED_SITES_334: u32 = 0x334;
-const GUEST_LEAVING_OR_BUSY_33F: u32 = 0x33f;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -426,7 +421,7 @@ impl GuestFixture {
         save_to_memory(u_addr + ENTITY_POS_114 + 4, 96i32);
         save_to_memory(u_addr + ENTITY_POS_114 + 8, 32i32);
         save_to_memory(u_addr + ENTITY_TYPE_128, entity_type.as_ptr() as u32);
-        save_to_memory(u_addr + GUEST_FAV_SPECIES_31C, 0x1234u32);
+        save_to_memory(u_addr + crate::ztguest::guest_offsets::FAVOURITE_SPECIES, 0x1234u32);
 
         let mut goal = Box::new([0u32; SITE_GOAL_SIZE as usize / 4]);
         goal[0] = goal_vtable.as_ptr() as u32;
@@ -536,9 +531,9 @@ pub fn run_ztgoalsite_live_test(failure_log: &mut Option<std::fs::File>) -> bool
         let r = GuestFixture::new();
         let p = GuestFixture::new();
         for addr in [r.guest_addr(), p.guest_addr()] {
-            save_to_memory(addr + GUEST_VISITED_BEGIN_260, 0x1000u32);
-            save_to_memory(addr + GUEST_VISITED_END_264, 0x1018u32);
-            save_to_memory(addr + GUEST_NUM_VISITED_SITES_334, visited);
+            save_to_memory(addr + crate::ztguest::guest_offsets::VISITED_SITES, 0x1000u32);
+            save_to_memory(addr + (crate::ztguest::guest_offsets::VISITED_SITES + 4), 0x1018u32);
+            save_to_memory(addr + crate::ztguest::guest_offsets::SITES_VISITED, visited);
         }
         let setup = |guest_addr: u32| {
             let mut g = reset_fake();
@@ -556,12 +551,12 @@ pub fn run_ztgoalsite_live_test(failure_log: &mut Option<std::fs::File>) -> bool
         let p_calls = take_calls();
 
         let r_state = (
-            get_from_memory::<u32>(r.guest_addr() + GUEST_VISITED_END_264),
-            get_from_memory::<u16>(r.guest_addr() + GUEST_NUM_VISITED_SITES_334),
+            get_from_memory::<u32>(r.guest_addr() + (crate::ztguest::guest_offsets::VISITED_SITES + 4)),
+            get_from_memory::<u16>(r.guest_addr() + crate::ztguest::guest_offsets::SITES_VISITED),
         );
         let p_state = (
-            get_from_memory::<u32>(p.guest_addr() + GUEST_VISITED_END_264),
-            get_from_memory::<u16>(p.guest_addr() + GUEST_NUM_VISITED_SITES_334),
+            get_from_memory::<u32>(p.guest_addr() + (crate::ztguest::guest_offsets::VISITED_SITES + 4)),
+            get_from_memory::<u16>(p.guest_addr() + crate::ztguest::guest_offsets::SITES_VISITED),
         );
         if r_calls != p_calls || r_state != p_state {
             failures.push(format!(
@@ -582,7 +577,7 @@ pub fn run_ztgoalsite_live_test(failure_log: &mut Option<std::fs::File>) -> bool
         let p = GuestFixture::new();
         for addr in [r.guest_addr(), p.guest_addr()] {
             save_to_memory(addr + UNIT_COG_GOAL_ID_170, goal_id);
-            save_to_memory(addr + GUEST_LEAVING_OR_BUSY_33F, busy);
+            save_to_memory(addr + crate::ztguest::guest_offsets::JUST_ATE, busy);
         }
         {
             let mut g = reset_fake();

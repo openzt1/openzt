@@ -24,9 +24,9 @@ use crate::globals::globals;
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::reimplementation_tests::io_redirect;
 use crate::util::{get_from_memory, mut_from_memory, save_to_memory};
-use crate::ztshow::{self, call_entity_vtable_u32_noargs, find_or_insert_pending_script_node, live_support as ztshow_live_support};
+use crate::ztshow::{self, call_entity_vtable_u32_noargs, find_or_insert_species_node, live_support as ztshow_live_support};
 use crate::ztshowinfo::{
-    add_show, add_unit_to_list, clear_pending_script_tree, increment_attendance, increment_receipts,
+    add_show, add_unit_to_list, clear_species_tree, increment_attendance, increment_receipts,
     live_support as ztshowinfo_live_support, remove_unit,
 };
 use crate::ztshowmgr::ZTShowMgr;
@@ -121,8 +121,8 @@ pub(crate) fn run_ztshowinfo_status_predicates_live_test(failure_log: &mut Optio
     save_to_memory(real_info + 0x50, real_schedule);
     save_to_memory(real_info + 0x54, real_schedule + 4);
     save_to_memory(real_info + 0xa4, 0u32);
-    ztshow::find_or_insert_pending_script_node(rust_info, UNIT_TYPE_ID);
-    ztshow::find_or_insert_pending_script_node(real_info, UNIT_TYPE_ID);
+    ztshow::find_or_insert_species_node(rust_info, UNIT_TYPE_ID);
+    ztshow::find_or_insert_species_node(real_info, UNIT_TYPE_ID);
 
     // Masked to the low 16 bits: real vanilla's own decompile (`ZTShowInfo_getScheduledShowScript.c`)
     // shows the "found" branch's return as `CONCAT22((short)(node_ptr >> 0x10), *(u16*)(node+0x1c))` -
@@ -137,8 +137,8 @@ pub(crate) fn run_ztshowinfo_status_predicates_live_test(failure_log: &mut Optio
     if rust_script != real_script {
         failures.push(format!("pre-inserted-node getScheduledShowScript mismatch: rust={rust_script:#06x} real={real_script:#06x}"));
     }
-    let rust_count = ztshow::pending_script_node_count(rust_info);
-    let real_count = ztshow::pending_script_node_count(real_info);
+    let rust_count = ztshow::species_node_count(rust_info);
+    let real_count = ztshow::species_node_count(real_info);
     if rust_count != real_count {
         failures.push(format!("pending-scripts node count mismatch: rust={rust_count} real={real_count}"));
     }
@@ -147,10 +147,10 @@ pub(crate) fn run_ztshowinfo_status_predicates_live_test(failure_log: &mut Optio
     // this+0x8/this+0x22/this+0x23 to make isReady/isStarted/isStopped all take their true branch, and
     // confirm both poles agree. Re-finds the (already-existing) node the same safe way - never a new
     // insert, same reasoning as case 2 above.
-    let (rust_node, rust_was_new) = ztshow::find_or_insert_pending_script_node(rust_info, UNIT_TYPE_ID);
-    let (real_node, real_was_new) = ztshow::find_or_insert_pending_script_node(real_info, UNIT_TYPE_ID);
+    let (rust_node, rust_was_new) = ztshow::find_or_insert_species_node(rust_info, UNIT_TYPE_ID);
+    let (real_node, real_was_new) = ztshow::find_or_insert_species_node(real_info, UNIT_TYPE_ID);
     if rust_was_new || real_was_new {
-        failures.push("find_or_insert_pending_script_node should find the already-inserted node from case 2, not insert a new one".to_string());
+        failures.push("find_or_insert_species_node should find the already-inserted node from case 2, not insert a new one".to_string());
     }
     const CURRENT_SCRIPT_ID: u16 = 0x4242;
     save_to_memory(rust_node + 0x1c, CURRENT_SCRIPT_ID);
@@ -213,8 +213,8 @@ pub(crate) fn run_ztshowinfo_accumulators_live_test(failure_log: &mut Option<std
     const KEY_A: u32 = 0x2345;
     save_to_memory(rust_info + 0xc, KEY_A);
     save_to_memory(real_info + 0xc, KEY_A);
-    let (rust_node_a, rust_a_new) = ztshow::find_or_insert_pending_script_node(rust_info, KEY_A);
-    let (real_node_a, real_a_new) = ztshow::find_or_insert_pending_script_node(real_info, KEY_A);
+    let (rust_node_a, rust_a_new) = ztshow::find_or_insert_species_node(rust_info, KEY_A);
+    let (real_node_a, real_a_new) = ztshow::find_or_insert_species_node(real_info, KEY_A);
     if !rust_a_new || !real_a_new {
         failures.push("phase 1 pre-insert should have created one fresh node per pole".to_string());
     }
@@ -273,8 +273,8 @@ pub(crate) fn run_ztshowinfo_accumulators_live_test(failure_log: &mut Option<std
         failures.push(format!("phase 1 rust this+0x94 should be 33.75, holds {}", get_from_memory::<f32>(rust_info + 0x94)));
     }
 
-    let rust_count = ztshow::pending_script_node_count(rust_info);
-    let real_count = ztshow::pending_script_node_count(real_info);
+    let rust_count = ztshow::species_node_count(rust_info);
+    let real_count = ztshow::species_node_count(real_info);
     if rust_count != 1 || real_count != 1 {
         failures.push(format!("phase 1 found-path inserts must not grow the tree: rust={rust_count} real={real_count}"));
     }
@@ -284,7 +284,7 @@ pub(crate) fn run_ztshowinfo_accumulators_live_test(failure_log: &mut Option<std
     const KEY_B: u32 = 0x2346;
     save_to_memory(rust_info + 0xc, KEY_B);
     save_to_memory(real_info + 0xc, KEY_B);
-    let (real_node_b, real_b_new) = ztshow::find_or_insert_pending_script_node(real_info, KEY_B);
+    let (real_node_b, real_b_new) = ztshow::find_or_insert_species_node(real_info, KEY_B);
     if !real_b_new {
         failures.push("phase 2 real-pole pre-insert should have created a fresh node".to_string());
     }
@@ -293,7 +293,7 @@ pub(crate) fn run_ztshowinfo_accumulators_live_test(failure_log: &mut Option<std
     unsafe { INCREMENT_RECEIPTS.hooked()(rust_info as *const u32, 1.5) };
     unsafe { INCREMENT_RECEIPTS.vanilla()(real_info as *const u32, 1.5) };
 
-    let (rust_node_b, rust_b_new) = ztshow::find_or_insert_pending_script_node(rust_info, KEY_B);
+    let (rust_node_b, rust_b_new) = ztshow::find_or_insert_species_node(rust_info, KEY_B);
     if rust_b_new {
         failures.push("phase 2 re-find after the accumulator's own insert should find, not insert again".to_string());
     }
@@ -311,8 +311,8 @@ pub(crate) fn run_ztshowinfo_accumulators_live_test(failure_log: &mut Option<std
             failures.push(format!("phase 2 {label} mismatch: rust={rust_value} real={real_value}"));
         }
     }
-    let rust_count = ztshow::pending_script_node_count(rust_info);
-    let real_count = ztshow::pending_script_node_count(real_info);
+    let rust_count = ztshow::species_node_count(rust_info);
+    let real_count = ztshow::species_node_count(real_info);
     if rust_count != 2 || real_count != 2 {
         failures.push(format!(
             "phase 2 expected exactly one new node per pole (rust pole via its own insert): rust={rust_count} real={real_count}"
@@ -431,8 +431,8 @@ pub(crate) fn run_ztshowinfo_schedule_frequency_live_test(failure_log: &mut Opti
     // true on both poles.
     const SCHEDULED_ID: u32 = SCHEDULE[1];
     const CURRENT_SCRIPT_ID: u16 = 0x4242;
-    let (rust_node, rust_new) = ztshow::find_or_insert_pending_script_node(rust_info, SCHEDULED_ID);
-    let (real_node, real_new) = ztshow::find_or_insert_pending_script_node(real_info, SCHEDULED_ID);
+    let (rust_node, rust_new) = ztshow::find_or_insert_species_node(rust_info, SCHEDULED_ID);
+    let (real_node, real_new) = ztshow::find_or_insert_species_node(real_info, SCHEDULED_ID);
     if !rust_new || !real_new {
         failures.push("phase 4 pre-insert should have created one fresh node per pole".to_string());
     }
@@ -456,8 +456,8 @@ pub(crate) fn run_ztshowinfo_schedule_frequency_live_test(failure_log: &mut Opti
             ));
         }
     }
-    let rust_count = ztshow::pending_script_node_count(rust_info);
-    let real_count = ztshow::pending_script_node_count(real_info);
+    let rust_count = ztshow::species_node_count(rust_info);
+    let real_count = ztshow::species_node_count(real_info);
     if rust_count != 1 || real_count != 1 {
         failures.push(format!("phase 4 expected exactly one pending-scripts node per pole: rust={rust_count} real={real_count}"));
     }
@@ -516,11 +516,11 @@ pub(crate) fn run_ztshowinfo_keeper_predicates_live_test(failure_log: &mut Optio
     // genuine miss (new tree node + new list header, both from the shared `DAT_00638004` freelist) that
     // Stage 7/8 haven't verified safe to reproduce, let alone verified safe against a *synthetic*
     // fixture's minimal header. Pre-inserting the `keeper_type` key here (via this module's own safe,
-    // already-verified `find_or_insert_pending_script_node`, same reasoning as the status-predicates
+    // already-verified `find_or_insert_species_node`, same reasoning as the status-predicates
     // test's own case 2) guarantees `getNumUnits` only ever takes the safe "found" search branch on both
     // poles below, never real vanilla's own un-ported insert path.
-    ztshow::find_or_insert_pending_script_node(rust_info, rust_keeper_type);
-    ztshow::find_or_insert_pending_script_node(real_info, real_keeper_type);
+    ztshow::find_or_insert_species_node(rust_info, rust_keeper_type);
+    ztshow::find_or_insert_species_node(real_info, real_keeper_type);
 
     let rust_has_keeper = unsafe { HAS_KEEPER.hooked()(rust_info as *const u32) };
     let real_has_keeper = unsafe { HAS_KEEPER.vanilla()(real_info as *const u32) };
@@ -814,7 +814,7 @@ pub(crate) fn run_ztshowinfo_create_default_script_live_test(failure_log: &mut O
 ///
 /// **Same "never let real vanilla's own insert run against this fixture" discipline as every other test in
 /// this file that touches the pending-scripts tree**: phase 1 pre-inserts on both poles via
-/// `ztshow::find_or_insert_pending_script_node` before either `GET_NUM_UNITS`/`GET_SHOW_UNIT_LIST` call, and
+/// `ztshow::find_or_insert_species_node` before either `GET_NUM_UNITS`/`GET_SHOW_UNIT_LIST` call, and
 /// phase 2 pre-inserts on the real pole only (letting the Rust pole's own detoured `GET_NUM_UNITS` take its
 /// own, already-stress-tested insert branch end-to-end) - matching `ZTSHOWINFO_ACCUMULATORS_LIVE`'s own
 /// two-phase shape exactly.
@@ -833,8 +833,8 @@ pub(crate) fn run_ztshowinfo_unit_roster_read_live_test(failure_log: &mut Option
 
     // Phase 1 - found path (pre-inserted on both poles).
     const KEY_A: u32 = 0x3456;
-    let (rust_node_a, rust_a_new) = ztshow::find_or_insert_pending_script_node(rust_info, KEY_A);
-    let (real_node_a, real_a_new) = ztshow::find_or_insert_pending_script_node(real_info, KEY_A);
+    let (rust_node_a, rust_a_new) = ztshow::find_or_insert_species_node(rust_info, KEY_A);
+    let (real_node_a, real_a_new) = ztshow::find_or_insert_species_node(real_info, KEY_A);
     if !rust_a_new || !real_a_new {
         failures.push("phase 1 pre-insert should have created one fresh node per pole".to_string());
     }
@@ -890,7 +890,7 @@ pub(crate) fn run_ztshowinfo_unit_roster_read_live_test(failure_log: &mut Option
     // Phase 2 - the Rust pole's own insert-on-miss branch: key B pre-inserted on the real pole only, same
     // reasoning as `ZTSHOWINFO_ACCUMULATORS_LIVE`'s own phase 2.
     const KEY_B: u32 = 0x3457;
-    let (_real_node_b, real_b_new) = ztshow::find_or_insert_pending_script_node(real_info, KEY_B);
+    let (_real_node_b, real_b_new) = ztshow::find_or_insert_species_node(real_info, KEY_B);
     if !real_b_new {
         failures.push("phase 2 real-pole pre-insert should have created a fresh node".to_string());
     }
@@ -899,12 +899,12 @@ pub(crate) fn run_ztshowinfo_unit_roster_read_live_test(failure_log: &mut Option
     if rust_count_b != 0 || real_count_b != 0 {
         failures.push(format!("phase 2 fresh-via-getNumUnits count should be 0 on both poles: rust={rust_count_b} real={real_count_b}"));
     }
-    let (_rust_node_b, rust_b_new) = ztshow::find_or_insert_pending_script_node(rust_info, KEY_B);
+    let (_rust_node_b, rust_b_new) = ztshow::find_or_insert_species_node(rust_info, KEY_B);
     if rust_b_new {
         failures.push("phase 2 re-find after getNumUnits's own insert should find, not insert again".to_string());
     }
-    let rust_node_count = ztshow::pending_script_node_count(rust_info);
-    let real_node_count = ztshow::pending_script_node_count(real_info);
+    let rust_node_count = ztshow::species_node_count(rust_info);
+    let real_node_count = ztshow::species_node_count(real_info);
     if rust_node_count != 2 || real_node_count != 2 {
         failures.push(format!("phase 2 expected exactly two pending-scripts nodes per pole: rust={rust_node_count} real={real_node_count}"));
     }
@@ -921,7 +921,7 @@ pub(crate) fn run_ztshowinfo_unit_roster_read_live_test(failure_log: &mut Option
 /// `removeUnit` frees the entry it unlinks back to real vanilla's own shared freelist - pushing a
 /// Rust-heap/stack-backed pointer onto that freelist would be exactly the cross-allocator corruption
 /// `CLAUDE.md` warns about. Entries are allocated via the real `OPERATOR_NEW.original()(0xc)` instead,
-/// matching `ztshow.rs`'s own `allocate_pending_script_node` precedent for this class family's sentinels.
+/// matching `ztshow.rs`'s own `allocate_species_node` precedent for this class family's sentinels.
 ///
 /// **Real `REMOVE_UNIT.vanilla()`'s third argument is the raw `u32` value bit-reinterpreted into its
 /// pointer-typed slot, not an actual pointer** - see `ztshowinfo.rs`'s own module doc comment on why
@@ -952,8 +952,8 @@ pub(crate) fn run_ztshowinfo_remove_unit_live_test(failure_log: &mut Option<std:
         save_to_memory(sentinel + 4, entry);
     }
 
-    let (rust_node, _) = ztshow::find_or_insert_pending_script_node(rust_info, TYPE_ID);
-    let (real_node, _) = ztshow::find_or_insert_pending_script_node(real_info, TYPE_ID);
+    let (rust_node, _) = ztshow::find_or_insert_species_node(rust_info, TYPE_ID);
+    let (real_node, _) = ztshow::find_or_insert_species_node(real_info, TYPE_ID);
     let rust_sentinel = get_from_memory::<u32>(rust_node + 0x18);
     let real_sentinel = get_from_memory::<u32>(real_node + 0x18);
 
@@ -1100,8 +1100,8 @@ pub(crate) fn run_ztshowinfo_enter_new_month_live_test(failure_log: &mut Option<
     }
 
     const KEY: u32 = 0x5678;
-    let (rust_node, rust_new) = ztshow::find_or_insert_pending_script_node(rust_info, KEY);
-    let (real_node, real_new) = ztshow::find_or_insert_pending_script_node(real_info, KEY);
+    let (rust_node, rust_new) = ztshow::find_or_insert_species_node(rust_info, KEY);
+    let (real_node, real_new) = ztshow::find_or_insert_species_node(real_info, KEY);
     if !rust_new || !real_new {
         failures.push("pre-insert should have created one fresh node per pole".to_string());
     }
@@ -1338,7 +1338,7 @@ fn install_empty_show_state_tree_header(show_info: u32) {
 /// [`install_empty_show_state_tree_header`] for the embedded `ZTShowState`'s own tree) with known values
 /// across every field group [`crate::ztshowinfo::show_info_save`]/`show_info_load` handle: the two scalar
 /// header fields, the registered-unit-types array (via [`add_show`], already its own live-tested port), one
-/// pending-scripts node's full value-field set (seeded directly via [`find_or_insert_pending_script_node`]
+/// pending-scripts node's full value-field set (seeded directly via [`find_or_insert_species_node`]
 /// for `current`/`pending`, then [`increment_attendance`]/[`increment_receipts`] for the accumulator pairs -
 /// both already independently live-tested), and the eleven trailing scalars. The `BFEvent` array is left at
 /// zero elements deliberately, so this test exercises the array's own count-gating/allocation-skip path
@@ -1378,7 +1378,7 @@ pub(crate) fn run_ztshowinfo_save_load_roundtrip_test(failure_log: &mut Option<s
     add_show(source, 502);
 
     save_to_memory(source + 0xc, 777u32);
-    let (node, _) = find_or_insert_pending_script_node(source, 777);
+    let (node, _) = find_or_insert_species_node(source, 777);
     save_to_memory(node + 0x1c, 42u16);
     save_to_memory(node + 0x1e, 43u16);
     increment_attendance(source, 3);
@@ -1445,7 +1445,7 @@ pub(crate) fn run_ztshowinfo_save_load_roundtrip_test(failure_log: &mut Option<s
         failures.push(format!("registered-unit-types array did not round-trip: got {ids:?}"));
     }
 
-    let (target_node, was_inserted) = find_or_insert_pending_script_node(target, 777);
+    let (target_node, was_inserted) = find_or_insert_species_node(target, 777);
     if was_inserted {
         failures.push("pending-scripts node for key 777 should already exist after load, not be freshly inserted".to_string());
     }
@@ -1533,8 +1533,8 @@ pub(crate) fn run_ztshowinfo_load_old_version_real_vs_port_test(failure_log: &mu
         failures.push(format!("bytes read: real={real_consumed}, port={port_consumed}, stream={}", bytes.len()));
     }
 
-    let (real_node, real_inserted) = find_or_insert_pending_script_node(real, SPECIES);
-    let (port_node, port_inserted) = find_or_insert_pending_script_node(port, SPECIES);
+    let (real_node, real_inserted) = find_or_insert_species_node(real, SPECIES);
+    let (port_node, port_inserted) = find_or_insert_species_node(port, SPECIES);
     if real_inserted || port_inserted {
         failures.push(format!("species record missing after load: real={real_inserted}, port={port_inserted}"));
     }
@@ -1688,7 +1688,7 @@ pub(crate) fn run_ztshowinfo_calculate_all_from_types_fixture_test(failure_log: 
     for (label, records) in [("empty", &[] as &[Record]), ("one record", &ONE), ("many records", &MANY)] {
         let info = ztshowinfo_live_support::build_standalone_show_info_via_real_ctor();
         for &(key, receipts, last_receipts, total_receipts, attendance, last_attendance, total_attendance) in records {
-            let (node, _) = find_or_insert_pending_script_node(info, key);
+            let (node, _) = find_or_insert_species_node(info, key);
             save_to_memory(node + 0x28, receipts);
             save_to_memory(node + 0x2c, last_receipts);
             save_to_memory(node + 0x30, total_receipts);
@@ -1711,11 +1711,11 @@ pub(crate) fn run_ztshowinfo_calculate_all_from_types_fixture_test(failure_log: 
     finish_test(test_name, failures, failure_log)
 }
 
-/// `ZTSHOWINFO_CLEAR_PENDING_SCRIPT_TREE_LIVE` - Stage 8b Stage 1: [`clear_pending_script_tree`]'s fixed
+/// `ZTSHOWINFO_CLEAR_PENDING_SCRIPT_TREE_LIVE` - Stage 8b Stage 1: [`clear_species_tree`]'s fixed
 /// teardown (see `ztshowinfo.rs`'s own doc comment on the cross-allocator bug this replaced - the two old
 /// `OPERATOR_DELETE.original()` calls corrupted vanilla's own pool allocator for any pool-carved node).
 /// Builds a standalone `ZTShowInfo`, inserts a couple of Rust-side (empty-list) pending-scripts nodes via
-/// [`find_or_insert_pending_script_node`], then genuinely exercises the cross-allocator hazard directly: a
+/// [`find_or_insert_species_node`], then genuinely exercises the cross-allocator hazard directly: a
 /// real, trick-eligible unit's own type-keyed node is pre-inserted the safe way first (same discipline
 /// every other test in this file uses before touching this fixture's minimal tree header - see
 /// `ZTSHOWINFO_STATUS_PREDICATES_LIVE`'s own doc comment), so the subsequent real, still-un-hooked-for-this-
@@ -1723,7 +1723,7 @@ pub(crate) fn run_ztshowinfo_calculate_all_from_types_fixture_test(failure_log: 
 /// pool-carved list insert. Confirms the fixed teardown doesn't crash against that pool-carved node (the
 /// old, buggy version either corrupted vanilla's pool allocator silently or crashed depending on Fault
 /// Tolerant Heap state) and resets the tree to a genuinely empty state.
-pub(crate) fn run_ztshowinfo_clear_pending_script_tree_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+pub(crate) fn run_ztshowinfo_clear_species_tree_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSHOWINFO_CLEAR_PENDING_SCRIPT_TREE_LIVE";
     let mut failures: Vec<String> = Vec::new();
 
@@ -1734,20 +1734,20 @@ pub(crate) fn run_ztshowinfo_clear_pending_script_tree_live_test(failure_log: &m
 
     let show_info = ztshow_live_support::build_standalone_show_info();
 
-    ztshow::find_or_insert_pending_script_node(show_info, 0x1111);
-    ztshow::find_or_insert_pending_script_node(show_info, 0x2222);
+    ztshow::find_or_insert_species_node(show_info, 0x1111);
+    ztshow::find_or_insert_species_node(show_info, 0x2222);
 
     let entity_type_ptr = get_from_memory::<u32>(entity_ptr + 0x128);
     let unit_type_id = unsafe { call_entity_vtable_u32_noargs(entity_type_ptr, 0x20) };
-    ztshow::find_or_insert_pending_script_node(show_info, unit_type_id);
+    ztshow::find_or_insert_species_node(show_info, unit_type_id);
     unsafe { ADD_UNIT_TO_LIST.vanilla()(show_info as *const u32, entity_ptr as i32) };
 
-    let node_count_before = ztshow::pending_script_node_count(show_info);
+    let node_count_before = ztshow::species_node_count(show_info);
     if node_count_before == 0 {
         failures.push("expected at least one pending-scripts node before teardown".to_string());
     }
 
-    clear_pending_script_tree(show_info);
+    clear_species_tree(show_info);
 
     let header = get_from_memory::<u32>(show_info + 0x44);
     let root = get_from_memory::<u32>(header + 4);
@@ -1788,8 +1788,8 @@ pub(crate) fn run_ztshowinfo_add_unit_live_test(failure_log: &mut Option<std::fs
 
     let entity_type_ptr = get_from_memory::<u32>(entity_ptr + 0x128);
     let unit_type_id = unsafe { call_entity_vtable_u32_noargs(entity_type_ptr, 0x20) };
-    let (rust_node, _) = ztshow::find_or_insert_pending_script_node(rust_info, unit_type_id);
-    let (real_node, _) = ztshow::find_or_insert_pending_script_node(real_info, unit_type_id);
+    let (rust_node, _) = ztshow::find_or_insert_species_node(rust_info, unit_type_id);
+    let (real_node, _) = ztshow::find_or_insert_species_node(real_info, unit_type_id);
 
     fn list_contents(node: u32) -> Vec<u32> {
         let sentinel = get_from_memory::<u32>(node + 0x18);
@@ -1841,8 +1841,8 @@ pub(crate) fn run_ztshowinfo_add_unit_live_test(failure_log: &mut Option<std::fs
     if (rust_fresh_res != 0) != (real_fresh_res != 0) {
         failures.push(format!("fresh addUnit mismatch: rust={rust_fresh_res:#x} real={real_fresh_res:#x}"));
     }
-    let (rust_fresh_node, _) = ztshow::find_or_insert_pending_script_node(rust_fresh, unit_type_id);
-    let (real_fresh_node, _) = ztshow::find_or_insert_pending_script_node(real_fresh, unit_type_id);
+    let (rust_fresh_node, _) = ztshow::find_or_insert_species_node(rust_fresh, unit_type_id);
+    let (real_fresh_node, _) = ztshow::find_or_insert_species_node(real_fresh, unit_type_id);
     let rust_adm: u32 = get_from_memory(rust_fresh_node + 0x24);
     let real_adm: u32 = get_from_memory(real_fresh_node + 0x24);
     if rust_adm != real_adm {
@@ -1966,7 +1966,7 @@ pub(crate) fn run_ztshowinfo_update_from_load_live_test(failure_log: &mut Option
         save_to_memory(source + 0xa4, 2i32);
         add_show(source, 0x1234);
 
-        let (node, _) = find_or_insert_pending_script_node(source, SOURCE_PENDING_KEY);
+        let (node, _) = find_or_insert_species_node(source, SOURCE_PENDING_KEY);
         save_to_memory(node + 0x1c, 0x11u16);
         save_to_memory(node + 0x28, 12.5f32);
         save_to_memory(node + 0x34, 42i32);
@@ -2018,8 +2018,8 @@ pub(crate) fn run_ztshowinfo_update_from_load_live_test(failure_log: &mut Option
         failures.push(format!("registered-unit-types array should be [0x1234] after merging source, got {rust_array:?}"));
     }
 
-    let (rust_pending_node, rust_pending_new) = find_or_insert_pending_script_node(rust_dest, SOURCE_PENDING_KEY);
-    let (real_pending_node, real_pending_new) = find_or_insert_pending_script_node(real_dest, SOURCE_PENDING_KEY);
+    let (rust_pending_node, rust_pending_new) = find_or_insert_species_node(rust_dest, SOURCE_PENDING_KEY);
+    let (real_pending_node, real_pending_new) = find_or_insert_species_node(real_dest, SOURCE_PENDING_KEY);
     if rust_pending_new || real_pending_new {
         failures.push("expected source's pending-scripts node to already exist on dest after updateFromLoad".to_string());
     }

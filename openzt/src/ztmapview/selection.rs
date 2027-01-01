@@ -92,9 +92,6 @@ const ENTITY_WORLD_POS: u32 = 0x114;
 const ENTITY_TYPE: u32 = 0x128;
 const ENTITY_ROTATION: u32 = 0x12c;
 const ENTITY_PICKED_UP: u32 = 0x143;
-const ANIMAL_BOXED: u32 = 0x394;
-const ANIMAL_EGG: u32 = 0x395;
-const ANIMAL_NEEDS_BOX: u32 = 0x3a3;
 const WORLD_ENTITY_BEGIN: u32 = 0x80;
 const WORLD_ENTITY_END: u32 = 0x84;
 
@@ -585,7 +582,7 @@ pub(crate) fn pick_up_selected_entity(map_view: u32) {
     }
     let base = get_module_base("zoo.exe") as u32;
     if etype != 0 {
-        let is_egg_animal = is_cast_class(etype, CAST_ANIMAL_RVA) && get_from_memory::<u8>(entity + ANIMAL_EGG) != 0;
+        let is_egg_animal = is_cast_class(etype, CAST_ANIMAL_RVA) && get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::EGG) != 0;
         if !is_egg_animal {
             let sound = unsafe { bfentitytype::find_sound(get_from_memory(entity + ENTITY_TYPE), base + PICKUP_SOUND_RVA) };
             if sound != 0 {
@@ -616,7 +613,7 @@ pub(crate) fn pick_up_selected_entity(map_view: u32) {
     let saved_rot: u32 = get_from_memory(entity + ENTITY_ROTATION);
 
     let animal = if entity_is(entity, CAST_ANIMAL_RVA) {
-        if get_from_memory::<u8>(entity + ANIMAL_NEEDS_BOX) != 0 {
+        if get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::ESCAPED) != 0 {
             ztanimal::ZTAnimal(entity).box_animal();
         }
         entity
@@ -642,7 +639,7 @@ pub(crate) fn pick_up_selected_entity(map_view: u32) {
     let map: u32 = get_from_memory(map_view + MAPVIEW_MAP);
     save_to_memory::<u32>(map_view + MAPVIEW_SAVED_MAP_FIELD, get_from_memory::<u32>(map + 0x10));
 
-    if animal != 0 && (get_from_memory::<u8>(animal + ANIMAL_BOXED) != 0 || get_from_memory::<u8>(animal + ANIMAL_EGG) != 0) {
+    if animal != 0 && (get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::BOXED) != 0 || get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::EGG) != 0) {
         return;
     }
     let get_idle: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(entity, 0x8c) };

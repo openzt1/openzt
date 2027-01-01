@@ -1349,7 +1349,6 @@ fn live_entity_addresses() -> Vec<u32> {
 /// Returns how many live byte, slot, draw record, cell and cell column vectors were copied and edited.
 fn check_live_elements(failures: &mut Vec<String>) -> [usize; 5] {
     const ENTITY_BYTES: u32 = 0xfc;
-    const WALL_RECORDS: u32 = 0x458;
     const MGR_CELL_GRID: u32 = 0x28;
     let entities = live_entity_addresses();
     let mut copied = [0usize; 5];
@@ -1410,7 +1409,7 @@ fn check_live_elements(failures: &mut Vec<String>) -> [usize; 5] {
     }
 
     for &wall in entities.iter().filter(|&&entity| unsafe { entity_type_matches(entity, TANK_WALL_TAG_RVA) }) {
-        let [begin, end]: [u32; 2] = get_from_memory(wall + WALL_RECORDS);
+        let [begin, end]: [u32; 2] = get_from_memory(wall + crate::zttankwall::DRAW_BEGIN);
         let count = end.wrapping_sub(begin) / RECORD_SIZE;
         if copied[2] >= 20 || count == 0 || count > 32 {
             continue;

@@ -30,9 +30,6 @@ use crate::{
 use crate::vanilla_list::FREELIST_12_RVA;
 /// The fake guests' and the guide's own entity ids.
 pub(super) const GUIDE_ID: u32 = 0x1234;
-const GUEST_STATE: u32 = 0x320;
-const GUEST_FOLLOWING_FLAG: u32 = 0x337;
-const GUEST_GUIDE_ID: u32 = 0x2e4;
 /// How many bytes of the real guide type a clone copies: everything up to and including `cMaxGroupSize`.
 const GUIDE_TYPE_COPY_BYTES: usize = 0x20c;
 
@@ -92,9 +89,9 @@ pub(super) fn fake_guest(id: u32, is_guest: bool, state: u32, flag: u8, guide_id
     let address = entity.as_ptr() as u32;
     save_to_memory(address + unit_offsets::ENTITY_ID, id);
     save_to_memory(address + unit_offsets::ENTITY_TYPE, fake_entity_type(is_guest));
-    save_to_memory(address + GUEST_STATE, state);
-    save_to_memory(address + GUEST_FOLLOWING_FLAG, flag);
-    save_to_memory(address + GUEST_GUIDE_ID, guide_id);
+    save_to_memory(address + crate::ztguest::guest_offsets::FEMALE, state);
+    save_to_memory(address + crate::ztguest::guest_offsets::FOLLOWING_FLAG, flag);
+    save_to_memory(address + crate::ztguest::guest_offsets::GUIDE_ID, guide_id);
     address
 }
 

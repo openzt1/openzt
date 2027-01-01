@@ -126,11 +126,11 @@ decompile of every `ZTHabitatMgr` method and every function that references the 
 | `+0x108` | 4, float | upkeep this month (`ZTGoalPuttingFood::complete`, `ZTGoalHealingAnimal::complete`) | named | `0x22` |
 | `+0x10c` | 4, float | upkeep last month | named | `0x22` |
 | `+0x110` | 4, float | total upkeep | named | `0x22` |
-| `+0x114` | 4 | guests visited this month (port `unknown_u32_2`) | never set | `0x22` |
-| `+0x118` | 4 | guests visited last month (port `unknown_u32_3`) | never set | `0x22` |
-| `+0x11c` | 4 | total guests visited (port `unknown_u32_4`) | never set | `0x22` |
+| `+0x114` | 4 | guests visited this month | never set | `0x22` |
+| `+0x118` | 4 | guests visited last month | never set | `0x22` |
+| `+0x11c` | 4 | total guests visited | never set | `0x22` |
 | `+0x120` | 8 | date created (`getPopularity`; the panel) | named | `0x22` |
-| `+0x128` | 8 | total time guests have viewed it (port `unknown_nt_time`) | named | `0x25` |
+| `+0x128` | 8 | total time guests have viewed it | named | `0x25` |
 | `+0xec` | 4 | time last serviced (`setTimeLastServiced`, `needsService`) | named | `0x53` |
 | | 1 | is a tank | named | `0x55` |
 | | 1 | has show info | named | `0x5a` |
@@ -139,6 +139,9 @@ decompile of every `ZTHabitatMgr` method and every function that references the 
 The three guest counts are shown by `refillHabitatInfo` and rotated by `enterNewMonth`, but a scan of every function
 found no vanilla increment. The names are from the macOS `setGuestsVisited`, `getGuestsVisited` and `tallyGuests`, whose
 fields sit `0x14` higher.
+
+`refillHabitatInfo` also adds the show upkeep of a show tank (show info `+0x88`, `+0x8c` and `+0x90`) to the three
+upkeep rows.
 
 `+0x128` is a 64-bit sum of viewing durations: `ZTGoalGawk::leftVA` adds to it (macOS `increaseTimeViewed`), and
 `getPopularity` divides it by the exhibit's age. It is zeroed when the exhibit has no animals
@@ -256,12 +259,12 @@ One per performing unit.
 | `+0x04` | 2 | show script id | named | `0x61` |
 | `+0x08` | 4 | unit id | named | `0x61` |
 | `+0x0c` | 2 | trick index, `0xffff` for none | named | `0x61` |
-| `+0x0e` | 1 | trick over (`doCurrentItem`, `abortCurrentItem`; port `flag_a`) | named | `0x61` |
-| `+0x0f` | 1 | not scored: set on abort (`doTrickEvent`; port `skip_scoring`) | named | `0x61` |
-| `+0x10` | 1 | trick announced (`prepareCurrentItem`; port `flag_c`) | named | `0x61` |
-| `+0x11` | 1 | unit in place to perform (set by the handler of event `0x2725`; port `flag_d`) | named | `0x61` |
-| `+0x12` | 1 | trick call done (`doCurrentItem`; port `trick_done`) | named | `0x61` |
-| `+0x13` | 1 | unit through its script (`run`, `isShowScriptDone`; port `flag_f`) | named | `0x61` |
+| `+0x0e` | 1 | trick over (`doCurrentItem`, `abortCurrentItem`) | named | `0x61` |
+| `+0x0f` | 1 | not scored: set on abort (`doTrickEvent`) | named | `0x61` |
+| `+0x10` | 1 | trick announced (`prepareCurrentItem`) | named | `0x61` |
+| `+0x11` | 1 | unit in place to perform (set by the handler of event `0x2725`) | named | `0x61` |
+| `+0x12` | 1 | trick call done (`doCurrentItem`) | named | `0x61` |
+| `+0x13` | 1 | unit through its script (`run`, `isShowScriptDone`) | named | `0x61` |
 
 ### `ZTShowMgr::save`, in write order
 
@@ -279,7 +282,7 @@ Each script (`ZTShowScript`, loads from `0x59`):
 | Offset | Size | Name | Status |
 |---|---|---|---|
 | `+0x04` | 2 | script id | named |
-| `+0x08` | 4 | none; the constructor and `init` set `-1` (port `sentinel`) | unused |
+| `+0x08` | 4 | none; the constructor and `init` set `-1` | unused |
 | `+0x0c` | 4 | species type id; `addItem` takes only items of this species | named |
 | `+0x10` | 4, then items | item count and the items | named |
 
@@ -290,8 +293,8 @@ Each item (`ZTShowScriptItem`). The config key is the one `ZTShowScriptItem::loa
 | `+0x04` | 1 | `defaultavailable` | `0x59` |
 | `+0x05` | 1 | `visible` | `0x59` |
 | `+0x06` | 2 | `id`, the trick id | `0x59` |
-| `+0x08` | 4 | species type id, set by the constructor (port `item_type`) | `0x59` |
-| `+0x0c` | 4 | `type`; `doTrickEvent` does not score type 3 (port `sentinel`) | `0x59` |
+| `+0x08` | 4 | species type id, set by the constructor | `0x59` |
+| `+0x0c` | 4 | `type`; `doTrickEvent` does not score type 3 | `0x59` |
 | `+0x10` | string | `name` | `0x59` |
 | `+0x1c` | string | `anim` | `0x59` |
 | `+0x28`, `+0x34` | strings | `keeperpretrick`, `keeperposttrick` | `0x59` |
@@ -693,21 +696,21 @@ saved count keep their values.
 ### `BFBehaviorSet`, embedded at `+0x14`
 
 Offsets are from the set; add `0x14` for the entity offset. The names are checked against the vanilla methods,
-`BFEntity::setBS` and `ZTAIMgr::executeCall`. Where the port's name differs, it is given.
+`BFEntity::setBS` and `ZTAIMgr::executeCall`.
 
 | Offset | Size | Name | Status |
 |---|---|---|---|
 | `+0x40` | string | behaviour name; `load` asks the entity type for its calls | named |
-| `+0x58` | 1 | replaceable: `setBS` replaces a running set only if this is set or the call is forced. `setBS` stores its call flag; `clear` sets 1. No other reader found (port `flag_58`) | named |
+| `+0x58` | 1 | replaceable: `setBS` replaces a running set only if this is set or the call is forced. `setBS` stores its call flag; `clear` sets 1. No other reader found | named |
 | `+0x00` | 4, then strings | names of the active child sets: `initChild` pushes, `killChild` pops | named |
 | `+0x34` | string | text of the call last parsed (`executeCall`) | named |
 | `+0x0c` | | parsed `BFFunctionCall`, see below | |
 | `+0x4c` | 1, then a set | child flag, then the child set in this same order | named |
 | `+0x28` | 4, then strings | calls still to run; `load` fills it | named |
 | `+0x5c` | 1 | loaded: `load` fetched at least one call | named |
-| `+0x5a` | 1 | current call done: the handler's result is copied here, and the next execute drops the call and parses the next. `killChild` also sets it (port `removed`) | named |
-| `+0x59` | 1 | running: set by `setName` and `executeCall`, cleared when the calls run out (port `dirty`) | named |
-| `+0x5b` | 1 | restart requested by a forced `setBS`: the next execute sets the mixer's "links changed" byte, entity `+0xd6`, and drops no call (port `pending`) | named |
+| `+0x5a` | 1 | current call done: the handler's result is copied here, and the next execute drops the call and parses the next. `killChild` also sets it | named |
+| `+0x59` | 1 | running: set by `setName` and `executeCall`, cleared when the calls run out | named |
+| `+0x5b` | 1 | restart requested by a forced `setBS`: the next execute sets the mixer's "links changed" byte, entity `+0xd6`, and drops no call | named |
 
 The entity (`+0x50`) and the pointer derived from it (`+0x54`) are not saved.
 
@@ -1262,72 +1265,3 @@ reads it from `0x68`.
 | `+0x204` | 4 | play time, seconds | named | `0x3a` |
 
 Both are written even when an earlier part failed to save. Below `0x43` one more word follows and is dropped.
-
-## Where the ports differ
-
-- A show info record of a save below `99` gets pending script id 0 in the port and `0xffff` in vanilla (see "Shows").
-
-## Outstanding port cleanup
-
-Names and comments in the ports that disagree with this document.
-
-### `ZTAnimal`
-
-- Rename the port's constants to match (plan stage 8).
-- One name for escape record `+0x2`: the port has `REC_STEP_IS_DESTINATION` and `REC_TRANSITION_AGAIN`.
-
-### Habitats
-
-- Rename in the port: `unknown_u32_2`, `unknown_u32_3`, `unknown_u32_4` and `unknown_nt_time` (the type is a 64-bit
-  duration, not a date).
-- Correct the port's comment that nothing reads `+0x128`.
-- `refillHabitatInfo` adds show info `+0x88`, `+0x8c` and `+0x90`, the show upkeep, to the three upkeep rows.
-
-### Shows
-
-- Rename in the port: `flag_a`, `flag_c`, `flag_d`, `flag_f` of `ZTShowScriptState`; `sentinel` of a script (unused)
-  and of an item (the trick `type`), and `ItemSnapshot::item_type`, which holds the trick type.
-
-### `BFUnit`
-
-- Rename in the port: `field_200`, `field_204`, `field_20f`, `BFCogGoal::field_48`.
-- `BFUnitTail` calls `+0x174` `cog_goal_state` and `+0x180` `thought_state`; they are the sub-goal id and target tile.
-- One name for animal `+0x374`: the port has `ESCAPE_TIMER`, `ESCAPE_WORD` and `ANIMAL_CAPTURED_BY_OFFSET`.
-
-### `BFEntity`
-
-- Rename in the port: `FIELD_138`, `FLAG_13C`, `FLAG_13F`, `EXTRA_BYTES`, `AIMGR_DEFAULT_FIELD_138`,
-  `WORLD_SAVE_TAG_RVA`, `unknown_flag1` in `ztworld/entity.rs`.
-- Correct the port's comments that call `+0xfc` a string or an unconstructed buffer.
-- Rename in the port: `flag_58`, `dirty`, `removed` and `pending` of `BfBehaviorSet`; `flag_19` and `flag_1a` of
-  `BfFunctionCall`; `ModeA` and `ModeB` of the play modes (`"normal"` and `"wait"`).
-
-### `ZTGuest`
-
-- Rename in the port: `STATE` (female), `CHANGES_MODE` (child), `FIELD_0X298`, `DATE` (arrival date).
-- One name each for `+0x336` (`FLAG_0X336`, `SMELL_FLAG`, `SCARED_FLAG`), `+0x33e` (`RANDOM_DONE`, `SEARCH_LOCK`,
-  `FORCE_CHECK`), `+0x33f` (`SEARCH_LOCK`, `NEEDS_FLAG`), `+0x338` (`FOLLOW_PENDING`, `FOLLOWING_FLAG_B`) and `+0x334`
-  (`SITE_COUNTER`, `WORD_0X334`). `SEARCH_LOCK` names two different bytes.
-- Correct the port's comment that `+0x298` is only saved and loaded.
-
-### Staff
-
-- Rename in the port: `INITIAL_COUNTDOWN`; `FIELD_0X294_OFFSET`, `FIELD_0X298_OFFSET` and `FIELD_0X2A0_OFFSET` of
-  `ZTMaint`; `FIELD_0X298_OFFSET` of `ZTGuide`.
-- Correct the port's comment that nothing reads the maintenance worker's `+0x294` and `+0x298`: `+0x294` is copied.
-
-### World objects
-
-- Rename in the port: `ENTITY_ANIM_FLAGS` in `ztbuilding/lifecycle.rs` is the colour choices vector `+0xfc`.
-
-### `BFEvent`
-
-- `BFEvent`'s `field_08`, `field_10`, `field_14`, `field_18`, `field_1a` and `field_1b` are the source id, the two values,
-  the ticks left, the source tag and the audience.
-
-### Zoo status
-
-- `ZooStatus`'s `field_0x48` is the admission price tier and `field_0x4c` the zoo value; the comments calling either
-  unresolved are out of date.
-- `ZTGameMgr`'s `day_changed_flag` is `ZooStatus+0x18`: the month changed and the finance checks are due.
-

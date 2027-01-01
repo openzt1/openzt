@@ -344,8 +344,6 @@ fn entity_exists(target_id: u32) -> bool {
 /// `ZTAnimalType` vtable (`0x0063_0268`) and `lays_eggs` byte offset (`+0x404`).
 const VTABLE_ZTANIMALTYPE: u32 = 0x0063_0268;
 const ANIMAL_TYPE_LAYS_EGGS: u32 = 0x404;
-/// `ZTAnimal::egg` (`isEgg`) byte offset (`+0x395`).
-const ANIMAL_IS_EGG: u32 = 0x395;
 /// `ZTMapView::field_0x3fc` (`ZTAssignHabitatMode*`).
 const MAPVIEW_ASSIGN_HABITAT_MODE: u32 = 0x3fc;
 /// `ZTMapView::field_0x40c` (`isMoving` flag set by `pickUpSelectedEntity`, cleared on place or cancel).
@@ -368,7 +366,7 @@ fn entity_matches_spec(ent: u32, etype: u32, spec: &str) -> bool {
             return false;
         }
         return object_bytes(etype + 0x98).eq_ignore_ascii_case(base.as_bytes())
-            && get_from_memory::<u8>(ent + ANIMAL_IS_EGG) != 0;
+            && get_from_memory::<u8>(ent + crate::ztanimal::animal_offsets::EGG) != 0;
     }
     entity_type_matches(etype, spec)
 }
@@ -2072,7 +2070,6 @@ const MAPVIEW_TANK_HEIGHT_MODE: u32 = 0x400;
 const TANK_HEIGHT_OFFSET: u32 = 0x184;
 const TANK_WATER_LEVEL_OFFSET: u32 = 0x188;
 const TANK_IS_FILLED_OFFSET: u32 = 0x198;
-const TANKWALL_HEIGHT_OFFSET: u32 = 0x454;
 
 
 fn is_tank_exhibit(hab: u32) -> bool {
@@ -2296,7 +2293,7 @@ fn exec_tank_drag_height(selector: &EntitySelector, delta: i32) -> Result<ExecOu
         16
     };
 
-    let wall_h: i32 = get_from_memory(entity + TANKWALL_HEIGHT_OFFSET);
+    let wall_h: i32 = get_from_memory(entity + crate::zttankwall::WALL_HEIGHT);
     let sx = virt[0] - scroll_x + elem[0];
     let sy = virt[1] - scroll_y + elem[1] - wall_h * step_px;
 

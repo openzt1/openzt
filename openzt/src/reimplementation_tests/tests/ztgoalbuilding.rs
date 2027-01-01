@@ -44,7 +44,6 @@ const UNIT_TARGET_SUBPOS: u32 = 0x214;
 const UNIT_SHOW_TIMER: u32 = 0x230;
 const UNIT_TARGET_TILE: u32 = 0x244;
 const UNIT_BUILDING_SLOT: u32 = 0x24d;
-const GUEST_EXITED_BUILDING: u32 = 0x33e;
 
 const BTYPE_DURATION: u32 = 0x174;
 const BTYPE_USER_STAYS_OUTSIDE: u32 = 0x194;
@@ -861,7 +860,7 @@ pub(crate) fn run_ztgoalbuilding_exit_live_test(failure_log: &mut Option<std::fs
         let port_fx = Fixture::new(BuildingGoalClass::Exit);
         for fx in [&real_fx, &port_fx] {
             save_to_memory(fx.unit_addr() + UNIT_BUILDING_EXIT_FLAG, 1u8);
-            save_to_memory(fx.unit_addr() + GUEST_EXITED_BUILDING, 0u8);
+            save_to_memory(fx.unit_addr() + crate::ztguest::guest_offsets::STAND_DOWN, 0u8);
             save_to_memory(fx.unit_addr() + UNIT_STEEP_CLIMB_LIMIT, 0i32);
             for w in 0..8u32 {
                 save_to_memory(fx.unit_addr() + ENTITY_MIXER + w * 4, 0u32);
@@ -879,7 +878,7 @@ pub(crate) fn run_ztgoalbuilding_exit_live_test(failure_log: &mut Option<std::fs
         live_support::real_exit_complete(real_fx.goal);
         let r_calls = take_calls();
         let r_exit_flag: u8 = get_from_memory(real_fx.unit_addr() + UNIT_BUILDING_EXIT_FLAG);
-        let r_guest_flag: u8 = get_from_memory(real_fx.unit_addr() + GUEST_EXITED_BUILDING);
+        let r_guest_flag: u8 = get_from_memory(real_fx.unit_addr() + crate::ztguest::guest_offsets::STAND_DOWN);
 
         {
             let mut g = reset_fake();
@@ -892,7 +891,7 @@ pub(crate) fn run_ztgoalbuilding_exit_live_test(failure_log: &mut Option<std::fs
         port_fx.goal.exit_complete();
         let p_calls = take_calls();
         let p_exit_flag: u8 = get_from_memory(port_fx.unit_addr() + UNIT_BUILDING_EXIT_FLAG);
-        let p_guest_flag: u8 = get_from_memory(port_fx.unit_addr() + GUEST_EXITED_BUILDING);
+        let p_guest_flag: u8 = get_from_memory(port_fx.unit_addr() + crate::ztguest::guest_offsets::STAND_DOWN);
 
         if r_calls != p_calls || r_exit_flag != p_exit_flag || r_guest_flag != p_guest_flag {
             failures.push(format!(

@@ -99,11 +99,6 @@ const UNIT_BUILDING_SUB_POS_214: u32 = 0x214;
 const UNIT_SPEED_230: u32 = 0x230;
 const UNIT_NEED_INDEX_24E: u32 = 0x24e;
 
-const GUEST_VISITED_BEGIN_260: u32 = 0x260;
-const GUEST_VISITED_END_264: u32 = 0x264;
-const GUEST_FAV_SPECIES_31C: u32 = 0x31c;
-const GUEST_NUM_VISITED_SITES_334: u32 = 0x334;
-const GUEST_LEAVING_OR_BUSY_33F: u32 = 0x33f;
 
 /// Vtable slot offsets.
 const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;
@@ -182,11 +177,11 @@ impl SiteGoal {
         }
         let num_sites = unsafe { ZTWORLDMGR_GET_NUM_SITES.hooked()() };
         let guest = self.guest();
-        let visited_count = get_from_memory::<u16>(guest + GUEST_NUM_VISITED_SITES_334) as i32;
+        let visited_count = get_from_memory::<u16>(guest + crate::ztguest::guest_offsets::SITES_VISITED) as i32;
         if num_sites <= visited_count {
-            let begin = get_from_memory::<u32>(guest + GUEST_VISITED_BEGIN_260);
-            save_to_memory(guest + GUEST_VISITED_END_264, begin);
-            save_to_memory(self.guest() + GUEST_NUM_VISITED_SITES_334, 0u16);
+            let begin = get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::VISITED_SITES);
+            save_to_memory(guest + (crate::ztguest::guest_offsets::VISITED_SITES + 4), begin);
+            save_to_memory(self.guest() + crate::ztguest::guest_offsets::SITES_VISITED, 0u16);
             unsafe { BFUNIT_STOP.hooked()(self.guest() as *const u32, 1, 1) };
             self.as_bf_goal().virtual_clear_target();
             let _ = unsafe { ZTGUEST_CHECK_LEAVE_ZOO.hooked()(self.guest() as *const u32) };
@@ -204,7 +199,7 @@ impl SiteGoal {
         if matches!(cur_goal_id, GOAL_BUILDING_ENTER | GOAL_BUILDING_EXIT | GOAL_BUILDING_DO) {
             return false;
         }
-        if get_from_memory::<u8>(self.guest() + GUEST_LEAVING_OR_BUSY_33F) != 0 {
+        if get_from_memory::<u8>(self.guest() + crate::ztguest::guest_offsets::JUST_ATE) != 0 {
             return false;
         }
 
@@ -221,7 +216,7 @@ impl SiteGoal {
             if pick < num_habs {
                 if get_from_memory::<u32>(base() + RVA_GLOBAL_ZTHABITATMGR) != 0 {
                     let guest = self.guest();
-                    let fav_species = get_from_memory::<u32>(guest + GUEST_FAV_SPECIES_31C);
+                    let fav_species = get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::FAVOURITE_SPECIES);
                     let cur_tile = unsafe { BFENTITY_GET_TILE.hooked()(guest as *const u32) } as u32;
                     // `pickAttractiveHabitat` only reads the `vector<int>`, so a header over the `Vec` serves.
                     let end = habitats.as_ptr_range().end as u32;

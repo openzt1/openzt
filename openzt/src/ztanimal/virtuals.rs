@@ -30,7 +30,6 @@ const SCREEN_POSITION: u32 = 0xb4;
 const ICONS_BEGIN: u32 = 0x260;
 const ICONS_END: u32 = 0x264;
 const ICON_SIZE: u32 = 8;
-const ICONS_SHOWN: u32 = 0x392;
 const TYPE_ICON_OFFSET_Y: u32 = 0x41c;
 const VTABLE_TYPE_IS_CAST_CLASS: u32 = 0x1c;
 /// The two status icon mixers inside the world manager, and a mixer's screen position.
@@ -70,7 +69,7 @@ fn is_animal_type(entity_type: u32) -> bool {
 /// `ZTAnimal::draw(canvas, x, y, zoom, tint)` (`0x433933`): the sprite, then the status icons at the same position.
 pub(crate) unsafe fn draw(this: u32, canvas: u32, x: i32, y: i32, zoom: i32, tint: u32) {
     unsafe { bfentity::draw::draw(this, canvas, x, y, zoom, tint) };
-    if get_from_memory::<u8>(this + ICONS_SHOWN) == 0 {
+    if get_from_memory::<u8>(this + crate::ztanimal::animal_offsets::HAS_FACES) == 0 {
         return;
     }
     let world = world_manager();

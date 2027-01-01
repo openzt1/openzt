@@ -180,7 +180,7 @@ pub fn tile_is_unoccupied(tile: u32) -> bool {
 
 /// The per-habitat field rotation [`ZTHabitatMgr::enter_new_month`] applies identically to every
 /// `exhibit_array` entry and to [`ZTHabitatMgr::pending_habitat_ptr`]: `current_donations` (`+0xfc`) ->
-/// `last_donations` (`+0x100`), `unknown_u32_2` (`+0x114`) -> `unknown_u32_3` (`+0x118`), and
+/// `last_donations` (`+0x100`), `guests_visited_this_month` (`+0x114`) -> `guests_visited_last_month` (`+0x118`), and
 /// `current_upkeep` (`+0x108`) -> `last_upkeep` (`+0x10c`), zeroing each leading field. Operates on a raw
 /// address rather than a typed `&ZTHabitat`/`&mut ZTHabitat` since real vanilla's own body never
 /// distinguishes `ZTHabitat` from `ZTTankExhibit` here - both share the same base-class field layout this
@@ -190,9 +190,9 @@ pub fn rotate_month_fields(habitat_ptr: u32) {
     save_to_memory::<f32>(habitat_ptr + 0xfc, 0.0);
     save_to_memory(habitat_ptr + 0x100, current_donations);
 
-    let unknown_u32_2: u32 = get_from_memory(habitat_ptr + 0x114);
+    let guests_visited_this_month: u32 = get_from_memory(habitat_ptr + 0x114);
     save_to_memory::<u32>(habitat_ptr + 0x114, 0);
-    save_to_memory(habitat_ptr + 0x118, unknown_u32_2);
+    save_to_memory(habitat_ptr + 0x118, guests_visited_this_month);
 
     let current_upkeep: f32 = get_from_memory(habitat_ptr + 0x108);
     save_to_memory::<f32>(habitat_ptr + 0x108, 0.0);
@@ -571,7 +571,7 @@ pub fn is_wall(fence_ptr: u32) -> bool {
     if !unsafe { entity_type_matches(fence_ptr, RVA_FENCE_TYPE_CHECK_ARG) } {
         return false;
     }
-    let entity_type_ptr: u32 = get_from_memory(fence_ptr + 0x128);
+    let entity_type_ptr: u32 = get_from_memory(fence_ptr + crate::ztunit::unit_offsets::ENTITY_TYPE);
     get_from_memory::<u8>(entity_type_ptr + 0x192) != 0
 }
 
@@ -586,7 +586,7 @@ pub fn is_tank_wall(fence_ptr: u32) -> bool {
     if !unsafe { entity_type_matches(fence_ptr, RVA_FENCE_TYPE_CHECK_ARG) } {
         return false;
     }
-    let entity_type_ptr: u32 = get_from_memory(fence_ptr + 0x128);
+    let entity_type_ptr: u32 = get_from_memory(fence_ptr + crate::ztunit::unit_offsets::ENTITY_TYPE);
     get_from_memory::<u8>(entity_type_ptr + 0x193) != 0
 }
 
@@ -602,24 +602,24 @@ pub fn swap_fence_positions(world_map_ptr: u32, fence_a: u32, fence_b: u32) {
         call_vtable_slot_with_u8(fence_a, 0x78, 0); // fence_a->removeFromMap(false)
     }
 
-    let fence_a_pos = get_from_memory::<IVec3>(fence_a + 0x114);
-    let fence_a_rotation: i32 = get_from_memory(fence_a + 0x12c);
-    let fence_b_pos = get_from_memory::<IVec3>(fence_b + 0x114);
-    let fence_b_rotation: i32 = get_from_memory(fence_b + 0x12c);
+    let fence_a_pos = get_from_memory::<IVec3>(fence_a + crate::ztunit::unit_offsets::POS_X);
+    let fence_a_rotation: i32 = get_from_memory(fence_a + crate::bfentity::ROTATION);
+    let fence_b_pos = get_from_memory::<IVec3>(fence_b + crate::ztunit::unit_offsets::POS_X);
+    let fence_b_rotation: i32 = get_from_memory(fence_b + crate::bfentity::ROTATION);
 
     let virtual_pos_for_b = crate::bfmap::world_to_virtual(world_map_ptr, fence_a_pos.to_array());
     save_to_memory(fence_b + 0xb4, virtual_pos_for_b[0]);
     save_to_memory(fence_b + 0xb8, virtual_pos_for_b[1]);
     save_to_memory(fence_b + 0xbc, virtual_pos_for_b[2]);
     unsafe { BFENTITY_SET_WORLD_POS.hooked()(fence_b as *const u32, &fence_a_pos as *const IVec3) };
-    save_to_memory(fence_b + 0x12c, fence_a_rotation);
+    save_to_memory(fence_b + crate::bfentity::ROTATION, fence_a_rotation);
 
     let virtual_pos_for_a = crate::bfmap::world_to_virtual(world_map_ptr, fence_b_pos.to_array());
     save_to_memory(fence_a + 0xb4, virtual_pos_for_a[0]);
     save_to_memory(fence_a + 0xb8, virtual_pos_for_a[1]);
     save_to_memory(fence_a + 0xbc, virtual_pos_for_a[2]);
     unsafe { BFENTITY_SET_WORLD_POS.hooked()(fence_a as *const u32, &fence_b_pos as *const IVec3) };
-    save_to_memory(fence_a + 0x12c, fence_b_rotation);
+    save_to_memory(fence_a + crate::bfentity::ROTATION, fence_b_rotation);
 
     unsafe {
         call_vtable_slot_noargs(fence_b, 0x74); // fence_b->addToMap()
@@ -643,7 +643,7 @@ pub fn fence_entity_flag_0x6f(fence_ptr: u32) -> bool {
     if !unsafe { entity_type_matches(fence_ptr, RVA_FENCE_TYPE_CHECK_ARG) } {
         return false;
     }
-    let entity_type_ptr: u32 = get_from_memory(fence_ptr + 0x128);
+    let entity_type_ptr: u32 = get_from_memory(fence_ptr + crate::ztunit::unit_offsets::ENTITY_TYPE);
     get_from_memory::<u8>(entity_type_ptr + 0x6f) != 0
 }
 

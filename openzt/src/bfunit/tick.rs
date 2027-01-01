@@ -258,7 +258,7 @@ impl BFUnit {
         if self.read::<u32>(bfunit_offsets::GOAL_ID) != IDLE_GOAL {
             return false;
         }
-        if self.read::<u32>(bfunit_offsets::THOUGHT_STATE) != 0 && !TargetList::of_unit(self.0).is_empty() {
+        if self.read::<u32>(bfunit_offsets::COG_TARGET_TILE) != 0 && !TargetList::of_unit(self.0).is_empty() {
             return false;
         }
         self.random_walk()

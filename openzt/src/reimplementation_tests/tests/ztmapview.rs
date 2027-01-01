@@ -26,8 +26,6 @@ use crate::ztworldmgr::BFEntity;
 
 const ENTITY_TYPE_OFFSET: u32 = 0x128;
 const TYPE_SHOW_OFFSET: u32 = 0x6f;
-const ANIMAL_BOXED_OFFSET: u32 = 0x394;
-const ANIMAL_EGG_OFFSET: u32 = 0x395;
 const TANK_FILLED_OFFSET: u32 = 0x198;
 
 /// ZTMAPVIEW_CHECK_TANK_PLACEMENT_REAL_VS_PORT: one live entity of every type against every tank tile of the
@@ -61,10 +59,10 @@ pub(crate) fn run_ztmapview_check_tank_placement_test(failure_log: &mut Option<s
         let is_animal = zt_entity_type_class_is(&class, &ZTEntityTypeClass::Animal);
         for variant in 0..if is_animal { 5u8 } else { 2 } {
             save_to_memory(entity_type + TYPE_SHOW_OFFSET, variant & 1);
-            let flags = is_animal.then(|| (get_from_memory::<u8>(entity + ANIMAL_BOXED_OFFSET), get_from_memory::<u8>(entity + ANIMAL_EGG_OFFSET)));
+            let flags = is_animal.then(|| (get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::BOXED), get_from_memory::<u8>(entity + crate::ztanimal::animal_offsets::EGG)));
             if flags.is_some() {
-                save_to_memory(entity + ANIMAL_BOXED_OFFSET, u8::from(variant == 2));
-                save_to_memory(entity + ANIMAL_EGG_OFFSET, u8::from(variant == 3));
+                save_to_memory(entity + crate::ztanimal::animal_offsets::BOXED, u8::from(variant == 2));
+                save_to_memory(entity + crate::ztanimal::animal_offsets::EGG, u8::from(variant == 3));
             }
             for &tile in &tank_tiles {
                 let pos = get_from_memory::<IVec3>(tile + 0x34);
@@ -90,8 +88,8 @@ pub(crate) fn run_ztmapview_check_tank_placement_test(failure_log: &mut Option<s
                 }
             }
             if let Some((boxed, egg)) = flags {
-                save_to_memory(entity + ANIMAL_BOXED_OFFSET, boxed);
-                save_to_memory(entity + ANIMAL_EGG_OFFSET, egg);
+                save_to_memory(entity + crate::ztanimal::animal_offsets::BOXED, boxed);
+                save_to_memory(entity + crate::ztanimal::animal_offsets::EGG, egg);
             }
         }
         save_to_memory(entity_type + TYPE_SHOW_OFFSET, show);

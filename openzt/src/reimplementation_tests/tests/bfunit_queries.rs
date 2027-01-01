@@ -128,7 +128,7 @@ pub(crate) fn run_bfunit_queries_live_test(failure_log: &mut Option<std::fs::Fil
 
     for (index, &unit) in units.iter().enumerate() {
         let port = BFUnit(unit);
-        let saved_flag: u8 = get_from_memory(unit + bfunit_offsets::FIELD_20F);
+        let saved_flag: u8 = get_from_memory(unit + bfunit_offsets::TURN_COSTS_EXTRA);
         let saved_ignore: u8 = get_from_memory(unit + bfunit_offsets::IGNORES_BLOCKING);
         let saved_rotation: i32 = get_from_memory(unit + UNIT_ROTATION);
         let saved_snap: u8 = get_from_memory(unit + UNIT_SNAP_TO_GROUND);
@@ -148,14 +148,14 @@ pub(crate) fn run_bfunit_queries_live_test(failure_log: &mut Option<std::fs::Fil
         if own != 0 {
             targets.push(own);
         }
-        for (field_20f, ignores, rotation) in [(0u8, 0u8, saved_rotation), (1, 1, 0), (1, 0, 3)] {
-            save_to_memory(unit + bfunit_offsets::FIELD_20F, field_20f);
+        for (turn_costs_extra, ignores, rotation) in [(0u8, 0u8, saved_rotation), (1, 1, 0), (1, 0, 3)] {
+            save_to_memory(unit + bfunit_offsets::TURN_COSTS_EXTRA, turn_costs_extra);
             save_to_memory(unit + bfunit_offsets::IGNORES_BLOCKING, ignores);
             save_to_memory(unit + UNIT_ROTATION, rotation);
             // The modified states only differ on the unit's own tile and on blocked tiles, so they sample less.
-            let stride = if field_20f == 0 { 1 } else { 9 };
+            let stride = if turn_costs_extra == 0 { 1 } else { 9 };
             for tile in targets.iter().copied().step_by(stride).chain((own != 0).then_some(own)) {
-                let label = |what: &str| format!("unit {index} tile {tile:#x} f{field_20f}{ignores} r{rotation} {what}");
+                let label = |what: &str| format!("unit {index} tile {tile:#x} f{turn_costs_extra}{ignores} r{rotation} {what}");
                 result.check(|| label("isSameTile"), real::is_same_tile(unit, tile), u8::from(port.is_same_tile(tile)));
                 result.check(|| label("isMaxCostForAll"), real::is_max_cost_for_all(unit, tile), u32::from(port.is_max_cost_for_all(tile)));
                 result.check(|| label("tileFilter"), real::tile_filter(unit, tile), port.tile_filter(tile));
@@ -173,7 +173,7 @@ pub(crate) fn run_bfunit_queries_live_test(failure_log: &mut Option<std::fs::Fil
                     }
                 }
                 for direction in (0..8u32).chain([u32::MAX]) {
-                    let label = |what: &str| format!("unit {index} tile {tile:#x} f{field_20f}{ignores} r{rotation} d{} {what}", direction as i32);
+                    let label = |what: &str| format!("unit {index} tile {tile:#x} f{turn_costs_extra}{ignores} r{rotation} d{} {what}", direction as i32);
                     if direction != u32::MAX {
                         result.check(|| label("cliffsOK"), real::cliffs_ok(unit, tile, direction), port.cliffs_ok(tile, direction));
                     }
@@ -197,7 +197,7 @@ pub(crate) fn run_bfunit_queries_live_test(failure_log: &mut Option<std::fs::Fil
                 }
             }
         }
-        save_to_memory(unit + bfunit_offsets::FIELD_20F, saved_flag);
+        save_to_memory(unit + bfunit_offsets::TURN_COSTS_EXTRA, saved_flag);
         save_to_memory(unit + bfunit_offsets::IGNORES_BLOCKING, saved_ignore);
         save_to_memory(unit + UNIT_ROTATION, saved_rotation);
     }

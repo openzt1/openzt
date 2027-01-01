@@ -10,8 +10,6 @@ use crate::reimplementation_tests::harness::finish_test;
 use crate::util::{get_from_memory, save_to_memory};
 
 const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
-const AIMGR_EVENTS: u32 = 0x8;
-const AIMGR_AI_INFO_ENABLED: u32 = 0x104;
 const ENTITY_SELECTED: u32 = 0x141;
 const VTABLE_WORDS: usize = 0x80;
 
@@ -85,7 +83,7 @@ pub(crate) fn run_bfunit_events_test(failure_log: &mut Option<std::fs::File>) ->
     let (a, b) = (build_unit(types[0]), build_unit(types[0]));
     take_log();
 
-    let interface = SwappedVtable::install(manager + AIMGR_EVENTS, &[(0x4, send_event as *const () as u32), (0xc, interface_get_events as *const () as u32)]);
+    let interface = SwappedVtable::install(manager + crate::ztaimgr::manager::aimgr_offsets::LISTENER, &[(0x4, send_event as *const () as u32), (0xc, interface_get_events as *const () as u32)]);
     let events = [
         UnitEvent { kind: 1, target: 2, flag: 3, source_id: 4, source_tag: 5, value: 6, extra: 7, count: 8 },
         UnitEvent { kind: u16::MAX, target: u32::MAX, flag: u8::MAX, source_id: 0, source_tag: 0x55, value: 0x8000_0000, extra: 0, count: u16::MAX },
@@ -152,21 +150,21 @@ pub(crate) fn run_bfunit_selection_test(failure_log: &mut Option<std::fs::File>)
     if manager == 0 || types.is_empty() {
         return finish_test(test_name, vec!["no ZTAIMgr or no animal in the live zoo".to_string()], failure_log);
     }
-    let saved: u32 = get_from_memory(manager + AIMGR_AI_INFO_ENABLED);
+    let saved: u32 = get_from_memory(manager + crate::ztaimgr::manager::aimgr_offsets::SHOW_SELECTED);
     let mut toggled = false;
     for ty in types {
         for enabled in [0u32, 1] {
-            save_to_memory(manager + AIMGR_AI_INFO_ENABLED, enabled);
+            save_to_memory(manager + crate::ztaimgr::manager::aimgr_offsets::SHOW_SELECTED, enabled);
             for initial in [0u32, 1, 5] {
                 let (a, b) = (build_unit(ty), build_unit(ty));
                 for unit in [a, b] {
-                    save_to_memory(unit + bfunit_offsets::FIELD_200, initial);
+                    save_to_memory(unit + bfunit_offsets::AI_INFO_SHOWN, initial);
                 }
                 compare(&mut failures, &format!("getAIInfoOn {initial}"), real::get_ai_info_on(a), BFUnit(b).get_ai_info_on());
                 for selected in [true, false, true] {
                     real::set_selected(a, selected);
                     BFUnit(b).set_selected(selected);
-                    let read = |unit: u32| (get_from_memory::<u8>(unit + ENTITY_SELECTED), get_from_memory::<u32>(unit + bfunit_offsets::FIELD_200));
+                    let read = |unit: u32| (get_from_memory::<u8>(unit + ENTITY_SELECTED), get_from_memory::<u32>(unit + bfunit_offsets::AI_INFO_SHOWN));
                     compare(&mut failures, &format!("type {ty:#x} enabled {enabled} initial {initial} selected {selected}"), read(a), read(b));
                     toggled |= read(a).1 != initial;
                 }
@@ -175,7 +173,7 @@ pub(crate) fn run_bfunit_selection_test(failure_log: &mut Option<std::fs::File>)
             }
         }
     }
-    save_to_memory(manager + AIMGR_AI_INFO_ENABLED, saved);
+    save_to_memory(manager + crate::ztaimgr::manager::aimgr_offsets::SHOW_SELECTED, saved);
     if !toggled {
         failures.push("no case toggled the AI information".to_string());
     }

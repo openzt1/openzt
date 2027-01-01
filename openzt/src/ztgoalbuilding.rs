@@ -121,7 +121,6 @@ const UNIT_TARGET_SUBPOS: u32 = 0x214;
 const UNIT_SHOW_TIMER: u32 = 0x230;
 const UNIT_TARGET_TILE: u32 = 0x244;
 const UNIT_BUILDING_SLOT: u32 = 0x24d;
-const GUEST_EXITED_BUILDING: u32 = 0x33e;
 
 const BUILDING_SLOT_LIST_HEAD: u32 = 0x18c;
 const BUILDING_EXIT_BLOCKED_FLAG: u32 = 0x19c;
@@ -145,7 +144,6 @@ const WORLD_MAP_OFFSET: u32 = 0x8;
 const MAP_WIDTH: u32 = 0x2c;
 const MAP_HEIGHT: u32 = 0x30;
 const MAP_TILES: u32 = 0x38;
-const AIMGR_CLOCK: u32 = 0xec;
 
 /// Vtable slot offsets on `BFEntityType` and `BFUnit`/`ZTUnit`.
 const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;
@@ -325,7 +323,7 @@ impl BuildingGoal {
             call_unit_1(self.zt_unit(), UNIT_SLOT_CLEAR_GOAL_FLAG, 0);
             return;
         }
-        let clock: i32 = get_from_memory(aimgr + AIMGR_CLOCK);
+        let clock: i32 = get_from_memory(aimgr + crate::ztaimgr::manager::aimgr_offsets::CLOCK);
         let stamp: i32 = get_from_memory(self.zt_unit() + ENTITY_TIME_STAMP);
         let duration: i32 = get_from_memory(btype + BTYPE_DURATION);
         if clock.wrapping_sub(stamp) >= duration {
@@ -603,7 +601,7 @@ impl BuildingGoal {
                 self.as_goal().virtual_reset(GOAL_BUILDING_RETURN, building_id, 0);
                 unsafe { crate::gxmixer::clear_all(unit + ENTITY_MIXER) };
             } else {
-                save_to_memory::<u8>(unit + GUEST_EXITED_BUILDING, 1);
+                save_to_memory::<u8>(unit + crate::ztguest::guest_offsets::STAND_DOWN, 1);
             }
         }
     }

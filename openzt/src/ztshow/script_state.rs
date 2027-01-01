@@ -31,6 +31,8 @@
 //! `ZTShow*`, not `ZTShowScriptState*`) is ported here as [`create_show_script_state`], which does the
 //! constructing for real callers through its own detour.
 
+use crate::ztshow::layout::show_offsets;
+use crate::ztshow::layout::state_offsets;
 use std::mem;
 
 use openzt_detour::generated::{
@@ -60,16 +62,31 @@ pub struct ZTShowScriptState {
     pad_0x6: u16,     // 0x6 - never read by any decompiled function
     key: u32,         // 0x8 - the unit id; also the tree's own map key
     trick_index: u16, // 0xc - 0xffff = "no item assigned"
-    flag_a: u8,       // 0xe - gates do_current_item's early-return
+    trick_over: u8,       // 0xe - gates do_current_item's early-return
     skip_scoring: u8, // 0xf - read by do_trick_event
-    flag_c: u8,       // 0x10
-    flag_d: u8,       // 0x11 - the unit is in place to perform
+    trick_announced: u8,       // 0x10
+    unit_in_place: u8,       // 0x11 - the unit is in place to perform
     trick_done: u8,   // 0x12 - set by do_current_item after a completed trick call
-    flag_f: u8,       // 0x13 - the unit is through its script; not touched by setNextItem
+    script_done: u8,       // 0x13 - the unit is through its script; not touched by setNextItem
     pub _live: crate::util::LiveMemory,
 }
 
 const _: () = assert!(mem::size_of::<ZTShowScriptState>() == 0x14);
+
+pub(crate) mod script_state_offsets {
+    use super::ZTShowScriptState;
+    use std::mem::offset_of;
+
+    pub const SCRIPT_ID: u32 = offset_of!(ZTShowScriptState, script_id) as u32;
+    pub const KEY: u32 = offset_of!(ZTShowScriptState, key) as u32;
+    pub const TRICK_INDEX: u32 = offset_of!(ZTShowScriptState, trick_index) as u32;
+    pub const TRICK_OVER: u32 = offset_of!(ZTShowScriptState, trick_over) as u32;
+    pub const SKIP_SCORING: u32 = offset_of!(ZTShowScriptState, skip_scoring) as u32;
+    pub const TRICK_ANNOUNCED: u32 = offset_of!(ZTShowScriptState, trick_announced) as u32;
+    pub const UNIT_IN_PLACE: u32 = offset_of!(ZTShowScriptState, unit_in_place) as u32;
+    pub const TRICK_DONE: u32 = offset_of!(ZTShowScriptState, trick_done) as u32;
+    pub const SCRIPT_DONE: u32 = offset_of!(ZTShowScriptState, script_done) as u32;
+}
 
 /// `setNextItem()` (`0x005a67d0`). `ZTShow::run` reads the `setNextItem(u16)` result it returns.
 pub(crate) use openzt_detour::generated::ztshowscriptstate::SET_NEXT_ITEM_1;
@@ -112,12 +129,12 @@ impl ZTShowScriptState {
         write_live!(self, trick_index, 0xffff);
         write_live!(self, script_id, 0);
         write_live!(self, key, 0);
-        write_live!(self, flag_a, 0);
+        write_live!(self, trick_over, 0);
         write_live!(self, skip_scoring, 0);
-        write_live!(self, flag_c, 0);
-        write_live!(self, flag_d, 0);
+        write_live!(self, trick_announced, 0);
+        write_live!(self, unit_in_place, 0);
         write_live!(self, trick_done, 0);
-        write_live!(self, flag_f, 0);
+        write_live!(self, script_done, 0);
         1
     }
 
@@ -135,12 +152,12 @@ impl ZTShowScriptState {
         let mut ok = read_bytes_at(std::ptr::addr_of!(self.script_id).cast_mut(), file);
         ok &= read_bytes_at(std::ptr::addr_of!(self.key).cast_mut(), file);
         ok &= read_bytes_at(std::ptr::addr_of!(self.trick_index).cast_mut(), file);
-        ok &= read_bytes_at(std::ptr::addr_of!(self.flag_a).cast_mut(), file);
+        ok &= read_bytes_at(std::ptr::addr_of!(self.trick_over).cast_mut(), file);
         ok &= read_bytes_at(std::ptr::addr_of!(self.skip_scoring).cast_mut(), file);
-        ok &= read_bytes_at(std::ptr::addr_of!(self.flag_c).cast_mut(), file);
-        ok &= read_bytes_at(std::ptr::addr_of!(self.flag_d).cast_mut(), file);
+        ok &= read_bytes_at(std::ptr::addr_of!(self.trick_announced).cast_mut(), file);
+        ok &= read_bytes_at(std::ptr::addr_of!(self.unit_in_place).cast_mut(), file);
         ok &= read_bytes_at(std::ptr::addr_of!(self.trick_done).cast_mut(), file);
-        ok &= read_bytes_at(std::ptr::addr_of!(self.flag_f).cast_mut(), file);
+        ok &= read_bytes_at(std::ptr::addr_of!(self.script_done).cast_mut(), file);
         ok
     }
 
@@ -154,12 +171,12 @@ impl ZTShowScriptState {
         let mut ok = write_bytes_to_file(&self.script_id, file);
         ok &= write_bytes_to_file(&self.key, file);
         ok &= write_bytes_to_file(&self.trick_index, file);
-        ok &= write_bytes_to_file(&self.flag_a, file);
+        ok &= write_bytes_to_file(&self.trick_over, file);
         ok &= write_bytes_to_file(&self.skip_scoring, file);
-        ok &= write_bytes_to_file(&self.flag_c, file);
-        ok &= write_bytes_to_file(&self.flag_d, file);
+        ok &= write_bytes_to_file(&self.trick_announced, file);
+        ok &= write_bytes_to_file(&self.unit_in_place, file);
         ok &= write_bytes_to_file(&self.trick_done, file);
-        ok &= write_bytes_to_file(&self.flag_f, file);
+        ok &= write_bytes_to_file(&self.script_done, file);
         ok as u32
     }
 
@@ -202,10 +219,10 @@ impl ZTShowScriptState {
     /// Clears the five flags every successful `setNextItem` resets (`+0xe`-`+0x12`) - `setNextItem`'s
     /// own flag-block, factored out of [`Self::set_next_item`]'s two clearing paths.
     fn clear_trick_flags(&self) {
-        write_live!(self, flag_a, 0);
+        write_live!(self, trick_over, 0);
         write_live!(self, skip_scoring, 0);
-        write_live!(self, flag_c, 0);
-        write_live!(self, flag_d, 0);
+        write_live!(self, trick_announced, 0);
+        write_live!(self, unit_in_place, 0);
         write_live!(self, trick_done, 0);
     }
 
@@ -233,7 +250,7 @@ impl ZTShowScriptState {
 /// key, `+0xc` the `0xffff` "no item assigned" sentinel - the six `+0xe`-`+0x13` flags are zero from the
 /// zeroing. The node is then linked and the value pointer written to `node+0x14`; returns `0`.
 pub fn create_show_script_state(show: u32, key: u32) -> u32 {
-    let header = get_from_memory::<u32>(show + 0x34);
+    let header = get_from_memory::<u32>(show + show_offsets::STATE + state_offsets::SCRIPT_STATES);
     let plan = plan_state_node_insert(header, key);
     if matches!(plan, StateNodeInsertPlan::Found(_)) {
         return 0xffff_ffff;
@@ -245,11 +262,11 @@ pub fn create_show_script_state(show: u32, key: u32) -> u32 {
     }
     unsafe { std::ptr::write_bytes(value as *mut u8, 0, 0x14) };
     save_to_memory(value, get_module_base("zoo.exe") as u32 + RVA_SCRIPT_STATE_VTABLE);
-    save_to_memory(value + 0x4, get_from_memory::<u16>(show + 0x4));
-    save_to_memory(value + 0x8, key);
-    save_to_memory(value + 0xc, 0xffffu16);
+    save_to_memory(value + script_state_offsets::SCRIPT_ID, get_from_memory::<u16>(show + show_offsets::SCRIPT_ID));
+    save_to_memory(value + script_state_offsets::KEY, key);
+    save_to_memory(value + script_state_offsets::TRICK_INDEX, 0xffffu16);
 
-    let node = link_new_state_node(show + 0x34, key, plan);
+    let node = link_new_state_node(show + show_offsets::STATE + state_offsets::SCRIPT_STATES, key, plan);
     save_to_memory(node + 0x14, value);
     0
 }
@@ -414,14 +431,14 @@ pub(crate) mod live_support {
     pub(crate) fn build_standalone_show_and_header(script_id: u16) -> (u32, u32) {
         let show = unsafe { OPERATOR_NEW.original()(crate::reimplementation_tests::vanilla_sizes::ZT_SHOW as u32) } as u32;
         unsafe { std::ptr::write_bytes(show as *mut u8, 0, crate::reimplementation_tests::vanilla_sizes::ZT_SHOW) };
-        save_to_memory(show + 0x4, script_id);
+        save_to_memory(show + show_offsets::SCRIPT_ID, script_id);
 
         let header = unsafe { OPERATOR_NEW.original()(0x18) } as u32;
         unsafe { std::ptr::write_bytes(header as *mut u8, 0, 0x18) };
         save_to_memory(header + 0x8, header);
         save_to_memory(header + 0xc, header);
 
-        save_to_memory(show + 0x34, header);
+        save_to_memory(show + show_offsets::STATE + state_offsets::SCRIPT_STATES, header);
         (show, header)
     }
 }

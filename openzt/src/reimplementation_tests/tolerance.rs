@@ -45,7 +45,6 @@ use crate::{
     string_ids,
     util::{get_from_memory, get_string_from_memory, ref_from_memory, save_to_memory},
     vanilla_string::{object_bytes, VanillaString},
-    ztbuilding::rubble::RUBBLE_SOURCE_TYPE_ID,
     ztscenerytype_config::user_type_names,
 };
 
@@ -111,7 +110,6 @@ const TYPE_SUBTYPE: u32 = 0xa4;
 const TYPE_SLOT_NAME_ID: u32 = 0x20;
 const ENTITY_NAME: u32 = 0x108;
 const FAVOURITE_SPECIES: u32 = 0x31c;
-const ANIMAL_ESCAPED: u32 = 0x3a3;
 /// `ZTGoalCaptureAnimal` and `ZTGoalGawk`, goals that look their target entity up by ID.
 const GOAL_CAPTURE_ANIMAL: i32 = 111;
 const GOAL_GAWK: i32 = 112;
@@ -211,7 +209,7 @@ fn schedule_slots(show_info: u32) -> Vec<u32> {
 fn map_keys(show_info: u32) -> Vec<u32> {
     let header: u32 = get_from_memory(show_info + 0x44);
     let mut nodes = Vec::new();
-    crate::ztshow::collect_pending_script_nodes(get_from_memory(header + 4), &mut nodes);
+    crate::ztshow::collect_species_nodes(get_from_memory(header + 4), &mut nodes);
     nodes.into_iter().map(|node| node + 0x10).collect()
 }
 
@@ -309,7 +307,7 @@ fn write_field(field: &str, id: u32) -> Result<usize, String> {
             if rubble().is_empty() {
                 create_rubble().ok_or("could not create rubble")?;
             }
-            write_all(rubble().into_iter().map(|rubble| rubble + RUBBLE_SOURCE_TYPE_ID), id)
+            write_all(rubble().into_iter().map(|rubble| rubble + crate::ztrubble::DEMOLISHED_TYPE), id)
         }
         "thought" => {
             let object = thought_object();
@@ -352,7 +350,7 @@ fn write_field(field: &str, id: u32) -> Result<usize, String> {
         "show_map_added" => shows()
             .into_iter()
             .inspect(|&(_, show_info)| {
-                let _ = crate::ztshow::find_or_insert_pending_script_node(show_info, id);
+                let _ = crate::ztshow::find_or_insert_species_node(show_info, id);
             })
             .count(),
         "show_current_species" => write_all(shows().into_iter().map(|(_, show_info)| show_info + 0x4 + 0x8), id),
@@ -367,7 +365,7 @@ fn write_field(field: &str, id: u32) -> Result<usize, String> {
                 }
                 for item in &mut script.items {
                     match field {
-                        "script_item_species" => item.item_type = id,
+                        "script_item_species" => item.species_type_id = id,
                         "script_item_building" => item.building = id,
                         _ => (item.normal_help_id, item.grayed_help_id) = (id, id),
                     }
@@ -420,7 +418,7 @@ fn replace_type_id(old: u32, new: u32) -> usize {
         let seen = guest + crate::ztguest::guest_offsets::SAVED_IDS;
         addresses.extend(words(get_from_memory(seen), get_from_memory(seen + 4)));
     }
-    addresses.extend(rubble().into_iter().map(|rubble| rubble + RUBBLE_SOURCE_TYPE_ID));
+    addresses.extend(rubble().into_iter().map(|rubble| rubble + crate::ztrubble::DEMOLISHED_TYPE));
     for (_, show_info) in shows() {
         addresses.extend(schedule_slots(show_info));
         addresses.extend(map_keys(show_info));
@@ -437,7 +435,7 @@ fn replace_type_id(old: u32, new: u32) -> usize {
         };
         change(&mut script.script_type);
         for item in &mut script.items {
-            change(&mut item.item_type);
+            change(&mut item.species_type_id);
             change(&mut item.building);
         }
     });
@@ -578,7 +576,7 @@ pub(super) fn id_fields() -> Vec<(&'static str, Vec<u32>)> {
         species.push(script.script_type);
         for item in &script.items {
             tricks.push(u32::from(item.id));
-            item_species.push(item.item_type);
+            item_species.push(item.species_type_id);
             buildings.push(item.building);
             help.extend([item.normal_help_id, item.grayed_help_id]);
         }
@@ -589,7 +587,7 @@ pub(super) fn id_fields() -> Vec<(&'static str, Vec<u32>)> {
         ("guest_item", read(guests.iter().flat_map(|&guest| vector(guest, crate::ztguest::guest_offsets::ITEMS)).collect())),
         ("guest_seen", read(guests.iter().flat_map(|&guest| vector(guest, crate::ztguest::guest_offsets::SAVED_IDS)).collect())),
         ("unit_trick", non_guest_units().into_iter().map(|unit| u32::from(get_from_memory::<u16>(unit + crate::ztunit::unit_offsets::TRICK_TYPE))).collect()),
-        ("rubble_source", read(rubble().into_iter().map(|rubble| rubble + RUBBLE_SOURCE_TYPE_ID).collect())),
+        ("rubble_source", read(rubble().into_iter().map(|rubble| rubble + crate::ztrubble::DEMOLISHED_TYPE).collect())),
         ("thought", thoughts),
         ("show_schedule", read(shows.iter().flat_map(|&(_, show_info)| schedule_slots(show_info)).collect())),
         ("show_map_key", read(shows.iter().flat_map(|&(_, show_info)| map_keys(show_info)).collect())),
@@ -701,7 +699,7 @@ fn read_panels(show_panel: bool) -> Result<String, String> {
          show_tanks={},shows_running={running},available_tricks={available},show_tricks={assigned},escaped={},entities={}",
         guests.len(),
         shows.len(),
-        live_entities(crate::ztanimal::ANIMAL_TYPE_TAG_RVA).into_iter().filter(|&animal| get_from_memory::<u8>(animal + ANIMAL_ESCAPED) != 0).count(),
+        live_entities(crate::ztanimal::ANIMAL_TYPE_TAG_RVA).into_iter().filter(|&animal| get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::ESCAPED) != 0).count(),
         world_entities().len()
     ))
 }
@@ -714,7 +712,7 @@ fn show_states() -> Result<String, String> {
         let schedule: Vec<u32> = schedule_slots(show_info).into_iter().map(get_from_memory).collect();
         let header: u32 = get_from_memory(show + 0x34);
         let mut nodes = Vec::new();
-        crate::ztshow::collect_pending_script_nodes(get_from_memory(header + 4), &mut nodes);
+        crate::ztshow::collect_species_nodes(get_from_memory(header + 4), &mut nodes);
         let performers: Vec<String> = nodes
             .into_iter()
             .map(|node| {

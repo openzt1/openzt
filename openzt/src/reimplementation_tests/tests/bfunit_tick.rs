@@ -292,7 +292,7 @@ pub(crate) fn run_bfunit_decide_test(failure_log: &mut Option<std::fs::File>) ->
                                 for unit in [a, b] {
                                     bind_behavior_set(unit + BEHAVIOR_SET, unit);
                                     save_to_memory(unit + bfunit_offsets::GOAL_ID, goal);
-                                    let field = if sub { bfunit_offsets::COG_GOAL_SUB_TILE } else { bfunit_offsets::THOUGHT_STATE };
+                                    let field = if sub { bfunit_offsets::COG_GOAL_SUB_TILE } else { bfunit_offsets::COG_TARGET_TILE };
                                     save_to_memory(unit + field, target_tile);
                                     save_to_memory(unit + ENTITY_STOPPED, 1u8);
                                     save_to_memory(unit + bfunit_offsets::FINISHED, 0u8);

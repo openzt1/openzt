@@ -234,7 +234,7 @@ mod gamemgr_finance_detours {
 /// value (`std::mem::zeroed`) is used rather than genuinely uninitialized memory - unlike [`ZTGameMgr::construct`]'s
 /// vanilla-allocated pole (which deliberately leaves fields `CreateZTGameMgr` never writes as real heap
 /// leftover, for `ZTGAMEMGR_CONSTRUCT`'s byte-diff fidelity), the production singleton is never byte-diffed
-/// against real vanilla, and a zeroed `bool` field (`day_changed_flag`) is the only way to avoid genuine
+/// against real vanilla, and a zeroed `bool` field (`month_changed`) is the only way to avoid genuine
 /// undefined-behavior on an eventual read - see that field's own doc comment.
 #[detour_mod]
 mod gamemgr_allocator_detours {

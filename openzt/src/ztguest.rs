@@ -111,11 +111,11 @@ const GUEST_VTABLE_RVA: u32 = 0x0023_0f88;
 /// `this` addresses [`GUEST_SIZE`] writable bytes that hold no live guest.
 pub unsafe fn construct(this: u32, entity_type: u32) -> u32 {
     ZTUnit(this).construct(entity_type);
-    save_to_memory(this + 0x260, [0u32; 9]);
-    save_to_memory(this + 0x288, [0u32; 3]);
-    vanilla_string::construct_buffer(this + 0x288, 8);
+    save_to_memory(this + crate::ztguest::guest_offsets::VISITED_SITES, [0u32; 9]);
+    save_to_memory(this + crate::ztguest::guest_offsets::RETURN_BUILDING_STRING, [0u32; 3]);
+    vanilla_string::construct_buffer(this + crate::ztguest::guest_offsets::RETURN_BUILDING_STRING, 8);
     save_to_memory(get_from_memory::<u32>(this + 0x28c), 0u8);
-    save_to_memory(this + 0x340, 0u8);
+    save_to_memory(this + crate::ztguest::guest_offsets::CHEAT_BITS, 0u8);
     save_to_memory(this, get_module_base("zoo.exe") as u32 + GUEST_VTABLE_RVA);
     this
 }
@@ -139,48 +139,197 @@ pub unsafe fn destruct(this: u32) -> u32 {
 /// `CAST_ZTGuest` (`0x00638700`) as an RVA: the class tag `isCastClass` takes to test for a guest type.
 pub const GUEST_TYPE_TAG_RVA: u32 = 0x0023_8700;
 
-/// `ZTGuest` fields past the `ZTUnit` prefix (`0x000`-`0x25f`); inherited offsets are in `ztkeeper::unit_offsets`.
+/// The vanilla layout of a `ZTGuest`.
+#[repr(C)]
+#[allow(dead_code)]
+pub struct ZTGuestLayout {
+    unit: crate::ztunit::ZTUnitLayout,
+    /// Vector of 12-byte records of visited sites.
+    pub visited_sites: [u32; 3],
+    /// Vector of carried item ids, one slot per item kind.
+    pub items: [u32; 3],
+    /// Vector of the type ids of up to five species seen.
+    pub saved_ids: [u32; 3],
+    /// Low 19 bits: return building name id; bit 19: water recovering.
+    pub return_building_bits: u32,
+    pub return_building_string: [u32; 3],
+    _gap_294: [u8; 0x4],
+    /// `ZTGoalGawk::leftVA` times the stay with it.
+    pub viewing_area_entry_date: [u32; 2],
+    pub arrival_date: [u32; 2],
+    pub happiness: i32,
+    pub happiness_delta: i32,
+    pub hunger: i32,
+    pub hunger_delta: i32,
+    pub thirst: i32,
+    pub thirst_delta: i32,
+    pub energy: i32,
+    pub energy_delta: i32,
+    pub bathroom: i32,
+    pub bathroom_delta: i32,
+    pub unused_2d0: u32,
+    pub hunger_multiplier: i32,
+    pub thirst_multiplier: i32,
+    pub energy_multiplier: i32,
+    pub bathroom_multiplier: i32,
+    /// The guide the guest follows, 0 for none.
+    pub guide_id: u32,
+    pub hunger_countdown: i32,
+    pub thirst_countdown: i32,
+    pub bathroom_countdown: i32,
+    pub leave_countdown: i32,
+    pub souvenir_countdown: i32,
+    pub energy_countdown: i32,
+    pub chase_countdown: i32,
+    pub trash_countdown: i32,
+    /// Drawn like a countdown; nothing reads it.
+    pub unused_308: i32,
+    pub viewing_countdown: i32,
+    pub environment_countdown: i32,
+    /// Countdown to dropping the predator-seen flag.
+    pub predator_seen_countdown: i32,
+    pub reset_countdown: i32,
+    pub favourite_species: u32,
+    /// 1 for a woman or girl.
+    pub female: u32,
+    /// 1 for a girl or boy.
+    pub child: u32,
+    pub viewing_area_id: u32,
+    pub viewing_area: u32,
+    _gap_330: [u8; 0x4],
+    pub sites_visited: u16,
+    pub smell_noticed: u8,
+    /// Following a tour guide.
+    pub following_flag: u8,
+    pub tour_bonus_taken: u8,
+    pub leaving_zoo: u8,
+    pub predator_seen: u8,
+    pub screaming: u8,
+    pub wants_souvenir: u8,
+    pub trash_not_placed: u8,
+    /// Need checks and random actions wait while set.
+    pub stand_down: u8,
+    pub just_ate: u8,
+    pub cheat_bits: u32,
+    _gap_344: [u8; 0x4],
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<ZTGuestLayout>() == GUEST_SIZE as usize);
+    assert!(std::mem::offset_of!(ZTGuestLayout, visited_sites) == 0x260);
+    assert!(std::mem::offset_of!(ZTGuestLayout, items) == 0x26c);
+    assert!(std::mem::offset_of!(ZTGuestLayout, saved_ids) == 0x278);
+    assert!(std::mem::offset_of!(ZTGuestLayout, return_building_bits) == 0x284);
+    assert!(std::mem::offset_of!(ZTGuestLayout, return_building_string) == 0x288);
+    assert!(std::mem::offset_of!(ZTGuestLayout, viewing_area_entry_date) == 0x298);
+    assert!(std::mem::offset_of!(ZTGuestLayout, arrival_date) == 0x2a0);
+    assert!(std::mem::offset_of!(ZTGuestLayout, happiness) == 0x2a8);
+    assert!(std::mem::offset_of!(ZTGuestLayout, happiness_delta) == 0x2ac);
+    assert!(std::mem::offset_of!(ZTGuestLayout, hunger) == 0x2b0);
+    assert!(std::mem::offset_of!(ZTGuestLayout, hunger_delta) == 0x2b4);
+    assert!(std::mem::offset_of!(ZTGuestLayout, thirst) == 0x2b8);
+    assert!(std::mem::offset_of!(ZTGuestLayout, thirst_delta) == 0x2bc);
+    assert!(std::mem::offset_of!(ZTGuestLayout, energy) == 0x2c0);
+    assert!(std::mem::offset_of!(ZTGuestLayout, energy_delta) == 0x2c4);
+    assert!(std::mem::offset_of!(ZTGuestLayout, bathroom) == 0x2c8);
+    assert!(std::mem::offset_of!(ZTGuestLayout, bathroom_delta) == 0x2cc);
+    assert!(std::mem::offset_of!(ZTGuestLayout, unused_2d0) == 0x2d0);
+    assert!(std::mem::offset_of!(ZTGuestLayout, hunger_multiplier) == 0x2d4);
+    assert!(std::mem::offset_of!(ZTGuestLayout, thirst_multiplier) == 0x2d8);
+    assert!(std::mem::offset_of!(ZTGuestLayout, energy_multiplier) == 0x2dc);
+    assert!(std::mem::offset_of!(ZTGuestLayout, bathroom_multiplier) == 0x2e0);
+    assert!(std::mem::offset_of!(ZTGuestLayout, guide_id) == 0x2e4);
+    assert!(std::mem::offset_of!(ZTGuestLayout, hunger_countdown) == 0x2e8);
+    assert!(std::mem::offset_of!(ZTGuestLayout, thirst_countdown) == 0x2ec);
+    assert!(std::mem::offset_of!(ZTGuestLayout, bathroom_countdown) == 0x2f0);
+    assert!(std::mem::offset_of!(ZTGuestLayout, leave_countdown) == 0x2f4);
+    assert!(std::mem::offset_of!(ZTGuestLayout, souvenir_countdown) == 0x2f8);
+    assert!(std::mem::offset_of!(ZTGuestLayout, energy_countdown) == 0x2fc);
+    assert!(std::mem::offset_of!(ZTGuestLayout, chase_countdown) == 0x300);
+    assert!(std::mem::offset_of!(ZTGuestLayout, trash_countdown) == 0x304);
+    assert!(std::mem::offset_of!(ZTGuestLayout, unused_308) == 0x308);
+    assert!(std::mem::offset_of!(ZTGuestLayout, viewing_countdown) == 0x30c);
+    assert!(std::mem::offset_of!(ZTGuestLayout, environment_countdown) == 0x310);
+    assert!(std::mem::offset_of!(ZTGuestLayout, predator_seen_countdown) == 0x314);
+    assert!(std::mem::offset_of!(ZTGuestLayout, reset_countdown) == 0x318);
+    assert!(std::mem::offset_of!(ZTGuestLayout, favourite_species) == 0x31c);
+    assert!(std::mem::offset_of!(ZTGuestLayout, female) == 0x320);
+    assert!(std::mem::offset_of!(ZTGuestLayout, child) == 0x324);
+    assert!(std::mem::offset_of!(ZTGuestLayout, viewing_area_id) == 0x328);
+    assert!(std::mem::offset_of!(ZTGuestLayout, viewing_area) == 0x32c);
+    assert!(std::mem::offset_of!(ZTGuestLayout, sites_visited) == 0x334);
+    assert!(std::mem::offset_of!(ZTGuestLayout, smell_noticed) == 0x336);
+    assert!(std::mem::offset_of!(ZTGuestLayout, following_flag) == 0x337);
+    assert!(std::mem::offset_of!(ZTGuestLayout, tour_bonus_taken) == 0x338);
+    assert!(std::mem::offset_of!(ZTGuestLayout, leaving_zoo) == 0x339);
+    assert!(std::mem::offset_of!(ZTGuestLayout, predator_seen) == 0x33a);
+    assert!(std::mem::offset_of!(ZTGuestLayout, screaming) == 0x33b);
+    assert!(std::mem::offset_of!(ZTGuestLayout, wants_souvenir) == 0x33c);
+    assert!(std::mem::offset_of!(ZTGuestLayout, trash_not_placed) == 0x33d);
+    assert!(std::mem::offset_of!(ZTGuestLayout, stand_down) == 0x33e);
+    assert!(std::mem::offset_of!(ZTGuestLayout, just_ate) == 0x33f);
+    assert!(std::mem::offset_of!(ZTGuestLayout, cheat_bits) == 0x340);
+};
+
+/// Offsets of the guest's own fields, from [`ZTGuestLayout`].
 pub mod guest_offsets {
-    /// `vector<12-byte record>` (begin, end, cap) of visited sites. Pool-allocated.
-    pub const VISITED_SITES: u32 = 0x260;
-    /// `vector<u32>` (begin, end, cap) of carried-item slots, indexed by item kind. Pool-allocated.
-    pub const ITEMS: u32 = 0x26c;
-    /// `vector<u32>` (begin, end, cap) of the type IDs of up to five species the guest has seen. `ZTGoalGawk` appends
-    /// them and `doMimic` reads them. Saved. Pool-allocated.
-    pub const SAVED_IDS: u32 = 0x278;
-    /// Packed word: the low 19 bits are the return building's name id, bit 19 (`0x80000`) is the water-recovering
-    /// flag. Saved.
-    pub const RETURN_BUILDING_BITS: u32 = 0x284;
-    /// The return-building string buffer (begin, end, cap). Pool-allocated.
-    pub const RETURN_BUILDING_STRING: u32 = 0x288;
-    /// Eight bytes that are only saved and loaded.
-    pub const FIELD_0X298: u32 = 0x298;
-    /// The in-game date (a `FILETIME`). `ZTWorldMgr::resetGuestsWithoutRemoving` writes it by raw offset.
-    pub const DATE: u32 = 0x2a0;
-    pub const HAPPINESS: u32 = 0x2a8;
-    pub const HUNGER: u32 = 0x2b0;
-    pub const THIRST: u32 = 0x2b8;
-    pub const ENERGY: u32 = 0x2c0;
-    pub const BATHROOM: u32 = 0x2c8;
-    /// The entity id of the guide the guest follows (`0` when none).
-    pub const GUIDE_ID: u32 = 0x2e4;
-    /// Species id.
-    pub const FAVOURITE_SPECIES: u32 = 0x31c;
-    /// Check-period countdown `doConditionals` reloads.
-    pub const CHECK_COUNTDOWN: u32 = 0x314;
-    /// Dword (`0` or `1`) `ZTGuide::triggerNearbyGuests` compares with the guide type's name `"f"`/`"m"`.
-    pub const STATE: u32 = 0x320;
-    /// The two current viewing-area ids.
-    pub const VIEWING_AREA_ID: u32 = 0x328;
-    pub const VIEWING_AREA: u32 = 0x32c;
-    /// Byte set while a gawk target or flag is active; `isDoingSomething` and `getColorRepInfo` test it.
-    pub const FLAG_0X336: u32 = 0x336;
-    /// Byte `ZTGuide::releaseGuests` clears when it lets a guest go.
-    pub const FOLLOWING_FLAG: u32 = 0x337;
-    /// Byte `isDoingSomething` tests.
-    pub const FLAG_0X339: u32 = 0x339;
-    /// Byte `randomDone` sets and `getRandomOK` tests.
-    pub const RANDOM_DONE: u32 = 0x33e;
+    use super::ZTGuestLayout;
+    use std::mem::offset_of;
+
+    pub const VISITED_SITES: u32 = offset_of!(ZTGuestLayout, visited_sites) as u32;
+    pub const ITEMS: u32 = offset_of!(ZTGuestLayout, items) as u32;
+    pub const SAVED_IDS: u32 = offset_of!(ZTGuestLayout, saved_ids) as u32;
+    pub const RETURN_BUILDING_BITS: u32 = offset_of!(ZTGuestLayout, return_building_bits) as u32;
+    pub const RETURN_BUILDING_STRING: u32 = offset_of!(ZTGuestLayout, return_building_string) as u32;
+    pub const VIEWING_AREA_ENTRY_DATE: u32 = offset_of!(ZTGuestLayout, viewing_area_entry_date) as u32;
+    pub const ARRIVAL_DATE: u32 = offset_of!(ZTGuestLayout, arrival_date) as u32;
+    pub const HAPPINESS: u32 = offset_of!(ZTGuestLayout, happiness) as u32;
+    pub const HAPPINESS_DELTA: u32 = offset_of!(ZTGuestLayout, happiness_delta) as u32;
+    pub const HUNGER: u32 = offset_of!(ZTGuestLayout, hunger) as u32;
+    pub const HUNGER_DELTA: u32 = offset_of!(ZTGuestLayout, hunger_delta) as u32;
+    pub const THIRST: u32 = offset_of!(ZTGuestLayout, thirst) as u32;
+    pub const THIRST_DELTA: u32 = offset_of!(ZTGuestLayout, thirst_delta) as u32;
+    pub const ENERGY: u32 = offset_of!(ZTGuestLayout, energy) as u32;
+    pub const ENERGY_DELTA: u32 = offset_of!(ZTGuestLayout, energy_delta) as u32;
+    pub const BATHROOM: u32 = offset_of!(ZTGuestLayout, bathroom) as u32;
+    pub const BATHROOM_DELTA: u32 = offset_of!(ZTGuestLayout, bathroom_delta) as u32;
+    pub const UNUSED_2D0: u32 = offset_of!(ZTGuestLayout, unused_2d0) as u32;
+    pub const HUNGER_MULTIPLIER: u32 = offset_of!(ZTGuestLayout, hunger_multiplier) as u32;
+    pub const THIRST_MULTIPLIER: u32 = offset_of!(ZTGuestLayout, thirst_multiplier) as u32;
+    pub const ENERGY_MULTIPLIER: u32 = offset_of!(ZTGuestLayout, energy_multiplier) as u32;
+    pub const BATHROOM_MULTIPLIER: u32 = offset_of!(ZTGuestLayout, bathroom_multiplier) as u32;
+    pub const GUIDE_ID: u32 = offset_of!(ZTGuestLayout, guide_id) as u32;
+    pub const HUNGER_COUNTDOWN: u32 = offset_of!(ZTGuestLayout, hunger_countdown) as u32;
+    pub const THIRST_COUNTDOWN: u32 = offset_of!(ZTGuestLayout, thirst_countdown) as u32;
+    pub const BATHROOM_COUNTDOWN: u32 = offset_of!(ZTGuestLayout, bathroom_countdown) as u32;
+    pub const LEAVE_COUNTDOWN: u32 = offset_of!(ZTGuestLayout, leave_countdown) as u32;
+    pub const SOUVENIR_COUNTDOWN: u32 = offset_of!(ZTGuestLayout, souvenir_countdown) as u32;
+    pub const ENERGY_COUNTDOWN: u32 = offset_of!(ZTGuestLayout, energy_countdown) as u32;
+    pub const CHASE_COUNTDOWN: u32 = offset_of!(ZTGuestLayout, chase_countdown) as u32;
+    pub const TRASH_COUNTDOWN: u32 = offset_of!(ZTGuestLayout, trash_countdown) as u32;
+    pub const UNUSED_308: u32 = offset_of!(ZTGuestLayout, unused_308) as u32;
+    pub const VIEWING_COUNTDOWN: u32 = offset_of!(ZTGuestLayout, viewing_countdown) as u32;
+    pub const ENVIRONMENT_COUNTDOWN: u32 = offset_of!(ZTGuestLayout, environment_countdown) as u32;
+    pub const PREDATOR_SEEN_COUNTDOWN: u32 = offset_of!(ZTGuestLayout, predator_seen_countdown) as u32;
+    pub const RESET_COUNTDOWN: u32 = offset_of!(ZTGuestLayout, reset_countdown) as u32;
+    pub const FAVOURITE_SPECIES: u32 = offset_of!(ZTGuestLayout, favourite_species) as u32;
+    pub const FEMALE: u32 = offset_of!(ZTGuestLayout, female) as u32;
+    pub const CHILD: u32 = offset_of!(ZTGuestLayout, child) as u32;
+    pub const VIEWING_AREA_ID: u32 = offset_of!(ZTGuestLayout, viewing_area_id) as u32;
+    pub const VIEWING_AREA: u32 = offset_of!(ZTGuestLayout, viewing_area) as u32;
+    pub const SITES_VISITED: u32 = offset_of!(ZTGuestLayout, sites_visited) as u32;
+    pub const SMELL_NOTICED: u32 = offset_of!(ZTGuestLayout, smell_noticed) as u32;
+    pub const FOLLOWING_FLAG: u32 = offset_of!(ZTGuestLayout, following_flag) as u32;
+    pub const TOUR_BONUS_TAKEN: u32 = offset_of!(ZTGuestLayout, tour_bonus_taken) as u32;
+    pub const LEAVING_ZOO: u32 = offset_of!(ZTGuestLayout, leaving_zoo) as u32;
+    pub const PREDATOR_SEEN: u32 = offset_of!(ZTGuestLayout, predator_seen) as u32;
+    pub const SCREAMING: u32 = offset_of!(ZTGuestLayout, screaming) as u32;
+    pub const WANTS_SOUVENIR: u32 = offset_of!(ZTGuestLayout, wants_souvenir) as u32;
+    pub const TRASH_NOT_PLACED: u32 = offset_of!(ZTGuestLayout, trash_not_placed) as u32;
+    pub const STAND_DOWN: u32 = offset_of!(ZTGuestLayout, stand_down) as u32;
+    pub const JUST_ATE: u32 = offset_of!(ZTGuestLayout, just_ate) as u32;
+    pub const CHEAT_BITS: u32 = offset_of!(ZTGuestLayout, cheat_bits) as u32;
 }
 
 /// `ZTGuestType` fields.
@@ -247,8 +396,6 @@ mod globals_rva {
 /// The `leave` goal's id.
 const LEAVE_GOAL: u32 = 0x71;
 
-/// `ZTAIMgr` field: variable unit speeds on.
-const AIMGR_VARIABLE_SPEEDS_OFFSET: u32 = 0x11c;
 /// Energy levels `setSpeed` splits on.
 const SPEED_ENERGETIC_FROM: i32 = 0x4b;
 const SPEED_TIRED_UP_TO: i32 = 0x13;
@@ -286,8 +433,8 @@ impl ZTGuest {
     /// Writes the guest's arrival/in-game date `FILETIME` (`+0x2a0`, `+0x2a4`).
     /// Used by `ZTWorldMgr::resetGuestsWithoutRemoving`.
     pub(crate) fn set_date(self, low: u32, high: u32) {
-        save_to_memory(self.0 + guest_offsets::DATE, low);
-        save_to_memory(self.0 + guest_offsets::DATE + 4, high);
+        save_to_memory(self.0 + guest_offsets::ARRIVAL_DATE, low);
+        save_to_memory(self.0 + guest_offsets::ARRIVAL_DATE + 4, high);
     }
 
     /// Returns whether the guest's current goal (`+0x170`) is one of the building-use goals
@@ -371,12 +518,12 @@ impl ZTGuest {
 
     /// `ZTGuest::randomDone` (`0x004225b5`).
     pub fn random_done(self) {
-        save_to_memory(self.0 + guest_offsets::RANDOM_DONE, 1u8);
+        save_to_memory(self.0 + guest_offsets::STAND_DOWN, 1u8);
     }
 
     /// `ZTGuest::getRandomOK` (`0x00422594`): `ZTUnit::getRandomOK` holds and `randomDone` has not run.
     pub fn random_ok(self) -> bool {
-        ZTUnit(self.0).get_random_ok() && self.read::<u8>(guest_offsets::RANDOM_DONE) == 0
+        ZTUnit(self.0).get_random_ok() && self.read::<u8>(guest_offsets::STAND_DOWN) == 0
     }
 
     /// `ZTGuest::getViewingArea` (`0x004232f4`): runs `checkViewingArea` on the current id (its result is unused,
@@ -405,7 +552,7 @@ impl ZTGuest {
     /// block's `+0xc` is overwritten from the guest type's `+0x2cc`. Vanilla faults on a missing guest type there.
     pub fn color_rep_info(self) -> i32 {
         let info = unsafe { BFENTITY_GET_COLOR_REP_INFO.hooked()(self.0 as *const u32) };
-        if self.read::<u8>(guest_offsets::FLAG_0X336) != 0 {
+        if self.read::<u8>(guest_offsets::SMELL_NOTICED) != 0 {
             let guest_type = self.guest_type();
             let block: u32 = get_from_memory(info as u32 + 0x10);
             if guest_type != 0 && block != 0 {
@@ -497,8 +644,7 @@ impl ZTGuest {
 
     /// Makes the guest decide to leave, which is all its own leave check (`doLeaveZooCheck`) does to make it.
     pub(crate) fn decide_to_leave(self) {
-        const LEAVING: u32 = 0x339;
-        self.write(LEAVING, 1u8);
+        self.write(crate::ztguest::guest_offsets::LEAVING_ZOO, 1u8);
     }
 
     fn words(self, vector: u32) -> Vec<u32> {
@@ -509,7 +655,7 @@ impl ZTGuest {
     /// Whether the guest has decided to leave (`+0x339`) or is on the leave goal, which is what macOS
     /// `ZTGuest::isLeavingZoo` tests. Some paths take the goal without the decision.
     pub(crate) fn is_leaving(self) -> bool {
-        self.read::<u8>(guest_offsets::FLAG_0X339) != 0 || self.read::<u32>(unit_offsets::GOAL_ID) == LEAVE_GOAL
+        self.read::<u8>(guest_offsets::LEAVING_ZOO) != 0 || self.read::<u32>(unit_offsets::GOAL_ID) == LEAVE_GOAL
     }
 
     /// `ZTGuest::getHappyPct` (`0x0046a606`).
@@ -562,12 +708,12 @@ impl ZTGuest {
         flag(unit_fields::FLAG_0X25C)
             || goal == 0x67
             || (0x68..=0x6a).contains(&goal)
-            || flag(guest_offsets::FLAG_0X336)
+            || flag(guest_offsets::SMELL_NOTICED)
             || goal == 0x6b
             || goal == 0x75
             || flag(unit_fields::FLAG_0X24C)
             || goal == 0x71
-            || flag(guest_offsets::FLAG_0X339)
+            || flag(guest_offsets::LEAVING_ZOO)
             || goal == 0x79
             || goal == 0x6c
             || low_byte_bool(call_slot_0(self.0, slots::WATER_TRAVEL_A))
@@ -649,7 +795,7 @@ impl ZTGuest {
     /// multiplicand.
     pub fn set_speed(self, speed: u32) {
         let aimgr = globals().ztaimgr_ptr() as u32;
-        let variable = aimgr != 0 && get_from_memory::<u32>(aimgr + AIMGR_VARIABLE_SPEEDS_OFFSET) != 0;
+        let variable = aimgr != 0 && get_from_memory::<u32>(aimgr + crate::ztaimgr::manager::aimgr_offsets::VARIABLE_UNIT_SPEEDS) != 0;
         let value = if variable {
             let base = speed.wrapping_add(self.read::<u8>(unit_fields::SPEED_BASE) as u32).wrapping_sub(5);
             let energy: i32 = self.read(guest_offsets::ENERGY);
@@ -696,9 +842,6 @@ mod lifecycle_offsets {
     /// Building grid pointer and the three-dword position record `abortGoal` hands the satisfier checks.
     pub const BUILDING_GRID: u32 = 0x244;
     pub const POSITION_RECORD: u32 = 0x214;
-    /// Flags `clearGoal` clears.
-    pub const FOLLOWING_FLAG_B: u32 = 0x338;
-    pub const FLAG_0X33F: u32 = 0x33f;
 }
 
 /// Globals, as RVAs from the `zoo.exe` base.
@@ -767,9 +910,9 @@ impl ZTGuest {
             self.write(lifecycle_offsets::SCRATCH_END, begin);
         }
         self.write(lifecycle_offsets::FLAG_0X1D4, 1u8);
-        self.write(lifecycle_offsets::FOLLOWING_FLAG_B, 0u8);
+        self.write(crate::ztguest::guest_offsets::TOUR_BONUS_TAKEN, 0u8);
         self.write(guest_offsets::FOLLOWING_FLAG, 0u8);
-        self.write(lifecycle_offsets::FLAG_0X33F, 0u8);
+        self.write(crate::ztguest::guest_offsets::JUST_ATE, 0u8);
         let guide = self.guide();
         if guide != 0 {
             ZTGuide(guide).remove_guest(self.read(lifecycle_offsets::ENTITY_ID));
@@ -881,7 +1024,7 @@ impl ZTGuest {
             call_slot_0(self.0, lifecycle_slots::ABORT_ACTION);
         }
         call_slot_0(self.0, lifecycle_slots::CLEAR_GOAL);
-        self.write(guest_offsets::RANDOM_DONE, 1u8);
+        self.write(guest_offsets::STAND_DOWN, 1u8);
     }
 
     /// `ZTGuest::save` (`0x0047873e`): the guest's fields in vanilla's order (needs, `+0x336`, the per-need values,
@@ -901,7 +1044,7 @@ impl ZTGuest {
         for offset in [guest_offsets::HUNGER, guest_offsets::THIRST, guest_offsets::ENERGY, guest_offsets::BATHROOM] {
             put!(this + offset, 4);
         }
-        put!(this + guest_offsets::FLAG_0X336, 1);
+        put!(this + guest_offsets::SMELL_NOTICED, 1);
         for offset in [0x2d0u32, 0x2d4, 0x2d8, 0x2dc, 0x2e0, 0x320, 0x324, 0x2e8, 0x2ec, 0x2f0, 0x2f4, 0x2f8, 0x2fc, 0x304, 0x308, 0x30c, 0x310] {
             put!(this + offset, 4);
         }
@@ -935,7 +1078,7 @@ impl ZTGuest {
             put!(site, 4);
             put!(site + 4, 4);
         }
-        save_trailer::note(self.read(0x31c));
+        save_trailer::note(self.read(crate::ztguest::guest_offsets::FAVOURITE_SPECIES));
         for (offset, size) in [
             (0x300u32, 4u32),
             (0x339, 1),
@@ -943,11 +1086,11 @@ impl ZTGuest {
             (0x314, 4),
             (0x33b, 1),
             (0x33c, 1),
-            (guest_offsets::DATE, 8),
+            (guest_offsets::ARRIVAL_DATE, 8),
             (0x31c, 4),
             (0x33e, 1),
             (0x33f, 1),
-            (guest_offsets::FIELD_0X298, 8),
+            (guest_offsets::VIEWING_AREA_ENTRY_DATE, 8),
             (0x334, 2),
             (0x337, 1),
             (0x338, 1),
@@ -1080,7 +1223,7 @@ impl ZTGuest {
         for offset in [guest_offsets::HAPPINESS, guest_offsets::HUNGER, guest_offsets::THIRST, guest_offsets::ENERGY, guest_offsets::BATHROOM] {
             read!(offset, 4);
         }
-        read!(guest_offsets::FLAG_0X336, 1);
+        read!(guest_offsets::SMELL_NOTICED, 1);
         for offset in [0x2d0u32, 0x2d4, 0x2d8, 0x2dc, 0x2e0] {
             read!(offset, 4);
         }
@@ -1220,18 +1363,18 @@ impl ZTGuest {
             }
             let items: u32 = get_from_memory(this + guest_offsets::ITEMS);
             if items != 0 && get_from_memory::<u32>(items + 0xc) != 0 {
-                self.write(0x33c, 0u8);
+                self.write(crate::ztguest::guest_offsets::WANTS_SOUVENIR, 0u8);
             }
         }
         if version > 0x20 {
-            read!(guest_offsets::DATE, 8);
+            read!(guest_offsets::ARRIVAL_DATE, 8);
             read!(0x31c, 4);
             if !ok {
                 return false;
             }
-            self.write(0x31c, save_trailer::remap(self.read(0x31c)));
-            if crate::ztanimaltype::type_from_id(self.read::<u32>(0x31c)) == 0 {
-                self.write(0x31c, crate::ztanimaltype::random_type_id());
+            self.write(crate::ztguest::guest_offsets::FAVOURITE_SPECIES, save_trailer::remap(self.read(crate::ztguest::guest_offsets::FAVOURITE_SPECIES)));
+            if crate::ztanimaltype::type_from_id(self.read::<u32>(crate::ztguest::guest_offsets::FAVOURITE_SPECIES)) == 0 {
+                self.write(crate::ztguest::guest_offsets::FAVOURITE_SPECIES, crate::ztanimaltype::random_type_id());
             }
         }
         if version > 0x22 {
@@ -1239,15 +1382,15 @@ impl ZTGuest {
             read!(0x33f, 1);
         }
         if version > 0x24 {
-            read!(guest_offsets::FIELD_0X298, 8);
+            read!(guest_offsets::VIEWING_AREA_ENTRY_DATE, 8);
         }
         if version > 0x29 {
             read!(0x334, 2);
             if !ok {
                 return false;
             }
-            if self.read::<u16>(0x334) == 0 {
-                self.write(0x334, Self::vector_len(sites, 12) as u16);
+            if self.read::<u16>(crate::ztguest::guest_offsets::SITES_VISITED) == 0 {
+                self.write(crate::ztguest::guest_offsets::SITES_VISITED, Self::vector_len(sites, 12) as u16);
             }
         }
         if version > 0x35 {
@@ -1305,8 +1448,6 @@ mod status_globals {
     pub const BATHROOM_RANGE: (u32, u32, u32) = (0x0023_e2cc, 0x0023_e2d0, 0x0023_e2a9);
 }
 
-/// `ZTAIMgr` field copied into the status-reset countdown (`+0x318`).
-const AIMGR_RESET_INTERVAL_OFFSET: u32 = 0x13c;
 /// `GLOBAL_ZTGameMgr` is reached through [`globals`]; the in-game and real-world date that dress guests as costumes.
 const HALLOWEEN: (u32, u32) = (0x1f, 10);
 /// `BFEntity` pointer to the byte vector `initStatusVars` writes the costume bytes through.
@@ -1347,7 +1488,7 @@ impl ZTGuest {
         let type_int = |offset: u32| get_from_memory::<i32>(guest_type + offset);
 
         self.write(guest_offsets::HAPPINESS, type_int(status_type_offsets::START_HAPPINESS));
-        self.write(0x2ac, 0u32);
+        self.write(crate::ztguest::guest_offsets::HAPPINESS_DELTA, 0u32);
 
         if get_from_memory::<u8>(global(status_globals::RANGES_READY)) == 0 {
             for (range, type_start, type_end) in [
@@ -1400,7 +1541,7 @@ impl ZTGuest {
         for offset in [0x2b4u32, 0x2bc, 0x2c4, 0x2cc] {
             self.write(offset, 0u32);
         }
-        self.write(guest_offsets::FLAG_0X336, 0u8);
+        self.write(guest_offsets::SMELL_NOTICED, 0u8);
 
         let items = self.0 + guest_offsets::ITEMS;
         save_to_memory(items + 4, get_from_memory::<u32>(items));
@@ -1411,35 +1552,35 @@ impl ZTGuest {
         save_to_memory(ids + 4, get_from_memory::<u32>(ids));
         let sites = self.0 + guest_offsets::VISITED_SITES;
         save_to_memory(sites + 4, get_from_memory::<u32>(sites));
-        self.write(0x334, 0u16);
+        self.write(crate::ztguest::guest_offsets::SITES_VISITED, 0u16);
         self.write(guest_offsets::RETURN_BUILDING_BITS, 0u32);
         let string = self.0 + guest_offsets::RETURN_BUILDING_STRING;
         vanilla_string::erase_range(string, get_from_memory(string), get_from_memory(string + 4));
-        self.write(0x337, 0u8);
+        self.write(crate::ztguest::guest_offsets::FOLLOWING_FLAG, 0u8);
         self.write(guest_offsets::GUIDE_ID, 0u32);
-        self.write(0x338, 0u8);
+        self.write(crate::ztguest::guest_offsets::TOUR_BONUS_TAKEN, 0u8);
 
-        self.write(0x320, Self::rng_draw() & 1);
-        self.write(0x324, Self::rng_draw() & 1);
+        self.write(crate::ztguest::guest_offsets::FEMALE, Self::rng_draw() & 1);
+        self.write(crate::ztguest::guest_offsets::CHILD, Self::rng_draw() & 1);
         let name_begin: u32 = get_from_memory(guest_type + status_type_offsets::NAME_BEGIN);
         let name_end: u32 = get_from_memory(guest_type + status_type_offsets::NAME_END);
         let name: Vec<u8> = if name_begin == 0 || name_end < name_begin { Vec::new() } else { (name_begin..name_end).map(get_from_memory::<u8>).collect() };
         match name.as_slice() {
             b"woman" => {
-                self.write(0x320, 1u32);
-                self.write(0x324, 0u32);
+                self.write(crate::ztguest::guest_offsets::FEMALE, 1u32);
+                self.write(crate::ztguest::guest_offsets::CHILD, 0u32);
             }
             b"girl" => {
-                self.write(0x320, 1u32);
-                self.write(0x324, 1u32);
+                self.write(crate::ztguest::guest_offsets::FEMALE, 1u32);
+                self.write(crate::ztguest::guest_offsets::CHILD, 1u32);
             }
             b"man" => {
-                self.write(0x320, 0u32);
-                self.write(0x324, 0u32);
+                self.write(crate::ztguest::guest_offsets::FEMALE, 0u32);
+                self.write(crate::ztguest::guest_offsets::CHILD, 0u32);
             }
             b"boy" => {
-                self.write(0x320, 0u32);
-                self.write(0x324, 1u32);
+                self.write(crate::ztguest::guest_offsets::FEMALE, 0u32);
+                self.write(crate::ztguest::guest_offsets::CHILD, 1u32);
             }
             _ => {}
         }
@@ -1455,22 +1596,22 @@ impl ZTGuest {
             let value = if period == 0 { -1 } else { (Self::rng_draw() as i32).wrapping_rem(period) };
             self.write(slot, value);
         }
-        self.write(guest_offsets::CHECK_COUNTDOWN, type_int(status_type_offsets::CHECK_PERIOD));
-        self.write(guest_offsets::RANDOM_DONE, 0u8);
-        self.write(0x33f, 0u8);
+        self.write(guest_offsets::PREDATOR_SEEN_COUNTDOWN, type_int(status_type_offsets::CHECK_PERIOD));
+        self.write(guest_offsets::STAND_DOWN, 0u8);
+        self.write(crate::ztguest::guest_offsets::JUST_ATE, 0u8);
         let aimgr = globals().ztaimgr_ptr() as u32;
-        self.write(0x318, if aimgr == 0 { 0 } else { get_from_memory::<u32>(aimgr + AIMGR_RESET_INTERVAL_OFFSET) });
+        self.write(crate::ztguest::guest_offsets::RESET_COUNTDOWN, if aimgr == 0 { 0 } else { get_from_memory::<u32>(aimgr + crate::ztaimgr::manager::aimgr_offsets::GUEST_RESET_INTERVAL) });
 
         let gamemgr = globals().ztgamemgr_ptr() as *const u32;
         let mut date = [0u32; 2];
         let date_ptr = unsafe { GAMEMGR_GET_DATE.hooked()(gamemgr, date.as_mut_ptr() as *const _) } as *const u32;
         if !date_ptr.is_null() {
-            self.write(guest_offsets::DATE, get_from_memory::<u32>(date_ptr as u32));
-            self.write(guest_offsets::DATE + 4, get_from_memory::<u32>(date_ptr as u32 + 4));
+            self.write(guest_offsets::ARRIVAL_DATE, get_from_memory::<u32>(date_ptr as u32));
+            self.write(guest_offsets::ARRIVAL_DATE + 4, get_from_memory::<u32>(date_ptr as u32 + 4));
         }
-        self.write(0x31c, crate::ztanimaltype::random_type_id());
+        self.write(crate::ztguest::guest_offsets::FAVOURITE_SPECIES, crate::ztanimaltype::random_type_id());
         if unsafe { GAMEMGR_IS_GAME_DATE.hooked()(gamemgr, 1, 1) } {
-            self.write(guest_offsets::FLAG_0X336, 1u8);
+            self.write(guest_offsets::SMELL_NOTICED, 1u8);
         }
         if unsafe { GAMEMGR_IS_GAME_DATE.hooked()(gamemgr, HALLOWEEN.0, HALLOWEEN.1) }
             || low_byte_bool(unsafe { GAMEMGR_IS_REAL_WORLD_DATE.hooked()(HALLOWEEN.0 as i32, HALLOWEEN.1) })
@@ -1478,7 +1619,7 @@ impl ZTGuest {
             let costume: u32 = self.read(COSTUME_BYTES_OFFSET);
             if costume != 0 {
                 save_to_memory(costume, 10u8);
-                save_to_memory(costume + 1, if self.read::<u32>(0x320) != 0 { 11u8 } else { 2u8 });
+                save_to_memory(costume + 1, if self.read::<u32>(crate::ztguest::guest_offsets::FEMALE) != 0 { 11u8 } else { 2u8 });
             }
         }
 

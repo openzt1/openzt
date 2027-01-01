@@ -320,10 +320,10 @@ mod tests {
         assert_eq!(offset_of!(ZooStatus, guest_condition_counter_1), 0x3c);
         assert_eq!(offset_of!(ZooStatus, guest_condition_counter_2), 0x40);
         assert_eq!(offset_of!(ZooStatus, guest_tile_count), 0x44);
-        assert_eq!(offset_of!(ZooStatus, field_0x48), 0x48);
-        assert_eq!(offset_of!(ZooStatus, field_0x4c), 0x4c);
-        assert_eq!(offset_of!(ZooStatus, field_0x50), 0x50);
-        assert_eq!(offset_of!(ZooStatus, field_0x54), 0x54);
+        assert_eq!(offset_of!(ZooStatus, admission_price_tier), 0x48);
+        assert_eq!(offset_of!(ZooStatus, zoo_value), 0x4c);
+        assert_eq!(offset_of!(ZooStatus, unused_50), 0x50);
+        assert_eq!(offset_of!(ZooStatus, unused_54), 0x54);
         assert_eq!(offset_of!(ZooStatus, field_0x58), 0x58);
         assert_eq!(offset_of!(ZooStatus, animal_rating_metric), 0x5c);
         assert_eq!(offset_of!(ZooStatus, guest_rating_metric), 0x60);

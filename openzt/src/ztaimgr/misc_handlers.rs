@@ -113,10 +113,6 @@ pub(super) const DUST_BALL_VANILLA: DustBallOps = DustBallOps {
     caught_prey: caught_prey_hooked,
 };
 
-/// `ZTAnimal` byte `fTargetBuildingF` tests before calling `fTargetBuilding`.
-pub(super) const ANIMAL_TARGETING_FLAG_OFFSET: u32 = 0x3b0;
-/// `ZTAnimal` byte recording that a building target was acquired.
-pub(super) const ANIMAL_TARGET_ACQUIRED_OFFSET: u32 = 0x3b1;
 /// `ZTUnitType` dword passed to `fMove` as its speed argument.
 pub(super) const UNIT_TYPE_MOVE_SPEED_OFFSET: u32 = 0x108;
 /// Entity vtable slot returning the animal's target-building name (a `{begin, end}` string).
@@ -142,18 +138,18 @@ pub unsafe fn f_target_building(this: u32, unit: u32, done: *const bool, ops: &T
         unsafe { set_done(done) };
         return false;
     }
-    if get_from_memory::<u8>(unit + ANIMAL_TARGET_ACQUIRED_OFFSET) == 0 {
+    if get_from_memory::<u8>(unit + crate::ztanimal::animal_offsets::TARGETING_BUILDING) == 0 {
         if !unsafe { (ops.target_building)(unit) } {
-            save_to_memory(unit + ANIMAL_TARGET_ACQUIRED_OFFSET, 0u8);
+            save_to_memory(unit + crate::ztanimal::animal_offsets::TARGETING_BUILDING, 0u8);
             unsafe { set_done(done) };
             return true;
         }
-        save_to_memory(unit + ANIMAL_TARGET_ACQUIRED_OFFSET, 1u8);
+        save_to_memory(unit + crate::ztanimal::animal_offsets::TARGETING_BUILDING, 1u8);
     }
     let entity_type = get_from_memory::<u32>(unit + OFFSET_ENTITY_TYPE);
     if entity_type == 0 || !unsafe { type_tag_check(entity_type, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTUNITTYPE) } {
         unsafe { set_done(done) };
-        save_to_memory(unit + ANIMAL_TARGET_ACQUIRED_OFFSET, 0u8);
+        save_to_memory(unit + crate::ztanimal::animal_offsets::TARGETING_BUILDING, 0u8);
         return false;
     }
     let name = unsafe { call_entity_virtual_ret(unit, ENTITY_VTABLE_TARGET_BUILDING_NAME) };
@@ -172,11 +168,11 @@ pub unsafe fn f_target_building_f(this: u32, call: u32, unit: u32, ops: &TargetB
         unsafe { set_done(done) };
         return false;
     }
-    if get_from_memory::<u8>(unit + ANIMAL_TARGETING_FLAG_OFFSET) != 0 {
+    if get_from_memory::<u8>(unit + crate::ztanimal::animal_offsets::RAMPAGING) != 0 {
         return unsafe { f_target_building(this, unit, done, ops) };
     }
     unsafe { set_done(done) };
-    save_to_memory(unit + ANIMAL_TARGET_ACQUIRED_OFFSET, 0u8);
+    save_to_memory(unit + crate::ztanimal::animal_offsets::TARGETING_BUILDING, 0u8);
     true
 }
 

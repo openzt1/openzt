@@ -72,6 +72,7 @@
 //! (`ztshow::DESTRUCTOR_0`, [`crate::ztshow::destruct_show`]) tears the embedded state down inline, gated on the
 //! map size at `+0x20`. That address takes a `ZTShow*`, so it must never be given a bare `ZTShowState*`.
 
+use crate::ztshow::layout::state_offsets;
 use openzt_detour::generated::{
     msvc_crt::FREAD,
     poolalloc::REFILL as ALLOCATE_SMALL_OBJECT_SLOW,
@@ -136,7 +137,7 @@ fn release_tree_node(node: u32) {
 }
 
 /// Recursive in-order collection of every node in the script-state tree rooted at `node` - same
-/// technique as `ztshow.rs`'s own `collect_pending_script_nodes` for a sibling tree (a real red-black
+/// technique as `ztshow.rs`'s own `collect_species_nodes` for a sibling tree (a real red-black
 /// tree here is never more than a few dozen nodes deep, so recursion depth is a non-concern).
 pub(crate) fn collect_tree_nodes(node: u32, out: &mut Vec<u32>) {
     if node == 0 {
@@ -208,19 +209,19 @@ pub(crate) fn plan_state_node_insert(header: u32, key: u32) -> StateNodeInsertPl
 
 /// Ports the constructor (`0x004cc9c6`): default scalars and an empty script-state tree with a freelist head node.
 pub fn construct_show_state(this: u32) -> u32 {
-    save_to_memory(this + 0x4, 0u16);
-    save_to_memory(this + 0x6, 0u8);
-    save_to_memory(this + 0x7, 0u8);
-    save_to_memory(this + 0x8, 1u8);
-    save_to_memory(this + 0xc, 0u32);
-    save_to_memory(this + 0x10, 0u32);
-    save_to_memory(this + 0x14, 0u32);
-    save_to_memory(this + 0x18, 0u32);
-    save_to_memory(this + 0x1c, 0u32);
+    save_to_memory(this + state_offsets::UNUSED_04, 0u16);
+    save_to_memory(this + state_offsets::READY, 0u8);
+    save_to_memory(this + state_offsets::STARTED, 0u8);
+    save_to_memory(this + state_offsets::STOPPED, 1u8);
+    save_to_memory(this + state_offsets::START_TIME, 0u32);
+    save_to_memory(this + state_offsets::TRICKS_SCORED, 0u32);
+    save_to_memory(this + state_offsets::SATISFACTION_POSSIBLE, 0u32);
+    save_to_memory(this + state_offsets::SATISFACTION_EARNED, 0u32);
+    save_to_memory(this + state_offsets::SCRIPT_STATES, 0u32);
     let header = vanilla_pool::allocate_small(TREE_NODE_SIZE);
-    save_to_memory(this + 0x1c, header);
-    save_to_memory(this + 0x20, 0u32);
-    save_to_memory(this + 0x24, (this >> 24) as u8);
+    save_to_memory(this + state_offsets::SCRIPT_STATES, header);
+    save_to_memory(this + state_offsets::SCRIPT_STATE_COUNT, 0u32);
+    save_to_memory(this + state_offsets::UNKNOWN_24, (this >> 24) as u8);
     save_to_memory(header, 0u8);
     save_to_memory(header + 0x4, 0u32);
     save_to_memory(header + 0x8, header);
@@ -291,14 +292,14 @@ pub(super) fn read_field(addr: u32, size: u32, file: *const u32) -> bool {
 /// confirmed directly from the `.asm`: no instruction anywhere in `init` reads or writes `+0x1c`,
 /// `+0x20`, or `+0x24`.
 pub fn show_state_init(this: u32) -> bool {
-    save_to_memory(this + 0x8, 1u8);
-    save_to_memory(this + 0x4, 0u16);
-    save_to_memory(this + 0x7, 0u8);
-    save_to_memory(this + 0x6, 0u8);
-    save_to_memory(this + 0xc, 0u32);
-    save_to_memory(this + 0x10, 0u32);
-    save_to_memory(this + 0x14, 0u32);
-    save_to_memory(this + 0x18, 0u32);
+    save_to_memory(this + state_offsets::STOPPED, 1u8);
+    save_to_memory(this + state_offsets::UNUSED_04, 0u16);
+    save_to_memory(this + state_offsets::STARTED, 0u8);
+    save_to_memory(this + state_offsets::READY, 0u8);
+    save_to_memory(this + state_offsets::START_TIME, 0u32);
+    save_to_memory(this + state_offsets::TRICKS_SCORED, 0u32);
+    save_to_memory(this + state_offsets::SATISFACTION_POSSIBLE, 0u32);
+    save_to_memory(this + state_offsets::SATISFACTION_EARNED, 0u32);
     true
 }
 
@@ -311,7 +312,7 @@ pub fn show_state_init(this: u32) -> bool {
 /// nothing here mutates the tree's own structural pointers mid-walk, the two are equivalent, matching
 /// `ztshow.rs`'s own established precedent for the sibling pending-scripts tree.
 pub fn show_state_clear(this: u32) {
-    let header = get_from_memory::<u32>(this + 0x1c);
+    let header = get_from_memory::<u32>(this + state_offsets::SCRIPT_STATES);
     let root = get_from_memory::<u32>(header + 0x4);
     let mut nodes = Vec::new();
     collect_tree_nodes(root, &mut nodes);
@@ -329,7 +330,7 @@ pub fn show_state_clear(this: u32) {
     save_to_memory(header + 0x4, 0u32);
     save_to_memory(header + 0x8, header);
     save_to_memory(header + 0xc, header);
-    save_to_memory(this + 0x20, 0u32);
+    save_to_memory(this + state_offsets::SCRIPT_STATE_COUNT, 0u32);
 }
 
 /// Reimplementation of `ZTShowState::save`, per `ZTShowState_save.c`/`.asm` (both read in full). Writes
@@ -342,20 +343,20 @@ pub fn show_state_clear(this: u32) {
 /// inside its node loop (the header-scalar writes themselves are unconditional in both, like every
 /// other `*::save` in this codebase).
 pub fn show_state_save(this: u32, file: *const i8) -> bool {
-    let mut ok = write_field(this + 0x4, 2, file);
-    ok &= write_field(this + 0x6, 1, file);
-    ok &= write_field(this + 0x7, 1, file);
-    ok &= write_field(this + 0x8, 1, file);
-    ok &= write_field(this + 0xc, 4, file);
-    ok &= write_field(this + 0x10, 4, file);
-    ok &= write_field(this + 0x14, 4, file);
-    ok &= write_field(this + 0x18, 4, file);
+    let mut ok = write_field(this + state_offsets::UNUSED_04, 2, file);
+    ok &= write_field(this + state_offsets::READY, 1, file);
+    ok &= write_field(this + state_offsets::STARTED, 1, file);
+    ok &= write_field(this + state_offsets::STOPPED, 1, file);
+    ok &= write_field(this + state_offsets::START_TIME, 4, file);
+    ok &= write_field(this + state_offsets::TRICKS_SCORED, 4, file);
+    ok &= write_field(this + state_offsets::SATISFACTION_POSSIBLE, 4, file);
+    ok &= write_field(this + state_offsets::SATISFACTION_EARNED, 4, file);
 
     // The count written is the number of entries actually in the tree, not the raw `+0x20` field: that field
     // is only kept in step by `show_state_load`, so after a `clear` or a play-time `create_show_script_state`
     // it can disagree with the tree, and a count that differs from the records written misaligns every byte
     // after it (the loader reads `count` script-state records).
-    let header = get_from_memory::<u32>(this + 0x1c);
+    let header = get_from_memory::<u32>(this + state_offsets::SCRIPT_STATES);
     let root = get_from_memory::<u32>(header + 0x4);
     let mut nodes = Vec::new();
     collect_tree_nodes(root, &mut nodes);
@@ -411,18 +412,18 @@ pub fn show_state_load(this: u32, file: *const u32, version: u32) -> bool {
         return true;
     }
 
-    let mut ok = read_field(this + 0x4, 2, file);
-    ok &= read_field(this + 0x6, 1, file);
-    ok &= read_field(this + 0x7, 1, file);
-    ok &= read_field(this + 0x8, 1, file);
-    ok &= read_field(this + 0xc, 4, file);
-    ok &= read_field(this + 0x10, 4, file);
-    ok &= read_field(this + 0x14, 4, file);
-    ok &= read_field(this + 0x18, 4, file);
+    let mut ok = read_field(this + state_offsets::UNUSED_04, 2, file);
+    ok &= read_field(this + state_offsets::READY, 1, file);
+    ok &= read_field(this + state_offsets::STARTED, 1, file);
+    ok &= read_field(this + state_offsets::STOPPED, 1, file);
+    ok &= read_field(this + state_offsets::START_TIME, 4, file);
+    ok &= read_field(this + state_offsets::TRICKS_SCORED, 4, file);
+    ok &= read_field(this + state_offsets::SATISFACTION_POSSIBLE, 4, file);
+    ok &= read_field(this + state_offsets::SATISFACTION_EARNED, 4, file);
 
     let mut count: u32 = 0;
     ok &= read_field(&mut count as *mut u32 as u32, 4, file);
-    save_to_memory(this + 0x20, count);
+    save_to_memory(this + state_offsets::SCRIPT_STATE_COUNT, count);
 
     show_state_clear(this);
 
@@ -446,7 +447,7 @@ pub fn show_state_load(this: u32, file: *const u32, version: u32) -> bool {
             }
 
             let key = get_from_memory::<u32>(value + 0x8);
-            let node = find_or_insert_state_node(this + 0x1c, key);
+            let node = find_or_insert_state_node(this + state_offsets::SCRIPT_STATES, key);
             save_to_memory(node + 0x14, value);
         }
     }
@@ -526,7 +527,7 @@ pub(crate) mod live_support {
     /// is not usable here, as it takes a `ZTShow*`.
     pub(crate) fn destroy_standalone_show_state(buf: u32) {
         show_state_clear(buf);
-        let header = get_from_memory::<u32>(buf + 0x1c);
+        let header = get_from_memory::<u32>(buf + state_offsets::SCRIPT_STATES);
         if header != 0 {
             release_tree_node(header);
         }

@@ -48,14 +48,7 @@ const AWARD_MGR_RVA: u32 = 0x0023_90e8;
 const TYPE_BIRTH_PERCENT: u32 = 0x278;
 /// An animal type's flag for laying eggs.
 const TYPE_LAYS_EGGS: u32 = 0x404;
-/// A young animal's countdown to growing up.
-const ANIMAL_GROWTH_COUNTDOWN: u32 = 0x32c;
-const SHOW_STARTED: u32 = 0x1f;
 const SCENARIO_GOALS: u32 = 0x34;
-const ANIMAL_HEALTH: u32 = 0x2b8;
-const ANIMAL_HEALTH_PENDING: u32 = 0x2bc;
-const ANIMAL_HEALTH_COUNTDOWN: u32 = 0x2f8;
-const ANIMAL_ESCAPE_COUNTDOWN: u32 = 0x304;
 /// The map view's flag to ask before selling or firing.
 const MAPVIEW_CONFIRMS: u32 = 0x456;
 
@@ -356,7 +349,7 @@ fn check_animals(failures: &mut Vec<String>) {
         failures,
         "growing up",
         |_| {
-            save_to_memory(first + ANIMAL_GROWTH_COUNTDOWN, 0u32);
+            save_to_memory(first + crate::ztanimal::animal_offsets::BABY_TO_ADULT_COUNTDOWN, 0u32);
             unsafe {
                 DO_BABY_TO_ADULT_CHECK.hooked()(first as *const u32);
                 DO_BABY_TO_ADULT_CHECK.hooked()(first as *const u32);
@@ -411,7 +404,7 @@ fn check_animals(failures: &mut Vec<String>) {
         "found inside an exhibit",
         |_| {
             for _ in 0..2 {
-                save_to_memory(parent + ANIMAL_ESCAPE_COUNTDOWN, 0u32);
+                save_to_memory(parent + crate::ztanimal::animal_offsets::ESCAPED_COUNTDOWN, 0u32);
                 unsafe { DO_ESCAPED_CHECK.hooked()(parent as *const u32) };
             }
         },
@@ -445,7 +438,7 @@ fn check_sickness(failures: &mut Vec<String>) {
         failures,
         "sick by its needs",
         |_| {
-            save_to_memory(patient + ANIMAL_HEALTH_PENDING, -100_000i32);
+            save_to_memory(patient + crate::ztanimal::animal_offsets::HEALTH_PENDING, -100_000i32);
             unsafe {
                 UPDATE_STATUS_VARIABLES.hooked()(patient as *const u32);
                 UPDATE_STATUS_VARIABLES.hooked()(patient as *const u32);
@@ -458,9 +451,9 @@ fn check_sickness(failures: &mut Vec<String>) {
         failures,
         "sick by its health check",
         |_| {
-            save_to_memory(patient + ANIMAL_HEALTH, 0i32);
+            save_to_memory(patient + crate::ztanimal::animal_offsets::HEALTH, 0i32);
             for _ in 0..2 {
-                save_to_memory(patient + ANIMAL_HEALTH_COUNTDOWN, 0u32);
+                save_to_memory(patient + crate::ztanimal::animal_offsets::HEALTH_COUNTDOWN, 0u32);
                 unsafe { DO_HEALTH_CHECK.hooked()(patient as *const u32) };
             }
         },
@@ -791,7 +784,7 @@ fn check_show(failures: &mut Vec<String>) {
         "a show starting",
         |failures| {
             status = unsafe { START.hooked()(show as *const u32) };
-            if status != 0 || get_from_memory::<u8>(show + SHOW_STARTED) == 0 {
+            if status != 0 || get_from_memory::<u8>(show + (crate::ztshow::layout::show_offsets::STATE + crate::ztshow::layout::state_offsets::STARTED)) == 0 {
                 failures.push(format!("the show did not start: {status}"));
             }
         },
@@ -812,7 +805,7 @@ fn check_show(failures: &mut Vec<String>) {
         failures,
         "a show stopped",
         |_| {
-            save_to_memory(show + SHOW_STARTED, 1u8);
+            save_to_memory(show + (crate::ztshow::layout::show_offsets::STATE + crate::ztshow::layout::state_offsets::STARTED), 1u8);
             unsafe {
                 STOP_1.hooked()(show as *const u32);
                 STOP_1.hooked()(show as *const u32);
@@ -824,7 +817,7 @@ fn check_show(failures: &mut Vec<String>) {
         failures,
         "a show cut short by its exhibit's removal",
         |_| {
-            save_to_memory(show + SHOW_STARTED, 1u8);
+            save_to_memory(show + (crate::ztshow::layout::show_offsets::STATE + crate::ztshow::layout::state_offsets::STARTED), 1u8);
             unsafe { REMOVE_HABITAT_0.hooked()(globals().zthabitatmgr_ptr() as *const u32, habitat as *const i32) };
         },
         "assert(one('show_ended').aborted == true)

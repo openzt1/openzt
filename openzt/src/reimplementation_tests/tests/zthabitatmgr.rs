@@ -2658,7 +2658,7 @@ pub(crate) fn run_habitat_highlight_unhighlight_roundtrip_live_test(failure_log:
 /// Round-trips the reimplemented `ZTHabitatMgr::enter_new_month` over every real habitat in the live zoo
 /// plus the manager's own `pending_habitat_ptr` (the "world" habitat - see that field's own doc comment
 /// in `zthabitatmgr.rs`, read here via a raw offset since the field itself is private to that module):
-/// captures `current_donations`/`unknown_u32_2`/`current_upkeep` (and their `last_*`/`unknown_u32_3`
+/// captures `current_donations`/`guests_visited_this_month`/`current_upkeep` (and their `last_*`/`guests_visited_last_month`
 /// counterparts) before, calls the reimplementation once, verifies the expected rotation for every one of
 /// those three field pairs, then restores every captured original value so the live zoo's economic state
 /// is unchanged for the rest of the battery run.
@@ -2706,7 +2706,7 @@ pub(crate) fn run_zthabitatmgr_enter_new_month_roundtrip_live_test(failure_log: 
             failures.push(format!("habitat {:#010x}: donations expected (cur=0, last={}), got (cur={}, last={})", ptr, b.cur_don, cur_don, last_don));
         }
         if u2 != 0 || u3 != b.u2 {
-            failures.push(format!("habitat {:#010x}: unknown_u32_2/_3 expected (0, {:#010x}), got ({:#010x}, {:#010x})", ptr, b.u2, u2, u3));
+            failures.push(format!("habitat {:#010x}: guests_visited_this_month/_3 expected (0, {:#010x}), got ({:#010x}, {:#010x})", ptr, b.u2, u2, u3));
         }
         if cur_up != 0.0 || last_up != b.cur_up {
             failures.push(format!("habitat {:#010x}: upkeep expected (cur=0, last={}), got (cur={}, last={})", ptr, b.cur_up, cur_up, last_up));
@@ -14460,7 +14460,7 @@ mod show_unit_fixture {
 /// operation sequence runs on both graphs; after each step the return low byte, the show info's unit list
 /// and the habitats' set sizes must agree.
 pub(crate) fn run_show_unit_cluster_matches_real_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use crate::ztshow::{find_or_insert_pending_script_node, live_support as ztshow_live_support};
+    use crate::ztshow::{find_or_insert_species_node, live_support as ztshow_live_support};
     use show_unit_fixture::*;
     let test_name = "ZTHABITAT_SHOW_UNIT_CLUSTER_MATCHES_REAL";
 
@@ -14475,7 +14475,7 @@ pub(crate) fn run_show_unit_cluster_matches_real_test(failure_log: &mut Option<s
     }
     let build = || {
         let info = ztshow_live_support::build_standalone_show_info();
-        let (node, _) = find_or_insert_pending_script_node(info, UNIT_TYPE_ID);
+        let (node, _) = find_or_insert_species_node(info, UNIT_TYPE_ID);
         let entity_type = new_entity_type();
         let units = [new_unit(entity_type, 0x1001), new_unit(entity_type, 0x1002), new_unit(entity_type, 0x1003)];
         let tank = new_habitat(true, info, &[]);
@@ -15480,8 +15480,6 @@ pub(crate) fn run_tank_set_tank_height_marks_viewing_areas_live_test(failure_log
     finish_test(test_name, failures, failure_log)
 }
 
-/// Offset of the egg flag on a live `ZTAnimal` (`_pad_0x2bc[0xd9]`, set by `setEgg`).
-const ANIMAL_EGG_FLAG_OFFSET: u32 = 0x395;
 
 /// Eggs are only serviced by their own staff type, so the keeper-only comparisons above never exercise them. This
 /// test compares vanilla and the port for every (habitat, staff member) pair in the loaded zoo - not just the first
@@ -15506,7 +15504,7 @@ pub(crate) fn run_habitat_egg_service_matches_real_live_test(failure_log: &mut O
         let eggs: Vec<u32> = (habitat.all_animals_begin..habitat.all_animals_end)
             .step_by(4)
             .map(get_from_memory::<u32>)
-            .filter(|&animal| animal != 0 && unsafe { entity_type_matches(animal, RVA_ANIMAL_TYPE_CHECK) } && get_from_memory::<u8>(animal + ANIMAL_EGG_FLAG_OFFSET) != 0)
+            .filter(|&animal| animal != 0 && unsafe { entity_type_matches(animal, RVA_ANIMAL_TYPE_CHECK) } && get_from_memory::<u8>(animal + crate::ztanimal::animal_offsets::EGG) != 0)
             .collect();
         eggs_seen += eggs.len() as u32;
 
@@ -15537,7 +15535,7 @@ pub(crate) fn run_habitat_egg_service_matches_real_live_test(failure_log: &mut O
                             format!(
                                 "animal {:#010x} isEgg={} health={} canService={} listed={} tile={:#010x} tile85={:#04x} tile83={:#04x} isSickly={}",
                                 egg,
-                                get_from_memory::<u8>(egg + ANIMAL_EGG_FLAG_OFFSET),
+                                get_from_memory::<u8>(egg + crate::ztanimal::animal_offsets::EGG),
                                 get_from_memory::<i32>(egg + 0x2b8),
                                 low_byte_bool(crate::ztanimal::live_support::real::can_service(egg as u32, staff_ptr as u32)),
                                 ZTHabitat::keeper_lists_animal(staff_ptr, egg),

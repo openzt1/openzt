@@ -33,7 +33,6 @@ const UNIT_POS_Y: u32 = 0x118;
 const UNIT_POS_Z: u32 = 0x11c;
 const ENTITY_ID_OFFSET: u32 = 0x124;
 const ENTITY_TYPE_OFFSET: u32 = 0x128;
-const ANIMAL_CAPTURED_BY_OFFSET: u32 = 0x374;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -380,18 +379,18 @@ pub(crate) fn run_ztstaff_leaf_live_test(failure_log: &mut Option<std::fs::File>
         for run_real in [true, false] {
             let staff = live_support::build_standalone_staff(keeper_type);
             save_to_memory(staff.0 + staff_offsets::ESCAPED_ANIMAL, id);
-            let original = marked.map(|entity| get_from_memory::<u32>(entity + ANIMAL_CAPTURED_BY_OFFSET));
+            let original = marked.map(|entity| get_from_memory::<u32>(entity + crate::ztanimal::animal_offsets::CAPTURED_BY_ID));
             if let Some(entity) = marked {
-                save_to_memory(entity + ANIMAL_CAPTURED_BY_OFFSET, 0x1234_5678u32);
+                save_to_memory(entity + crate::ztanimal::animal_offsets::CAPTURED_BY_ID, 0x1234_5678u32);
             }
             if run_real {
                 real::done_capture(staff.0);
             } else {
                 staff.done_capture();
             }
-            let captured_by = marked.map(|entity| get_from_memory::<u32>(entity + ANIMAL_CAPTURED_BY_OFFSET));
+            let captured_by = marked.map(|entity| get_from_memory::<u32>(entity + crate::ztanimal::animal_offsets::CAPTURED_BY_ID));
             if let (Some(entity), Some(original)) = (marked, original) {
-                save_to_memory(entity + ANIMAL_CAPTURED_BY_OFFSET, original);
+                save_to_memory(entity + crate::ztanimal::animal_offsets::CAPTURED_BY_ID, original);
             }
             after.push((words(staff.0), captured_by));
             live_support::destroy_standalone_staff(staff);
@@ -609,7 +608,7 @@ pub(crate) fn run_ztstaff_init_status_vars_live_test(failure_log: &mut Option<st
                 let (real_staff, port_staff) = (live_support::build_standalone_staff(staff_type), live_support::build_standalone_staff_port(staff_type));
                 for staff in [real_staff, port_staff] {
                     save_to_memory(staff.0 + staff_offsets::ESCAPED_ANIMAL, 0x77u32);
-                    save_to_memory(staff.0 + staff_offsets::INITIAL_COUNTDOWN, 0x55u32);
+                    save_to_memory(staff.0 + staff_offsets::UNUSED_288, 0x55u32);
                 }
                 pin_rng(seed);
                 let real_result = real::init_status_vars(real_staff.0);
@@ -698,7 +697,7 @@ pub(crate) fn run_ztstaff_save_load_live_test(failure_log: &mut Option<std::fs::
     let build_dirty = |port: bool| {
         let staff = if port { live_support::build_standalone_staff_port(staff_type) } else { live_support::build_standalone_staff(staff_type) };
         assign_all(staff, &habitats);
-        save_to_memory(staff.0 + staff_offsets::INITIAL_COUNTDOWN, 0x1112_1314u32);
+        save_to_memory(staff.0 + staff_offsets::UNUSED_288, 0x1112_1314u32);
         save_to_memory(staff.0 + staff_offsets::CONDITIONALS_COUNTDOWN, 0x2122_2324u32);
         save_to_memory(staff.0 + staff_offsets::ESCAPED_ANIMAL, 0x3132_3334u32);
         staff
@@ -940,7 +939,7 @@ fn add_remove_over(test_name: &str, helicopter: bool, failure_log: &mut Option<s
     let animal = world.entity_array().find(|&entity| entity != 0 && unsafe { entity_type_matches(entity, RVA_ANIMAL_TYPE_CHECK) });
     if let Some(animal) = animal {
         let id: u32 = get_from_memory(animal + ENTITY_ID_OFFSET);
-        let original: u32 = get_from_memory(animal + ANIMAL_CAPTURED_BY_OFFSET);
+        let original: u32 = get_from_memory(animal + crate::ztanimal::animal_offsets::CAPTURED_BY_ID);
         for keep in [false, true] {
             let mut outcomes = Vec::new();
             for run_real in [true, false] {
@@ -953,14 +952,14 @@ fn add_remove_over(test_name: &str, helicopter: bool, failure_log: &mut Option<s
                     continue;
                 }
                 save_to_memory(staff.0 + staff_offsets::ESCAPED_ANIMAL, id);
-                save_to_memory(animal + ANIMAL_CAPTURED_BY_OFFSET, 0x1234_5678u32);
+                save_to_memory(animal + crate::ztanimal::animal_offsets::CAPTURED_BY_ID, 0x1234_5678u32);
                 if run_real {
                     real::remove_from_map(staff.0, keep);
                 } else {
                     staff.remove_from_map(keep);
                 }
-                outcomes.push((get_from_memory::<u32>(staff.0 + staff_offsets::ESCAPED_ANIMAL), get_from_memory::<u32>(animal + ANIMAL_CAPTURED_BY_OFFSET)));
-                save_to_memory(animal + ANIMAL_CAPTURED_BY_OFFSET, original);
+                outcomes.push((get_from_memory::<u32>(staff.0 + staff_offsets::ESCAPED_ANIMAL), get_from_memory::<u32>(animal + crate::ztanimal::animal_offsets::CAPTURED_BY_ID)));
+                save_to_memory(animal + crate::ztanimal::animal_offsets::CAPTURED_BY_ID, original);
                 destroy_over(staff);
             }
             if outcomes.len() == 2 && outcomes[0] != outcomes[1] {
@@ -979,7 +978,6 @@ fn add_remove_over(test_name: &str, helicopter: bool, failure_log: &mut Option<s
 const UNIT_GOAL_ID: u32 = 0x170;
 const UNIT_TARGET_TILE: u32 = 0x234;
 const TILE_FLAGS_85: u32 = 0x85;
-const ANIMAL_ESCAPED_FLAG: u32 = 0x3a3;
 const ESCAPED_ANIMAL_LIST_RVA: u32 = 0x0023_8fb0;
 
 fn centre_tile() -> (u32, u32) {
@@ -1256,7 +1254,7 @@ pub(crate) fn run_ztstaff_found_escaped_animal_live_test(failure_log: &mut Optio
         return finish_test(test_name, failures, failure_log);
     }
     let shared = types.clone();
-    let saved: Vec<(u32, u8)> = animals.iter().map(|&a| (get_from_memory::<u32>(a + ANIMAL_CAPTURED_BY_OFFSET), get_from_memory::<u8>(a + ANIMAL_ESCAPED_FLAG))).collect();
+    let saved: Vec<(u32, u8)> = animals.iter().map(|&a| (get_from_memory::<u32>(a + crate::ztanimal::animal_offsets::CAPTURED_BY_ID), get_from_memory::<u8>(a + crate::ztanimal::animal_offsets::ESCAPED))).collect();
     let mut holder = 0u32;
     unsafe { LIST_UINT_CTOR.vanilla()(&mut holder as *mut u32 as *const std::ffi::c_void, 0) };
     let sentinel = holder;
@@ -1279,8 +1277,8 @@ pub(crate) fn run_ztstaff_found_escaped_animal_live_test(failure_log: &mut Optio
                 let mut outcomes: Vec<(u32, Vec<u32>)> = Vec::new();
                 for (pole, staff) in staffs.iter().enumerate() {
                     for (index, &animal) in animals.iter().enumerate() {
-                        save_to_memory(animal + ANIMAL_CAPTURED_BY_OFFSET, if index == 0 { first_chaser } else { 0u32 });
-                        save_to_memory(animal + ANIMAL_ESCAPED_FLAG, flagged as u8);
+                        save_to_memory(animal + crate::ztanimal::animal_offsets::CAPTURED_BY_ID, if index == 0 { first_chaser } else { 0u32 });
+                        save_to_memory(animal + crate::ztanimal::animal_offsets::ESCAPED, flagged as u8);
                     }
                     place_at_tile(*staff, position);
                     let result = match pole {
@@ -1288,7 +1286,7 @@ pub(crate) fn run_ztstaff_found_escaped_animal_live_test(failure_log: &mut Optio
                         1 => staff.found_escaped_animal() as u32,
                         _ => unsafe { FOUND_ESCAPED_ANIMAL.hooked()(staff.0 as *const u32) },
                     } & 0xff;
-                    outcomes.push((result, animals.iter().map(|&a| get_from_memory::<u32>(a + ANIMAL_CAPTURED_BY_OFFSET)).collect()));
+                    outcomes.push((result, animals.iter().map(|&a| get_from_memory::<u32>(a + crate::ztanimal::animal_offsets::CAPTURED_BY_ID)).collect()));
                 }
                 positives += (outcomes[0].0 != 0) as u32;
                 let label = format!("listed {listed}, flagged {flagged}, chaser {first_chaser:#x}, type {staff_type:#x}, position {position:?}");
@@ -1306,8 +1304,8 @@ pub(crate) fn run_ztstaff_found_escaped_animal_live_test(failure_log: &mut Optio
         vanilla_list::clear(sentinel);
     }
     for (&animal, &(chaser, flag)) in animals.iter().zip(&saved) {
-        save_to_memory(animal + ANIMAL_CAPTURED_BY_OFFSET, chaser);
-        save_to_memory(animal + ANIMAL_ESCAPED_FLAG, flag);
+        save_to_memory(animal + crate::ztanimal::animal_offsets::CAPTURED_BY_ID, chaser);
+        save_to_memory(animal + crate::ztanimal::animal_offsets::ESCAPED, flag);
     }
     save_to_memory(list_slot, original_list);
     unsafe { POOLALLOC_DEALLOCATE.original()(sentinel as *const u32, 0xc) };

@@ -37,7 +37,6 @@ const UNIT_VTABLE_SLOTS: usize = 0x314 / 4;
 const TYPE_VTABLE_SLOTS: usize = 0x24 / 4;
 const HABITAT_VTABLE_SLOTS: usize = 0x24 / 4;
 
-const AIMGR_CLOCK: u32 = 0xec;
 const ENTITY_BS_NAME: u32 = 0x54;
 const ENTITY_WORLD_POS: u32 = 0x114;
 const ENTITY_TILE: u32 = 0x120;
@@ -51,11 +50,6 @@ const UNIT_FLAG_20D: u32 = 0x20d;
 const UNIT_CHASER_ID_22C: u32 = 0x22c;
 const UNIT_AVOID_FLAG_24C: u32 = 0x24c;
 const UNIT_CAUGHT_FLAG_25C: u32 = 0x25c;
-const ANIMAL_TARGET_ID_2E4: u32 = 0x2e4;
-const GUEST_FLAG_339: u32 = 0x339;
-const GUEST_CAUGHT_FLAG_33B: u32 = 0x33b;
-const ANIMAL_IS_EGG_395: u32 = 0x395;
-const ANIMAL_CAUGHT_FLAG_3A5: u32 = 0x3a5;
 const STAFF_TYPE_RANGE_1EC: u32 = 0x1ec;
 const ANIMAL_TYPE_CARRY_GUEST_3D8: u32 = 0x3d8;
 
@@ -874,7 +868,7 @@ pub(crate) fn run_ztgoalchase_live_test(failure_log: &mut Option<std::fs::File>)
             save_to_memory(fx.target_addr() + ENTITY_WORLD_POS, 128i32);
             save_to_memory(fx.target_addr() + ENTITY_WORLD_POS + 4, 256i32);
             save_to_memory(fx.target_addr() + ENTITY_WORLD_POS + 8, 16i32);
-            save_to_memory(fx.target_addr() + ANIMAL_IS_EGG_395, 1u8);
+            save_to_memory(fx.target_addr() + crate::ztanimal::animal_offsets::EGG, 1u8);
             fake.target_unit = fx.target_addr();
             fake.cast_pairs.push((fx.target_type_addr(), b + RVA_TAG_ZTANIMAL));
             fake.feeding_path = true;
@@ -890,7 +884,7 @@ pub(crate) fn run_ztgoalchase_live_test(failure_log: &mut Option<std::fs::File>)
         "chase.complete.not_caught",
         ChaseGoalClass::Chase,
         |fx, fake| {
-            save_to_memory(fx.unit_addr() + ANIMAL_CAUGHT_FLAG_3A5, 0u8);
+            save_to_memory(fx.unit_addr() + crate::ztanimal::animal_offsets::CAUGHT, 0u8);
             fake.target_unit = 0; // fCaught calls stopChase(false)
         },
         |g| { live_support::real_chase_complete(g); 0 },
@@ -903,7 +897,7 @@ pub(crate) fn run_ztgoalchase_live_test(failure_log: &mut Option<std::fs::File>)
         "chase.complete.done_caught_true",
         ChaseGoalClass::Chase,
         |fx, fake| {
-            save_to_memory(fx.unit_addr() + ANIMAL_CAUGHT_FLAG_3A5, 1u8);
+            save_to_memory(fx.unit_addr() + crate::ztanimal::animal_offsets::CAUGHT, 1u8);
             fx.set_bs_name(b"bIdle");
             fake.target_unit = 0;
         },
@@ -931,7 +925,7 @@ pub(crate) fn run_ztgoalchase_live_test(failure_log: &mut Option<std::fs::File>)
         ChaseGoalClass::Chase,
         |fx, fake| {
             save_to_memory(fx.unit_addr() + ENTITY_ID, 100u32);
-            save_to_memory(fx.unit_addr() + ANIMAL_CAUGHT_FLAG_3A5, 1u8);
+            save_to_memory(fx.unit_addr() + crate::ztanimal::animal_offsets::CAUGHT, 1u8);
             save_to_memory(fx.unit_addr() + UNIT_FLAG_20D, 1u8);
             save_to_memory(fx.target_addr() + UNIT_CHASER_ID_22C, 200u32);
             save_to_memory(fx.target_addr() + UNIT_CAUGHT_FLAG_25C, 1u8);
@@ -970,7 +964,7 @@ pub(crate) fn run_ztgoalchase_live_test(failure_log: &mut Option<std::fs::File>)
         "chase.fCaught.egg",
         ChaseGoalClass::Chase,
         |fx, fake| {
-            save_to_memory(fx.target_addr() + ANIMAL_IS_EGG_395, 1u8);
+            save_to_memory(fx.target_addr() + crate::ztanimal::animal_offsets::EGG, 1u8);
             fake.target_unit = fx.target_addr();
             fake.cast_pairs.push((fx.target_type_addr(), b + RVA_TAG_ZTANIMAL));
             fake.type_ids = vec![(fx.unit_type_addr(), 1), (fx.target_type_addr(), 2)];
@@ -1145,7 +1139,7 @@ pub(crate) fn run_ztgoalavoid_live_test(failure_log: &mut Option<std::fs::File>)
             save_to_memory(fx.unit_addr() + ENTITY_ID, 55u32);
             save_to_memory(fx.unit_addr() + UNIT_AVOID_FLAG_24C, 1u8);
             save_to_memory(fx.unit_addr() + UNIT_CHASER_ID_22C, 99u32);
-            save_to_memory(fx.target_addr() + ANIMAL_TARGET_ID_2E4, 55u32);
+            save_to_memory(fx.target_addr() + crate::ztanimal::animal_offsets::TARGET_UNIT_ID, 55u32);
             fake.target_unit = fx.target_addr();
             fake.is_safe_from_2f0 = true;
             fake.can_stop_260 = true;
@@ -1262,7 +1256,7 @@ pub(crate) fn run_ztgoalavoid_live_test(failure_log: &mut Option<std::fs::File>)
     );
 
     // Verify guest flag 0x339 offset is covered (suppress unused warning if any)
-    let _ = (AIMGR_CLOCK, ENTITY_CHASE_TIME, GUEST_FLAG_339);
+    let _ = (crate::ztaimgr::manager::aimgr_offsets::CLOCK, ENTITY_CHASE_TIME, crate::ztguest::guest_offsets::LEAVING_ZOO);
 
     finish_test(test_name, failures, failure_log)
 }

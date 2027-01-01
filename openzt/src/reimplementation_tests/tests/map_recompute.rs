@@ -27,7 +27,6 @@ use crate::vanilla_rbtree::{rb_find, rb_map_insert_words, rb_tree_destroy, walk_
 use crate::zoostatus::globals::raw_globals::{ANIMAL_TYPE_CHECK_RVA, GUEST_TYPE_CHECK_RVA};
 
 const AIMGR_RVA: u32 = 0x0023_8098;
-const AIMGR_CORNER_CUTTING: u32 = 0x120;
 const TERRAIN_MGR_RVA: u32 = 0x0023_8058;
 
 /// Where a scripted entity keeps what it does when revalidated, and the address or value that acts on.
@@ -298,7 +297,7 @@ fn neighbor_validation(checks: &mut Checks) {
         let position = [rng.below(6) as i32 - 1, rng.below(5) as i32 - 1, rng.below(3) as i32 - 1];
         let tank = rng.below(2) == 0;
         let corner_cutting = rng.below(2) as u8;
-        save_to_memory(manager_address + AIMGR_CORNER_CUTTING, corner_cutting);
+        save_to_memory(manager_address + crate::ztaimgr::manager::aimgr_offsets::ALLOW_DIAGONAL_MOVES, corner_cutting);
         fakes.entities[0].write(DIAGONAL_OK, [0u32, 1, 0x100][rng.below(3) as usize]);
         fakes.entities[0].write(SEED, case as u32 * 0x9e37 + rng.below(0x1_0000));
         fakes.entities[0].write(REFUSED_PERCENT, [0u32, 60, 85, 95, 100][rng.below(5) as usize]);

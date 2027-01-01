@@ -51,11 +51,6 @@ const ENTITY_POS_Y_118: u32 = 0x118;
 const ENTITY_TYPE_128: u32 = 0x128;
 const MAINT_DIRECTION_12C: u32 = 0x12c;
 const MAINT_TARGET_TILE_234: u32 = 0x234;
-const STAFF_SKIP_TILES_BEGIN_27C: u32 = 0x27c;
-const STAFF_SKIP_TILES_END_280: u32 = 0x280;
-const MAINT_STATE_298: u32 = 0x298;
-const MAINT_TASK_FAILED_2A4: u32 = 0x2a4;
-const MAINT_TASK_2C0: u32 = 0x2c0;
 const MAINT_TYPE_REPAIR_WIDE_1F8: u32 = 0x1f8;
 
 const EDGE_SLOTS: u32 = 0x14;
@@ -65,7 +60,6 @@ const FENCE_STATE_FIRST: u32 = 0x150;
 const FENCE_STATE_WORDS: u32 = 10;
 const _: () = assert!((FENCE_STATE_FIRST + FENCE_STATE_WORDS * 4) as usize <= crate::reimplementation_tests::vanilla_sizes::ZT_FENCE);
 const WEAR_DWORDS: [u32; 2] = [0x15c, 0x160];
-const FENCE_URGENT_164: u32 = 0x164;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -329,20 +323,20 @@ impl Worker {
         *self.task = [0; 4];
         save_to_memory(self.task.as_ptr() as u32 + 8, self.addr());
         save_to_memory(self.task.as_ptr() as u32 + 0xc, priority);
-        save_to_memory(self.addr() + MAINT_TASK_2C0, self.task.as_ptr() as u32);
+        save_to_memory(self.addr() + crate::ztmaint::CURRENT_TASK_OFFSET, self.task.as_ptr() as u32);
     }
 
     fn observe(&self) -> Vec<u32> {
-        let skip_len = get_from_memory::<u32>(self.addr() + STAFF_SKIP_TILES_END_280)
-            .wrapping_sub(get_from_memory::<u32>(self.addr() + STAFF_SKIP_TILES_BEGIN_27C));
-        let task_ptr = get_from_memory::<u32>(self.addr() + MAINT_TASK_2C0);
+        let skip_len = get_from_memory::<u32>(self.addr() + crate::ztstaff::staff_offsets::SKIP_TILES_END)
+            .wrapping_sub(get_from_memory::<u32>(self.addr() + crate::ztstaff::staff_offsets::SKIP_TILES_BEGIN));
+        let task_ptr = get_from_memory::<u32>(self.addr() + crate::ztmaint::CURRENT_TASK_OFFSET);
         // Each pole has its own worker, so an assignment to the worker itself is recorded as 1, not as its address.
         let assigned = get_from_memory::<u32>(self.task.as_ptr() as u32 + 8);
         let assigned = if assigned == self.addr() { 1 } else { assigned };
         vec![
             get_from_memory::<u32>(self.addr() + MAINT_DIRECTION_12C),
             get_from_memory::<u32>(self.addr() + MAINT_TARGET_TILE_234),
-            u32::from(get_from_memory::<u8>(self.addr() + MAINT_TASK_FAILED_2A4)),
+            u32::from(get_from_memory::<u8>(self.addr() + crate::ztmaint::TASK_FAILED_OFFSET)),
             skip_len,
             u32::from(task_ptr != 0),
             assigned,
@@ -356,7 +350,7 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        save_to_memory(self.addr() + MAINT_TASK_2C0, 0u32);
+        save_to_memory(self.addr() + crate::ztmaint::CURRENT_TASK_OFFSET, 0u32);
         save_to_memory(self.addr(), self.real_vtable);
         let _ = self.maint_type;
         ztmaint_live_support::destroy_standalone_maint(self.worker);
@@ -650,9 +644,9 @@ pub(crate) fn run_ztgoalgotofence_live_test(failure_log: &mut Option<std::fs::Fi
     for (index, &(fence, (fx, fy))) in fences.iter().enumerate() {
         for (wear, urgent_flag) in FENCE_SETTINGS {
             let saved: Vec<u32> = WEAR_DWORDS.iter().map(|&o| get_from_memory::<u32>(fence + o)).collect();
-            let saved_urgent = get_from_memory::<u8>(fence + FENCE_URGENT_164);
+            let saved_urgent = get_from_memory::<u8>(fence + crate::ztfence::BROKEN);
             set_wear(fence, wear);
-            save_to_memory(fence + FENCE_URGENT_164, urgent_flag);
+            save_to_memory(fence + crate::ztfence::BROKEN, urgent_flag);
             for from in [(fx, fy), (fx + 1, fy), corner, (1, 1)] {
                 for state in [0i32, 2, 3] {
                     for path_ok in [true, false] {
@@ -663,7 +657,7 @@ pub(crate) fn run_ztgoalgotofence_live_test(failure_log: &mut Option<std::fs::Fi
                             let run_pole = |hooked: bool| {
                                 let worker = Worker::new(maint_type);
                                 worker.place(5, 5);
-                                save_to_memory(worker.addr() + MAINT_STATE_298, state);
+                                save_to_memory(worker.addr() + crate::ztmaint::PREVIOUS_TASK_KIND_OFFSET, state);
                                 let from_tile = world.get_tile_ptr(from.0, from.1);
                                 let mut urgent: u8 = 0x5a;
                                 let (result, calls) = run_logged(&worker, 0, || {
@@ -713,7 +707,7 @@ pub(crate) fn run_ztgoalgotofence_live_test(failure_log: &mut Option<std::fs::Fi
             for (&o, &v) in WEAR_DWORDS.iter().zip(&saved) {
                 save_to_memory(fence + o, v);
             }
-            save_to_memory(fence + FENCE_URGENT_164, saved_urgent);
+            save_to_memory(fence + crate::ztfence::BROKEN, saved_urgent);
         }
     }
     if !found_any {
@@ -850,7 +844,7 @@ pub(crate) fn run_ztgoalfixfence_live_test(failure_log: &mut Option<std::fs::Fil
             for (tile_name, tile) in tiles {
                 let case = format!("fence#{index} wear {wear} tile {tile_name}");
                 set_wear(fence, wear);
-                save_to_memory(fence + FENCE_URGENT_164, urgent_flag);
+                save_to_memory(fence + crate::ztfence::BROKEN, urgent_flag);
                 let prepared = current_region(&region);
 
                 // isFenceToFix

@@ -29,7 +29,7 @@ use crate::{
     ztkeeper::{self, unit_offsets},
     ztmaint::{
         live_support::{self, real},
-        task_offsets, ZTMaint, CURRENT_TASK_OFFSET, FIELD_0X294_OFFSET, FIELD_0X298_OFFSET, FIELD_0X2A0_OFFSET, MAINT_SIZE, MAINT_TYPE_TAG_RVA,
+        task_offsets, ZTMaint, CURRENT_TASK_OFFSET, CURRENT_TASK_KIND_OFFSET, PREVIOUS_TASK_KIND_OFFSET, UNUSED_2A0_OFFSET, MAINT_SIZE, MAINT_TYPE_TAG_RVA,
         MAINT_VTABLE_RVA, TIMER_OFFSET,
     },
     ztscenerysubtypes::FOOD_TAG_RVA,
@@ -150,7 +150,7 @@ pub(crate) fn run_ztmaint_fixture_layout_live_test(failure_log: &mut Option<std:
     if vtable != expected_vtable {
         failures.push(format!("vtable {vtable:#x}, expected {expected_vtable:#x}"));
     }
-    for offset in [FIELD_0X294_OFFSET, FIELD_0X298_OFFSET] {
+    for offset in [CURRENT_TASK_KIND_OFFSET, PREVIOUS_TASK_KIND_OFFSET] {
         let value: u32 = get_from_memory(worker.0 + offset);
         if value != 2 {
             failures.push(format!("the constructor left +{offset:#x} at {value}, expected 2"));
@@ -182,13 +182,13 @@ pub(crate) fn run_ztmaint_fixture_layout_live_test(failure_log: &mut Option<std:
         failures.push(format!("accessors wrote timer {timer}, task {task:#x}"));
     }
     worker.set_current_task(0);
-    save_to_memory(worker.0 + FIELD_0X2A0_OFFSET, 0x55u32);
-    save_to_memory(worker.0 + FIELD_0X294_OFFSET, 9u32);
-    save_to_memory(worker.0 + FIELD_0X298_OFFSET, 9u32);
+    save_to_memory(worker.0 + UNUSED_2A0_OFFSET, 0x55u32);
+    save_to_memory(worker.0 + CURRENT_TASK_KIND_OFFSET, 9u32);
+    save_to_memory(worker.0 + PREVIOUS_TASK_KIND_OFFSET, 9u32);
     let seed = rng();
     real::init_status_vars(worker.0);
     pin_rng(seed);
-    let cleared: u32 = get_from_memory(worker.0 + FIELD_0X2A0_OFFSET);
+    let cleared: u32 = get_from_memory(worker.0 + UNUSED_2A0_OFFSET);
     if cleared != 0 {
         failures.push(format!("real initStatusVars left +0x2a0 at {cleared}"));
     }
@@ -196,7 +196,7 @@ pub(crate) fn run_ztmaint_fixture_layout_live_test(failure_log: &mut Option<std:
     if worker.timer() != reload {
         failures.push(format!("real initStatusVars set the timer to {}, the type holds {reload}", worker.timer()));
     }
-    for offset in [FIELD_0X294_OFFSET, FIELD_0X298_OFFSET] {
+    for offset in [CURRENT_TASK_KIND_OFFSET, PREVIOUS_TASK_KIND_OFFSET] {
         let value: u32 = get_from_memory(worker.0 + offset);
         if value != 9 {
             failures.push(format!("real initStatusVars changed +{offset:#x} to {value}"));
@@ -493,7 +493,7 @@ pub(crate) fn run_ztmaint_init_status_vars_live_test(failure_log: &mut Option<st
     for type_present in [true] {
         for worker in [real_worker, port_worker] {
             save_to_memory(worker.0 + unit_offsets::ENTITY_TYPE, if type_present { maint_type } else { 0 });
-            save_to_memory(worker.0 + FIELD_0X2A0_OFFSET, 0x1234_5678u32);
+            save_to_memory(worker.0 + UNUSED_2A0_OFFSET, 0x1234_5678u32);
             save_to_memory(worker.0 + unit_offsets::SELF_POINTER, 0xdead_beefu32);
             save_to_memory(worker.0 + unit_offsets::TYPE_BLOCK_POINTER, 0xdead_beefu32);
             worker.set_timer(-5);
@@ -879,9 +879,9 @@ pub(crate) fn run_ztmaint_save_load_live_test(failure_log: &mut Option<std::fs::
     };
     let shared = vec![maint_type];
     let dirty = |worker: ZTMaint| {
-        save_to_memory(worker.0 + FIELD_0X2A0_OFFSET, 0x0102_0304u32);
-        save_to_memory(worker.0 + FIELD_0X298_OFFSET, 0x1112_1314u32);
-        save_to_memory(worker.0 + FIELD_0X294_OFFSET, 0x2122_2324u32);
+        save_to_memory(worker.0 + UNUSED_2A0_OFFSET, 0x0102_0304u32);
+        save_to_memory(worker.0 + PREVIOUS_TASK_KIND_OFFSET, 0x1112_1314u32);
+        save_to_memory(worker.0 + CURRENT_TASK_KIND_OFFSET, 0x2122_2324u32);
         save_to_memory(worker.0 + 0x2bc, 0x3132u16);
         worker.set_task_bit(0, true);
         worker.set_task_bit(1, false);

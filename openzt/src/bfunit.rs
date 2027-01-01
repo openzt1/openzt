@@ -100,13 +100,13 @@ pub(crate) struct BFUnitTail {
     /// The goal id: `0x6e` on habitat duties, `0x6f` retrieving an escaped animal, `0x66`-`0x6a` in shows and buildings.
     pub goal_id: u32,
     /// The embedded `BFCogGoal`'s state word.
-    pub cog_goal_state: u32,
+    pub sub_goal_id: u32,
     /// The id of the unit being chased or fled from.
     pub target_unit_id: u32,
     _gap_17c: [u8; 4],
     /// The embedded `BFCogGoal`'s target tile, or null. For a guest it is non-zero once there is a state to voice a
     /// thought about.
-    pub thought_state: u32,
+    pub cog_target_tile: u32,
     /// The tile of the embedded `BFCogGoal`'s sub-goal, or null.
     pub cog_goal_sub_tile: u32,
     _gap_188: [u8; 0x20],
@@ -146,9 +146,9 @@ pub(crate) struct BFUnitTail {
     pub anim_speed_percent: u16,
     _gap_1fe: [u8; 2],
     /// Set by `init` from the entity type and `ZTAIMgr`.
-    pub field_200: u32,
+    pub ai_info_shown: u32,
     /// A saved byte.
-    pub field_204: u8,
+    pub guest_speed_variation: u8,
     _gap_205: [u8; 3],
     /// `-1` while diving, `1` while rising.
     pub vertical_direction: i32,
@@ -159,7 +159,7 @@ pub(crate) struct BFUnitTail {
     /// Set when the cog goal is invalid.
     pub cog_invalid: u8,
     /// Written by `init` and `checkDone`.
-    pub field_20f: u8,
+    pub turn_costs_extra: u8,
     /// Answer of `canIgnoreBlocking` when no blocking building is involved.
     pub ignores_blocking: u8,
     /// Set when the unit was added to the map as an entity rather than as a unit. Saved.
@@ -189,9 +189,9 @@ pub mod bfunit_offsets {
     pub const FIELD_158: u32 = BF + offset_of!(BFUnitTail, field_158) as u32;
     pub const COG_GOAL: u32 = BF + offset_of!(BFUnitTail, cog_goal) as u32;
     pub const GOAL_ID: u32 = BF + offset_of!(BFUnitTail, goal_id) as u32;
-    pub const COG_GOAL_STATE: u32 = BF + offset_of!(BFUnitTail, cog_goal_state) as u32;
+    pub const SUB_GOAL_ID: u32 = BF + offset_of!(BFUnitTail, sub_goal_id) as u32;
     pub const TARGET_UNIT_ID: u32 = BF + offset_of!(BFUnitTail, target_unit_id) as u32;
-    pub const THOUGHT_STATE: u32 = BF + offset_of!(BFUnitTail, thought_state) as u32;
+    pub const COG_TARGET_TILE: u32 = BF + offset_of!(BFUnitTail, cog_target_tile) as u32;
     pub const COG_GOAL_FLAG: u32 = BF + offset_of!(BFUnitTail, cog_goal_flag) as u32;
     pub const COG_GOAL_SUB_TILE: u32 = BF + offset_of!(BFUnitTail, cog_goal_sub_tile) as u32;
     pub const COG_GOAL_SUB_FLAG: u32 = BF + offset_of!(BFUnitTail, cog_goal_sub_flag) as u32;
@@ -208,13 +208,13 @@ pub mod bfunit_offsets {
     pub const MOVE_TARGET_CAPACITY: u32 = BF + offset_of!(BFUnitTail, move_target_capacity) as u32;
     pub const SPEED: u32 = BF + offset_of!(BFUnitTail, speed) as u32;
     pub const ANIM_SPEED_PERCENT: u32 = BF + offset_of!(BFUnitTail, anim_speed_percent) as u32;
-    pub const FIELD_200: u32 = BF + offset_of!(BFUnitTail, field_200) as u32;
-    pub const FIELD_204: u32 = BF + offset_of!(BFUnitTail, field_204) as u32;
+    pub const AI_INFO_SHOWN: u32 = BF + offset_of!(BFUnitTail, ai_info_shown) as u32;
+    pub const GUEST_SPEED_VARIATION: u32 = BF + offset_of!(BFUnitTail, guest_speed_variation) as u32;
     pub const VERTICAL_DIRECTION: u32 = BF + offset_of!(BFUnitTail, vertical_direction) as u32;
     pub const MOVING: u32 = BF + offset_of!(BFUnitTail, moving) as u32;
     pub const FINISHED: u32 = BF + offset_of!(BFUnitTail, finished) as u32;
     pub const COG_INVALID: u32 = BF + offset_of!(BFUnitTail, cog_invalid) as u32;
-    pub const FIELD_20F: u32 = BF + offset_of!(BFUnitTail, field_20f) as u32;
+    pub const TURN_COSTS_EXTRA: u32 = BF + offset_of!(BFUnitTail, turn_costs_extra) as u32;
     pub const IGNORES_BLOCKING: u32 = BF + offset_of!(BFUnitTail, ignores_blocking) as u32;
     pub const PLACED_AS_ENTITY: u32 = BF + offset_of!(BFUnitTail, placed_as_entity) as u32;
 }
@@ -223,15 +223,15 @@ pub mod bfunit_offsets {
 /// fails the build here.
 const _: () = {
     use bfunit_offsets::*;
-    assert!(PATH_LIST == 0x154 && FIELD_158 == 0x158 && COG_GOAL == 0x15c && GOAL_ID == 0x170 && COG_GOAL_STATE == 0x174);
-    assert!(TARGET_UNIT_ID == 0x178 && THOUGHT_STATE == 0x180 && COG_GOAL_FLAG == 0x1a8 && COG_GOAL_OWNER == 0x1b4);
+    assert!(PATH_LIST == 0x154 && FIELD_158 == 0x158 && COG_GOAL == 0x15c && GOAL_ID == 0x170 && SUB_GOAL_ID == 0x174);
+    assert!(TARGET_UNIT_ID == 0x178 && COG_TARGET_TILE == 0x180 && COG_GOAL_FLAG == 0x1a8 && COG_GOAL_OWNER == 0x1b4);
     assert!(COG_GOAL_SUB_TILE == 0x184 && COG_GOAL_SUB_FLAG == 0x1a9);
     assert!(MOVE_MODE == 0x1bc && MOVE_OWNER == 0x1c0 && MOVE_OBJECT == 0x1c4 && BS_CALL == 0x1c8);
     assert!(TRAVEL_DIRECTION == 0x1d8 && DESTINATION == 0x1dc && STEP_REMAINDER == 0x1e8);
     assert!(MOVE_TARGET_BEGIN == 0x1ec && MOVE_TARGET_END == 0x1f0 && MOVE_TARGET_CAPACITY == 0x1f4);
-    assert!(SPEED == 0x1f8 && ANIM_SPEED_PERCENT == 0x1fc && FIELD_200 == 0x200 && FIELD_204 == 0x204);
+    assert!(SPEED == 0x1f8 && ANIM_SPEED_PERCENT == 0x1fc && AI_INFO_SHOWN == 0x200 && GUEST_SPEED_VARIATION == 0x204);
     assert!(VERTICAL_DIRECTION == 0x208 && MOVING == 0x20c && FINISHED == 0x20d && COG_INVALID == 0x20e);
-    assert!(FIELD_20F == 0x20f && IGNORES_BLOCKING == 0x210 && PLACED_AS_ENTITY == 0x211);
+    assert!(TURN_COSTS_EXTRA == 0x20f && IGNORES_BLOCKING == 0x210 && PLACED_AS_ENTITY == 0x211);
 };
 
 /// `BFEntity` flag bytes `stop` writes: `+0xd4` cleared by `stop(true, ..)`, `+0xd6` set by every `stop`.

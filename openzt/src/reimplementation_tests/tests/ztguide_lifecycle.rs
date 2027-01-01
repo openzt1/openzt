@@ -21,7 +21,7 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     ztguide::{
         live_support::{self, real},
-        ZTGuide, FIELD_0X298_OFFSET, FOLLOWERS_OFFSET, VIEWING_AREA_INFORMED_OFFSET,
+        ZTGuide, HABITAT_SELECTION_DISABLED_OFFSET, FOLLOWERS_OFFSET, VIEWING_AREA_INFORMED_OFFSET,
     },
     ztkeeper::unit_offsets,
 };
@@ -33,8 +33,6 @@ const WORLD_ENTITY_BEGIN: u32 = 0x80;
 const WORLD_ENTITY_END: u32 = 0x84;
 /// `ZTGuideType` `cCrowdCheck`.
 const TYPE_CROWD_CHECK_OFFSET: u32 = 0x1fc;
-const GUEST_GUIDE_ID: u32 = 0x2e4;
-const GUEST_FOLLOWING_FLAG: u32 = 0x337;
 
 /// Appends `ids` to the guide's follower list through vanilla's `list<uint>::insert`.
 fn set_followers(guide: ZTGuide, ids: &[u32]) {
@@ -229,8 +227,8 @@ fn fake_entity(id: u32, ty: u32, guide_id: u32) -> u32 {
     save_to_memory(address, vtable.as_ptr() as u32);
     save_to_memory(address + unit_offsets::ENTITY_ID, id);
     save_to_memory(address + unit_offsets::ENTITY_TYPE, ty);
-    save_to_memory(address + GUEST_GUIDE_ID, guide_id);
-    save_to_memory(address + GUEST_FOLLOWING_FLAG, 1u8);
+    save_to_memory(address + crate::ztguest::guest_offsets::GUIDE_ID, guide_id);
+    save_to_memory(address + crate::ztguest::guest_offsets::FOLLOWING_FLAG, 1u8);
     address
 }
 
@@ -256,7 +254,7 @@ fn with_fake_world(guide_id: u32, body: &dyn Fn()) -> Vec<u8> {
     body();
     save_to_memory(world + WORLD_ENTITY_BEGIN, saved_begin);
     save_to_memory(world + WORLD_ENTITY_END, saved_end);
-    entities.iter().map(|&entity| if entity == 0 { 0xff } else { get_from_memory::<u8>(entity + GUEST_FOLLOWING_FLAG) }).collect()
+    entities.iter().map(|&entity| if entity == 0 { 0xff } else { get_from_memory::<u8>(entity + crate::ztguest::guest_offsets::FOLLOWING_FLAG) }).collect()
 }
 
 /// `ZTGUIDE_RELEASE_GUESTS_LIVE`: `releaseGuests` and `removeFromMap(false)` against a fake world (a null slot, a
@@ -392,7 +390,7 @@ pub(crate) fn run_ztguide_init_status_vars_live_test(failure_log: &mut Option<st
             &label,
             &mut failures,
             &|guide| {
-                save_to_memory(guide.0 + FIELD_0X298_OFFSET, 5u32);
+                save_to_memory(guide.0 + HABITAT_SELECTION_DISABLED_OFFSET, 5u32);
                 guide.set_crowd_check_countdown(123);
                 save_to_memory(guide.0 + VIEWING_AREA_INFORMED_OFFSET, 1u8);
                 set_followers(guide, &[1, 2, 3]);
@@ -509,7 +507,7 @@ pub(crate) fn run_ztguide_save_load_live_test(failure_log: &mut Option<std::fs::
     };
     let shared = vec![guide_type];
     let dirty = |guide: ZTGuide| {
-        save_to_memory(guide.0 + FIELD_0X298_OFFSET, 0x0102_0304u32);
+        save_to_memory(guide.0 + HABITAT_SELECTION_DISABLED_OFFSET, 0x0102_0304u32);
         guide.set_crowd_check_countdown(0x1112_1314);
         save_to_memory(guide.0 + VIEWING_AREA_INFORMED_OFFSET, 1u8);
         set_followers(guide, &[11, 22, 33]);

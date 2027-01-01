@@ -15,13 +15,13 @@ use crate::{
 /// `ZTShowScriptItem`'s vtable (`0x6322b0`) as an RVA from the `zoo.exe` base.
 const ITEM_VTABLE_RVA: u32 = 0x0023_22b0;
 
-/// `ZTShowScriptItem::ZTShowScriptItem` (`0x004b9024`): makes the `0x7c` bytes at `this` an empty item of `item_type`
+/// `ZTShowScriptItem::ZTShowScriptItem` (`0x004b9024`): makes the `0x7c` bytes at `this` an empty item of `species_type_id`
 /// with no trick id. The two names are one-byte strings and the four other strings empty 8-byte buffers. Returns `this`.
-pub(crate) fn construct_item(this: u32, item_type: u32) -> u32 {
-    init_item_scalars(this, item_type);
+pub(crate) fn construct_item(this: u32, species_type_id: u32) -> u32 {
+    init_item_scalars(this, species_type_id);
     let empty = 0u8;
     let empty = &empty as *const u8 as u32;
-    for string in [this + 0x10, this + 0x1c] {
+    for string in [this + item_offsets::NAME, this + item_offsets::ANIM] {
         save_to_memory(string, [0u32; 3]);
         vanilla_string::construct_range(string, empty, empty);
     }
@@ -30,26 +30,26 @@ pub(crate) fn construct_item(this: u32, item_type: u32) -> u32 {
         vanilla_string::construct_buffer(string, 8);
         save_to_memory(get_from_memory::<u32>(string + 4), 0u8);
     };
-    buffer_string(this + 0x28);
-    buffer_string(this + 0x34);
-    buffer_string(this + 0x64);
-    buffer_string(this + 0x70);
+    buffer_string(this + item_offsets::KEEPER_PRE_TRICK);
+    buffer_string(this + item_offsets::KEEPER_POST_TRICK);
+    buffer_string(this + item_offsets::NORMAL_ICON);
+    buffer_string(this + item_offsets::GRAYED_ICON);
     save_to_memory(this, get_module_base("zoo.exe") as u32 + ITEM_VTABLE_RVA);
     this
 }
 
 /// Every field of an item but its vtable pointer and strings.
-fn init_item_scalars(this: u32, item_type: u32) {
-    save_to_memory(this + 0x4, 0u8);
-    save_to_memory(this + 0x5, 1u8);
-    save_to_memory(this + 0x6, 0u16);
-    save_to_memory(this + 0x8, item_type);
-    save_to_memory(this + 0xc, 0xffff_ffffu32);
-    save_to_memory(this + 0x40, 0u32);
-    save_to_memory(this + 0x44, 1u32);
-    save_to_memory(this + 0x48, 0u8);
-    save_to_memory(this + 0x4c, [1u32; 4]);
-    save_to_memory(this + 0x5c, [0u32; 2]);
+fn init_item_scalars(this: u32, species_type_id: u32) {
+    save_to_memory(this + item_offsets::DEFAULT_AVAILABLE, 0u8);
+    save_to_memory(this + item_offsets::VISIBLE, 1u8);
+    save_to_memory(this + item_offsets::ID, 0u16);
+    save_to_memory(this + item_offsets::SPECIES_TYPE_ID, species_type_id);
+    save_to_memory(this + item_offsets::TRICK_TYPE, 0xffff_ffffu32);
+    save_to_memory(this + item_offsets::BUILDING, 0u32);
+    save_to_memory(this + item_offsets::COMPLEXITY, 1u32);
+    save_to_memory(this + item_offsets::RETURN_TO_KEEPER, 0u8);
+    save_to_memory(this + item_offsets::SATISFACTION, [1u32; 4]);
+    save_to_memory(this + item_offsets::NORMAL_HELP_ID, [0u32; 2]);
 }
 
 /// `ZTShowScriptItem::init` (`0x0061c43a`, vtable `+0x0`): resets every scalar field, leaving the strings as they are.
@@ -101,73 +101,73 @@ pub(crate) fn load_item(this: u32, config: u32, section: u32) -> bool {
     let val_ptr = &mut val as *mut u32 as u32;
 
     if crate::bfconfigfile::get_int(config, section, base + ID_KEY_RVA, val_ptr) {
-        save_to_memory(this + 0x6, val as u16);
+        save_to_memory(this + item_offsets::ID, val as u16);
     }
     if crate::bfconfigfile::get_int(config, section, base + DEFAULT_AVAILABLE_KEY_RVA, val_ptr) {
-        save_to_memory(this + 0x4, u8::from(val != 0));
+        save_to_memory(this + item_offsets::DEFAULT_AVAILABLE, u8::from(val != 0));
     }
     if crate::bfconfigfile::get_int(config, section, base + VISIBLE_KEY_RVA, val_ptr) {
-        save_to_memory(this + 0x5, u8::from(val != 0));
+        save_to_memory(this + item_offsets::VISIBLE, u8::from(val != 0));
     }
     if crate::bfconfigfile::get_int(config, section, base + TYPE_KEY_RVA, val_ptr) {
-        save_to_memory(this + 0xc, val);
+        save_to_memory(this + item_offsets::TRICK_TYPE, val);
     }
 
-    assign_cfg_string(NAME_KEY_RVA, 0x10);
-    assign_cfg_string(ANIM_KEY_RVA, 0x1c);
-    assign_cfg_string(KEEPER_PRE_TRICK_KEY_RVA, 0x28);
-    assign_cfg_string(KEEPER_POST_TRICK_KEY_RVA, 0x34);
+    assign_cfg_string(NAME_KEY_RVA, item_offsets::NAME);
+    assign_cfg_string(ANIM_KEY_RVA, item_offsets::ANIM);
+    assign_cfg_string(KEEPER_PRE_TRICK_KEY_RVA, item_offsets::KEEPER_PRE_TRICK);
+    assign_cfg_string(KEEPER_POST_TRICK_KEY_RVA, item_offsets::KEEPER_POST_TRICK);
 
     if crate::bfconfigfile::get_int(config, section, base + RETURN_TO_KEEPER_KEY_RVA, val_ptr) {
-        save_to_memory(this + 0x48, u8::from(val != 0));
+        save_to_memory(this + item_offsets::RETURN_TO_KEEPER, u8::from(val != 0));
     }
     if crate::bfconfigfile::get_int(config, section, base + BUILDING_KEY_RVA, val_ptr) {
-        save_to_memory(this + 0x40, val);
+        save_to_memory(this + item_offsets::BUILDING, val);
     }
     if crate::bfconfigfile::get_int(config, section, base + COMPLEXITY_KEY_RVA, val_ptr) {
-        save_to_memory(this + 0x44, val);
+        save_to_memory(this + item_offsets::COMPLEXITY, val);
     }
     if crate::bfconfigfile::get_int(config, section, base + SATISFACTION_KEY_RVA, val_ptr) {
-        save_to_memory(this + 0x4c, val);
-        save_to_memory(this + 0x54, val);
+        save_to_memory(this + item_offsets::SATISFACTION, val);
+        save_to_memory(this + item_offsets::CURRENT_SATISFACTION, val);
     }
     if crate::bfconfigfile::get_int(config, section, base + SATISFACTION_DELTA_KEY_RVA, val_ptr) {
-        save_to_memory(this + 0x50, val);
+        save_to_memory(this + item_offsets::SATISFACTION_DELTA, val);
     }
     if crate::bfconfigfile::get_int(config, section, base + MINIMUM_DEPTH_KEY_RVA, val_ptr) {
-        save_to_memory(this + 0x58, val);
+        save_to_memory(this + item_offsets::MINIMUM_DEPTH, val);
     }
     if crate::bfconfigfile::get_int(config, section, base + NORMAL_HELP_ID_KEY_RVA, val_ptr) {
-        save_to_memory(this + 0x5c, val);
+        save_to_memory(this + item_offsets::NORMAL_HELP_ID, val);
     }
     if crate::bfconfigfile::get_int(config, section, base + GRAYED_HELP_ID_KEY_RVA, val_ptr) {
-        save_to_memory(this + 0x60, val);
+        save_to_memory(this + item_offsets::GRAYED_HELP_ID, val);
     }
 
-    assign_cfg_string(NORMAL_ICON_KEY_RVA, 0x64);
-    assign_cfg_string(GRAYED_ICON_KEY_RVA, 0x70);
+    assign_cfg_string(NORMAL_ICON_KEY_RVA, item_offsets::NORMAL_ICON);
+    assign_cfg_string(GRAYED_ICON_KEY_RVA, item_offsets::GRAYED_ICON);
     true
 }
 
 /// The offsets of an item's six strings, in the order they are copied.
-const ITEM_STRINGS: [u32; 5] = [0x10, 0x1c, 0x28, 0x34, 0x64];
+const ITEM_STRINGS: [u32; 5] = [item_offsets::NAME, item_offsets::ANIM, item_offsets::KEEPER_PRE_TRICK, item_offsets::KEEPER_POST_TRICK, item_offsets::NORMAL_ICON];
 /// The last string, copied with the string copy constructor.
-const ITEM_LAST_STRING: u32 = 0x70;
+const ITEM_LAST_STRING: u32 = item_offsets::GRAYED_ICON;
 /// A `list<ZTShowScriptItem>` node: its links, then the item.
 const ITEM_NODE_SIZE: u32 = 0x84;
-const ITEM_NODE_ITEM: u32 = 0x8;
+pub(crate) const ITEM_NODE_ITEM: u32 = 0x8;
 
 /// `ZTShowScriptItem`'s copy constructor (`0x004b91d6`): copies the item at `source` into the `0x7c` bytes at `this`,
 /// its strings into buffers of their own. Returns `this`.
 pub(crate) fn copy_item(this: u32, source: u32) -> u32 {
-    save_to_memory(this + 0x4, get_from_memory::<u16>(source + 0x4));
-    save_to_memory(this + 0x6, get_from_memory::<u16>(source + 0x6));
-    save_to_memory(this + 0x8, get_from_memory::<[u32; 2]>(source + 0x8));
+    save_to_memory(this + item_offsets::DEFAULT_AVAILABLE, get_from_memory::<u16>(source + item_offsets::DEFAULT_AVAILABLE));
+    save_to_memory(this + item_offsets::ID, get_from_memory::<u16>(source + item_offsets::ID));
+    save_to_memory(this + item_offsets::SPECIES_TYPE_ID, get_from_memory::<[u32; 2]>(source + item_offsets::SPECIES_TYPE_ID));
     for offset in ITEM_STRINGS {
         if offset == 0x64 {
-            save_to_memory(this + 0x40, get_from_memory::<[u32; 2]>(source + 0x40));
-            save_to_memory(this + 0x48, get_from_memory::<u8>(source + 0x48));
-            save_to_memory(this + 0x4c, get_from_memory::<[u32; 6]>(source + 0x4c));
+            save_to_memory(this + item_offsets::BUILDING, get_from_memory::<[u32; 2]>(source + item_offsets::BUILDING));
+            save_to_memory(this + item_offsets::RETURN_TO_KEEPER, get_from_memory::<u8>(source + item_offsets::RETURN_TO_KEEPER));
+            save_to_memory(this + item_offsets::SATISFACTION, get_from_memory::<[u32; 6]>(source + item_offsets::SATISFACTION));
         }
         save_to_memory(this + offset, [0u32; 3]);
         vanilla_string::construct_range(this + offset, get_from_memory(source + offset), get_from_memory(source + offset + 4));
@@ -205,16 +205,16 @@ pub(crate) fn release_item(item: u32) {
 
 /// `ZTShowScriptItem`'s assignment: everything but the vtable pointer.
 fn assign_item(this: u32, source: u32) {
-    save_to_memory(this + 0x4, get_from_memory::<u16>(source + 0x4));
-    save_to_memory(this + 0x6, get_from_memory::<u16>(source + 0x6));
-    save_to_memory(this + 0x8, get_from_memory::<[u32; 2]>(source + 0x8));
+    save_to_memory(this + item_offsets::DEFAULT_AVAILABLE, get_from_memory::<u16>(source + item_offsets::DEFAULT_AVAILABLE));
+    save_to_memory(this + item_offsets::ID, get_from_memory::<u16>(source + item_offsets::ID));
+    save_to_memory(this + item_offsets::SPECIES_TYPE_ID, get_from_memory::<[u32; 2]>(source + item_offsets::SPECIES_TYPE_ID));
     for offset in [0x10, 0x1c, 0x28, 0x34] {
         vanilla_string::assign(this + offset, source + offset);
     }
-    save_to_memory(this + 0x40, get_from_memory::<[u32; 2]>(source + 0x40));
-    save_to_memory(this + 0x48, get_from_memory::<u8>(source + 0x48));
-    save_to_memory(this + 0x4c, get_from_memory::<[u32; 6]>(source + 0x4c));
-    vanilla_string::assign(this + 0x64, source + 0x64);
+    save_to_memory(this + item_offsets::BUILDING, get_from_memory::<[u32; 2]>(source + item_offsets::BUILDING));
+    save_to_memory(this + item_offsets::RETURN_TO_KEEPER, get_from_memory::<u8>(source + item_offsets::RETURN_TO_KEEPER));
+    save_to_memory(this + item_offsets::SATISFACTION, get_from_memory::<[u32; 6]>(source + item_offsets::SATISFACTION));
+    vanilla_string::assign(this + item_offsets::NORMAL_ICON, source + item_offsets::NORMAL_ICON);
     vanilla_string::assign(this + ITEM_LAST_STRING, source + ITEM_LAST_STRING);
 }
 
@@ -322,8 +322,8 @@ pub struct ShowScriptItem {
     pub(crate) default_available: bool,
     pub(crate) visible: bool,
     pub(crate) id: u16,
-    pub(crate) item_type: u32,
-    pub(crate) sentinel: u32,
+    pub(crate) species_type_id: u32,
+    pub(crate) trick_type: u32,
     pub(crate) name: String,
     pub(crate) anim: String,
     pub(crate) keeper_pre_trick: String,
@@ -333,7 +333,7 @@ pub struct ShowScriptItem {
     pub(crate) return_to_keeper: bool,
     pub(crate) satisfaction: u32,
     pub(crate) satisfaction_delta: u32,
-    pub(crate) satisfaction_mirror: u32,
+    pub(crate) current_satisfaction: u32,
     pub(crate) minimum_depth: u32,
     pub(crate) normal_help_id: u32,
     pub(crate) grayed_help_id: u32,
@@ -347,8 +347,8 @@ impl Default for ShowScriptItem {
             default_available: false,
             visible: true,
             id: 0,
-            item_type: 0,
-            sentinel: 0xffff_ffff,
+            species_type_id: 0,
+            trick_type: 0xffff_ffff,
             name: String::new(),
             anim: String::new(),
             keeper_pre_trick: String::new(),
@@ -358,7 +358,7 @@ impl Default for ShowScriptItem {
             return_to_keeper: false,
             satisfaction: 1,
             satisfaction_delta: 1,
-            satisfaction_mirror: 1,
+            current_satisfaction: 1,
             minimum_depth: 1,
             normal_help_id: 0,
             grayed_help_id: 0,
@@ -374,8 +374,8 @@ pub struct ZTShowScriptItemRaw {
     pub(crate) default_available: u8,
     pub(crate) visible: u8,
     pub(crate) id: u16,
-    pub(crate) item_type: u32,
-    pub(crate) sentinel: u32,
+    pub(crate) species_type_id: u32,
+    pub(crate) trick_type: u32,
     pub(crate) name: ZTBufferString,
     pub(crate) anim: ZTBufferString,
     pub(crate) keeper_pre_trick: ZTBufferString,
@@ -386,7 +386,7 @@ pub struct ZTShowScriptItemRaw {
     pub(crate) _pad: [u8; 3],
     pub(crate) satisfaction: u32,
     pub(crate) satisfaction_delta: u32,
-    pub(crate) satisfaction_mirror: u32,
+    pub(crate) current_satisfaction: u32,
     pub(crate) minimum_depth: u32,
     pub(crate) normal_help_id: u32,
     pub(crate) grayed_help_id: u32,
@@ -396,14 +396,64 @@ pub struct ZTShowScriptItemRaw {
 
 const _: () = assert!(std::mem::size_of::<ZTShowScriptItemRaw>() == 0x7c);
 
+/// Offsets of a `ZTShowScriptItem`'s fields, from [`ZTShowScriptItemRaw`].
+pub(crate) mod item_offsets {
+    use super::ZTShowScriptItemRaw;
+    use std::mem::offset_of;
+
+    pub const DEFAULT_AVAILABLE: u32 = offset_of!(ZTShowScriptItemRaw, default_available) as u32;
+    pub const VISIBLE: u32 = offset_of!(ZTShowScriptItemRaw, visible) as u32;
+    pub const ID: u32 = offset_of!(ZTShowScriptItemRaw, id) as u32;
+    pub const SPECIES_TYPE_ID: u32 = offset_of!(ZTShowScriptItemRaw, species_type_id) as u32;
+    pub const TRICK_TYPE: u32 = offset_of!(ZTShowScriptItemRaw, trick_type) as u32;
+    pub const NAME: u32 = offset_of!(ZTShowScriptItemRaw, name) as u32;
+    pub const ANIM: u32 = offset_of!(ZTShowScriptItemRaw, anim) as u32;
+    pub const KEEPER_PRE_TRICK: u32 = offset_of!(ZTShowScriptItemRaw, keeper_pre_trick) as u32;
+    pub const KEEPER_POST_TRICK: u32 = offset_of!(ZTShowScriptItemRaw, keeper_post_trick) as u32;
+    pub const BUILDING: u32 = offset_of!(ZTShowScriptItemRaw, building) as u32;
+    pub const COMPLEXITY: u32 = offset_of!(ZTShowScriptItemRaw, complexity) as u32;
+    pub const RETURN_TO_KEEPER: u32 = offset_of!(ZTShowScriptItemRaw, return_to_keeper) as u32;
+    pub const SATISFACTION: u32 = offset_of!(ZTShowScriptItemRaw, satisfaction) as u32;
+    pub const SATISFACTION_DELTA: u32 = offset_of!(ZTShowScriptItemRaw, satisfaction_delta) as u32;
+    pub const CURRENT_SATISFACTION: u32 = offset_of!(ZTShowScriptItemRaw, current_satisfaction) as u32;
+    pub const MINIMUM_DEPTH: u32 = offset_of!(ZTShowScriptItemRaw, minimum_depth) as u32;
+    pub const NORMAL_HELP_ID: u32 = offset_of!(ZTShowScriptItemRaw, normal_help_id) as u32;
+    pub const GRAYED_HELP_ID: u32 = offset_of!(ZTShowScriptItemRaw, grayed_help_id) as u32;
+    pub const NORMAL_ICON: u32 = offset_of!(ZTShowScriptItemRaw, normal_icon) as u32;
+    pub const GRAYED_ICON: u32 = offset_of!(ZTShowScriptItemRaw, grayed_icon) as u32;
+}
+
+const _: () = {
+    assert!(item_offsets::DEFAULT_AVAILABLE == 0x4);
+    assert!(item_offsets::VISIBLE == 0x5);
+    assert!(item_offsets::ID == 0x6);
+    assert!(item_offsets::SPECIES_TYPE_ID == 0x8);
+    assert!(item_offsets::TRICK_TYPE == 0xc);
+    assert!(item_offsets::NAME == 0x10);
+    assert!(item_offsets::ANIM == 0x1c);
+    assert!(item_offsets::KEEPER_PRE_TRICK == 0x28);
+    assert!(item_offsets::KEEPER_POST_TRICK == 0x34);
+    assert!(item_offsets::BUILDING == 0x40);
+    assert!(item_offsets::COMPLEXITY == 0x44);
+    assert!(item_offsets::RETURN_TO_KEEPER == 0x48);
+    assert!(item_offsets::SATISFACTION == 0x4c);
+    assert!(item_offsets::SATISFACTION_DELTA == 0x50);
+    assert!(item_offsets::CURRENT_SATISFACTION == 0x54);
+    assert!(item_offsets::MINIMUM_DEPTH == 0x58);
+    assert!(item_offsets::NORMAL_HELP_ID == 0x5c);
+    assert!(item_offsets::GRAYED_HELP_ID == 0x60);
+    assert!(item_offsets::NORMAL_ICON == 0x64);
+    assert!(item_offsets::GRAYED_ICON == 0x70);
+};
+
 impl ZTShowScriptItemRaw {
     pub(crate) fn to_owned_item(&self) -> ShowScriptItem {
         ShowScriptItem {
             default_available: self.default_available != 0,
             visible: self.visible != 0,
             id: self.id,
-            item_type: self.item_type,
-            sentinel: self.sentinel,
+            species_type_id: self.species_type_id,
+            trick_type: self.trick_type,
             name: self.name.copy_to_string(),
             anim: self.anim.copy_to_string(),
             keeper_pre_trick: self.keeper_pre_trick.copy_to_string(),
@@ -413,7 +463,7 @@ impl ZTShowScriptItemRaw {
             return_to_keeper: self.return_to_keeper != 0,
             satisfaction: self.satisfaction,
             satisfaction_delta: self.satisfaction_delta,
-            satisfaction_mirror: self.satisfaction_mirror,
+            current_satisfaction: self.current_satisfaction,
             minimum_depth: self.minimum_depth,
             normal_help_id: self.normal_help_id,
             grayed_help_id: self.grayed_help_id,
@@ -429,8 +479,8 @@ impl ZTShowScriptItemRaw {
             default_available: item.default_available as u8,
             visible: item.visible as u8,
             id: item.id,
-            item_type: item.item_type,
-            sentinel: item.sentinel,
+            species_type_id: item.species_type_id,
+            trick_type: item.trick_type,
             name: empty.clone(),
             anim: empty.clone(),
             keeper_pre_trick: empty.clone(),
@@ -441,7 +491,7 @@ impl ZTShowScriptItemRaw {
             _pad: [0; 3],
             satisfaction: item.satisfaction,
             satisfaction_delta: item.satisfaction_delta,
-            satisfaction_mirror: item.satisfaction_mirror,
+            current_satisfaction: item.current_satisfaction,
             minimum_depth: item.minimum_depth,
             normal_help_id: item.normal_help_id,
             grayed_help_id: item.grayed_help_id,
@@ -455,9 +505,9 @@ impl ZTShowScriptItemRaw {
 pub struct ItemSnapshot {
     pub id: u16,
     /// The item's `+0xc` field (the trick kind vanilla compares against `0`/`1`/`3`), not its `+8` unit-type id.
-    pub item_type: u32,
+    pub trick_type: u32,
     pub satisfaction: u32,
-    pub satisfaction_mirror: u32,
+    pub current_satisfaction: u32,
 }
 
 pub(crate) const ITEM_BUFFER_POOL_SIZE: usize = 4;
