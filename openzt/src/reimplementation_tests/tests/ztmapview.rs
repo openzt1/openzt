@@ -872,22 +872,28 @@ pub(crate) fn run_ztmapview_stage2_selection_and_removal_test(failure_log: &mut 
                 failures.push(format!("pickup/cancel/prepare mismatch: {snaps:x?}"));
             }
 
-            // 3. confirmRemove (both MAPVIEW_CONFIRMS = 0 and 1 under dialog recorder)
+            // 3. confirmRemove (both MAPVIEW_CONFIRMS = 0 and 1, answered both yes=6 and no=7 under dialog recorder)
             for confirm_flag in [0u8, 1u8] {
                 save_to_memory(view + MAPVIEW_CONFIRMS, confirm_flag);
-                let mut csnaps = Vec::new();
-                for pole in 0..3 {
-                    scenario_dialog_recorder::begin_capture();
-                    let ok = match pole {
-                        0 => unsafe { removal::CONFIRM_REMOVE.vanilla()(view as *const u32, animal, 0x9a as *const u32, 250) },
-                        1 => removal::confirm_remove(view, animal, 0x9a, 250),
-                        _ => unsafe { removal::CONFIRM_REMOVE.hooked()(view as *const u32, animal, 0x9a as *const u32, 250) },
-                    };
-                    let dialogs = scenario_dialog_recorder::end_capture();
-                    csnaps.push((ok, dialogs));
-                }
-                if csnaps[0] != csnaps[1] || csnaps[0] != csnaps[2] {
-                    failures.push(format!("confirmRemove(flag={confirm_flag}) mismatch: {csnaps:?}"));
+                for answer in [7u32, 6u32] {
+                    let mut csnaps = Vec::new();
+                    for pole in 0..3 {
+                        scenario_dialog_recorder::begin_capture();
+                        scenario_dialog_recorder::set_confirm_answer(answer);
+                        let ok = match pole {
+                            0 => unsafe { removal::CONFIRM_REMOVE.vanilla()(view as *const u32, animal, 0x9a as *const u32, 250) },
+                            1 => removal::confirm_remove(view, animal, 0x9a, 250),
+                            _ => unsafe { removal::CONFIRM_REMOVE.hooked()(view as *const u32, animal, 0x9a as *const u32, 250) },
+                        };
+                        let dialogs = scenario_dialog_recorder::end_capture();
+                        csnaps.push((ok, dialogs));
+                    }
+                    let expected_ok = confirm_flag == 0 || answer == 6;
+                    if csnaps[0] != csnaps[1] || csnaps[0] != csnaps[2] || csnaps[0].0 != expected_ok {
+                        failures.push(format!(
+                            "confirmRemove(flag={confirm_flag}, answer={answer}, expected={expected_ok}) mismatch: {csnaps:?}"
+                        ));
+                    }
                 }
             }
         }
@@ -1763,6 +1769,104 @@ pub(crate) fn run_ztmapview_stage5_fences_and_habitats_test(failure_log: &mut Op
             if snaps != vec![(false, false), (false, false), (false, false)] {
                 failures.push(format!("confirmMergeHabitats dedup mismatch: {snaps:?}"));
             }
+
+            // 4b. confirmMergeHabitats for pairs NOT in +0x510, answered both yes (6) and no (7).
+            let hab_mgr = crate::globals::globals().zthabitatmgr();
+            let mut live_habs: Vec<u32> = Vec::new();
+            let mut world_hab = 0u32;
+            'scan_habs: for x in 0..width {
+                for y in 0..height {
+                    let h = hab_mgr.get_habitat_ptr(x, y);
+                    if h == 0 {
+                        continue;
+                    }
+                    if get_from_memory::<u8>(h + 0x2c) != 0 {
+                        if world_hab == 0 {
+                            world_hab = h;
+                        }
+                    } else if !live_habs.contains(&h) {
+                        live_habs.push(h);
+                        if live_habs.len() >= 2 && world_hab != 0 {
+                            break 'scan_habs;
+                        }
+                    }
+                }
+            }
+            let mut merge_pairs: Vec<(u32, u32)> = Vec::new();
+            if live_habs.len() >= 2 {
+                merge_pairs.push((live_habs[0], live_habs[1]));
+            }
+            if let Some(&h0) = live_habs.first() {
+                if world_hab != 0 {
+                    merge_pairs.push((h0, world_hab));
+                }
+            }
+            let count_merge_list = |head: u32| -> usize {
+                let mut n = 0usize;
+                let mut cur: u32 = get_from_memory(head);
+                while cur != head {
+                    n += 1;
+                    cur = get_from_memory(cur);
+                }
+                n
+            };
+            let unlink_pair = |head: u32, a: u32, b: u32| {
+                let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+                let mut cur: u32 = get_from_memory(head);
+                while cur != head {
+                    let next: u32 = get_from_memory(cur);
+                    if get_from_memory::<u32>(cur + 8) == lo && get_from_memory::<u32>(cur + 12) == hi {
+                        let prev: u32 = get_from_memory(cur + 4);
+                        save_to_memory::<u32>(prev, next);
+                        save_to_memory::<u32>(next + 4, prev);
+                        vanilla_pool::free(cur, 16);
+                    }
+                    cur = next;
+                }
+            };
+            for &(h1, h2) in &merge_pairs {
+                for answer in [7u32, 6u32] {
+                    let mut msnaps = Vec::new();
+                    for pole in 0..3 {
+                        unlink_pair(head, h1, h2);
+                        let before_len = count_merge_list(head);
+                        scenario_dialog_recorder::begin_capture();
+                        scenario_dialog_recorder::set_confirm_answer(answer);
+                        let first_ret = match pole {
+                            0 => unsafe { CONFIRM_MERGE_HABITATS.vanilla()(view as *const u32, h1 as *const u32, h2 as *const u32) },
+                            1 => fences_and_habitats::confirm_merge_habitats(view, h1, h2),
+                            _ => unsafe { CONFIRM_MERGE_HABITATS.hooked()(view as *const u32, h1 as *const u32, h2 as *const u32) },
+                        };
+                        let first_dialogs = scenario_dialog_recorder::end_capture();
+                        let after_len = count_merge_list(head);
+
+                        // A second call for the same pair (reversed order) must hit the +0x510 dedup fast-path.
+                        scenario_dialog_recorder::begin_capture();
+                        scenario_dialog_recorder::set_confirm_answer(6);
+                        let second_ret = match pole {
+                            0 => unsafe { CONFIRM_MERGE_HABITATS.vanilla()(view as *const u32, h2 as *const u32, h1 as *const u32) },
+                            1 => fences_and_habitats::confirm_merge_habitats(view, h2, h1),
+                            _ => unsafe { CONFIRM_MERGE_HABITATS.hooked()(view as *const u32, h2 as *const u32, h1 as *const u32) },
+                        };
+                        let second_dialogs = scenario_dialog_recorder::end_capture();
+
+                        unlink_pair(head, h1, h2);
+                        msnaps.push((first_ret, first_dialogs, after_len.wrapping_sub(before_len), second_ret, second_dialogs));
+                    }
+                    let expected_first = answer == 6;
+                    if msnaps[0] != msnaps[1]
+                        || msnaps[0] != msnaps[2]
+                        || msnaps[0].0 != expected_first
+                        || msnaps[0].2 != 1
+                        || msnaps[0].3
+                        || !msnaps[0].4.is_empty()
+                    {
+                        failures.push(format!(
+                            "confirmMergeHabitats(h1={h1:#x}, h2={h2:#x}, answer={answer}) mismatch: {msnaps:?}"
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -1956,6 +2060,139 @@ pub(crate) fn run_ztmapview_stage5_fences_and_habitats_test(failure_log: &mut Op
             }
             if snaps != vec![(true, true), (true, true), (true, true)] {
                 failures.push(format!("replaceFence same-class morph mismatch: {snaps:?}"));
+            }
+
+            // 7b. replaceFence same-class morph with is_undo = false (records kind-1 undo entry).
+            let snapshot_undo_summary = |view: u32| -> Vec<(i32, u32, u32, u32, u32)> {
+                let mut out = Vec::new();
+                let head: u32 = get_from_memory(view + 0x374 + 0x8);
+                if head == 0 {
+                    return out;
+                }
+                let mut node: u32 = get_from_memory(head);
+                while node != head {
+                    let entry = node + 8;
+                    out.push((
+                        get_from_memory::<i32>(entry),
+                        get_from_memory::<u32>(entry + 0x8),
+                        get_from_memory::<u32>(entry + 0x18),
+                        get_from_memory::<u32>(entry + 0x1c),
+                        get_from_memory::<u32>(entry + 0x20),
+                    ));
+                    node = get_from_memory(node);
+                }
+                out
+            };
+            let mut undo_snaps = Vec::new();
+            for pole in 0..3 {
+                undo_buffer::clear_undo_actions(view, 0);
+                let r = match pole {
+                    0 => unsafe { REPLACE_FENCE.vanilla()(view as *const u32, f as *const u32, alt_tmpl as *const u32, 55.0, false) as u32 },
+                    1 => fences_and_habitats::replace_fence(view, f, alt_tmpl, 55.0, false),
+                    _ => unsafe { REPLACE_FENCE.hooked()(view as *const u32, f as *const u32, alt_tmpl as *const u32, 55.0, false) as u32 },
+                };
+                undo_snaps.push((r == f, get_from_memory::<u32>(r + 0x128) == alt_type, snapshot_undo_summary(view)));
+                fences_and_habitats::replace_fence(view, f, orig_tmpl, 0.0, true);
+                undo_buffer::clear_undo_actions(view, 0);
+            }
+            if undo_snaps[0] != undo_snaps[1] || undo_snaps[0] != undo_snaps[2] || undo_snaps[0].2.len() != 1 || undo_snaps[0].2[0].0 != 1 {
+                failures.push(format!("replaceFence same-class (is_undo=false) mismatch: {undo_snaps:?}"));
+            }
+        }
+    }
+
+    // 7c. ZTMapView::replaceFence across classes (plain fence <-> tank wall) with is_undo = false and true.
+    if let (Some(&plain_type), Some(&tw)) = (fence_types.first(), tank_walls.first()) {
+        let tw_type: u32 = get_from_memory(tw + 0x128);
+        // Find an open in-zoo tile without existing fences on edge 0.
+        let mut open_tile = 0u32;
+        'find_open: for x in 4..(width - 4) {
+            for y in 4..(height - 4) {
+                let t = tile_at(x, y);
+                if t != 0
+                    && crate::bftile::is_in_zoo(t, true)
+                    && get_from_memory::<u8>(t + 0x81) == 0
+                    && (get_from_memory::<u8>(t + 0x83) & 0x0b) == 0
+                    && (0..4u32).all(|s| get_from_memory::<u32>(t + 0x14 + s * 4) == 0)
+                    && (1..=4u32).all(|s| get_from_memory::<u32>(t + s * 4) == 0)
+                {
+                    let head: u32 = get_from_memory(t);
+                    if head != 0 && get_from_memory::<u32>(head) == head {
+                        open_tile = t;
+                        break 'find_open;
+                    }
+                }
+            }
+        }
+        if open_tile != 0 && tw_type != 0 {
+            let tx: i32 = get_from_memory(open_tile + 0x34);
+            let ty: i32 = get_from_memory(open_tile + 0x38);
+            let snap_edge = crate::bftile::snap_to_edge(0);
+            let wpos = [tx * 64 + snap_edge[0], ty * 64 + snap_edge[1], 0];
+            let create_plain: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(plain_type, 0x24) };
+            let create_tw: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(tw_type, 0x24) };
+            let tw_tmpl = unsafe { create_tw(tw_type, 0) };
+            let plain_tmpl = unsafe { create_plain(plain_type, 0) };
+
+            let snapshot_kind9 = |view: u32| -> Vec<(i32, bool, u32)> {
+                let mut out = Vec::new();
+                let head: u32 = get_from_memory(view + 0x374 + 0x8);
+                if head == 0 {
+                    return out;
+                }
+                let mut node: u32 = get_from_memory(head);
+                while node != head {
+                    let entry = node + 8;
+                    out.push((
+                        get_from_memory::<i32>(entry),
+                        get_from_memory::<u32>(entry + 0x4) != 0,
+                        get_from_memory::<u32>(entry + 0x1c),
+                    ));
+                    node = get_from_memory(node);
+                }
+                out
+            };
+
+            if tw_tmpl != 0 && plain_tmpl != 0 {
+                for is_undo in [false, true] {
+                    let mut xsnaps = Vec::new();
+                    for pole in 0..3 {
+                        undo_buffer::clear_undo_actions(view, 0);
+                        let seed_fence = unsafe { create_plain(plain_type, 0) };
+                        unsafe { crate::bfentity::orientation::set_world_pos(seed_fence, wpos.as_ptr() as u32) };
+                        save_to_memory::<u32>(seed_fence + 0x12c, 0);
+                        let placed = crate::ztmapview::place_entity::place_entity_on_map(view, seed_fence, 0.0, true);
+                        undo_buffer::clear_undo_actions(view, 0);
+
+                        let replaced = match pole {
+                            0 => unsafe { REPLACE_FENCE.vanilla()(view as *const u32, placed as *const u32, tw_tmpl as *const u32, 75.0, is_undo) as u32 },
+                            1 => fences_and_habitats::replace_fence(view, placed, tw_tmpl, 75.0, is_undo),
+                            _ => unsafe { REPLACE_FENCE.hooked()(view as *const u32, placed as *const u32, tw_tmpl as *const u32, 75.0, is_undo) as u32 },
+                        };
+                        let kind9 = snapshot_kind9(view);
+                        let rep_type: u32 = if replaced != 0 { get_from_memory(replaced + 0x128) } else { 0 };
+                        let rep_rot: u32 = if replaced != 0 { get_from_memory(replaced + 0x12c) } else { u32::MAX };
+                        let rep_pos: [i32; 3] = if replaced != 0 { get_from_memory(replaced + 0x114) } else { [0; 3] };
+
+                        // Clean up: replace back or remove the temporary fence and clear undo buffer.
+                        if replaced != 0 {
+                            crate::ztmapview::removal::remove_entity_from_map(view, replaced, 0.0, 1, 0, 1);
+                        }
+                        undo_buffer::clear_undo_actions(view, 0);
+
+                        xsnaps.push((replaced != 0 && replaced != placed, rep_type == tw_type, rep_rot, rep_pos, kind9));
+                    }
+                    let expected_undo_len = if is_undo { 0 } else { 2 };
+                    if xsnaps[0] != xsnaps[1] || xsnaps[0] != xsnaps[2] || !xsnaps[0].0 || !xsnaps[0].1 || xsnaps[0].4.len() != expected_undo_len {
+                        failures.push(format!("replaceFence cross-class (is_undo={is_undo}) mismatch: {xsnaps:?}"));
+                    }
+                }
+                let dtor_tw: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(tw_tmpl, 0x18) };
+                let dtor_plain: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(plain_tmpl, 0x18) };
+                unsafe {
+                    dtor_tw(tw_tmpl, 1);
+                    dtor_plain(plain_tmpl, 1);
+                }
             }
         }
     }
@@ -2206,6 +2443,108 @@ pub(crate) fn run_ztmapview_stage6_map_clicks_test(failure_log: &mut Option<std:
         }
         if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
             failures.push(format!("handleLeftButtonUp(skip_up) mismatch: {snaps:?}"));
+        }
+    }
+
+    // 5. handleLeftButtonUp: actually placing a valid scenery entity and rejecting an unaffordable placement.
+    if sample_scenery_type != 0 {
+        let mut open_world = None;
+        'find_open_click: for x in 4..(width - 4) {
+            for y in 4..(height - 4) {
+                let t = crate::bfentity::geometry::tile_at(map, x, y);
+                if t != 0
+                    && crate::bftile::is_in_zoo(t, true)
+                    && get_from_memory::<u8>(t + 0x81) == 0
+                    && (get_from_memory::<u8>(t + 0x83) & 0x0b) == 0
+                    && (1..=4u32).all(|s| get_from_memory::<u32>(t + s * 4) == 0)
+                {
+                    let head: u32 = get_from_memory(t);
+                    if head != 0 && get_from_memory::<u32>(head) == head {
+                        open_world = Some([x * 64 + 16, y * 64 + 16, 0]);
+                        break 'find_open_click;
+                    }
+                }
+            }
+        }
+        if let Some(open_pos) = open_world {
+            let open_virt = bfmap::world_to_virtual(map, open_pos);
+            let ox = screen_pos[0] + open_virt[0] - get_from_memory::<i32>(map + 0x14);
+            let oy = screen_pos[1] + open_virt[1] - get_from_memory::<i32>(map + 0x18);
+            let game_mgr = globals().ztgamemgr_ptr() as u32;
+            let saved_cash: f32 = get_from_memory(game_mgr + 0xc);
+
+            // 5a. Valid placement with sufficient cash.
+            let mut place_snaps = Vec::new();
+            for pole in 0..3 {
+                save_to_memory::<f32>(game_mgr + 0xc, 50_000.0);
+                crate::ztmapview::undo_buffer::clear_undo_actions(view, 0);
+                let create: unsafe extern "thiscall" fn(u32, u8) -> u32 = unsafe { virtual_method(sample_scenery_type, 0x24) };
+                let ent = unsafe { create(sample_scenery_type, 0) };
+                placement_preview::set_temp_entity(view, ent, open_pos.as_ptr() as u32, false, true, true);
+                let head: u32 = get_from_memory(view + 0x36c);
+                let item: u32 = get_from_memory(get_from_memory::<u32>(head) + 8);
+                let valid_before: u8 = get_from_memory(item + 8);
+                let count_before = globals().ztworldmgr().entity_array().count();
+                let ret = match pole {
+                    0 => unsafe { HANDLE_LEFT_BUTTON_UP.vanilla()(view as *const u32, 0, ox, oy) },
+                    1 => map_clicks::handle_left_button_up(view, 0, ox, oy),
+                    _ => unsafe { HANDLE_LEFT_BUTTON_UP.hooked()(view as *const u32, 0, ox, oy) },
+                };
+                let cash_after: f32 = get_from_memory(game_mgr + 0xc);
+                let count_after = globals().ztworldmgr().entity_array().count();
+                let new_temp = temp_entities::get_temp_entity(view);
+                let placed_in_world = globals().ztworldmgr().entity_array().any(|e| e == ent);
+                let undo_head: u32 = get_from_memory(view + 0x374 + 0x8);
+                let mut undo_len = 0usize;
+                let mut ucur: u32 = get_from_memory(undo_head);
+                while ucur != undo_head {
+                    undo_len += 1;
+                    ucur = get_from_memory(ucur);
+                }
+                place_snaps.push((
+                    ret,
+                    valid_before,
+                    (50_000.0f32 - cash_after).to_bits(),
+                    count_after.wrapping_sub(count_before),
+                    placed_in_world,
+                    new_temp != 0 && new_temp != ent,
+                    undo_len,
+                ));
+                placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+                if placed_in_world {
+                    crate::ztmapview::removal::remove_entity_from_map(view, ent, 0.0, 1, 0, 1);
+                }
+                crate::ztmapview::undo_buffer::clear_undo_actions(view, 0);
+            }
+            if place_snaps[0] != place_snaps[1] || place_snaps[0] != place_snaps[2] || !place_snaps[0].4 {
+                failures.push(format!("handleLeftButtonUp(place entity) mismatch: {place_snaps:?}"));
+            }
+
+            // 5b. Unaffordable placement (cash = 0.0 -> displays 0x2712 message, does not place).
+            let mut unaff_snaps = Vec::new();
+            for pole in 0..3 {
+                save_to_memory::<f32>(game_mgr + 0xc, 0.0);
+                let create: unsafe extern "thiscall" fn(u32, u8) -> u32 = unsafe { virtual_method(sample_scenery_type, 0x24) };
+                let ent = unsafe { create(sample_scenery_type, 0) };
+                placement_preview::set_temp_entity(view, ent, open_pos.as_ptr() as u32, false, true, true);
+                let head: u32 = get_from_memory(view + 0x36c);
+                let item: u32 = get_from_memory(get_from_memory::<u32>(head) + 8);
+                save_to_memory::<f32>(item + 4, 250.0);
+                crate::reimplementation_tests::display_message_recorder::begin_capture();
+                let ret = match pole {
+                    0 => unsafe { HANDLE_LEFT_BUTTON_UP.vanilla()(view as *const u32, 0, ox, oy) },
+                    1 => map_clicks::handle_left_button_up(view, 0, ox, oy),
+                    _ => unsafe { HANDLE_LEFT_BUTTON_UP.hooked()(view as *const u32, 0, ox, oy) },
+                };
+                let msgs = crate::reimplementation_tests::display_message_recorder::end_capture();
+                let still_temp = temp_entities::get_temp_entity(view) == ent;
+                unaff_snaps.push((ret, still_temp, msgs));
+                placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+            }
+            save_to_memory::<f32>(game_mgr + 0xc, saved_cash);
+            if unaff_snaps[0] != unaff_snaps[1] || unaff_snaps[0] != unaff_snaps[2] || !unaff_snaps[0].1 {
+                failures.push(format!("handleLeftButtonUp(unaffordable) mismatch: {unaff_snaps:?}"));
+            }
         }
     }
 
@@ -2494,6 +2833,72 @@ pub(crate) fn run_ztmapview_stage7_terraform_test(failure_log: &mut Option<std::
         }
         if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
             failures.push(format!("doTerraform + cancelTerraform + commitTerraform mismatch: {snaps:?}"));
+        }
+    }
+
+    // 7. Non-zero-cost terrain paint -> commitTerraform (vanilla vs port vs hooked), then undo to restore tile & cash.
+    {
+        let mut paint_tile = 0u32;
+        for x in 4..(width - 4) {
+            for y in 4..(height - 4) {
+                let t = crate::bfentity::geometry::tile_at(map, x, y);
+                if t != 0
+                    && crate::bftile::is_in_zoo(t, true)
+                    && get_from_memory::<u8>(t + 0x87) != 0
+                    && get_from_memory::<u8>(t + 0x80) != 2
+                    && (get_from_memory::<u8>(t + 0x83) & 0x0b) == 0
+                {
+                    paint_tile = t;
+                    break;
+                }
+            }
+            if paint_tile != 0 {
+                break;
+            }
+        }
+        if paint_tile != 0 {
+            let tx: i32 = get_from_memory(paint_tile + 0x34);
+            let ty: i32 = get_from_memory(paint_tile + 0x38);
+            let pworld = [tx * 64 + 32, ty * 64 + 32, 0];
+            let pvirt = bfmap::world_to_virtual(map, pworld);
+            let px = screen_pos[0] + pvirt[0] - get_from_memory::<i32>(map + 0x14);
+            let py = screen_pos[1] + pvirt[1] - get_from_memory::<i32>(map + 0x18);
+            let cash_addr = (globals().ztgamemgr() as *const _ as u32) + 0x0c;
+            let saved_cash: f32 = get_from_memory(cash_addr);
+            let orig_terrain: u8 = get_from_memory(paint_tile + 0x80);
+            let mut csnaps = Vec::new();
+            for pole in 0..3 {
+                save_to_memory::<f32>(cash_addr, 50_000.0);
+                save_to_memory::<u8>(tf_mode + 0x04, 0);
+                save_to_memory::<u8>(tf_mode + 0x08, 0);
+                save_to_memory::<u8>(tf_mode + 0x14, 1);
+                save_to_memory::<u32>(tf_mode + 0x18, 2);
+                bfmap::sizing::set_selection(map, tx, ty, 1);
+                terraform_mode::activate(tf_mode);
+                terraform_mode::handle_left_button_down(tf_mode, 1, px, py);
+                terraform_mode::handle_left_button_up(tf_mode, 0, px, py);
+                let pending_cost: f32 = get_from_memory(map + 0x58);
+                match pole {
+                    0 => unsafe { COMMIT_TERRAFORM.vanilla()(tf_mode as *const u32, true) },
+                    1 => terraform_mode::commit_terraform(tf_mode, true),
+                    _ => unsafe { COMMIT_TERRAFORM.hooked()(tf_mode as *const u32, true) },
+                }
+                let cash_after: f32 = get_from_memory(cash_addr);
+                let terrain_after: u8 = get_from_memory(paint_tile + 0x80);
+                let active_after: u8 = get_from_memory(tf_mode + 0x04);
+                csnaps.push((
+                    pending_cost.to_bits(),
+                    (50_000.0f32 - cash_after).to_bits(),
+                    terrain_after,
+                    active_after,
+                ));
+                crate::ztmapview::undo_last_action::undo_last_action(view);
+                crate::ztmapview::undo_buffer::clear_undo_actions(view, 0);
+            }
+            save_to_memory::<f32>(cash_addr, saved_cash);
+            if csnaps[0] != csnaps[1] || csnaps[0] != csnaps[2] || csnaps[0].2 == orig_terrain {
+                failures.push(format!("commitTerraform(non-zero cost) mismatch: {csnaps:?}"));
+            }
         }
     }
 
@@ -2819,6 +3224,60 @@ pub(crate) fn run_ztmapview_stage8_bulldozer_test(failure_log: &mut Option<std::
         if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
             failures.push(format!("drag/multi-select workflow mismatch: {snaps:?}"));
         }
+
+        // 4. removeHighlightedEntity on an actual highlighted spawned scenery entity (vanilla vs port vs hooked).
+        if found_scenery != 0 {
+            let sc_type: u32 = get_from_memory(found_scenery + 0x128);
+            let mut open_pos = None;
+            'find_bd_open: for x in 4..(width - 4) {
+                for y in 4..(height - 4) {
+                    let t = crate::bfentity::geometry::tile_at(map, x, y);
+                    if t != 0
+                        && crate::bftile::is_in_zoo(t, true)
+                        && get_from_memory::<u8>(t + 0x81) == 0
+                        && (get_from_memory::<u8>(t + 0x83) & 0x0b) == 0
+                        && (1..=4u32).all(|s| get_from_memory::<u32>(t + s * 4) == 0)
+                    {
+                        let head: u32 = get_from_memory(t);
+                        if head != 0 && get_from_memory::<u32>(head) == head {
+                            open_pos = Some([x * 64 + 16, y * 64 + 16, 0]);
+                            break 'find_bd_open;
+                        }
+                    }
+                }
+            }
+            if let Some(pos) = open_pos {
+                let cash_addr = (globals().ztgamemgr() as *const _ as u32) + 0x0c;
+                let saved_cash: f32 = get_from_memory(cash_addr);
+                let saved_confirms: u8 = get_from_memory(view + MAPVIEW_CONFIRMS);
+                save_to_memory::<u8>(view + MAPVIEW_CONFIRMS, 0);
+                let mut rsnaps = Vec::new();
+                for pole in 0..3 {
+                    save_to_memory::<f32>(cash_addr, 50_000.0);
+                    let create: unsafe extern "thiscall" fn(u32, u8) -> u32 = unsafe { virtual_method(sc_type, 0x24) };
+                    let ent = unsafe { create(sc_type, 0) };
+                    unsafe { crate::bfentity::orientation::set_world_pos(ent, pos.as_ptr() as u32) };
+                    let placed = crate::ztmapview::place_entity::place_entity_on_map(view, ent, 0.0, true);
+                    crate::ztmapview::undo_buffer::clear_undo_actions(view, 0);
+                    save_to_memory::<u32>(view + 0x434, placed);
+                    match pole {
+                        0 => unsafe { REMOVE_HIGHLIGHTED_ENTITY.vanilla()(view as *const u32, 0) },
+                        1 => bulldozer_mode::remove_highlighted_entity(view, 0),
+                        _ => unsafe { REMOVE_HIGHLIGHTED_ENTITY.hooked()(view as *const u32, 0) },
+                    }
+                    let still_present = globals().ztworldmgr().entity_array().any(|e| e == placed);
+                    let hl_after: u32 = get_from_memory(view + 0x434);
+                    let cash_delta = (get_from_memory::<f32>(cash_addr) - 50_000.0).to_bits();
+                    crate::ztmapview::undo_buffer::clear_undo_actions(view, 0);
+                    rsnaps.push((still_present, hl_after, cash_delta));
+                }
+                save_to_memory::<u8>(view + MAPVIEW_CONFIRMS, saved_confirms);
+                save_to_memory::<f32>(cash_addr, saved_cash);
+                if rsnaps[0] != rsnaps[1] || rsnaps[0] != rsnaps[2] || rsnaps[0].0 {
+                    failures.push(format!("removeHighlightedEntity(live scenery) mismatch: {rsnaps:?}"));
+                }
+            }
+        }
     }
 
     // Restore original state cleanly.
@@ -3054,6 +3513,44 @@ pub(crate) fn run_ztmapview_stage9_habitat_assign_and_tank_test(failure_log: &mu
                 failures.push(format!("ZTAssignHabitatMode workflow mismatch for sel={sel_ent:#x}: {snaps:?}"));
             }
         }
+
+        // 2b. ZTAssignHabitatMode::handleLeftButtonUp with a real staff member and real habitat.
+        if found_staff != 0 {
+            let hab_mgr = globals().zthabitatmgr();
+            let width: i32 = get_from_memory(map + 0x2c);
+            let height: i32 = get_from_memory(map + 0x30);
+            let mut target_hab = 0u32;
+            'find_ah_hab: for x in 0..width {
+                for y in 0..height {
+                    let h = hab_mgr.get_habitat_ptr(x, y);
+                    if h != 0 && get_from_memory::<u8>(h + 0x2c) == 0 {
+                        target_hab = h;
+                        break 'find_ah_hab;
+                    }
+                }
+            }
+            if target_hab != 0 {
+                let mut lbu_snaps = Vec::new();
+                for pole in 0..3 {
+                    save_to_memory::<u32>(ah_mode + 0x08, found_staff);
+                    save_to_memory::<u32>(ah_mode + 0x0c, target_hab);
+                    crate::reimplementation_tests::display_message_recorder::begin_capture();
+                    let ret = match pole {
+                        0 => unsafe { AH_HANDLE_LBUTTON_UP.vanilla()(ah_mode as *const u32, 0, 0, 0) },
+                        1 => assign_habitat_mode::handle_left_button_up(ah_mode),
+                        _ => unsafe { AH_HANDLE_LBUTTON_UP.hooked()(ah_mode as *const u32, 0, 0, 0) },
+                    };
+                    let msgs = crate::reimplementation_tests::display_message_recorder::end_capture();
+                    let assigned_count = crate::vanilla_list::nodes(get_from_memory::<u32>(found_staff + 0x270)).count();
+                    lbu_snaps.push((ret, msgs, assigned_count));
+                    crate::ztstaff::ZTStaff(found_staff).remove_assigned_habitat(target_hab);
+                }
+                save_to_memory::<u32>(ah_mode + 0x0c, 0);
+                if lbu_snaps[0] != lbu_snaps[1] || lbu_snaps[0] != lbu_snaps[2] {
+                    failures.push(format!("ZTAssignHabitatMode::handleLeftButtonUp(live hab) mismatch: {lbu_snaps:?}"));
+                }
+            }
+        }
     }
 
     // 3. ZTTankHeightMode: getMousePos, getHitBuffer, checkHitTest, activate, handleLeftButtonDown,
@@ -3207,10 +3704,28 @@ pub(crate) fn run_ztmapview_stage9_habitat_assign_and_tank_test(failure_log: &mu
 
     // 4. ZTUI::tankmodify: setSalinity, adjustTankHeight, adjustTankBase, drainTank, fillTank.
     {
+        let sal_elem = crate::bfuimgr::get_element(0x1304);
         for sal in [0u32, 1u32] {
-            unsafe { SET_SALINITY.vanilla()(sal) };
-            tank_modify::set_salinity(sal);
-            unsafe { SET_SALINITY.hooked()(sal) };
+            let mut ssnaps = Vec::new();
+            for pole in 0..3 {
+                match pole {
+                    0 => unsafe { SET_SALINITY.vanilla()(sal) },
+                    1 => tank_modify::set_salinity(sal),
+                    _ => unsafe { SET_SALINITY.hooked()(sal) },
+                }
+                let text = if sal_elem != 0 {
+                    let s = crate::vanilla_string::VanillaString::new("");
+                    let get_text: unsafe extern "thiscall" fn(u32, u32) -> bool = unsafe { virtual_method(sal_elem, 0xcc) };
+                    let ok = unsafe { get_text(sal_elem, s.as_ptr() as u32) };
+                    (ok, s.bytes())
+                } else {
+                    (false, Vec::new())
+                };
+                ssnaps.push(text);
+            }
+            if ssnaps[0] != ssnaps[1] || ssnaps[0] != ssnaps[2] {
+                failures.push(format!("ZTUI::tankmodify::setSalinity({sal}) mismatch: {ssnaps:?}"));
+            }
         }
 
         if found_tank != 0 {
@@ -3226,6 +3741,7 @@ pub(crate) fn run_ztmapview_stage9_habitat_assign_and_tank_test(failure_log: &mu
             let saved_cash: f32 = get_from_memory(cash_addr);
 
             save_to_memory::<u32>(tank_ptr_addr, found_tank);
+            // 4a. Unaffordable path (cash = 0.0 -> early-out with 0x2712).
             let mut snaps = Vec::new();
             for pole in 0..3 {
                 save_to_memory::<f32>(cash_addr, 0.0);
@@ -3261,22 +3777,81 @@ pub(crate) fn run_ztmapview_stage9_habitat_assign_and_tank_test(failure_log: &mu
                 snaps.push((h, filled, cash_bits));
             }
             if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
-                failures.push(format!("ZTUI::tankmodify mismatch: {snaps:?}"));
+                failures.push(format!("ZTUI::tankmodify(unaffordable) mismatch: {snaps:?}"));
             }
 
-            if get_from_memory::<u8>(found_tank + 0x198) == 0 {
-                let mut dsnaps = Vec::new();
-                for pole in 0..3 {
-                    match pole {
-                        0 => unsafe { DRAIN_TANK.vanilla()() },
-                        1 => tank_modify::drain_tank(),
-                        _ => unsafe { DRAIN_TANK.hooked()() },
+            // 4b. Affordable path (cash = 50,000.0 -> real height change and fill/drain mutations).
+            let orig_h: i32 = get_from_memory(found_tank + 0x184);
+            let orig_filled: u8 = get_from_memory(found_tank + 0x198);
+            let mut aff_snaps = Vec::new();
+            for pole in 0..3 {
+                save_to_memory::<f32>(cash_addr, 50_000.0);
+                save_to_memory::<f32>(fresh_cost_addr, 100.0);
+                save_to_memory::<f32>(salt_cost_addr, 100.0);
+                let delta = if orig_h < 6 { 1 } else { -1 };
+                match pole {
+                    0 => {
+                        unsafe { ADJUST_TANK_HEIGHT.vanilla()(delta) };
+                        let h1: i32 = get_from_memory(found_tank + 0x184);
+                        let c1: u32 = get_from_memory::<f32>(cash_addr).to_bits();
+                        unsafe { ADJUST_TANK_HEIGHT.vanilla()(-delta) };
+                        if orig_filled == 0 {
+                            unsafe { FILL_TANK.vanilla()(0) };
+                            let f1: u8 = get_from_memory(found_tank + 0x198);
+                            unsafe { DRAIN_TANK.vanilla()() };
+                            let f2: u8 = get_from_memory(found_tank + 0x198);
+                            aff_snaps.push((h1, c1, f1, f2));
+                        } else {
+                            unsafe { DRAIN_TANK.vanilla()() };
+                            let f1: u8 = get_from_memory(found_tank + 0x198);
+                            unsafe { FILL_TANK.vanilla()(0) };
+                            let f2: u8 = get_from_memory(found_tank + 0x198);
+                            aff_snaps.push((h1, c1, f1, f2));
+                        }
                     }
-                    dsnaps.push(get_from_memory::<u8>(found_tank + 0x198));
+                    1 => {
+                        tank_modify::adjust_tank_height(delta);
+                        let h1: i32 = get_from_memory(found_tank + 0x184);
+                        let c1: u32 = get_from_memory::<f32>(cash_addr).to_bits();
+                        tank_modify::adjust_tank_height(-delta);
+                        if orig_filled == 0 {
+                            tank_modify::fill_tank(0);
+                            let f1: u8 = get_from_memory(found_tank + 0x198);
+                            tank_modify::drain_tank();
+                            let f2: u8 = get_from_memory(found_tank + 0x198);
+                            aff_snaps.push((h1, c1, f1, f2));
+                        } else {
+                            tank_modify::drain_tank();
+                            let f1: u8 = get_from_memory(found_tank + 0x198);
+                            tank_modify::fill_tank(0);
+                            let f2: u8 = get_from_memory(found_tank + 0x198);
+                            aff_snaps.push((h1, c1, f1, f2));
+                        }
+                    }
+                    _ => {
+                        unsafe { ADJUST_TANK_HEIGHT.hooked()(delta) };
+                        let h1: i32 = get_from_memory(found_tank + 0x184);
+                        let c1: u32 = get_from_memory::<f32>(cash_addr).to_bits();
+                        unsafe { ADJUST_TANK_HEIGHT.hooked()(-delta) };
+                        if orig_filled == 0 {
+                            unsafe { FILL_TANK.hooked()(0) };
+                            let f1: u8 = get_from_memory(found_tank + 0x198);
+                            unsafe { DRAIN_TANK.hooked()() };
+                            let f2: u8 = get_from_memory(found_tank + 0x198);
+                            aff_snaps.push((h1, c1, f1, f2));
+                        } else {
+                            unsafe { DRAIN_TANK.hooked()() };
+                            let f1: u8 = get_from_memory(found_tank + 0x198);
+                            unsafe { FILL_TANK.hooked()(0) };
+                            let f2: u8 = get_from_memory(found_tank + 0x198);
+                            aff_snaps.push((h1, c1, f1, f2));
+                        }
+                    }
                 }
-                if dsnaps[0] != dsnaps[1] || dsnaps[0] != dsnaps[2] {
-                    failures.push(format!("ZTUI::tankmodify::drainTank mismatch: {dsnaps:?}"));
-                }
+                crate::ztmapview::undo_buffer::clear_undo_actions(view, 0);
+            }
+            if aff_snaps[0] != aff_snaps[1] || aff_snaps[0] != aff_snaps[2] {
+                failures.push(format!("ZTUI::tankmodify(affordable) mismatch: {aff_snaps:?}"));
             }
 
             save_to_memory::<f32>(cash_addr, saved_cash);

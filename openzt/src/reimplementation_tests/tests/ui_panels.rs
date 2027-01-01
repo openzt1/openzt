@@ -397,11 +397,29 @@ pub(crate) fn run_stage10_panel_commands_live_test(failure_log: &mut Option<std:
                 }
             }
         }
-        // Also exercise `changeFunding` directly (`.vanilla()` vs `.hooked()`) on both button ids.
-        for elem_id in [0xfa3i32, 0xfa4] {
-            unsafe {
-                CHANGE_FUNDING.vanilla()(elem_id, 0, 0, 0, 0, 0);
-                CHANGE_FUNDING.hooked()(elem_id, 0, 0, 0, 0, 0);
+        // Also exercise `changeFunding` directly (`.vanilla()` vs `.hooked()`) on both button ids and compare the
+        // selected branch's funding level.
+        let selected_branch = unsafe { openzt_detour::generated::standalone::GET_BRANCH.original()() } as u32;
+        if selected_branch != 0 {
+            let saved_lvl: i32 = get_from_memory(selected_branch + 0x44);
+            for elem_id in [0xfa3i32, 0xfa4] {
+                save_to_memory(selected_branch + 0x44, 1i32);
+                unsafe { CHANGE_FUNDING.vanilla()(elem_id, 0, 0, 0, 0, 0) };
+                let real_lvl: i32 = get_from_memory(selected_branch + 0x44);
+                save_to_memory(selected_branch + 0x44, 1i32);
+                unsafe { CHANGE_FUNDING.hooked()(elem_id, 0, 0, 0, 0, 0) };
+                let port_lvl: i32 = get_from_memory(selected_branch + 0x44);
+                if real_lvl != port_lvl {
+                    failures.push(format!("changeFunding({elem_id:#x}): real={real_lvl}, port={port_lvl}"));
+                }
+            }
+            save_to_memory(selected_branch + 0x44, saved_lvl);
+        } else {
+            for elem_id in [0xfa3i32, 0xfa4] {
+                unsafe {
+                    CHANGE_FUNDING.vanilla()(elem_id, 0, 0, 0, 0, 0);
+                    CHANGE_FUNDING.hooked()(elem_id, 0, 0, 0, 0, 0);
+                }
             }
         }
     }
@@ -433,8 +451,9 @@ pub(crate) fn run_stage10_panel_commands_live_test(failure_log: &mut Option<std:
 
         let (node, _) = crate::ztshow::info::find_or_insert_pending_script_node(show_info, species_id);
         let now_ticks = crate::globals::globals().ztgamemgr().get_date();
-        for days_ago in [0u64, 10, 30, 95, 365] {
-            let start = now_ticks.wrapping_sub(days_ago * 864_000_000_000);
+        // Include negative delta (-60 days: start in the future) to pin unsigned 64-bit division (__aulldiv).
+        for days_ago in [-60i64, 0, 10, 30, 95, 365] {
+            let start = now_ticks.wrapping_sub((days_ago.wrapping_mul(864_000_000_000)) as u64);
             save_to_memory(node + 0x40, start as u32);
             save_to_memory(node + 0x44, (start >> 32) as u32);
 
@@ -496,6 +515,119 @@ pub(crate) fn run_stage10_panel_commands_live_test(failure_log: &mut Option<std:
             EDIT_ADMISSION.hooked()(0x2b60);
             SET_SHOW_TIMES.vanilla()(-1);
             SET_SHOW_TIMES.hooked()(-1);
+        }
+
+        // Active-selection paths for increaseAdmission, decreaseAdmission, editAdmission, and setShowTimes
+        // when a live show tank exists in the loaded zoo.
+        let mut live_show_hab = 0u32;
+        let mut live_show_ut = 0u32;
+        let hab_mgr = crate::globals::globals().zthabitatmgr();
+        let mv = bfuimgr::map_view();
+        if mv != 0 {
+            let map: u32 = get_from_memory(mv + 0x360);
+            if map != 0 {
+                let w: i32 = get_from_memory(map + 0x2c);
+                let h: i32 = get_from_memory(map + 0x30);
+                'find_show: for x in 0..w {
+                    for y in 0..h {
+                        let hab = hab_mgr.get_habitat_ptr(x, y);
+                        if hab != 0 && get_from_memory::<u8>(hab + 0x2c) == 0 {
+                            let sid = unsafe { crate::util::ref_from_memory::<crate::zthabitatmgr::ZTHabitat>(hab) }.get_show_info_id();
+                            if sid != 0 {
+                                live_show_hab = hab;
+                                break 'find_show;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if live_show_hab != 0 {
+            for e in crate::globals::globals().ztworldmgr().entity_array() {
+                let et: u32 = get_from_memory(e + 0x128);
+                if et != 0 && crate::type_setters::is_cast_class(et, 0x0023_8690) {
+                    live_show_ut = et;
+                    break;
+                }
+            }
+        }
+        if live_show_hab != 0 && live_show_ut != 0 {
+            let show_mgr: u32 = get_from_memory(base + 0x0023_9008);
+            let sid = unsafe { crate::util::ref_from_memory::<crate::zthabitatmgr::ZTHabitat>(live_show_hab) }.get_show_info_id();
+            let show_info = unsafe { openzt_detour::generated::ztshowmgr::GET_SHOW_INFO.hooked()(show_mgr as *const u32, sid) } as u32;
+            if show_info != 0 {
+                let get_id: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { crate::util::virtual_method(live_show_ut, 0x20) };
+                let ut_id = unsafe { get_id(live_show_ut) };
+                let orig_adm = crate::ztshow::info::get_admission(show_info, ut_id);
+                let orig_freq: i32 = get_from_memory(show_info + 0x68);
+                save_to_memory(base + 0x0023_e44c, live_show_hab);
+                save_to_memory(base + 0x0023_e450, live_show_ut);
+
+                for (label, is_inc) in [("increaseAdmission", true), ("decreaseAdmission", false)] {
+                    let run = |port: bool| {
+                        crate::ztshow::info::set_admission(show_info, 5.0, ut_id);
+                        unsafe {
+                            match (is_inc, port) {
+                                (true, false) => INCREASE_ADMISSION.vanilla()(0x2b61),
+                                (true, true) => INCREASE_ADMISSION.hooked()(0x2b61),
+                                (false, false) => DECREASE_ADMISSION.vanilla()(0x2b62),
+                                (false, true) => DECREASE_ADMISSION.hooked()(0x2b62),
+                            }
+                        }
+                        crate::ztshow::info::get_admission(show_info, ut_id).to_bits()
+                    };
+                    let (real, port) = (run(false), run(true));
+                    if real != port {
+                        failures.push(format!("{label}(live show): real={real:#x}, port={port:#x}"));
+                    }
+                }
+
+                // editAdmission with formatted currency string.
+                let edit_elem = bfuimgr::get_element(0x2b60);
+                if edit_elem != 0 {
+                    for sample in ["$7.50", "$1,234.50", "0.00"] {
+                        let run = |port: bool| {
+                            crate::ztshow::info::set_admission(show_info, 1.0, ut_id);
+                            let s = crate::vanilla_string::VanillaString::new(sample);
+                            ztui_panels::set_label_text(edit_elem, s.as_ptr() as u32);
+                            unsafe {
+                                if port {
+                                    EDIT_ADMISSION.hooked()(0x2b60);
+                                } else {
+                                    EDIT_ADMISSION.vanilla()(0x2b60);
+                                }
+                            }
+                            crate::ztshow::info::get_admission(show_info, ut_id).to_bits()
+                        };
+                        let (real, port) = (run(false), run(true));
+                        if real != port {
+                            failures.push(format!("editAdmission({sample:?}): real={real:#x}, port={port:#x}"));
+                        }
+                    }
+                }
+
+                // setShowTimes across valid indices 0..=3.
+                for idx in 0..=3i32 {
+                    let run = |port: bool| {
+                        crate::ztshow::info::set_show_frequency(show_info, -1);
+                        unsafe {
+                            if port {
+                                SET_SHOW_TIMES.hooked()(idx);
+                            } else {
+                                SET_SHOW_TIMES.vanilla()(idx);
+                            }
+                        }
+                        get_from_memory::<i32>(show_info + 0x68)
+                    };
+                    let (real, port) = (run(false), run(true));
+                    if real != port {
+                        failures.push(format!("setShowTimes({idx}): real={real}, port={port}"));
+                    }
+                }
+
+                crate::ztshow::info::set_admission(show_info, orig_adm, ut_id);
+                crate::ztshow::info::set_show_frequency(show_info, orig_freq);
+            }
         }
 
         // Trick list callbacks (`addTrick`, `removeTrick`, `moveTrickUp`, `moveTrickDown`): compare mismatch flag &
@@ -593,7 +725,7 @@ pub(crate) fn run_stage10_panel_commands_live_test(failure_log: &mut Option<std:
         save_to_memory(base + 0x0023_e470, saved_idx);
         save_to_memory(base + 0x0023_e474, saved_tid);
 
-        // `clickNCBuildingUpgrade`: verify no-selection guard matches vanilla.
+        // `clickNCBuildingUpgrade`: verify no-selection guard AND live `ZTBuilding` upgrade path match vanilla.
         let mv = bfuimgr::map_view();
         if mv != 0 {
             let saved_sel: u32 = get_from_memory(mv + SELECTED_ENTITY);
@@ -601,6 +733,31 @@ pub(crate) fn run_stage10_panel_commands_live_test(failure_log: &mut Option<std:
             unsafe {
                 CLICK_NCBUILDING_UPGRADE.vanilla()(0x1217);
                 CLICK_NCBUILDING_UPGRADE.hooked()(0x1217);
+            }
+            let live_building = crate::globals::globals().ztworldmgr().entity_array().find(|&e| {
+                let et: u32 = get_from_memory(e + 0x128);
+                et != 0 && crate::type_setters::is_cast_class(et, 0x0023_8680)
+            });
+            if let Some(bldg) = live_building {
+                let orig_upg: u32 = get_from_memory(bldg + 0x194);
+                save_to_memory(mv + SELECTED_ENTITY, bldg);
+                let run_upg = |port: bool| {
+                    save_to_memory(bldg + 0x194, orig_upg);
+                    unsafe {
+                        if port {
+                            CLICK_NCBUILDING_UPGRADE.hooked()(0x1217);
+                        } else {
+                            CLICK_NCBUILDING_UPGRADE.vanilla()(0x1217);
+                        }
+                    }
+                    let b = crate::ztbuilding::ZTBuilding(bldg);
+                    (get_from_memory::<u32>(bldg + 0x194), b.upkeep().to_bits(), b.adult_change(), b.child_change())
+                };
+                let (real, port) = (run_upg(false), run_upg(true));
+                save_to_memory(bldg + 0x194, orig_upg);
+                if real != port {
+                    failures.push(format!("clickNCBuildingUpgrade(live bldg={bldg:#x}): real={real:?}, port={port:?}"));
+                }
             }
             save_to_memory(mv + SELECTED_ENTITY, saved_sel);
         }
@@ -738,11 +895,79 @@ pub(crate) fn run_stage11_ui_state_sync_live_test(failure_log: &mut Option<std::
         }
     }
 
-    // 5. Verify `clear_unavailable_temp_entity` is a safe no-op when no temp entity is active.
+    // 5. Verify `clear_unavailable_temp_entity`: no-op when no temp entity is active, and clears an active
+    //    temp entity whose type has availability byte (`+0xcc`) == 0.
     crate::ztmapview::placement_preview::clear_unavailable_temp_entity();
+    if first_animal != 0 {
+        let et: u32 = get_from_memory(first_animal + 0x128);
+        if et != 0 {
+            let create: unsafe extern "thiscall" fn(u32, u8) -> u32 = unsafe { crate::util::virtual_method(et, 0x24) };
+            let temp_ent = unsafe { create(et, 0) };
+            if temp_ent != 0 {
+                let saved_avail: u8 = get_from_memory(et + 0xcc);
+                let saved_guard: u8 = get_from_memory(base + 0x0023_8589);
+                let pos = [128i32, 128, 0];
+                crate::ztmapview::placement_preview::set_temp_entity(mv, temp_ent, pos.as_ptr() as u32, false, true, true);
+                save_to_memory::<u8>(base + 0x0023_8589, 0);
+                save_to_memory::<u8>(et + 0xcc, 0);
+                crate::ztmapview::placement_preview::clear_unavailable_temp_entity();
+                let after_temp = crate::ztmapview::temp_entities::get_temp_entity(mv);
+                save_to_memory::<u8>(et + 0xcc, saved_avail);
+                save_to_memory::<u8>(base + 0x0023_8589, saved_guard);
+                if after_temp != 0 {
+                    failures.push(format!("clear_unavailable_temp_entity did not clear temp entity (got {after_temp:#x})"));
+                    crate::ztmapview::placement_preview::set_temp_entity(mv, 0, 0, false, true, true);
+                }
+            }
+        }
+    }
 
     // Restore original selection.
     crate::ztmapview::selection::set_selected_entity(mv, saved_sel, saved_sel != 0);
+
+    // 6. Real-vs-port comparison of `ZTUI::gameopts::stopGame` (`0x00501dfb`) without interception,
+    //    reloading the test zoo before each pole and afterwards.
+    {
+        use openzt_detour::generated::ztui_gameopts::STOP_GAME;
+        let snapshot_after_stop = || -> (u8, u8, u8, usize, u32, u32, u32) {
+            let stop_flag: u8 = get_from_memory(base + 0x0023_8f0b);
+            let gm = crate::globals::globals().ztgamemgr_ptr() as u32;
+            let running: u8 = if gm != 0 { get_from_memory(gm + 0x4) } else { 0xff };
+            let paused: u8 = if gm != 0 { get_from_memory(gm + 0x5) } else { 0xff };
+            let entity_count = crate::globals::globals().ztworldmgr().entity_array().count();
+            let hud = bfuimgr::get_element(2);
+            let hud_visible = if hud != 0 { (get_from_memory::<u32>(hud + ELEMENT_FLAGS) >> 2) & 1 } else { 0xff };
+            let menu_btn = bfuimgr::get_element(0x3ee);
+            let menu_sel = if menu_btn != 0 { (get_from_memory::<u32>(menu_btn + ELEMENT_FLAGS) >> 3) & 1 } else { 0xff };
+            let mv_now = bfuimgr::map_view();
+            let mv_visible = if mv_now != 0 { (get_from_memory::<u32>(mv_now + ELEMENT_FLAGS) >> 2) & 1 } else { 0xff };
+            (stop_flag, running, paused, entity_count, hud_visible, menu_sel, mv_visible)
+        };
+
+        let mut stop_snaps = Vec::new();
+        for pole in 0..2 {
+            if !crate::reimplementation_tests::battery::detour_zoo_main::run_load_live_zoo(&mut None) {
+                failures.push(format!("stopGame pole {pole}: failed to load live zoo before stopGame"));
+                break;
+            }
+            save_to_memory::<u8>(base + 0x0023_8f0b, 0);
+            if pole == 0 {
+                unsafe { STOP_GAME.vanilla()() };
+            } else {
+                unsafe { STOP_GAME.hooked()() };
+            }
+            stop_snaps.push(snapshot_after_stop());
+        }
+        if stop_snaps.len() == 2 && stop_snaps[0] != stop_snaps[1] {
+            failures.push(format!("stopGame state mismatch: real={:?} port={:?}", stop_snaps[0], stop_snaps[1]));
+        }
+        if stop_snaps.len() == 2 && (stop_snaps[0].0 != 1 || stop_snaps[0].3 != 0) {
+            failures.push(format!("stopGame did not tear down game as expected: {:?}", stop_snaps[0]));
+        }
+        if !crate::reimplementation_tests::battery::detour_zoo_main::run_load_live_zoo(&mut None) {
+            failures.push("stopGame: failed to reload live zoo afterwards".to_string());
+        }
+    }
 
     failures.truncate(12);
     finish_test(test_name, failures, failure_log)

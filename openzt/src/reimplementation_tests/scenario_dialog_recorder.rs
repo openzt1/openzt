@@ -14,16 +14,24 @@ use crate::vanilla_string::c_string_bytes;
 thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static RECORDED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static CONFIRM_ANSWER: Cell<u32> = const { Cell::new(0) };
 }
 
 pub fn begin_capture() {
     RECORDED.with(|r| r.borrow_mut().clear());
+    CONFIRM_ANSWER.with(|a| a.set(0));
     ACTIVE.with(|a| a.set(true));
+}
+
+/// Sets the return value `BFUIMgr::confirmDialog` returns while capturing (e.g. `6` for yes, `7` for no).
+pub fn set_confirm_answer(answer: u32) {
+    CONFIRM_ANSWER.with(|a| a.set(answer));
 }
 
 /// Stops capturing and returns the text of every dialog requested since `begin_capture`.
 pub fn end_capture() -> Vec<String> {
     ACTIVE.with(|a| a.set(false));
+    CONFIRM_ANSWER.with(|a| a.set(0));
     RECORDED.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
@@ -51,7 +59,7 @@ mod detours {
     unsafe extern "thiscall" fn confirm_dialog(this: *const u32, string_id: i32, a: *const u32, b: u32, c: *const i8, flag: i8, d: i8, e: i32, f: i32) -> u32 {
         if ACTIVE.with(|active| active.get()) {
             RECORDED.with(|r| r.borrow_mut().push(format!("confirm {string_id} {flag}")));
-            return 0;
+            return CONFIRM_ANSWER.with(|a| a.get());
         }
         unsafe { CONFIRM_DIALOG_1_DETOUR.call(this, string_id, a, b, c, flag, d, e, f) }
     }
