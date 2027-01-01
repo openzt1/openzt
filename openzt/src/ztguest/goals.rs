@@ -62,20 +62,20 @@ mod goal {
 }
 
 mod fields {
-    pub const GOAL: u32 = 0x170;
-    pub const ENTITY_ID: u32 = 0x124;
+    pub const GOAL: u32 = crate::ztunit::unit_offsets::GOAL_ID;
+    pub const ENTITY_ID: u32 = crate::bfentity::ID;
     pub const ENTITY_TYPE: u32 = 0x128;
     /// `BFCogGoal` embedded in the unit; its byte at `+0x4c` (`0x1a8`) is a flag the ladder tests.
-    pub const COG_GOAL: u32 = 0x15c;
-    pub const COG_FLAG: u32 = 0x1a8;
+    pub const COG_GOAL: u32 = crate::ztunit::unit_offsets::COG_GOAL;
+    pub const COG_FLAG: u32 = crate::ztunit::unit_offsets::COG_GOAL_FLAG;
     /// Head of the `list<uint>` of followers/targets; empty when the head points to itself.
     pub const LIST_HEAD: u32 = 0x154;
-    pub const FLAG_0X20E: u32 = 0x20e;
-    pub const GOAL_TARGET: u32 = 0x22c;
-    pub const GOAL_DEFAULT: u32 = 0x230;
-    pub const FLAG_0X24C: u32 = 0x24c;
-    pub const FLAG_0X25C: u32 = 0x25c;
-    pub const NEED_INDEX: u32 = 0x24e;
+    pub const FLAG_0X20E: u32 = crate::ztunit::unit_offsets::COG_INVALID;
+    pub const GOAL_TARGET: u32 = crate::ztunit::unit_offsets::PREDATOR;
+    pub const GOAL_DEFAULT: u32 = crate::ztunit::unit_offsets::NON_PATH_COST;
+    pub const FLAG_0X24C: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
+    pub const FLAG_0X25C: u32 = crate::ztunit::unit_offsets::BUSY;
+    pub const NEED_INDEX: u32 = crate::ztunit::unit_offsets::NEED_INDEX;
     /// Type field: percentage chance the guest chases after being startled.
     pub const TYPE_CHASE_PERCENT: u32 = 0x2b4;
     /// Show entity fields.
@@ -84,7 +84,7 @@ mod fields {
     pub const SHOW_Z: u32 = 0x11c;
     pub const HIDDEN_A: u32 = 0x142;
     pub const HIDDEN_B: u32 = 0x143;
-    pub const MARK_BEGIN: u32 = 0xfc;
+    pub const COLOUR_CHOICES: u32 = crate::bfentity::COLOUR_CHOICES;
     pub const MARK_END: u32 = 0x100;
     /// Entity type's name pointer.
     pub const TYPE_NAME: u32 = 0x98;
@@ -451,7 +451,7 @@ impl ZTGuest {
     /// Sets the first byte of the vector `[+0xfc, +0x100)` when it is non-empty (`0x0061922d` stores `1`,
     /// `0x00619215` stores `9`).
     fn mark_first_byte(guest: u32, value: u8) {
-        let begin: u32 = get_from_memory(guest + fields::MARK_BEGIN);
+        let begin: u32 = get_from_memory(guest + fields::COLOUR_CHOICES);
         let end: u32 = get_from_memory(guest + fields::MARK_END);
         if (end.wrapping_sub(begin) as i32) > 0 {
             crate::util::save_to_memory(begin, value);

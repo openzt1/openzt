@@ -89,15 +89,15 @@ const FAVOURITE_SPECIES_BONUS: i32 = 500;
 /// The squared distance past which both site picks stop telling places apart.
 const MAX_PICK_DISTANCE: i32 = 990;
 
-const ENTITY_POS_X_114: u32 = 0x114;
+const ENTITY_POS_X_114: u32 = crate::bfentity::POSITION;
 const ENTITY_POS_Y_118: u32 = 0x118;
 const ENTITY_POS_Z_11C: u32 = 0x11c;
 const ENTITY_TYPE_128: u32 = 0x128;
 
-const UNIT_COG_GOAL_ID_170: u32 = 0x170;
-const UNIT_BUILDING_SUB_POS_214: u32 = 0x214;
-const UNIT_SPEED_230: u32 = 0x230;
-const UNIT_NEED_INDEX_24E: u32 = 0x24e;
+const UNIT_COG_GOAL_ID_170: u32 = crate::ztunit::unit_offsets::GOAL_ID;
+const UNIT_BUILDING_SUB_POS_214: u32 = crate::ztunit::unit_offsets::BUILDING_OFFSET;
+const UNIT_SPEED_230: u32 = crate::ztunit::unit_offsets::NON_PATH_COST;
+const UNIT_NEED_INDEX_24E: u32 = crate::ztunit::unit_offsets::NEED_INDEX;
 
 
 /// Vtable slot offsets.

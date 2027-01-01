@@ -54,7 +54,7 @@ const MODE_COST_NEG: u32 = 0x18;
 const MAPVIEW_MAP: u32 = 0x360;
 const MAPVIEW_MOVING_FLAG_45A: u32 = 0x45a;
 
-const ENTITY_POS: u32 = 0x114;
+const ENTITY_POS: u32 = crate::bfentity::POSITION;
 const ENTITY_TYPE: u32 = 0x128;
 const FENCETYPE_IS_TANK_WALL: u32 = 0x193;
 const TANK_HEIGHT: u32 = 0x184;

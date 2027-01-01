@@ -112,7 +112,7 @@ mod habitat_offsets {
     /// `scheduled_service_counter`: keepers announced as coming. `notifyHabitatNotComing` decrements it.
     pub const SCHEDULED_SERVICE_COUNTER: u32 = 0xf4;
     /// The name string's characters.
-    pub const NAME: u32 = 0x154;
+    pub const NAME: u32 = crate::zthabitat::habitat::habitat_offsets::NAME;
 }
 
 /// `BFTile` fields `getTerrainCost` reads.
@@ -198,7 +198,7 @@ mod save_version {
 /// bytes and one more byte. `load` reads and discards them.
 const LEGACY_BLOCK_READS: [u32; 13] = [1, 1, 1, 1, 1, 1, 4, 4, 4, 4, 1, 1, 1];
 /// Where the extra dword of versions `0x34..=0x4a` lands.
-const EXTRA_DWORD_OFFSET: u32 = 0x290;
+const EXTRA_DWORD_OFFSET: u32 = crate::ztstaff::staff_offsets::ESCAPED_ANIMAL;
 
 /// The goal id `resetAI` hands `goalSet`: the keeper's habitat-duties goal.
 const GOAL_HABITAT_DUTIES: u32 = 0x6e;

@@ -27,7 +27,7 @@ const GAME_MGR_RVA: u32 = 0x0023_8048;
 /// The byte of the game manager that says a game is running.
 const GAME_MGR_RUNNING: u32 = 0x4;
 const GAME_MGR_ZOO_STATUS: u32 = 0x10;
-const ENTITY_ID: u32 = 0x124;
+const ENTITY_ID: u32 = crate::bfentity::ID;
 const ENTITY_TYPE: u32 = 0x128;
 
 /// Events waiting beyond this are dropped.

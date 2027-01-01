@@ -28,11 +28,11 @@ pub(crate) const VANILLA_MIXER: MixerOps =
 pub(super) const UNIT_MOVING: u32 = 0xf8;
 pub(super) const UNIT_STOPPED: u32 = 0xf9;
 pub(super) const UNIT_FLAG_D7: u32 = 0xd7;
-pub(super) const UNIT_FLAG_20C: u32 = 0x20c;
-pub(super) const UNIT_FINISHED: u32 = 0x20d;
-pub(super) const UNIT_COG_INVALID: u32 = 0x20e;
-pub(super) const UNIT_COG_GOAL: u32 = 0x15c;
-pub(super) const UNIT_STATE: u32 = 0x170;
+pub(super) const UNIT_FLAG_20C: u32 = crate::ztunit::unit_offsets::MOVING;
+pub(super) const UNIT_FINISHED: u32 = crate::ztunit::unit_offsets::FINISHED;
+pub(super) const UNIT_COG_INVALID: u32 = crate::ztunit::unit_offsets::COG_INVALID;
+pub(super) const UNIT_COG_GOAL: u32 = crate::ztunit::unit_offsets::COG_GOAL;
+pub(super) const UNIT_GOAL_ID: u32 = crate::ztunit::unit_offsets::GOAL_ID;
 pub(super) const UNIT_STATE_2: u32 = 0x1bc;
 pub(super) const UNIT_MIXER: u32 = 0x74;
 pub(super) const UNIT_MIXER_FLAG: u32 = 0xd4;
@@ -147,7 +147,7 @@ pub(super) unsafe fn finish_stopped(unit: u32, done: *const u8) {
 pub unsafe fn f_move(args: &FMoveArgs, ops: &FMoveOps) -> bool {
     let (unit, done) = (args.unit, args.done);
     let cog = unit + UNIT_COG_GOAL;
-    let state = get_from_memory::<u32>(unit + UNIT_STATE);
+    let state = get_from_memory::<u32>(unit + UNIT_GOAL_ID);
     let has_target = unsafe { vcall0(unit, ENTITY_VT_HAS_TARGET) } as u8 != 0;
     if state == 1 {
         unsafe { vcall1(unit, ENTITY_VT_PREPARE, args.first_param) };

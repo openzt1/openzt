@@ -486,15 +486,15 @@ const _: () = {
 mod lifecycle {
     /// Bytes `clearGoal` zeroes.
     pub const CLEAR_BYTES: [u32; 6] = [super::animal_offsets::DRINKING, super::animal_offsets::SEEKING_KEEPER_FOOD, super::animal_offsets::UNKNOWN_3A0, super::animal_offsets::WANTS_WATER, super::animal_offsets::CHASING, super::animal_offsets::CAUGHT];
-    pub const UNIT_FLAG_24C: u32 = 0x24c;
-    pub const UNIT_WORD_22C: u32 = 0x22c;
+    pub const UNIT_FLAG_24C: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
+    pub const UNIT_WORD_22C: u32 = crate::ztunit::unit_offsets::PREDATOR;
     /// Byte compared with `ZTWorldMgr::getNeedIndex`.
-    pub const UNIT_NEED_BYTE: u32 = 0x24e;
-    pub const UNIT_REST_TILE: u32 = 0x244;
-    pub const UNIT_REST_POS: u32 = 0x214;
+    pub const UNIT_NEED_BYTE: u32 = crate::ztunit::unit_offsets::NEED_INDEX;
+    pub const UNIT_REST_TILE: u32 = crate::ztunit::unit_offsets::BUILDING_TILE;
+    pub const UNIT_REST_POS: u32 = crate::ztunit::unit_offsets::BUILDING_OFFSET;
     /// Begin and end pointers of the vector at `+0x260`.
-    pub const VEC_BEGIN: u32 = 0x260;
-    pub const VEC_END: u32 = 0x264;
+    pub const VEC_BEGIN: u32 = crate::ztanimal::animal_offsets::FACES;
+    pub const VEC_END: u32 = crate::ztanimal::animal_offsets::FACES + 4;
     /// The block at `+0x8c` that `setEgg` resets (`0x41bf8f`, `deque<..>::clear_0x41bf8f`).
     pub const BLOCK_8C: u32 = 0x8c;
     pub const SLOT_CLEAR_GOAL: u32 = 0x174;
@@ -736,8 +736,8 @@ mod pipeline {
     pub const HABITAT_SLOT_IS_TANK: u32 = 0x20;
     pub const HABITAT_SLOT_TYPE_OK: u32 = 0x28;
     pub const HABITAT_FIELD_4: u32 = 0x4;
-    pub const HABITAT_FIELD_188: u32 = 0x188;
-    pub const HABITAT_FIELD_1A8: u32 = 0x1a8;
+    pub const HABITAT_FIELD_188: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
+    pub const HABITAT_FIELD_1A8: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_PURITY;
     /// Type fields for the habitat rating bands (`doHabitatCheck`).
     pub const TYPE_RATING_MIN: u32 = 0x2bc;
     pub const TYPE_RATING_DISLIKE_FACTOR: u32 = 0x310;
@@ -761,8 +761,8 @@ mod pipeline {
 mod hunger {
     /// `DAT_0063940c`.
     pub const PERIOD: u32 = 0x0023_940c;
-    pub const UNIT_BYTES_MESSAGE_GATE: [u32; 2] = [0x24f, 0x250];
-    pub const GOAL: u32 = 0x170;
+    pub const UNIT_BYTES_MESSAGE_GATE: [u32; 2] = [crate::ztunit::unit_offsets::DUE_AT_SHOW, crate::ztunit::unit_offsets::DUE_BACK_FROM_SHOW];
+    pub const GOAL: u32 = crate::ztunit::unit_offsets::GOAL_ID;
     pub const GOALS_NO_EAT: [i32; 2] = [0x72, 0x73];
     pub const GOALS_SHOW: [i32; 2] = [0x85, 0x86];
     pub const MESSAGE_HUNGRY: u32 = 0x272e;
@@ -778,11 +778,11 @@ mod hunger {
 /// Fields `updateStatusVariables` folds. Each need is `(value, pending, type max, type min)`.
 mod status {
     /// Happiness, hunger, the two unnamed needs (`+0x2c0`, `+0x2c8`) and health: value, pending delta, type max, type min.
-    pub const HAPPINESS: (u32, u32, u32, u32) = (0x2a8, 0x2ac, 0x230, 0x22c);
-    pub const HUNGER: (u32, u32, u32, u32) = (0x2b0, 0x2b4, 0x240, 0x244);
-    pub const NEED_C0: (u32, u32, u32, u32) = (0x2c0, 0x2c4, 0x248, 0x24c);
-    pub const NEED_C8: (u32, u32, u32, u32) = (0x2c8, 0x2cc, 0x250, 0x254);
-    pub const HEALTH: (u32, u32, u32, u32) = (0x2b8, 0x2bc, 0x234, 0x238);
+    pub const HAPPINESS: (u32, u32, u32, u32) = (crate::ztanimal::animal_offsets::HAPPINESS, crate::ztanimal::animal_offsets::HAPPINESS_PENDING, 0x230, 0x22c);
+    pub const HUNGER: (u32, u32, u32, u32) = (crate::ztanimal::animal_offsets::HUNGER, crate::ztanimal::animal_offsets::HUNGER_PENDING, 0x240, 0x244);
+    pub const NEED_C0: (u32, u32, u32, u32) = (crate::ztanimal::animal_offsets::TIREDNESS, crate::ztanimal::animal_offsets::TIREDNESS_PENDING, 0x248, 0x24c);
+    pub const NEED_C8: (u32, u32, u32, u32) = (crate::ztanimal::animal_offsets::DIRT_COUNTER, crate::ztanimal::animal_offsets::DIRT_PENDING, 0x250, 0x254);
+    pub const HEALTH: (u32, u32, u32, u32) = (crate::ztanimal::animal_offsets::HEALTH, crate::ztanimal::animal_offsets::HEALTH_PENDING, 0x234, 0x238);
     /// Byte set while happiness is strictly below `-0x50` (`ANGRY`).
     pub const ANGRY_HAPPINESS: i32 = -0x50;
 }
@@ -793,7 +793,7 @@ mod bored {
     pub const PERIOD: u32 = 0x0023_9414;
     pub const BIT_BORED: u32 = 0x40;
     pub const TYPE_SLEEP_AT: u32 = 0x324;
-    pub const BYTE_FLEEING: u32 = 0x24c;
+    pub const BYTE_FLEEING: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
     pub const GOAL_CHASE_PLAYMATE: i32 = 0x74;
     pub const GOAL_PLAYMATE: i32 = 0x75;
     pub const SLOT_CLEAR_GOAL: u32 = 0x174;
@@ -855,8 +855,8 @@ mod water {
 /// Fields `update` and `updatePosition` touch.
 mod tick {
     /// Begin and end of the vector at `+0x260`: 8-byte `(id, age)` entries.
-    pub const ENTRIES_BEGIN: u32 = 0x260;
-    pub const ENTRIES_END: u32 = 0x264;
+    pub const ENTRIES_BEGIN: u32 = crate::ztanimal::animal_offsets::FACES;
+    pub const ENTRIES_END: u32 = crate::ztanimal::animal_offsets::FACES + 4;
     pub const ENTRY_SIZE: u32 = 8;
     /// An entry whose age reaches this is dropped.
     pub const ENTRY_MAX_AGE: i32 = 0x4e2;
@@ -907,16 +907,16 @@ mod building_use {
     /// Type field: percent chance per firing that the animal looks for a building.
     pub const TYPE_CHANCE: u32 = 0x37c;
     /// The unit's destination position (`+0x214`, three `i32`s) and the need word `isNeedOrFunSatisfier` takes (`+0x244`).
-    pub const UNIT_POSITION: u32 = 0x214;
-    pub const UNIT_NEED_WORD: u32 = 0x244;
+    pub const UNIT_POSITION: u32 = crate::ztunit::unit_offsets::BUILDING_OFFSET;
+    pub const UNIT_NEED_WORD: u32 = crate::ztunit::unit_offsets::BUILDING_TILE;
     /// Byte the found building's need index is stored in.
-    pub const UNIT_NEED_BYTE: u32 = 0x24e;
+    pub const UNIT_NEED_BYTE: u32 = crate::ztunit::unit_offsets::NEED_INDEX;
     pub const NEED_NONE: u8 = 0xff;
     pub const SEARCH_RADIUS: i32 = 0xb504;
     pub const SEARCH_FLAG: i32 = -1;
     pub const SLOT_SET_TARGET: u32 = 0x2e4;
     /// Building position words: x (`+0x114`), y (`+0x118`), z (`+0x11c`).
-    pub const BUILDING_X: u32 = 0x114;
+    pub const BUILDING_X: u32 = crate::bfentity::POSITION;
     pub const BUILDING_Y: u32 = 0x118;
     pub const BUILDING_Z: u32 = 0x11c;
 }
@@ -925,8 +925,8 @@ mod building_use {
 mod escaped {
     /// `DAT_006393e0`.
     pub const PERIOD: u32 = 0x0023_93e0;
-    pub const UNIT_WORD_22C: u32 = 0x22c;
-    pub const BYTE_FLEEING: u32 = 0x24c;
+    pub const UNIT_WORD_22C: u32 = crate::ztunit::unit_offsets::PREDATOR;
+    pub const BYTE_FLEEING: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
     pub const GOAL_CHASE_PLAYMATE: i32 = 0x74;
     pub const GOAL_PLAYMATE: i32 = 0x75;
     /// Type fields: rampage happiness ceiling (`+0x3f4`), start chance (`+0x3f8`), minimum (`+0x3fc`) and maximum
@@ -1039,7 +1039,7 @@ mod presentation {
     pub const TYPE_BOX_IDLE_SYMBOL: u32 = 0xd4;
     pub const TYPE_NAME: u32 = 0x14;
     pub const MOVE_ANIM_GATE: u32 = 0xbc;
-    pub const NAME_BEGIN: u32 = 0x108;
+    pub const NAME_BEGIN: u32 = crate::bfentity::NAME;
     pub const NAME_END: u32 = 0x10c;
 }
 
@@ -2016,7 +2016,7 @@ impl ZTAnimal {
         if [strings_rva::SICK, strings_rva::SLEEP, strings_rva::EAT, strings_rva::TEST_FENCE].into_iter().any(|rva| self.behaviour_is(rva)) {
             return true;
         }
-        const BUSY_FLAGS: [u32; 7] = [0x39f, 0x3a0, 0x3a1, 0x3a5, 0x3a6, 0x3b1, 0x3a2];
+        const BUSY_FLAGS: [u32; 7] = [animal_offsets::SEEKING_KEEPER_FOOD, animal_offsets::UNKNOWN_3A0, animal_offsets::WANTS_WATER, animal_offsets::CAUGHT, animal_offsets::DYING, animal_offsets::TARGETING_BUILDING, animal_offsets::DRINKING];
         BUSY_FLAGS.into_iter().any(|offset| self.flag(offset)) || matches!(goal, 0x7a | 0x72 | 0x73 | 0x7c | 0x85 | 0x86)
     }
 
@@ -2338,7 +2338,7 @@ impl ZTAnimal {
             read!(offset, 1);
         }
         if version < 0x10 {
-            read!(0x13c, 1);
+            read!(crate::bfentity::REMOVED, 1);
         }
         read!(animal_offsets::UNUSED_3AB, 1);
         read!(animal_offsets::KEEPER_COUNT, 4);
@@ -3329,7 +3329,7 @@ mod behaviour_checks {
     pub const TYPE_ZAP_CHANCE: u32 = 0x3e0;
     pub const TYPE_ZAP_HAPPINESS: u32 = 0x270;
     pub const TEST_FENCE_SET: &[u8] = b"bTestFence";
-    pub const POSITION: u32 = 0x114;
+    pub const POSITION: u32 = crate::bfentity::POSITION;
     pub const NO_DIRECTION: u32 = 0xffff_ffff;
 }
 
@@ -3443,10 +3443,10 @@ mod boxed_check {
     pub const SLOT_ADD_TO_MAP: u32 = 0x74;
     /// The habitat byte that blocks releasing the animal; the tank's byte and water level.
     pub const HABITAT_BLOCK: u32 = 0x2c;
-    pub const TANK_FILLED_BYTE: u32 = 0x198;
-    pub const TANK_WATER_LEVEL: u32 = 0x188;
-    pub const BYTE_ON_MAP: u32 = 0x211;
-    pub const POSITION: u32 = 0x114;
+    pub const TANK_FILLED_BYTE: u32 = crate::zthabitat::tank_exhibit::tank_offsets::FILLED;
+    pub const TANK_WATER_LEVEL: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
+    pub const BYTE_ON_MAP: u32 = crate::bfunit::bfunit_offsets::PLACED_AS_ENTITY;
+    pub const POSITION: u32 = crate::bfentity::POSITION;
     /// The map inside the world manager.
     pub const WORLD_MAP: u32 = 8;
     pub const RATTLE_SET: &[u8] = b"bRattle";
@@ -3612,10 +3612,10 @@ impl ZTAnimal {
 
 /// Offsets of `doAmbientAnims`.
 mod ambient {
-    pub const BYTE_FLEEING: u32 = 0x24c;
+    pub const BYTE_FLEEING: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
     pub const BYTE_NO_ESCAPE_SET: u32 = 0x20c;
     pub const BYTE_HAS_PENDING_SET: u32 = 0x6d;
-    pub const GOAL: u32 = 0x170;
+    pub const GOAL: u32 = crate::ztunit::unit_offsets::GOAL_ID;
     pub const GOALS_CHASE: [i32; 2] = [0x74, 0x75];
     pub const TYPE_SLEEP_AT: u32 = 0x324;
     pub const SLOT_SHOW_ACTIVE: u32 = 0x230;
@@ -4627,8 +4627,8 @@ mod feeding {
     pub const HABITAT_DIRTY_BYTE: u32 = 0x2d;
     pub const HABITAT_ANIMAL_COUNT: u32 = 0xf0;
     /// Words `doFoodTrick` writes.
-    pub const TRICK_WORD_A: u32 = 0x252;
-    pub const TRICK_WORD_B: u32 = 0x254;
+    pub const TRICK_WORD_A: u32 = crate::ztunit::unit_offsets::TRICK_TYPE;
+    pub const TRICK_WORD_B: u32 = crate::ztunit::unit_offsets::SHOW_INFO_ID;
     /// Slot `doFoodTrick` calls with `(0x7d, 0)`.
     pub const SLOT_SET_GOAL: u32 = 0x1d8;
     pub const GOAL_FOOD_TRICK: u32 = 0x7d;
@@ -4797,18 +4797,18 @@ mod handling {
     pub const SLOT_GET_PREY: u32 = 0x25c;
     pub const SLOT_SET_VISIBLE: u32 = 0xcc;
     pub const SLOT_STOP_EVERYTHING: u32 = 0x198;
-    pub const PREY_GOAL_WORD: u32 = 0x22c;
-    pub const CHASE_BYTES: [u32; 2] = [0x3a5, 0x3a4];
+    pub const PREY_GOAL_WORD: u32 = crate::ztunit::unit_offsets::PREDATOR;
+    pub const CHASE_BYTES: [u32; 2] = [super::animal_offsets::CAUGHT, super::animal_offsets::CHASING];
     pub const VISIBLE_BYTE: u32 = 0x20d;
     /// Slots and bytes `box`/`unbox` use.
     pub const SLOT_SET_MAP_ENTRY: u32 = 0x78;
     pub const SLOT_REFRESH_A: u32 = 0xe0;
     pub const SLOT_REFRESH_B: u32 = 0x74;
     pub const SLOT_AFTER_BOX: u32 = 0x254;
-    pub const UNBOX_BYTE: u32 = 0x211;
+    pub const UNBOX_BYTE: u32 = crate::bfunit::bfunit_offsets::PLACED_AS_ENTITY;
     /// Begin and end of the 8-byte `(id, age)` vector `box` empties.
-    pub const VEC_BEGIN: u32 = 0x260;
-    pub const VEC_END: u32 = 0x264;
+    pub const VEC_BEGIN: u32 = crate::ztanimal::animal_offsets::FACES;
+    pub const VEC_END: u32 = crate::ztanimal::animal_offsets::FACES + 4;
     /// Tile fields `changeToDirt` reads, the terrain info array in the terrain manager and the dirt entry's index.
     pub const TILE_X: u32 = 0x34;
     pub const TILE_Y: u32 = 0x38;
@@ -5279,7 +5279,7 @@ mod birth {
     pub const TILE_GRID_POS: u32 = 0x34;
     pub const EXTENT: [i32; 3] = [0x20, 0x20, 0];
     /// The baby records its parent: the parent's id (`+0x124`) at `+0x2f0` and the parent's mate id (`+0x2e8`) at `+0x2ec`.
-    pub const PARENT_ID: u32 = 0x124;
+    pub const PARENT_ID: u32 = crate::bfentity::ID;
 }
 
 /// Fields `fEat`, `hatchEgg` and `finishHatch` touch.
@@ -5310,7 +5310,7 @@ mod alerts {
     pub const MESSAGE_PRIORITY: i32 = 2;
     /// Type byte (`+0x3d5`) that lets an animal eat a guest; the unit's `+0x108` is its name word.
     pub const TYPE_EATS_GUESTS: u32 = 0x3d5;
-    pub const NAME_WORD: u32 = 0x108;
+    pub const NAME_WORD: u32 = crate::bfentity::NAME;
     /// The unit's slot `+0xcc` (called with 0) before it is removed.
     pub const SLOT_BEFORE_REMOVE: u32 = 0xcc;
     /// `DAT_0063b94e` (two `u16`s), the second `u16` of `DAT_0063b942` and the animation path literal, as RVAs. The dialog
@@ -5336,7 +5336,7 @@ mod dirt {
     /// answers whether it is a tank, and `+0x1a8` is its water purity.
     pub const SLOT_HABITAT: u32 = 0x24c;
     pub const SLOT_IS_TANK: u32 = 0x20;
-    pub const TANK_PURITY: u32 = 0x1a8;
+    pub const TANK_PURITY: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_PURITY;
     /// Animal type fields: purity cost (`+0x448`) and the three dirt-kind bytes.
     pub const TYPE_PURITY_COST: u32 = 0x448;
     pub const TYPE_DINO_DIRT: u32 = 0x3cf;
@@ -5352,8 +5352,8 @@ mod dirt {
 /// Fields `addFace` and `checkPrey` touch.
 mod faces_prey {
     /// The `(face byte, age word)` vector: begin, end and capacity pointers.
-    pub const VEC_BEGIN: u32 = 0x260;
-    pub const VEC_END: u32 = 0x264;
+    pub const VEC_BEGIN: u32 = crate::ztanimal::animal_offsets::FACES;
+    pub const VEC_END: u32 = crate::ztanimal::animal_offsets::FACES + 4;
     pub const VEC_CAP: u32 = 0x268;
     pub const ENTRY_SIZE: u32 = 8;
     /// `CAST_ZTGuest` and `CAST_ZTStaff` as RVAs.
@@ -5367,7 +5367,7 @@ mod faces_prey {
     pub const TYPE_PREY_GATE: u32 = 0x3d4;
     pub const HABITAT_FLAG: u32 = 0x2c;
     /// Entity id word.
-    pub const ENTITY_ID: u32 = 0x124;
+    pub const ENTITY_ID: u32 = crate::bfentity::ID;
 }
 
 impl ZTAnimal {
@@ -5496,7 +5496,7 @@ impl ZTAnimal {
     /// Whether the animal's own text (`+0x26c`..`+0x270`) is exactly `"Female"`.
     fn gender_text_is_female(self) -> bool {
         let begin: u32 = self.read(animal_offsets::GENDER_TEXT);
-        let end: u32 = self.read(0x270);
+        let end: u32 = self.read(animal_offsets::GENDER_TEXT + 4);
         end.wrapping_sub(begin) as usize == mating::FEMALE.len() && mating::FEMALE.iter().enumerate().all(|(i, &byte)| get_from_memory::<u8>(begin + i as u32) == byte)
     }
 
@@ -5589,10 +5589,10 @@ mod movement {
     pub const MAX_COST_RVA: u32 = 0x0023_5494;
     /// Unit fields: the goal id (`BFCogGoal` at `+0x15c`, its id word at `+0x170`), the goal's target id, and the
     /// signed counter `getTerrainCost` compares with `4`.
-    pub const UNIT_GOAL_ID: u32 = 0x170;
-    pub const UNIT_GOAL_TARGET: u32 = 0x178;
+    pub const UNIT_GOAL_ID: u32 = crate::ztunit::unit_offsets::GOAL_ID;
+    pub const UNIT_GOAL_TARGET: u32 = crate::ztunit::unit_offsets::TARGET_UNIT_ID;
     pub const UNIT_PATH_COUNTER: u32 = 0x150;
-    pub const UNIT_GOAL_BLOCK: u32 = 0x15c;
+    pub const UNIT_GOAL_BLOCK: u32 = crate::ztunit::unit_offsets::COG_GOAL;
     /// Goal ids: a show goal (`0x85`/`0x86`), the chase-a-target goal and the goal `targetBuilding` sets.
     pub const GOAL_SHOW: [i32; 2] = [0x85, 0x86];
     pub const GOAL_FOLLOW: i32 = 0x74;
@@ -5650,9 +5650,9 @@ mod movement {
     pub const ESCAPE_ENTRY_SIZE: u32 = 0x10;
     /// `getFeedingPath`: the unit's walk-mode word (`+0x1bc`, `3` is passed to `BFMap::validate`), its path list (`+0x154`) and the
     /// virtual (`+0x180`) that asks for a trailing step.
-    pub const UNIT_WALK_MODE: u32 = 0x1bc;
+    pub const UNIT_WALK_MODE: u32 = crate::ztunit::unit_offsets::MOVE_MODE;
     pub const WALK_MODE_FLAG: i32 = 3;
-    pub const UNIT_PATH_LIST: u32 = 0x154;
+    pub const UNIT_PATH_LIST: u32 = crate::ztunit::unit_offsets::PATH_LIST;
     pub const SLOT_FEEDING_TAIL: u32 = 0x180;
     pub const SHORTCUT_PERCENT: i32 = 0x32;
     pub const POSITION_BYTES: u32 = 12;
@@ -5680,7 +5680,7 @@ mod escape_eval {
     pub const SLOT_DIAGONAL_OK: u32 = 0x1ac;
     pub const SLOT_SET_GRID_DEST: u32 = 0x1a0;
     pub const SLOT_HABITAT_ROAMER: u32 = 0x20;
-    pub const HABITAT_WATER_LEVEL: u32 = 0x188;
+    pub const HABITAT_WATER_LEVEL: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
     pub const TILE_TANK_FLAG: u8 = 0x20;
     pub const REC_STEP_IS_DESTINATION: u32 = 0x2;
 }
@@ -6659,17 +6659,17 @@ mod goal_flow {
     /// Unit fields: the pool list of goals (`+0x154`, a head pointer whose nodes start `{next, prev, ..}`), the walk target
     /// (three words), the predator/target id (`+0x22c`) and the prey id (`+0x2e4`).
     pub const GOAL_LIST: u32 = 0x154;
-    pub const WALK_TARGET: u32 = 0x1dc;
-    pub const THREAT_ID: u32 = 0x22c;
-    pub const GATE_WORD: u32 = 0x138;
+    pub const WALK_TARGET: u32 = crate::bfunit::bfunit_offsets::DESTINATION;
+    pub const THREAT_ID: u32 = crate::ztunit::unit_offsets::PREDATOR;
+    pub const GATE_WORD: u32 = crate::bfentity::AI_CLOCK_STAMP;
     /// A goal-list node's size class: vanilla pushes freed nodes onto `DAT_00638008`, bucket `(size - 1) >> 3 == 2`, so
     /// the nodes are 17-24 bytes; `24` frees into that same bucket.
     pub const GOAL_NODE_SIZE: u32 = 24;
     /// Unit and animal bytes `updateGoals` tests.
-    pub const BYTE_FLEEING: u32 = 0x24c;
-    pub const BYTE_24F: u32 = 0x24f;
-    pub const BYTE_250: u32 = 0x250;
-    pub const BYTE_25C: u32 = 0x25c;
+    pub const BYTE_FLEEING: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
+    pub const BYTE_24F: u32 = crate::ztunit::unit_offsets::DUE_AT_SHOW;
+    pub const BYTE_250: u32 = crate::ztunit::unit_offsets::DUE_BACK_FROM_SHOW;
+    pub const BYTE_25C: u32 = crate::ztunit::unit_offsets::BUSY;
     /// Word at `+0x1a8` of a unit using a building (`isUsingBuilding`).
     pub const BUILDING_WORD: u32 = 0x1a8;
     /// The cog goal's byte at `+0x4c`.
@@ -6697,8 +6697,8 @@ mod goal_flow {
     /// Escape record byte `+2`: with `+1` set it keeps firing the transition handler on the destination tile.
     pub const REC_STEP_IS_DESTINATION: u32 = 0x2;
     /// The animal's name word, the habitat's name word, the "left habitat" message id and its priority.
-    pub const ANIMAL_NAME_WORD: u32 = 0x108;
-    pub const HABITAT_NAME_WORD: u32 = 0x154;
+    pub const ANIMAL_NAME_WORD: u32 = crate::bfentity::NAME;
+    pub const HABITAT_NAME_WORD: u32 = crate::zthabitat::habitat::habitat_offsets::NAME;
     pub const LEFT_HABITAT_MESSAGE: u32 = 0x2846;
     pub const MESSAGE_PRIORITY: i32 = 2;
     /// `GLOBAL_BFUIMgr` (the object itself) and `BFApp::buildString` (`cdecl`, varargs).
@@ -7073,7 +7073,7 @@ mod drop_visible {
     /// The unit's own slot invoked once the unit is found (`+0x2c4`, no arguments).
     pub const UNIT_SLOT_RELEASE: u32 = 0x2c4;
     /// The entity's visible byte.
-    pub const VISIBLE: u32 = 0x13f;
+    pub const VISIBLE: u32 = crate::bfentity::VISIBLE;
 }
 
 impl ZTAnimal {

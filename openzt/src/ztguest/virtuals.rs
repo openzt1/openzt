@@ -37,10 +37,10 @@ use crate::{
 const ENTITY_TYPE: u32 = 0x128;
 const SCREEN_POSITION: u32 = 0xb4;
 const DRAWN: u32 = 0x13e;
-const GOAL: u32 = 0x170;
+const GOAL: u32 = crate::ztunit::unit_offsets::GOAL_ID;
 /// The position within the target tile, and that tile.
-const TARGET_SUBPOSITION: u32 = 0x214;
-const TARGET_TILE: u32 = 0x244;
+const TARGET_SUBPOSITION: u32 = crate::ztunit::unit_offsets::BUILDING_OFFSET;
+const TARGET_TILE: u32 = crate::ztunit::unit_offsets::BUILDING_TILE;
 /// The goals a guest uses a building with.
 const BUILDING_GOALS: [u32; 3] = [0x68, 0x69, 0x6a];
 const TILE_QUADRANTS: u32 = 0x4;
@@ -181,7 +181,7 @@ pub(crate) unsafe fn draw_ai_info(this: u32, canvas: u32, x: i32, mut y: i32) {
         let buffer = module_address(TEXT_BUFFER_RVA);
         let field = |offset: u32| word(this + offset);
         unsafe {
-            crate::bfentity::draw::game_sprintf()(buffer, module_address(STATS_FORMAT_RVA), field(0x2a8), field(0x2b0), field(0x2b8), field(0x2c8), field(0x2c0), non_path);
+            crate::bfentity::draw::game_sprintf()(buffer, module_address(STATS_FORMAT_RVA), field(crate::ztguest::guest_offsets::HAPPINESS), field(crate::ztguest::guest_offsets::HUNGER), field(crate::ztguest::guest_offsets::THIRST), field(crate::ztguest::guest_offsets::BATHROOM), field(crate::ztguest::guest_offsets::ENERGY), non_path);
             draw_line(canvas, buffer, left, base.wrapping_sub(y));
         }
     }

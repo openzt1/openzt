@@ -673,27 +673,27 @@ pub(crate) fn describe_calculate_sums_fixture() -> String {
         if entity_type_matches(entity_ptr, raw_globals::GUEST_TYPE_CHECK_RVA) {
             guest_count += 1;
 
-            let hunger: i32 = get_from_memory(entity_ptr + 0x2b0);
+            let hunger: i32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::HUNGER);
             if hunger > need_threshold { guests_over_hunger += 1 } else { guests_under_hunger += 1 }
-            let thirst: i32 = get_from_memory(entity_ptr + 0x2b8);
+            let thirst: i32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::THIRST);
             if thirst > need_threshold { guests_over_thirst += 1 } else { guests_under_thirst += 1 }
-            let restroom: i32 = get_from_memory(entity_ptr + 0x2c8);
+            let restroom: i32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::BATHROOM);
             if restroom > need_threshold { guests_over_restroom += 1 } else { guests_under_restroom += 1 }
-            let tired: i32 = get_from_memory(entity_ptr + 0x2c0);
+            let tired: i32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::ENERGY);
             if tired > need_threshold { guests_over_tired += 1 } else { guests_under_tired += 1 }
 
-            let flag: u8 = get_from_memory(entity_ptr + 0x33c);
+            let flag: u8 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::WANTS_SOUVENIR);
             if flag != 0 {
                 guest_flag_0x33c_count += 1;
             }
-            let sub_object: u32 = get_from_memory(entity_ptr + 0x26c);
+            let sub_object: u32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::ITEMS);
             let sub_flag: i32 = get_from_memory(sub_object + 0x10);
             if sub_flag != 0 {
                 guest_subflag_0x26c_count += 1;
             }
         } else if entity_type_matches(entity_ptr, raw_globals::ANIMAL_TYPE_CHECK_RVA) {
             animal_count += 1;
-            let flag: u8 = get_from_memory(entity_ptr + 0x3a7);
+            let flag: u8 = get_from_memory(entity_ptr + crate::ztanimal::animal_offsets::SICK);
             if flag != 0 {
                 animal_flag_0x3a7_count += 1;
             }
@@ -835,25 +835,25 @@ pub(crate) fn fixup_calc_sums_fixture() -> String {
 
         if entity_type_matches(entity_ptr, raw_globals::GUEST_TYPE_CHECK_RVA) {
             let value = if guest_index.is_multiple_of(2) { above } else { below };
-            save_to_memory(entity_ptr + 0x2b0, value);
-            save_to_memory(entity_ptr + 0x2b8, value);
-            save_to_memory(entity_ptr + 0x2c8, value);
-            save_to_memory(entity_ptr + 0x2c0, value);
+            save_to_memory(entity_ptr + crate::ztguest::guest_offsets::HUNGER, value);
+            save_to_memory(entity_ptr + crate::ztguest::guest_offsets::THIRST, value);
+            save_to_memory(entity_ptr + crate::ztguest::guest_offsets::BATHROOM, value);
+            save_to_memory(entity_ptr + crate::ztguest::guest_offsets::ENERGY, value);
             guest_index += 1;
 
             if !guest_flag_0x33c_set {
-                save_to_memory(entity_ptr + 0x33c, 1u8);
+                save_to_memory(entity_ptr + crate::ztguest::guest_offsets::WANTS_SOUVENIR, 1u8);
                 guest_flag_0x33c_set = true;
             }
             if !guest_flag_0x26c_set {
-                let sub_object: u32 = get_from_memory(entity_ptr + 0x26c);
+                let sub_object: u32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::ITEMS);
                 if sub_object != 0 {
                     save_to_memory(sub_object + 0x10, 1i32);
                     guest_flag_0x26c_set = true;
                 }
             }
         } else if !animal_touched && entity_type_matches(entity_ptr, raw_globals::ANIMAL_TYPE_CHECK_RVA) {
-            save_to_memory(entity_ptr + 0x3a7, 1u8);
+            save_to_memory(entity_ptr + crate::ztanimal::animal_offsets::SICK, 1u8);
             animal_touched = true;
         }
     }
@@ -2278,40 +2278,40 @@ impl ZooStatus {
                 let slot = base_ptr + 0x600 + month_offset;
                 save_to_memory(slot, get_from_memory::<f32>(slot) + 1.0);
 
-                let hunger: i32 = get_from_memory(entity_ptr + 0x2b0);
+                let hunger: i32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::HUNGER);
                 if hunger > need_threshold {
                     write_live!(self, num_hungry_guests, self.num_hungry_guests + 1);
                 }
-                let thirst: i32 = get_from_memory(entity_ptr + 0x2b8);
+                let thirst: i32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::THIRST);
                 if thirst > need_threshold {
                     write_live!(self, num_thirst_guests, self.num_thirst_guests + 1);
                 }
-                let restroom: i32 = get_from_memory(entity_ptr + 0x2c8);
+                let restroom: i32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::BATHROOM);
                 if restroom > need_threshold {
                     write_live!(self, num_guests_restroom_need, self.num_guests_restroom_need + 1);
                 }
-                let tired: i32 = get_from_memory(entity_ptr + 0x2c0);
+                let tired: i32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::ENERGY);
                 if tired > need_threshold {
                     write_live!(self, num_tired_guests, self.num_tired_guests + 1);
                 }
 
-                let flag: u8 = get_from_memory(entity_ptr + 0x33c);
+                let flag: u8 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::WANTS_SOUVENIR);
                 if flag != 0 {
                     write_live!(self, guest_condition_counter_1, self.guest_condition_counter_1 + 1);
                 }
-                let sub_object: u32 = get_from_memory(entity_ptr + 0x26c);
+                let sub_object: u32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::ITEMS);
                 let sub_flag: i32 = get_from_memory(sub_object + 0x10);
                 if sub_flag != 0 {
                     write_live!(self, guest_condition_counter_2, self.guest_condition_counter_2 + 1);
                 }
 
-                let score: i32 = get_from_memory(entity_ptr + 0x2a8);
+                let score: i32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::HAPPINESS);
                 guest_score_sum += score;
             } else if entity_type_matches(entity_ptr, raw_globals::ANIMAL_TYPE_CHECK_RVA) {
                 write_live!(self, num_animals, self.num_animals + 1);
-                let score: i32 = get_from_memory(entity_ptr + 0x2a8);
+                let score: i32 = get_from_memory(entity_ptr + crate::ztguest::guest_offsets::HAPPINESS);
                 animal_score_sum += score;
-                let flag: u8 = get_from_memory(entity_ptr + 0x3a7);
+                let flag: u8 = get_from_memory(entity_ptr + crate::ztanimal::animal_offsets::SICK);
                 if flag != 0 {
                     write_live!(self, animal_condition_counter_1, self.animal_condition_counter_1 + 1);
                 }

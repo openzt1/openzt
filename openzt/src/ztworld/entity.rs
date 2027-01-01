@@ -114,14 +114,20 @@ impl fmt::Display for ZTEntity {
 #[repr(C)]
 pub struct BFEntity { // Full size is 0x154 bytes
     vtable: u32,
-    padding: [u8; 0x104],
+    padding: [u8; 0xf8],
+    /// `vector<u8>`: one palette index per replaceable colour set of the type.
+    #[getset(skip)]
+    colour_choices: [u32; 3],
     name: ZTBufferString,      // 0x108
     pos: IVec3,              // 0x114
     height_above_terrain: u32, // 0x120
     id: u32,                   // 0x124 - this entity's own numeric id, used by ZTThought to store thinker/object references (see ztthoughtmgr.rs)
     inner_class_ptr: u32,      // 0x128
     rotation: i32,             // 0x12c
-    padding_2: [u8; 0xc],      // ----- padding: 28 bytes
+    padding_2: [u8; 0x8],
+    /// The AI clock when the entity's class last started what it times.
+    #[getset(skip)]
+    ai_clock_stamp: u32,
     is_removed: u8,         // 0x13c // isRemoved
     unknown_flag2: u8,         // 0x13d // isRemovedUndo
     unknown_flag3: u8,         // 0x13e
@@ -140,6 +146,22 @@ pub struct BFEntity { // Full size is 0x154 bytes
 }
 
 const _: () = assert!(mem::size_of::<BFEntity>() == 0x154);
+
+/// Offsets of the [`BFEntity`] fields a save holds, and of its type pointer.
+pub(crate) mod entity_offsets {
+    use super::BFEntity;
+    use std::mem::offset_of;
+
+    pub const COLOUR_CHOICES: u32 = offset_of!(BFEntity, colour_choices) as u32;
+    pub const NAME: u32 = offset_of!(BFEntity, name) as u32;
+    pub const POSITION: u32 = offset_of!(BFEntity, pos) as u32;
+    pub const ID: u32 = offset_of!(BFEntity, id) as u32;
+    pub const ENTITY_TYPE: u32 = offset_of!(BFEntity, inner_class_ptr) as u32;
+    pub const ROTATION: u32 = offset_of!(BFEntity, rotation) as u32;
+    pub const AI_CLOCK_STAMP: u32 = offset_of!(BFEntity, ai_clock_stamp) as u32;
+    pub const REMOVED: u32 = offset_of!(BFEntity, is_removed) as u32;
+    pub const VISIBLE: u32 = offset_of!(BFEntity, visible) as u32;
+}
 
 impl fmt::Display for BFEntity {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {

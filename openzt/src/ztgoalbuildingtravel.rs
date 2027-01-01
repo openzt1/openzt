@@ -120,12 +120,12 @@ const RVA_TAG_ZTGUEST: u32 = 0x0023_8700;
 
 /// Entity / unit / animal / building / tile / manager field offsets.
 const ENTITY_TYPE: u32 = 0x128;
-const UNIT_TARGET_SUBPOS: u32 = 0x214;
-const UNIT_ENTRANCE_POS: u32 = 0x220;
-const UNIT_SHOW_TIMER: u32 = 0x230;
-const UNIT_TARGET_TILE: u32 = 0x244;
+const UNIT_TARGET_SUBPOS: u32 = crate::ztunit::unit_offsets::BUILDING_OFFSET;
+const UNIT_ENTRANCE_POS: u32 = crate::ztunit::unit_offsets::UNKNOWN_220;
+const UNIT_SHOW_TIMER: u32 = crate::ztunit::unit_offsets::NON_PATH_COST;
+const UNIT_TARGET_TILE: u32 = crate::ztunit::unit_offsets::BUILDING_TILE;
 
-const BUILDING_PRICE: u32 = 0x1ac;
+const BUILDING_PRICE: u32 = crate::ztbuilding::building_offsets::PRICE;
 
 const BTYPE_BASE_PRICE: u32 = 0x178;
 const BTYPE_HAS_MEMBERS: u32 = 0x19b;

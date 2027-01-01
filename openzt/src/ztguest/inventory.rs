@@ -61,7 +61,7 @@ const TYPE_HAPPINESS_TIMES: u32 = 0x2d0;
 const TYPE_ATTRACTIVENESS_TIMES: u32 = 0x2dc;
 const TYPE_HAPPY_LOW: u32 = 0x1ec;
 /// The entity's world position, three words.
-const WORLD_POSITION: u32 = 0x114;
+const WORLD_POSITION: u32 = crate::bfentity::POSITION;
 const TRASH_ITEM_ID: i32 = 0x18a6;
 const EVENT_TRASH_THROWN: u32 = 0x272f;
 /// The guest's `sendEvent` virtual, and the tag it reports its own events with.
@@ -74,8 +74,8 @@ const TILE_NO_LITTER_BIT: u8 = 0x20;
 /// The scenery's virtual rating of a guest type.
 const SCENERY_SLOT_GAWK_RATING: u32 = 0x11c;
 /// Position record words and the building grid pointer.
-const POSITION_RECORD: u32 = 0x214;
-const BUILDING_GRID: u32 = 0x244;
+const POSITION_RECORD: u32 = crate::ztunit::unit_offsets::BUILDING_OFFSET;
+const BUILDING_GRID: u32 = crate::ztunit::unit_offsets::BUILDING_TILE;
 const SCENERY_GRID: u32 = 0x234;
 const VENUE_SITE: u32 = 0x8c;
 const SITE_WORDS: u32 = 0x34;
@@ -92,8 +92,8 @@ const ITEM_SLOTS: [(u32, u32); 6] = [
 
 /// The item-name strings `addItem` files an item under, as RVAs, with the carried-item slot each fills.
 const ADD_ITEM_SLOTS: [(u32, u32); 5] = [(0x0023_c4e8, 0), (0x0023_c4c8, 1), (0x0023_b058, 2), (0x0023_c528, 3), (0x0023_c508, 4)];
-const NEED_INDEX: u32 = 0x24e;
-const NEED_INDEX_A: u32 = 0x24d;
+const NEED_INDEX: u32 = crate::ztunit::unit_offsets::NEED_INDEX;
+const NEED_INDEX_A: u32 = crate::ztunit::unit_offsets::BUILDING_SLOT;
 /// Item record fields `consumeItem` reads: the thought, the six mood words, and the remove/trash flags.
 const ITEM_THOUGHT: u32 = 0x20;
 const ITEM_MOOD_WORDS: u32 = 0x4;
@@ -138,10 +138,10 @@ impl ZTGuest {
             1 => add(crate::ztguest::guest_offsets::HAPPINESS_DELTA, word(1)),
             _ => {}
         }
-        add(0x2b4, word(2));
-        add(0x2bc, word(3));
-        add(0x2cc, word(4));
-        add(0x2c4, word(5));
+        add(crate::ztguest::guest_offsets::HUNGER_DELTA, word(2));
+        add(crate::ztguest::guest_offsets::THIRST_DELTA, word(3));
+        add(crate::ztguest::guest_offsets::BATHROOM_DELTA, word(4));
+        add(crate::ztguest::guest_offsets::ENERGY_DELTA, word(5));
         true
     }
 

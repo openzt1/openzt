@@ -81,9 +81,9 @@ const RVA_TAG_TANKWALL: u32 = 0x0023_8720;
 
 /// Entity / guest / guest-type / tile / fence / habitat / viewing-area / game-mgr offsets.
 const ENTITY_BS_NAME: u32 = 0x54;
-const ENTITY_POS: u32 = 0x114;
+const ENTITY_POS: u32 = crate::bfentity::POSITION;
 const ENTITY_TYPE: u32 = 0x128;
-const ENTITY_FACING_DIR: u32 = 0x12c;
+const ENTITY_FACING_DIR: u32 = crate::bfentity::ROTATION;
 
 
 const GUEST_TYPE_MIMIC_CHANCE: u32 = 0x2bc;

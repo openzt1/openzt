@@ -72,11 +72,11 @@ mod tile_fields {
 /// Guest fields.
 mod guest_fields {
     /// The need index the guest is walking towards.
-    pub const NEED_INDEX: u32 = 0x24e;
+    pub const NEED_INDEX: u32 = crate::ztunit::unit_offsets::NEED_INDEX;
     pub const HELD_TILE_ENTITY: u32 = 0x158;
-    pub const GOAL_ID: u32 = 0x170;
+    pub const GOAL_ID: u32 = crate::ztunit::unit_offsets::GOAL_ID;
     pub const WATER_FLAG: u32 = 0x210;
-    pub const DEFAULT_COST: u32 = 0x230;
+    pub const DEFAULT_COST: u32 = crate::ztunit::unit_offsets::NON_PATH_COST;
     pub const TILE_FILTER_MODE: u32 = 0x1bc;
 }
 

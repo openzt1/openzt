@@ -25,9 +25,9 @@ const TYPE_VTABLE_IS_WALKABLE_BY: u32 = 0x40;
 
 const DRAW_DITHERED_COLOR: u32 = 0x134;
 const SELECTED: u32 = 0x141;
-const REMOVED: u32 = 0x13c;
+const REMOVED: u32 = crate::bfentity::REMOVED;
 const REMOVED_UNDO: u32 = 0x13d;
-const VISIBLE: u32 = 0x13f;
+const VISIBLE: u32 = crate::bfentity::VISIBLE;
 const SNAP_TO_GROUND: u32 = 0x140;
 const DRAW_DITHERED: u32 = 0x144;
 const STOP_AT_END: u32 = 0x146;

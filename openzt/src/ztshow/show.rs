@@ -403,7 +403,7 @@ pub fn start(this: u32) -> u32 {
         if !eligible {
             remove_unit(show_info, unit_type_for_list, unit_id);
         } else {
-            let assigned_show_id = get_from_memory::<u16>(unit_ptr + 0x254);
+            let assigned_show_id = get_from_memory::<u16>(unit_ptr + crate::ztunit::unit_offsets::SHOW_INFO_ID);
             let owning_show_info = unsafe { GET_SHOW_INFO.hooked()(globals().ztshowmgr_ptr() as *const u32, assigned_show_id) };
             let needs_state = (!owning_show_info.is_null() && unsafe { IS_STARTED.hooked()(owning_show_info) } == 0)
                 || !unsafe { call_entity_vtable_noargs(unit_ptr, 0x22c) };
@@ -413,7 +413,7 @@ pub fn start(this: u32) -> u32 {
                 if result != 0 {
                     return result;
                 }
-                save_to_memory(unit_ptr + 0x254, show_id);
+                save_to_memory(unit_ptr + crate::ztunit::unit_offsets::SHOW_INFO_ID, show_id);
             }
         }
         node = next_node;

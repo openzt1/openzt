@@ -38,7 +38,7 @@ const UNIT_MAP_OFFSET: u32 = 0x8c;
 const ENTITY_TYPE_ARRAY_OFFSET: u32 = 0x98;
 
 /// Offset of `BFEntity::id` (`i32`).
-const BFENTITY_ID_OFFSET: u32 = 0x124;
+const BFENTITY_ID_OFFSET: u32 = crate::bfentity::ID;
 
 /// Offset of `BFEntityType`'s default subtype `std::string` (passed as `param_4` by `getDefaultType`).
 const BFENTITYTYPE_DEFAULT_SUBTYPE_OFFSET: u32 = 0x10;

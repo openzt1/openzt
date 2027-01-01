@@ -108,8 +108,8 @@ const TILE_NO_WALK_FLAG_20: u8 = 0x20;
 const TILE_WATER_BITS_3: u8 = 0x3;
 
 /// Tank fields: `water_level` and the water purity `CleaningTank` compares to the keeper type's threshold.
-const TANK_WATER_LEVEL_188: u32 = 0x188;
-const TANK_WATER_PURITY_1A8: u32 = 0x1a8;
+const TANK_WATER_LEVEL_188: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
+const TANK_WATER_PURITY_1A8: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_PURITY;
 
 /// `ZTKeeperType` fields: percentage of purity a cleaning pass restores and the purity at which cleaning stops.
 const KEEPER_TYPE_CLEAN_TANK_PCT_204: u32 = 0x204;
@@ -117,7 +117,7 @@ const KEEPER_TYPE_CLEAN_TANK_THRESHOLD_208: u32 = 0x208;
 
 /// `BFUnit` fields: the vertical direction (`slot_0x138` re-reads the move animation when it changes) and the
 /// tank-animation selector (`3` surface, `4` submerged).
-const UNIT_VERTICAL_DIRECTION_208: u32 = 0x208;
+const UNIT_VERTICAL_DIRECTION_208: u32 = crate::ztunit::unit_offsets::VERTICAL_DIRECTION;
 const UNIT_TANK_SELECTOR_258: u32 = 0x258;
 
 /// Unit vtable slots.

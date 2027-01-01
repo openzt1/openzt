@@ -102,9 +102,9 @@ const TILE_X_34: u32 = 0x34;
 const TILE_Y_38: u32 = 0x38;
 
 const ENTITY_BS_NAME_54: u32 = 0x54;
-const ENTITY_POS_X_114: u32 = 0x114;
+const ENTITY_POS_X_114: u32 = crate::bfentity::POSITION;
 const ENTITY_TYPE_128: u32 = 0x128;
-const BUILDING_TRASH_19C: u32 = 0x19c;
+const BUILDING_TRASH_19C: u32 = crate::ztbuilding::building_offsets::TYPE_STATE;
 
 const MAINT_TARGET_TILE_234: u32 = 0x234;
 const TASK_ASSIGNED_UNIT_8: u32 = 0x8;

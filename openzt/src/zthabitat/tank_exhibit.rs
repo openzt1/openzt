@@ -99,6 +99,18 @@ pub struct ZTTankExhibit {
     pub _live: LiveMemory, // trailing ZST - see LiveMemory's own docs; required by this struct's real methods reading live game memory through &self (is_right_salinity, update).
 }
 
+/// Offsets of [`ZTTankExhibit`] fields that other modules read.
+pub(crate) mod tank_offsets {
+    use super::ZTTankExhibit;
+    use std::mem::offset_of;
+
+    pub const WATER_LEVEL: u32 = offset_of!(ZTTankExhibit, water_level) as u32;
+    pub const CURRENT_WATER_TYPE: u32 = offset_of!(ZTTankExhibit, current_water_type) as u32;
+    pub const PENDING_WATER_TYPE: u32 = offset_of!(ZTTankExhibit, pending_water_type) as u32;
+    pub const FILLED: u32 = offset_of!(ZTTankExhibit, is_filled) as u32;
+    pub const WATER_PURITY: u32 = offset_of!(ZTTankExhibit, water_purity) as u32;
+}
+
 const _: () = assert!(std::mem::size_of::<ZTTankExhibit>() == 0x1e8);
 const _: () = assert!(std::mem::offset_of!(ZTTankExhibit, tank_height) == 0x184);
 const TANK_HEIGHT_OFFSET: u32 = 0x184;
@@ -345,9 +357,9 @@ const ENTITY_TYPE_DRAIN_BLOCKER_VTABLE_OFFSET: u32 = 0xc8;
 /// `BFEntity` fields and vtable slots the sparkle/ripple code touches: the entity id (`+0x124`), rotation
 /// (`+0x12c`), world position (`+0x114`), the `GXMixer` (`+0x74`), and slots `setIsRemoved(bool, bool)`
 /// (`+0xa8`), destroy (`+0xcc`) and `validatePosition(bool)` (`+0x84`).
-const ENTITY_ID_OFFSET: u32 = 0x124;
-const ENTITY_ROTATION_OFFSET: u32 = 0x12c;
-const ENTITY_WORLD_POS_OFFSET: u32 = 0x114;
+const ENTITY_ID_OFFSET: u32 = crate::bfentity::ID;
+const ENTITY_ROTATION_OFFSET: u32 = crate::bfentity::ROTATION;
+const ENTITY_WORLD_POS_OFFSET: u32 = crate::bfentity::POSITION;
 const ENTITY_MIXER_OFFSET: u32 = 0x74;
 const ENTITY_SET_IS_REMOVED_VTABLE_OFFSET: u32 = 0xa8;
 const ENTITY_DESTROY_VTABLE_OFFSET: u32 = 0xcc;

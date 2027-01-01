@@ -86,9 +86,9 @@ pub unsafe fn f_keeper_routine(unit: u32, done: *const bool) -> bool {
 
 /// `ZTUnit` field `fShowPredator` clears and `fCaughtPrey` stores the hunter's id into on the prey.
 pub(super) const UNIT_SHOW_PREDATOR_FLAG_OFFSET: u32 = 0x20d;
-pub(super) const UNIT_PREY_HUNTER_FIELD_OFFSET: u32 = 0x22c;
+pub(super) const UNIT_PREY_HUNTER_FIELD_OFFSET: u32 = crate::ztunit::unit_offsets::PREDATOR;
 /// Entity field read by `fCaughtPrey` and stored into the prey's [`UNIT_PREY_HUNTER_FIELD_OFFSET`].
-pub(super) const ENTITY_ID_OFFSET: u32 = 0x124;
+pub(super) const ENTITY_ID_OFFSET: u32 = crate::bfentity::ID;
 /// Entity vtable slots: refresh after the predator/prey change (`+0x254`), find a fallback prey (`+0x25c`),
 /// the fallback when there is none (`+0x258`), the unit's habitat (`+0x24c`), exit building (`+0x2ac`).
 pub(super) const ENTITY_VTABLE_REFRESH: u32 = 0x254;

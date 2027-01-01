@@ -41,7 +41,7 @@ const ENTITY_ARRAY_OFFSET: u32 = 0x80;
 const UNIT_MAP_OFFSET: u32 = 0x8c;
 
 /// `BFEntity` field offsets.
-const BFENTITY_ID_OFFSET: u32 = 0x124;
+const BFENTITY_ID_OFFSET: u32 = crate::bfentity::ID;
 const BFENTITY_TYPE_OFFSET: u32 = 0x128;
 
 /// `BFEntity` vtable offsets.

@@ -156,15 +156,15 @@ const TYPE_VTABLE_CREATE_ENTITY: u32 = 0x24;
 
 /// `BFEntity` fields: the screen position (three words), the world position, the id and the rotation.
 const VIRTUAL_POSITION: u32 = 0xb4;
-const POSITION: u32 = 0x114;
-const ENTITY_ID: u32 = 0x124;
-const ROTATION: u32 = 0x12c;
+const POSITION: u32 = crate::bfentity::POSITION;
+const ENTITY_ID: u32 = crate::bfentity::ID;
+const ROTATION: u32 = crate::bfentity::ROTATION;
 const ENTITY_VTABLE_VALIDATE_POSITION: u32 = 0x84;
 const ENTITY_VTABLE_SET_IS_REMOVED: u32 = 0xa8;
 
 /// `ZTTankExhibit` fields: the owned tile list's sentinel, and the water level.
 const TANK_OWNED_TILES: u32 = 0x40;
-const TANK_WATER_LEVEL: u32 = 0x188;
+const TANK_WATER_LEVEL: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
 /// A tile list node's payload, and a tile's height.
 const TILE_LIST_PAYLOAD: u32 = 0x8;
 const TILE_HEIGHT: u32 = 0x3c;

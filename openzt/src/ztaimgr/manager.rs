@@ -628,7 +628,7 @@ pub(super) mod failure_cache {
 /// `BFUnit` fields and vtable slots `getPath` uses: the unit's path list (`+0x154`, a pool list of positions), its
 /// movement state (`+0x1bc`, `2` stands still), the slot that prices stepping onto a tile, the slot that adopts a
 /// destination, and the one that sets a path flag.
-const UNIT_PATH_LIST: u32 = 0x154;
+const UNIT_PATH_LIST: u32 = crate::ztunit::unit_offsets::PATH_LIST;
 const UNIT_STATE: u32 = 0x1bc;
 const UNIT_STANDING_STILL: u32 = 2;
 const UNIT_VTABLE_GOAL_COST: u32 = 0x164;

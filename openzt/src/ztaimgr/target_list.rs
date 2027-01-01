@@ -10,7 +10,7 @@ use openzt_detour::generated::poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE 
 use crate::util::{get_from_memory, save_to_memory};
 
 /// Entity field holding the pointer to the list's sentinel node.
-pub(crate) const UNIT_TARGET_LIST: u32 = 0x154;
+pub(crate) const UNIT_TARGET_LIST: u32 = crate::ztunit::unit_offsets::PATH_LIST;
 /// Bytes in a node: `next`, `prev` and a tile position (three `i32`s).
 pub(crate) const NODE_SIZE: u32 = 20;
 const NODE_NEXT: u32 = 0;

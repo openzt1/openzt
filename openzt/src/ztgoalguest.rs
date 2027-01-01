@@ -91,12 +91,12 @@ const RVA_RUN_DEFAULT: u32 = 0x0023_94b0;
 /// Entity / unit / guest / game-mgr field offsets.
 const ENTITY_TYPE: u32 = 0x128;
 
-const UNIT_GOAL_ID_170: u32 = 0x170;
-const UNIT_GOAL_DONE_1A8: u32 = 0x1a8;
-const UNIT_FLAG_20D: u32 = 0x20d;
-const UNIT_FIELD_230: u32 = 0x230;
-const UNIT_FLAG_24C: u32 = 0x24c;
-const UNIT_FLAG_25C: u32 = 0x25c;
+const UNIT_GOAL_ID_170: u32 = crate::ztunit::unit_offsets::GOAL_ID;
+const UNIT_GOAL_DONE_1A8: u32 = crate::ztunit::unit_offsets::COG_GOAL_FLAG;
+const UNIT_FLAG_20D: u32 = crate::ztunit::unit_offsets::FINISHED;
+const UNIT_FIELD_230: u32 = crate::ztunit::unit_offsets::NON_PATH_COST;
+const UNIT_FLAG_24C: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
+const UNIT_FLAG_25C: u32 = crate::ztunit::unit_offsets::BUSY;
 
 
 const GAMEMGR_ZOOSTATUS_10: u32 = 0x10;

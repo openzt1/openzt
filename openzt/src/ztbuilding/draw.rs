@@ -35,7 +35,7 @@ use crate::{
     ztscenerytype::get_slot_ordering,
 };
 
-const ENTITY_ROTATION: u32 = 0x12c;
+const ENTITY_ROTATION: u32 = crate::bfentity::ROTATION;
 const DRAWN: u32 = 0x13e;
 const VIEW_FLAGS: u32 = 0x3e;
 const SHOW_STRUCTURES: u8 = 0x2;
@@ -53,11 +53,11 @@ const AI_INFO_KEY_RVA: u32 = 0x0023_b91c;
 const AI_INFO_READ_FLAG_RVA: u32 = 0x0023_8fc0;
 const AI_INFO_SETTING_RVA: u32 = 0x0023_8fc8;
 
-const NAME: u32 = 0x108;
+const NAME: u32 = crate::bfentity::NAME;
 /// The mixer's screen position.
 const SCREEN_X: u32 = 0xb4;
 const SCREEN_Y: u32 = 0xb8;
-const POSITION: u32 = 0x114;
+const POSITION: u32 = crate::bfentity::POSITION;
 const VTABLE_WORLD_GET_ENTITY: u32 = 0x24;
 /// The users line takes no further user once it would pass this length.
 const USERS_LINE_LIMIT: usize = 0xfa;

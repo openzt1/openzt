@@ -87,7 +87,7 @@ const RVA_SHOW_DEFAULT: u32 = 0x0023_93ec;
 const ENTITY_BS_NAME: u32 = 0x54;
 const ENTITY_TYPE: u32 = 0x128;
 const TILE_GRID_POS: u32 = 0x34;
-const UNIT_FIELD_230: u32 = 0x230;
+const UNIT_FIELD_230: u32 = crate::ztunit::unit_offsets::NON_PATH_COST;
 
 /// Vtable slot offsets on `BFEntityType` / `ZTSceneryType`.
 const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;

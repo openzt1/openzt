@@ -129,7 +129,7 @@ pub fn add_unit_to_list(this: u32, unit_ptr: u32) -> bool {
 
     let entity_type_ptr = get_from_memory::<u32>(unit_ptr + 0x128);
     let unit_type_id = unsafe { super::super::show::call_entity_vtable_u32_noargs(entity_type_ptr, 0x20) };
-    let unit_id = get_from_memory::<u32>(unit_ptr + 0x124);
+    let unit_id = get_from_memory::<u32>(unit_ptr + crate::bfentity::ID);
 
     let header = get_from_memory::<u32>(this + info_offsets::SPECIES_MAP);
     if find_species_node(header, unit_type_id).is_none() {
@@ -268,7 +268,7 @@ pub fn remove_show(this: u32, unit_type_id: u32) {
 /// The need the buildings a trick can require satisfy.
 const SHOW_TRICK_NEED: &[u8] = b"showtrick";
 const HABITAT_SLOT_IS_TANK: u32 = 0x20;
-const HABITAT_TANK_DEPTH: u32 = 0x188;
+const HABITAT_TANK_DEPTH: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
 
 /// `ZTShowInfo::validateTrick` (`0x0046e5bc`): whether the show at `this` can perform the trick `item`. The item has to
 /// be available and visible, a show tank at least as deep as the item's minimum depth, and, for an item that needs a

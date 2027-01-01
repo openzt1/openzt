@@ -79,7 +79,7 @@ const ENTITY_BS_NAME_BEGIN: u32 = 0x54;
 const ENTITY_BS_NAME_END: u32 = 0x58;
 const ENTITY_TYPE: u32 = 0x128;
 const UNIT_HABITAT_ID: u32 = 0x234;
-const UNIT_TANK_EXIT_FLAG: u32 = 0x24c;
+const UNIT_TANK_EXIT_FLAG: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
 
 /// Vtable slot offsets on `BFEntityType`, `ZTHabitat`, and `BFUnit`/`ZTUnit`.
 const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;

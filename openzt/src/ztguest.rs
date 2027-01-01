@@ -370,10 +370,10 @@ const TILE_DIAGONAL_OK_BIT: u8 = 0x20;
 
 /// `ZTUnit` fields `isDoingSomething`/`setSpeed` read.
 mod unit_fields {
-    pub const FLAG_0X25C: u32 = 0x25c;
-    pub const FLAG_0X24C: u32 = 0x24c;
+    pub const FLAG_0X25C: u32 = crate::ztunit::unit_offsets::BUSY;
+    pub const FLAG_0X24C: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
     /// Byte added to the requested speed in the variable-speed branch of `setSpeed`.
-    pub const SPEED_BASE: u32 = 0x204;
+    pub const SPEED_BASE: u32 = crate::bfunit::bfunit_offsets::GUEST_SPEED_VARIATION;
 }
 
 /// Vtable slots dispatched on the guest.
@@ -823,25 +823,25 @@ impl ZTGuest {
 /// `ZTGuest` fields past the leaf accessors' set: lifecycle state.
 mod lifecycle_offsets {
     /// `ZTUnit` entity id.
-    pub const ENTITY_ID: u32 = 0x124;
+    pub const ENTITY_ID: u32 = crate::bfentity::ID;
     /// `vector<char>` (begin, end) cleared by `clearGoal`.
-    pub const SCRATCH_BEGIN: u32 = 0x1c8;
+    pub const SCRATCH_BEGIN: u32 = crate::bfunit::bfunit_offsets::BS_CALL;
     pub const SCRATCH_END: u32 = 0x1cc;
     /// Byte `clearGoal` sets.
-    pub const FLAG_0X1D4: u32 = 0x1d4;
+    pub const BS_CALL_FLAG: u32 = crate::bfunit::bfunit_offsets::BS_CALL + 0xc;
     /// Two bytes `clearGoal` fills with `0xff`; `+0x24e` also holds the need index `abortGoal` tests.
-    pub const NEED_INDEX_A: u32 = 0x24d;
-    pub const NEED_INDEX: u32 = 0x24e;
+    pub const NEED_INDEX_A: u32 = crate::ztunit::unit_offsets::BUILDING_SLOT;
+    pub const NEED_INDEX: u32 = crate::ztunit::unit_offsets::NEED_INDEX;
     /// Dword `clearGoal` and `init` set from `DAT_006393ec`.
-    pub const DEFAULT_0X230: u32 = 0x230;
+    pub const DEFAULT_0X230: u32 = crate::ztunit::unit_offsets::NON_PATH_COST;
     /// Bytes `addToMap`/`removeFromMap` test: set for a guest that is not tracked by the multi-guest panel.
     pub const UNTRACKED_A: u32 = 0x142;
     pub const UNTRACKED_B: u32 = 0x143;
     /// Byte set by `init`.
-    pub const SPEED_JITTER: u32 = 0x204;
+    pub const SPEED_JITTER: u32 = crate::bfunit::bfunit_offsets::GUEST_SPEED_VARIATION;
     /// Building grid pointer and the three-dword position record `abortGoal` hands the satisfier checks.
-    pub const BUILDING_GRID: u32 = 0x244;
-    pub const POSITION_RECORD: u32 = 0x214;
+    pub const BUILDING_GRID: u32 = crate::ztunit::unit_offsets::BUILDING_TILE;
+    pub const POSITION_RECORD: u32 = crate::ztunit::unit_offsets::BUILDING_OFFSET;
 }
 
 /// Globals, as RVAs from the `zoo.exe` base.
@@ -909,7 +909,7 @@ impl ZTGuest {
             save_to_memory(begin, 0u8);
             self.write(lifecycle_offsets::SCRATCH_END, begin);
         }
-        self.write(lifecycle_offsets::FLAG_0X1D4, 1u8);
+        self.write(lifecycle_offsets::BS_CALL_FLAG, 1u8);
         self.write(crate::ztguest::guest_offsets::TOUR_BONUS_TAKEN, 0u8);
         self.write(guest_offsets::FOLLOWING_FLAG, 0u8);
         self.write(crate::ztguest::guest_offsets::JUST_ATE, 0u8);
@@ -1045,7 +1045,7 @@ impl ZTGuest {
             put!(this + offset, 4);
         }
         put!(this + guest_offsets::SMELL_NOTICED, 1);
-        for offset in [0x2d0u32, 0x2d4, 0x2d8, 0x2dc, 0x2e0, 0x320, 0x324, 0x2e8, 0x2ec, 0x2f0, 0x2f4, 0x2f8, 0x2fc, 0x304, 0x308, 0x30c, 0x310] {
+        for offset in [guest_offsets::UNUSED_2D0, guest_offsets::HUNGER_MULTIPLIER, guest_offsets::THIRST_MULTIPLIER, guest_offsets::ENERGY_MULTIPLIER, guest_offsets::BATHROOM_MULTIPLIER, guest_offsets::FEMALE, guest_offsets::CHILD, guest_offsets::HUNGER_COUNTDOWN, guest_offsets::THIRST_COUNTDOWN, guest_offsets::BATHROOM_COUNTDOWN, guest_offsets::LEAVE_COUNTDOWN, guest_offsets::SOUVENIR_COUNTDOWN, guest_offsets::ENERGY_COUNTDOWN, guest_offsets::TRASH_COUNTDOWN, guest_offsets::UNUSED_308, guest_offsets::VIEWING_COUNTDOWN, guest_offsets::ENVIRONMENT_COUNTDOWN] {
             put!(this + offset, 4);
         }
         for vector in [guest_offsets::ITEMS, guest_offsets::SAVED_IDS] {
@@ -1080,20 +1080,20 @@ impl ZTGuest {
         }
         save_trailer::note(self.read(crate::ztguest::guest_offsets::FAVOURITE_SPECIES));
         for (offset, size) in [
-            (0x300u32, 4u32),
-            (0x339, 1),
-            (0x33a, 1),
-            (0x314, 4),
-            (0x33b, 1),
-            (0x33c, 1),
+            (guest_offsets::CHASE_COUNTDOWN, 4u32),
+            (guest_offsets::LEAVING_ZOO, 1),
+            (guest_offsets::PREDATOR_SEEN, 1),
+            (guest_offsets::PREDATOR_SEEN_COUNTDOWN, 4),
+            (guest_offsets::SCREAMING, 1),
+            (guest_offsets::WANTS_SOUVENIR, 1),
             (guest_offsets::ARRIVAL_DATE, 8),
-            (0x31c, 4),
-            (0x33e, 1),
-            (0x33f, 1),
+            (guest_offsets::FAVOURITE_SPECIES, 4),
+            (guest_offsets::STAND_DOWN, 1),
+            (guest_offsets::JUST_ATE, 1),
             (guest_offsets::VIEWING_AREA_ENTRY_DATE, 8),
-            (0x334, 2),
-            (0x337, 1),
-            (0x338, 1),
+            (guest_offsets::SITES_VISITED, 2),
+            (guest_offsets::FOLLOWING_FLAG, 1),
+            (guest_offsets::TOUR_BONUS_TAKEN, 1),
             (guest_offsets::GUIDE_ID, 4),
         ] {
             put!(this + offset, size);
@@ -1224,7 +1224,7 @@ impl ZTGuest {
             read!(offset, 4);
         }
         read!(guest_offsets::SMELL_NOTICED, 1);
-        for offset in [0x2d0u32, 0x2d4, 0x2d8, 0x2dc, 0x2e0] {
+        for offset in [guest_offsets::UNUSED_2D0, guest_offsets::HUNGER_MULTIPLIER, guest_offsets::THIRST_MULTIPLIER, guest_offsets::ENERGY_MULTIPLIER, guest_offsets::BATHROOM_MULTIPLIER] {
             read!(offset, 4);
         }
         self.write(guest_offsets::VIEWING_AREA, 0u32);
@@ -1233,8 +1233,8 @@ impl ZTGuest {
             if version < SLOT_MARK_VERSION && !self.load_slot_marks(file, version, ok) {
                 return false;
             }
-            read!(0x320, 4);
-            read!(0x324, 4);
+            read!(guest_offsets::FEMALE, 4);
+            read!(guest_offsets::CHILD, 4);
             if version < LEGACY_TRIPLE_VERSION {
                 let mut discarded: u64 = 0;
                 ok &= read_field(&mut discarded as *mut u64 as u32, 1, file);
@@ -1243,7 +1243,7 @@ impl ZTGuest {
             }
         }
         if version > 4 {
-            for offset in [0x2e8u32, 0x2ec, 0x2f0, 0x2f4, 0x2f8, 0x2fc, 0x304, 0x308, 0x30c, 0x310] {
+            for offset in [guest_offsets::HUNGER_COUNTDOWN, guest_offsets::THIRST_COUNTDOWN, guest_offsets::BATHROOM_COUNTDOWN, guest_offsets::LEAVE_COUNTDOWN, guest_offsets::SOUVENIR_COUNTDOWN, guest_offsets::ENERGY_COUNTDOWN, guest_offsets::TRASH_COUNTDOWN, guest_offsets::UNUSED_308, guest_offsets::VIEWING_COUNTDOWN, guest_offsets::ENVIRONMENT_COUNTDOWN] {
                 read!(offset, 4);
             }
             let mut count: u32 = 0;
@@ -1348,16 +1348,16 @@ impl ZTGuest {
             }
         }
         if version > 0x12 {
-            read!(0x300, 4);
+            read!(guest_offsets::CHASE_COUNTDOWN, 4);
         }
         if version > 0x15 {
-            read!(0x339, 1);
-            read!(0x33a, 1);
-            read!(0x314, 4);
+            read!(guest_offsets::LEAVING_ZOO, 1);
+            read!(guest_offsets::PREDATOR_SEEN, 1);
+            read!(guest_offsets::PREDATOR_SEEN_COUNTDOWN, 4);
         }
         if version > 0x1e {
-            read!(0x33b, 1);
-            read!(0x33c, 1);
+            read!(guest_offsets::SCREAMING, 1);
+            read!(guest_offsets::WANTS_SOUVENIR, 1);
             if !ok {
                 return false;
             }
@@ -1368,7 +1368,7 @@ impl ZTGuest {
         }
         if version > 0x20 {
             read!(guest_offsets::ARRIVAL_DATE, 8);
-            read!(0x31c, 4);
+            read!(guest_offsets::FAVOURITE_SPECIES, 4);
             if !ok {
                 return false;
             }
@@ -1378,14 +1378,14 @@ impl ZTGuest {
             }
         }
         if version > 0x22 {
-            read!(0x33e, 1);
-            read!(0x33f, 1);
+            read!(guest_offsets::STAND_DOWN, 1);
+            read!(guest_offsets::JUST_ATE, 1);
         }
         if version > 0x24 {
             read!(guest_offsets::VIEWING_AREA_ENTRY_DATE, 8);
         }
         if version > 0x29 {
-            read!(0x334, 2);
+            read!(guest_offsets::SITES_VISITED, 2);
             if !ok {
                 return false;
             }
@@ -1394,10 +1394,10 @@ impl ZTGuest {
             }
         }
         if version > 0x35 {
-            read!(0x337, 1);
+            read!(guest_offsets::FOLLOWING_FLAG, 1);
         }
         if version > 0x37 {
-            read!(0x338, 1);
+            read!(guest_offsets::TOUR_BONUS_TAKEN, 1);
         }
         if version > 0x40 {
             read!(guest_offsets::GUIDE_ID, 4);
@@ -1431,7 +1431,7 @@ mod status_type_offsets {
 }
 
 /// The check slots `initStatusVars` fills, in the order of [`status_type_offsets::SLOT_PERIODS`].
-const CHECK_SLOTS: [u32; 11] = [0x2e8, 0x2ec, 0x2f0, 0x2f4, 0x2f8, 0x2fc, 0x300, 0x304, 0x308, 0x30c, 0x310];
+const CHECK_SLOTS: [u32; 11] = [guest_offsets::HUNGER_COUNTDOWN, guest_offsets::THIRST_COUNTDOWN, guest_offsets::BATHROOM_COUNTDOWN, guest_offsets::LEAVE_COUNTDOWN, guest_offsets::SOUVENIR_COUNTDOWN, guest_offsets::ENERGY_COUNTDOWN, guest_offsets::CHASE_COUNTDOWN, guest_offsets::TRASH_COUNTDOWN, guest_offsets::UNUSED_308, guest_offsets::VIEWING_COUNTDOWN, guest_offsets::ENVIRONMENT_COUNTDOWN];
 
 /// Globals, as RVAs from the `zoo.exe` base.
 mod status_globals {
@@ -1451,7 +1451,7 @@ mod status_globals {
 /// `GLOBAL_ZTGameMgr` is reached through [`globals`]; the in-game and real-world date that dress guests as costumes.
 const HALLOWEEN: (u32, u32) = (0x1f, 10);
 /// `BFEntity` pointer to the byte vector `initStatusVars` writes the costume bytes through.
-const COSTUME_BYTES_OFFSET: u32 = 0xfc;
+const COSTUME_BYTES_OFFSET: u32 = crate::bfentity::COLOUR_CHOICES;
 
 impl ZTGuest {
     fn status_base() -> u32 {
@@ -1538,7 +1538,7 @@ impl ZTGuest {
         self.write(guest_offsets::THIRST, thirst);
         self.write(guest_offsets::ENERGY, energy);
         self.write(guest_offsets::BATHROOM, bathroom);
-        for offset in [0x2b4u32, 0x2bc, 0x2c4, 0x2cc] {
+        for offset in [guest_offsets::HUNGER_DELTA, guest_offsets::THIRST_DELTA, guest_offsets::ENERGY_DELTA, guest_offsets::BATHROOM_DELTA] {
             self.write(offset, 0u32);
         }
         self.write(guest_offsets::SMELL_NOTICED, 0u8);
@@ -1585,10 +1585,10 @@ impl ZTGuest {
             _ => {}
         }
 
-        for offset in [0x339u32, 0x33b, 0x33a, 0x33c, 0x33d] {
+        for offset in [guest_offsets::LEAVING_ZOO, guest_offsets::SCREAMING, guest_offsets::PREDATOR_SEEN, guest_offsets::WANTS_SOUVENIR, guest_offsets::TRASH_NOT_PLACED] {
             self.write(offset, 0u8);
         }
-        for offset in [0x2d0u32, 0x2d4, 0x2d8, 0x2dc, 0x2e0] {
+        for offset in [guest_offsets::UNUSED_2D0, guest_offsets::HUNGER_MULTIPLIER, guest_offsets::THIRST_MULTIPLIER, guest_offsets::ENERGY_MULTIPLIER, guest_offsets::BATHROOM_MULTIPLIER] {
             self.write(offset, 1u32);
         }
         for (slot, period_offset) in CHECK_SLOTS.into_iter().zip(status_type_offsets::SLOT_PERIODS) {

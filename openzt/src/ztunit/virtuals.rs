@@ -29,7 +29,7 @@ pub(crate) use openzt_detour::generated::ztunit::FENCES_OK;
 /// The `std::string` `getReturnBuildingString` answers with: a lazily built copy of `""`.
 pub(crate) const RETURN_BUILDING_STRING: LazySymbol = LazySymbol { guard_rva: 0x0025_5a0c, string_rva: 0x0025_5a10, text_rva: 0x0023_8084, destructor: 0x0060_ca6f };
 
-const GOAL: u32 = 0x170;
+const GOAL: u32 = crate::ztunit::unit_offsets::GOAL_ID;
 const SUBGOAL: u32 = 0x174;
 /// Goals below this are `BFUnit`'s movement modes.
 const FIRST_UNIT_GOAL: i32 = 100;

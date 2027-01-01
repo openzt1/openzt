@@ -80,9 +80,9 @@ const TYPE_AMBIENT_SOUND: u32 = 0x1f0;
 const TYPE_ANIM_FLAGS: u32 = 0x230;
 
 /// `BFEntity` position, and its `vector<byte>` of per-animation-list flags.
-const ENTITY_POS: u32 = 0x114;
-const COLOUR_CHOICES: u32 = 0xfc;
-const UNIT_GOAL: u32 = 0x170;
+const ENTITY_POS: u32 = crate::bfentity::POSITION;
+const COLOUR_CHOICES: u32 = crate::bfentity::COLOUR_CHOICES;
+const UNIT_GOAL: u32 = crate::ztunit::unit_offsets::GOAL_ID;
 
 /// Vtable slots.
 mod slots {

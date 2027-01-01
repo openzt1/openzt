@@ -158,13 +158,13 @@ const TILE_Y_OFFSET: u32 = 0x38;
 const TILE_FLAGS_85_OFFSET: u32 = 0x85;
 const TILE_EDGE_SLOTS_OFFSET: u32 = 0x14;
 /// The `ZTUnit` fields the behaviour methods read: the goal id, the pending predator check, the tile being walked to.
-const UNIT_GOAL_ID_OFFSET: u32 = 0x170;
-const UNIT_PREDATOR_CHECK_PENDING_OFFSET: u32 = 0x24c;
+const UNIT_GOAL_ID_OFFSET: u32 = crate::ztunit::unit_offsets::GOAL_ID;
+const UNIT_PREDATOR_CHECK_PENDING_OFFSET: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
 const UNIT_TARGET_TILE_OFFSET: u32 = 0x234;
 /// The goal id of a unit reacting to a predator; `doConditionals` leaves the predator check alone while it is set.
 const GOAL_PREDATOR: u32 = 0x75;
 /// `BFEntity` id.
-const ENTITY_ID_OFFSET: u32 = 0x124;
+const ENTITY_ID_OFFSET: u32 = crate::bfentity::ID;
 /// Virtual slots the behaviour methods dispatch through (subclasses override them).
 const SLOT_FIND_PREDATOR: u32 = 0x2fc;
 const SLOT_MONTHLY_COST: u32 = 0x314;
@@ -188,7 +188,7 @@ const NO_STATS_FORMAT_RVA: u32 = 0x0025_1fec;
 pub(crate) use crate::string_registry::load_game_bytes as game_string;
 
 /// `BFEntity`'s name characters.
-pub(crate) const ENTITY_NAME_OFFSET: u32 = 0x108;
+pub(crate) const ENTITY_NAME_OFFSET: u32 = crate::bfentity::NAME;
 
 /// The live entity with `id` when it is an animal.
 pub(crate) fn world_animal(id: u32) -> Option<u32> {

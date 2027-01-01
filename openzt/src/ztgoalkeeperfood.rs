@@ -97,23 +97,23 @@ const RVA_GLOBAL_BFUIMGR: u32 = 0x0023_8de0;
 
 /// Entity / unit / habitat / food-type field offsets.
 const ENTITY_BS_NAME_54: u32 = 0x54;
-const ENTITY_NAME_108: u32 = 0x108;
-const ENTITY_ID_124: u32 = 0x124;
+const ENTITY_NAME_108: u32 = crate::bfentity::NAME;
+const ENTITY_ID_124: u32 = crate::bfentity::ID;
 const ENTITY_TYPE_128: u32 = 0x128;
-const ENTITY_ROTATION_12C: u32 = 0x12c;
+const ENTITY_ROTATION_12C: u32 = crate::bfentity::ROTATION;
 const ENTITY_SNAP_TO_GROUND_140: u32 = 0x140;
-const UNIT_TARGET_LIST_154: u32 = 0x154;
-const ANIMAL_MOVE_STATE_1BC: u32 = 0x1bc;
-const ANIMAL_UNKNOWN_22C: u32 = 0x22c;
-const ANIMAL_UNKNOWN_24C: u32 = 0x24c;
+const UNIT_TARGET_LIST_154: u32 = crate::ztunit::unit_offsets::PATH_LIST;
+const ANIMAL_MOVE_STATE_1BC: u32 = crate::ztunit::unit_offsets::MOVE_MODE;
+const ANIMAL_UNKNOWN_22C: u32 = crate::ztunit::unit_offsets::PREDATOR;
+const ANIMAL_UNKNOWN_24C: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
 const ANIMAL_TYPE_FOOD_3C8: u32 = 0x3c8;
-const KEEPER_TARGET_POS_238: u32 = 0x238;
+const KEEPER_TARGET_POS_238: u32 = crate::ztunit::unit_offsets::TARGET_POSITION;
 const KEEPER_TYPE_FOOD_UNITS_200: u32 = 0x200;
 const FOOD_TYPE_DEPTH_68: u32 = 0x68;
 const TILE_GRID_POS_34: u32 = 0x34;
 const HABITAT_CURRENT_UPKEEP_108: u32 = 0x108;
 const HABITAT_TOTAL_UPKEEP_110: u32 = 0x110;
-const HABITAT_TANK_DEPTH_188: u32 = 0x188;
+const HABITAT_TANK_DEPTH_188: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
 const GAMEMGR_ZOO_STATUS_10: u32 = 0x10;
 
 /// Virtual table slot offsets.
@@ -127,7 +127,7 @@ const UNIT_IS_SWIMMING_180: u32 = 0x180;
 const UNIT_STOP_OR_FACE_198: u32 = 0x198;
 const UNIT_SET_PATH_TARGET_1A0: u32 = 0x1a0;
 const UNIT_SET_SWIM_MODE_1B0: u32 = 0x1b0;
-const UNIT_GET_HABITAT_24C: u32 = 0x24c;
+const UNIT_GET_HABITAT_24C: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
 const ANIMAL_ON_START_FEED_258: u32 = 0x258;
 const KEEPER_IN_TANK_268: u32 = 0x268;
 const KEEPER_SET_GOAL_TILE_2D8: u32 = 0x2d8;

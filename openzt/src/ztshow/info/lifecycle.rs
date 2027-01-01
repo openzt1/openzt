@@ -79,7 +79,7 @@ pub fn listen(this: u32) {
 
     let target_id = get_from_memory::<u16>(this + info_offsets::ID) as u32;
     let mut cursor = get_from_memory::<u32>(this + info_offsets::EVENTS);
-    if cursor == get_from_memory::<u32>(this + 0x60) {
+    if cursor == get_from_memory::<u32>(this + info_offsets::EVENTS + 4) {
         return;
     }
     loop {
@@ -99,7 +99,7 @@ pub fn listen(this: u32) {
             }
         }
         cursor += 0x1c;
-        if cursor == get_from_memory::<u32>(this + 0x60) {
+        if cursor == get_from_memory::<u32>(this + info_offsets::EVENTS + 4) {
             break;
         }
     }
@@ -107,7 +107,7 @@ pub fn listen(this: u32) {
 
 pub fn cleanup_events(this: u32) {
     let begin = get_from_memory::<u32>(this + info_offsets::EVENTS);
-    save_to_memory(this + 0x60, begin);
+    save_to_memory(this + info_offsets::EVENTS + 4, begin);
 }
 
 pub fn enter_new_month(this: u32) {
@@ -225,7 +225,7 @@ pub fn show_info_save(this: u32, file: *const i8) -> bool {
     ok &= write_field(this + info_offsets::SCHEDULE_INDEX, 4, file);
 
     let begin = get_from_memory::<u32>(this + info_offsets::SPECIES_IDS);
-    let end = get_from_memory::<u32>(this + 0x54);
+    let end = get_from_memory::<u32>(this + info_offsets::SPECIES_IDS + 4);
     let show_count = (end - begin) >> 2;
     ok &= write_field(&show_count as *const u32 as u32, 4, file);
     let mut cursor = begin;
@@ -259,7 +259,7 @@ pub fn show_info_save(this: u32, file: *const i8) -> bool {
     }
 
     let ev_begin = get_from_memory::<u32>(this + info_offsets::EVENTS);
-    let ev_end = get_from_memory::<u32>(this + 0x60);
+    let ev_end = get_from_memory::<u32>(this + info_offsets::EVENTS + 4);
     let ev_count = (ev_end - ev_begin) / 0x1c;
     ok &= write_field(&ev_count as *const u32 as u32, 4, file);
     let mut ev_cursor = ev_begin;
@@ -330,12 +330,12 @@ pub fn show_info_load(this: u32, file: *const u32, version: u32) -> bool {
 
     let old_begin = get_from_memory::<u32>(this + info_offsets::SPECIES_IDS);
     if old_begin != 0 {
-        let old_cap_end = get_from_memory::<u32>(this + 0x58);
+        let old_cap_end = get_from_memory::<u32>(this + info_offsets::SPECIES_IDS + 8);
         free_unit_array_buffer(old_begin, old_cap_end - old_begin);
     }
     save_to_memory(this + info_offsets::SPECIES_IDS, 0u32);
-    save_to_memory(this + 0x54, 0u32);
-    save_to_memory(this + 0x58, 0u32);
+    save_to_memory(this + info_offsets::SPECIES_IDS + 4, 0u32);
+    save_to_memory(this + info_offsets::SPECIES_IDS + 8, 0u32);
     for _ in 0..show_count {
         let mut id: u32 = 0;
         ok &= read_field(&mut id as *mut u32 as u32, 4, file);
@@ -425,7 +425,7 @@ pub fn show_info_load(this: u32, file: *const u32, version: u32) -> bool {
 
     if version > 0x60 {
         let ev_begin = get_from_memory::<u32>(this + info_offsets::EVENTS);
-        save_to_memory(this + 0x60, ev_begin);
+        save_to_memory(this + info_offsets::EVENTS + 4, ev_begin);
 
         let mut ev_count: u32 = 0;
         ok &= read_field(&mut ev_count as *mut u32 as u32, 4, file);
@@ -442,8 +442,8 @@ pub fn show_info_load(this: u32, file: *const u32, version: u32) -> bool {
                 }
             }
             save_to_memory(this + info_offsets::EVENTS, buf);
-            save_to_memory(this + 0x60, buf + ev_count * 0x1c);
-            save_to_memory(this + 0x64, buf + ev_count * 0x1c);
+            save_to_memory(this + info_offsets::EVENTS + 4, buf + ev_count * 0x1c);
+            save_to_memory(this + info_offsets::EVENTS + 8, buf + ev_count * 0x1c);
         }
 
         ok &= read_field(this + info_offsets::NEXT_SHOW_TIME, 4, file);

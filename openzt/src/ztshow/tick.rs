@@ -43,9 +43,9 @@ pub(crate) use openzt_detour::generated::ztshow::RUN_CURRENT_ITEM;
 
 
 
-const HABITAT_NAME: u32 = 0x154;
+const HABITAT_NAME: u32 = crate::zthabitat::habitat::habitat_offsets::NAME;
 const HABITAT_END_SOUND: u32 = 0x164;
-const UNIT_SHOW_ID: u32 = 0x254;
+const UNIT_SHOW_ID: u32 = crate::ztunit::unit_offsets::SHOW_INFO_ID;
 
 const SHOW_SLOT_START: u32 = 0x10;
 const SHOW_SLOT_STOP: u32 = 0x14;

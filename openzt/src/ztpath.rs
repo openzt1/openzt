@@ -58,10 +58,10 @@ const SHAPE: u32 = 0x158;
 const NO_SHAPE: u32 = 0xff;
 const FLAT_SHAPE: u32 = 100;
 const MIXER: u32 = 0x74;
-const POSITION: u32 = 0x114;
+const POSITION: u32 = crate::bfentity::POSITION;
 const DRAW_Z: u32 = 0xbc;
 const DRAW_Z_UNDER_GROUND: u32 = 0xffff_fffb;
-const NAME: u32 = 0x108;
+const NAME: u32 = crate::bfentity::NAME;
 
 const MAP_ROTATION: u32 = 0x10;
 const TILE_SLOPE: u32 = 0x81;

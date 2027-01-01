@@ -60,9 +60,9 @@ const TILE_PATH_TYPE: u32 = 0x4c;
 const TILE_TERRAIN_FLAGS: u32 = 0x83;
 const TILE_HABITAT_FLAGS: u32 = 0x85;
 
-const ENTITY_WORLD_POS: u32 = 0x114;
+const ENTITY_WORLD_POS: u32 = crate::bfentity::POSITION;
 const ENTITY_TYPE: u32 = 0x128;
-const ENTITY_ROTATION: u32 = 0x12c;
+const ENTITY_ROTATION: u32 = crate::bfentity::ROTATION;
 const ENTITY_PICKED_UP: u32 = 0x143;
 
 const ZOO_STATUS_OFFSET: u32 = 0x10;

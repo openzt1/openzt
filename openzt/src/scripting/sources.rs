@@ -18,7 +18,7 @@ use crate::vanilla_string::object_bytes;
 use crate::zthabitatmgr::ZTHabitat;
 use crate::ztunit::unit_offsets;
 
-const ENTITY_NAME: u32 = 0x108;
+const ENTITY_NAME: u32 = crate::bfentity::NAME;
 const TILE_POSITION: u32 = 0x34;
 const HABITAT_NAME: u32 = std::mem::offset_of!(ZTHabitat, exhibit_name) as u32;
 const ZOO_STATUS: u32 = 0x10;

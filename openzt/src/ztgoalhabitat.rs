@@ -113,17 +113,17 @@ const RVA_HABITAT_COMPARATOR: u32 = 0x0009_da35;
 
 /// Struct field offsets.
 const ENTITY_TYPE_128: u32 = 0x128;
-const ANIMAL_ID_124: u32 = 0x124;
+const ANIMAL_ID_124: u32 = crate::bfentity::ID;
 const ANIMAL_TYPE_FOOD_3C8: u32 = 0x3c8;
 const HABITAT_FLAG_04: u32 = 0x4;
 const HABITAT_DONE_2C: u32 = 0x2c;
 const HABITAT_CLOCK_EC: u32 = 0xec;
 const HABITAT_SERVICING_F0: u32 = 0xf0;
 const HABITAT_SERVICED_F4: u32 = 0xf4;
-const HABITAT_TANK_DEPTH_188: u32 = 0x188;
-const HABITAT_TANK_DIRT_1A8: u32 = 0x1a8;
+const HABITAT_TANK_DEPTH_188: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
+const HABITAT_TANK_DIRT_1A8: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_PURITY;
 const HABITAT_DIRTY_2D: u32 = 0x2d;
-const HABITAT_NAME_154: u32 = 0x154;
+const HABITAT_NAME_154: u32 = crate::zthabitat::habitat::habitat_offsets::NAME;
 const HABITAT_VISITED_168: u32 = 0x168;
 const HABITATMGR_EXHIBITS_BEGIN_1C: u32 = 0x1c;
 const HABITATMGR_EXHIBITS_END_20: u32 = 0x20;
@@ -134,7 +134,7 @@ const MAP_TILES: u32 = 0x38;
 const TILE_SIZE: u32 = 0x8c;
 
 /// `ZTKeeper` fields.
-const KEEPER_NAME_108: u32 = 0x108;
+const KEEPER_NAME_108: u32 = crate::bfentity::NAME;
 const KEEPER_TARGET_TILE_234: u32 = 0x234;
 
 /// Vtable slot offsets (entity types, habitats, units).

@@ -57,9 +57,9 @@ pub(crate) use movement::delete_own_object;
 pub(crate) use tick::truncated_sqrt;
 
 /// `BFEntity` fields: the world position (x, y, z), the entity type and the rotation (`0..=7`).
-const POSITION: u32 = 0x114;
+const POSITION: u32 = crate::bfentity::POSITION;
 const ENTITY_TYPE: u32 = 0x128;
-const ROTATION: u32 = 0x12c;
+const ROTATION: u32 = crate::bfentity::ROTATION;
 /// The type-cast argument that answers for `BFUnitType`.
 const UNIT_TYPE_TAG_RVA: u32 = 0x0023_86b0;
 

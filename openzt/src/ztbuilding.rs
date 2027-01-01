@@ -52,7 +52,7 @@ const TAIL_START: u32 = std::mem::size_of::<crate::ztscenery::ZTSceneryLayout>()
 /// The `BFEntity` word holding the entity type.
 const ENTITY_TYPE: u32 = 0x128;
 /// The `BFEntity` entity id.
-const ENTITY_ID: u32 = 0x124;
+const ENTITY_ID: u32 = crate::bfentity::ID;
 
 /// The `isCastClass` tag of `ZTBuilding`, as an RVA.
 const BUILDING_TAG_RVA: u32 = 0x0023_8680;

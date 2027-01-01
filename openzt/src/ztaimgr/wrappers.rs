@@ -33,11 +33,11 @@ pub unsafe fn f_halt_f(call: u32, unit: u32) -> bool {
 }
 
 /// Unit fields read by `fMoveEntitySpecialF`: facing direction and tile-fraction position pair.
-pub(super) const OFFSET_UNIT_DIRECTION: u32 = 0x12c;
-pub(super) const OFFSET_UNIT_POS_X: u32 = 0x114;
+pub(super) const OFFSET_UNIT_DIRECTION: u32 = crate::bfentity::ROTATION;
+pub(super) const OFFSET_UNIT_POS_X: u32 = crate::bfentity::POSITION;
 pub(super) const OFFSET_UNIT_POS_Y: u32 = 0x118;
 /// Byte cleared by `fMoveEntityDeltaF` on a `ZTUnitType` unit.
-pub(super) const OFFSET_UNIT_MOVE_FLAG: u32 = 0x20d;
+pub(super) const OFFSET_UNIT_MOVE_FLAG: u32 = crate::ztunit::unit_offsets::FINISHED;
 /// `GLOBAL_ZTWorldMgr`'s embedded `BFMap` sits at `+8`.
 pub(super) const OFFSET_WORLD_MAP: u32 = 8;
 

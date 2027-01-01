@@ -43,7 +43,7 @@ const _: () = {
     assert!(std::mem::size_of::<BFOverlayLayout>() == 0x154);
 };
 
-const NAME: u32 = 0x108;
+const NAME: u32 = crate::bfentity::NAME;
 /// `DAT_00638084`: the default name `addToMap` replaces.
 const DEFAULT_NAME: u32 = 0x0063_8084;
 const VTABLE_CREATE_NAME: u32 = 0x20;

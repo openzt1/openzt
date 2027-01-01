@@ -88,11 +88,11 @@ const TYPE_ITEMS_TAKEN: u32 = 0x20c;
 const ENTITY_FLAG: u32 = 0x11;
 const ENTITY_REDRAW: u32 = 0xd6;
 const UNIT_VIRTUAL_POS: u32 = 0xb4;
-const UNIT_USE_TIME: u32 = 0x138;
+const UNIT_USE_TIME: u32 = crate::bfentity::AI_CLOCK_STAMP;
 const UNIT_OFF_SLOT: u32 = 0x140;
 const UNIT_PLACING: u32 = 0x142;
-const UNIT_GOAL: u32 = 0x170;
-const GUEST_NEED_INDEX: u32 = 0x24e;
+const UNIT_GOAL: u32 = crate::ztunit::unit_offsets::GOAL_ID;
+const GUEST_NEED_INDEX: u32 = crate::ztunit::unit_offsets::NEED_INDEX;
 /// The goals a unit has while it uses a building.
 pub(super) const BUILDING_USE_GOALS: [u32; 3] = [0x68, 0x69, 0x6a];
 

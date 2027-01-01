@@ -27,8 +27,8 @@ use crate::{
 const ENTITY_TYPE: u32 = 0x128;
 const SCREEN_POSITION: u32 = 0xb4;
 /// `vector<{u8 layer, i32 time}>` of the status icons drawn over the animal, and the flag that shows them.
-const ICONS_BEGIN: u32 = 0x260;
-const ICONS_END: u32 = 0x264;
+const ICONS_BEGIN: u32 = crate::ztanimal::animal_offsets::FACES;
+const ICONS_END: u32 = crate::ztanimal::animal_offsets::FACES + 4;
 const ICON_SIZE: u32 = 8;
 const TYPE_ICON_OFFSET_Y: u32 = 0x41c;
 const VTABLE_TYPE_IS_CAST_CLASS: u32 = 0x1c;
@@ -108,15 +108,15 @@ pub(crate) unsafe fn draw_ai_info(this: u32, canvas: u32, x: i32, mut y: i32) {
         let field = |offset: u32| word(this + offset);
         let byte = |offset: u32| u32::from(get_from_memory::<u8>(this + offset));
         unsafe {
-            sprintf(buffer, module_address(STATS_FORMAT_RVA), field(0x2a8), field(0x2b0), field(0x2b8), field(0x2c0));
+            sprintf(buffer, module_address(STATS_FORMAT_RVA), field(crate::ztanimal::animal_offsets::HAPPINESS), field(crate::ztanimal::animal_offsets::HUNGER), field(crate::ztanimal::animal_offsets::HEALTH), field(crate::ztanimal::animal_offsets::TIREDNESS));
             draw_line(canvas, buffer, left, top);
-            sprintf(buffer, module_address(FAMILY_FORMAT_RVA), field(0x2e8), field(0x2ec), field(0x2f0), field(0x22c), field(0x2e4));
+            sprintf(buffer, module_address(FAMILY_FORMAT_RVA), field(crate::ztanimal::animal_offsets::MATE_ID), field(crate::ztanimal::animal_offsets::PARENT_MATE_ID), field(crate::ztanimal::animal_offsets::PARENT_ID), field(crate::ztunit::unit_offsets::PREDATOR), field(crate::ztanimal::animal_offsets::TARGET_UNIT_ID));
             top = top.wrapping_add(line_height);
             draw_line(canvas, buffer, left, top);
             let water = field(0x380);
             let is_doing_show: unsafe extern "thiscall" fn(u32) -> u32 = virtual_method(this, VTABLE_IS_DOING_SHOW);
             let doing_show = is_doing_show(this) & 0xff;
-            sprintf(buffer, module_address(WATER_FORMAT_RVA), water, byte(0x20e), byte(0x210), byte(0x3b0), byte(0x3b1), doing_show);
+            sprintf(buffer, module_address(WATER_FORMAT_RVA), water, byte(0x20e), byte(0x210), byte(crate::ztanimal::animal_offsets::RAMPAGING), byte(crate::ztanimal::animal_offsets::TARGETING_BUILDING), doing_show);
             draw_line(canvas, buffer, left, top.wrapping_add(line_height));
         }
     }

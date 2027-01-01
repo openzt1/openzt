@@ -70,8 +70,8 @@ const SMALL_RUBBLE: &[u8] = b"brubls1";
 const BIG_RUBBLE: [&[u8]; 4] = [b"brubble1", b"brubble2", b"brubble3", b"brubble4"];
 
 /// The entity's name (`char*`) and position.
-const ENTITY_NAME: u32 = 0x108;
-const ENTITY_POS: u32 = 0x114;
+const ENTITY_NAME: u32 = crate::bfentity::NAME;
+const ENTITY_POS: u32 = crate::bfentity::POSITION;
 const _: () = assert!(offset_of!(ZTSceneryType, forces_scenery_rubble) == 0x13a);
 
 mod slots {

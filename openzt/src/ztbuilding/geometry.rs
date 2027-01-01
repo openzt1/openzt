@@ -45,8 +45,8 @@ use crate::{
 
 
 /// `BFEntity` position and rotation.
-const ENTITY_POS: u32 = 0x114;
-const ENTITY_ROTATION: u32 = 0x12c;
+const ENTITY_POS: u32 = crate::bfentity::POSITION;
+const ENTITY_ROTATION: u32 = crate::bfentity::ROTATION;
 /// The byte `BFEntity` count a steep tile refuses an animal at, and the unit's animation queue.
 const UNIT_STEEP_LIMIT_FIELD: u32 = 0x150;
 const UNIT_STEEP_LIMIT: i32 = 4;

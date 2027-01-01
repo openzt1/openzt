@@ -42,8 +42,8 @@ const RVA_TAG_ZTANIMAL: u32 = 0x0023_8690;
 
 /// Entity / animal field offsets.
 const ENTITY_TYPE_128: u32 = 0x128;
-const ANIMAL_FOOD_TARGET_22C: u32 = 0x22c;
-const ANIMAL_DEFENSE_FLAG_24C: u32 = 0x24c;
+const ANIMAL_FOOD_TARGET_22C: u32 = crate::ztunit::unit_offsets::PREDATOR;
+const ANIMAL_DEFENSE_FLAG_24C: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
 
 /// Vtable slot offsets.
 const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;

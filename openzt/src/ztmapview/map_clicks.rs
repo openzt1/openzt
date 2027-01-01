@@ -79,12 +79,12 @@ const MAPVIEW_DRAG_LIST_HEAD: u32 = 0x510;
 const MAPVIEW_AMPH_HILITE_HAB: u32 = 0x514;
 const MAPVIEW_SHOW_HILITE_HAB: u32 = 0x518;
 
-const ENTITY_WORLD_POS: u32 = 0x114;
+const ENTITY_WORLD_POS: u32 = crate::bfentity::POSITION;
 const ENTITY_TYPE: u32 = 0x128;
-const ENTITY_ROTATION: u32 = 0x12c;
+const ENTITY_ROTATION: u32 = crate::bfentity::ROTATION;
 const SCENERY_TYPE_AUTOROTATE: u32 = 0x12d;
 const ANIMAL_TYPE_LAYS_EGGS: u32 = 0x404;
-const TANK_WATER_LEVEL: u32 = 0x188;
+const TANK_WATER_LEVEL: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
 
 const ZOO_ENTRANCE_ID_1: i32 = 0x1772;
 const ZOO_ENTRANCE_ID_2: i32 = 0x191e;

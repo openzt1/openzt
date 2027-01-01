@@ -90,8 +90,8 @@ const UNIT_SLOT_FOUND_ESCAPED_ANIMAL: u32 = 0x32c;
 /// Unit vtable slot of `setWorldDest`.
 const UNIT_SLOT_SET_WORLD_DEST: u32 = 0x1a4;
 /// `BFUnit` position and destination.
-const POSITION: u32 = 0x114;
-const DESTINATION: u32 = 0x1dc;
+const POSITION: u32 = crate::bfentity::POSITION;
+const DESTINATION: u32 = crate::bfunit::bfunit_offsets::DESTINATION;
 /// Goal ids `reset` is called with.
 const GOAL_BASE: u32 = 0x6a;
 const GOAL_EXIT: u32 = 0x69;

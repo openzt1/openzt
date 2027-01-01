@@ -92,7 +92,7 @@ const DEAD_ANIM: u32 = 0x11;
 const HEIGHT_ABOVE_TERRAIN: u32 = 0x120;
 const VIRTUAL_Z: u32 = 0xbc;
 const MIXER: u32 = 0x74;
-const NAME: u32 = 0x108;
+const NAME: u32 = crate::bfentity::NAME;
 const ID_BUCKET_RESERVED: u32 = 0x14c;
 
 const VTABLE_SEND_EVENT: u32 = 0x0;
@@ -142,8 +142,8 @@ const TYPE_ESTHETIC: u32 = 0x154;
 /// The type leaves a stump (`bstump1`) rather than a small rubble pile (`brubls1`).
 const TYPE_LEAVES_STUMP: u32 = 0x139;
 const VTABLE_GET_FOOTPRINT: u32 = 0x94;
-const ENTITY_ID: u32 = 0x124;
-const ENTITY_NAME_POINTER: u32 = 0x108;
+const ENTITY_ID: u32 = crate::bfentity::ID;
+const ENTITY_NAME_POINTER: u32 = crate::bfentity::NAME;
 const RUBBLE_SKIP_ONE_IN: u32 = 100;
 const RUBBLE_NAME: &[u8] = b"brubls1";
 const STUMP_NAME: &[u8] = b"bstump1";
@@ -169,7 +169,7 @@ const HABITAT_COLUMN_STRIDE: u32 = 12;
 const HABITAT_CELL_STRIDE: u32 = 0x28;
 const HABITAT_MGR_ZOO_ENTRANCE: u32 = 0x10;
 const HABITAT_FLAG_2C: u32 = 0x2c;
-const TANK_WATER_LEVEL: u32 = 0x188;
+const TANK_WATER_LEVEL: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
 const TANK_MERMAID_FLAG: u32 = 0x198;
 
 const TILE_X: u32 = 0x34;

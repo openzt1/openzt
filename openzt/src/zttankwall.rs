@@ -151,7 +151,7 @@ const DRAW_RECORD_MIXER: u32 = 0xc;
 const DRAW_RECORD_SIZE: u32 = 0x10;
 
 const DRAWN_WORD: u32 = 0x130;
-const VISIBLE: u32 = 0x13f;
+const VISIBLE: u32 = crate::bfentity::VISIBLE;
 const DRAW_SELECTION: u32 = 0x145;
 
 const VARIANT_LEFT: u32 = 0;

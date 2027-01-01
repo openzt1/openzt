@@ -74,12 +74,12 @@ pub(crate) use openzt_detour::generated::{
 const RVA_TAG_ZTFENCE: u32 = 0x0023_8660;
 
 /// `ZTFence` (entity) fields.
-const FENCE_ROTATION_12C: u32 = 0x12c;
+const FENCE_ROTATION_12C: u32 = crate::bfentity::ROTATION;
 /// `ZTFenceType` byte that, with a non-electrified fence, makes a repair urgent.
 const FENCE_TYPE_URGENT_198: u32 = 0x198;
 /// Tile edge slots: the fence entities on the four edges at `+0x14 + (direction / 2) * 4`.
 const TILE_EDGE_SLOTS_14: u32 = 0x14;
-const MAINT_FENCE_DIRECTION_12C: u32 = 0x12c;
+const MAINT_FENCE_DIRECTION_12C: u32 = crate::bfentity::ROTATION;
 /// `ZTMaintType` value `> 0` makes a repair also cover the two edges either side of the fixed one.
 const MAINT_TYPE_REPAIR_WIDE_1F8: u32 = 0x1f8;
 

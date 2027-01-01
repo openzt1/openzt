@@ -217,6 +217,14 @@ pub struct ZTHabitat {
     pub _live: crate::util::LiveMemory,
 }
 
+/// Offsets of [`ZTHabitat`] fields that other modules read.
+pub(crate) mod habitat_offsets {
+    use super::ZTHabitat;
+    use std::mem::offset_of;
+
+    pub const NAME: u32 = offset_of!(ZTHabitat, exhibit_name) as u32;
+}
+
 // `ZTHabitatMgr::createHabitat` (`ZTHabitatMgr_createHabitat.c`) allocates a plain `ZTHabitat` with
 // `operator_new(0x178)` and a `ZTTankExhibit` (single-inheritance subclass) with a *separate*
 // `operator_new(0x1e8)` - i.e. `ZTHabitat` itself is only 0x178 bytes; `tank_height`/`water_level`/
@@ -1569,7 +1577,7 @@ impl ZTHabitat {
     ///
     /// Must only be called on a live `ZTHabitat` reference, same precondition as [`Self::get_attractiveness`].
     pub fn get_random_clear_tile_ahead(&self, unit_ptr: u32) -> u32 {
-        let rotation: u32 = get_from_memory(unit_ptr + 0x12c);
+        let rotation: u32 = get_from_memory(unit_ptr + crate::bfentity::ROTATION);
         let heading = if rotation == 0xffff_ffff { rotation } else { rotation.wrapping_sub(4) & 7 };
         let unit_tile = unsafe { BFENTITY_GET_TILE.hooked()(unit_ptr as *const u32) };
         let max_cost: i32 = get_from_memory(get_module_base("zoo.exe") as u32 + MAX_PATH_COST_RVA);
@@ -1990,8 +1998,8 @@ impl ZTHabitat {
         } else {
             0
         };
-        let invalid_begin: u32 = get_from_memory(unit_ptr + 0x27c);
-        let invalid_end: u32 = get_from_memory(unit_ptr + 0x280);
+        let invalid_begin: u32 = get_from_memory(unit_ptr + crate::ztguest::guest_offsets::SAVED_IDS + 4);
+        let invalid_end: u32 = get_from_memory(unit_ptr + crate::ztguest::guest_offsets::SAVED_IDS + 8);
         let mut candidates: Vec<u32> = Vec::new();
         for node in walk_tile_list(self.owned_tiles_ptr) {
             let tile: u32 = get_from_memory(node + 0x8);
@@ -2667,7 +2675,7 @@ impl ZTHabitat {
                 continue;
             }
             let entity_ptr: u32 = get_from_memory(candidate_tile + 0x10);
-            let amount: i32 = get_from_memory(entity_ptr + 0x154);
+            let amount: i32 = get_from_memory(entity_ptr + crate::ztscenery::FOOD_UNITS);
             if amount < best_amount {
                 best_amount = amount;
                 best_entity = entity_ptr;
@@ -6501,7 +6509,7 @@ impl ZTHabitat {
     pub fn remove_show_unit(&self, unit_ptr: u32) -> u8 {
         if self.zt_show_info_ptr != 0 {
             let entity_type_ptr = get_from_memory::<u32>(unit_ptr + 0x128);
-            let unit_id = get_from_memory::<u32>(unit_ptr + 0x124);
+            let unit_id = get_from_memory::<u32>(unit_ptr + crate::bfentity::ID);
             let unit_type_id = unsafe { call_entity_vtable_u32_noargs(entity_type_ptr, 0x20) };
             ztshowinfo::remove_unit(self.zt_show_info_ptr, unit_type_id, unit_id);
             return 1;
@@ -8243,15 +8251,15 @@ mod tests {
     }
 
     /// Writes `state` into a leaked zeroed fake `ZTAnimal` block at the two offsets
-    /// [`ZTHabitat::has_portal_animal`] reads (`+0x170` goal/action id, `+0x234` destination tile
+    /// [`ZTHabitat::has_portal_animal`] reads (`+crate::ztunit::unit_offsets::GOAL_ID` goal/action id, `+crate::ztunit::unit_offsets::TARGET_TILE` destination tile
     /// pointer) and returns the block's address. Leaked rather than stack-allocated so the raw
     /// address stays valid for the port's volatile reads, same pattern as the
     /// `reimplementation_tests` synthetic fixtures.
     fn leak_fake_animal(state: u32, target_tile_ptr: u32) -> u32 {
         let block: &'static mut [u8] = Box::leak(vec![0u8; 0x238].into_boxed_slice());
         let animal_ptr = block.as_ptr() as u32;
-        save_to_memory(animal_ptr + 0x170, state);
-        save_to_memory(animal_ptr + 0x234, target_tile_ptr);
+        save_to_memory(animal_ptr + crate::ztunit::unit_offsets::GOAL_ID, state);
+        save_to_memory(animal_ptr + crate::ztunit::unit_offsets::TARGET_TILE, target_tile_ptr);
         animal_ptr
     }
 

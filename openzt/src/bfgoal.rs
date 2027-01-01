@@ -103,7 +103,7 @@ pub(crate) const BFGOALFACTORY_VTABLE_RVA: u32 = 0x0023_53c0;
 /// `ZTGoalFactory`'s vtable (`0x006353b4`, 3 slots) as an RVA from `zoo.exe`.
 pub(crate) const ZTGOALFACTORY_VTABLE_RVA: u32 = 0x0023_53b4;
 /// Offset of the embedded `BFCogGoal` inside `BFUnit`.
-pub(crate) const UNIT_COG_GOAL_OFFSET: u32 = 0x15c;
+pub(crate) const UNIT_COG_GOAL_OFFSET: u32 = crate::ztunit::unit_offsets::COG_GOAL;
 /// `GLOBAL_ZTWorldMgr` (`0x00638040`) as an RVA.
 const GLOBAL_ZTWORLDMGR_RVA: u32 = 0x0023_8040;
 /// `BFWorldMgr::getEntity(id, searchInactive)` vtable slot offset.
@@ -150,9 +150,9 @@ const TILE_Z: u32 = 0x3c;
 
 
 /// `BFEntity` world coordinates and `BFUnit` movement/cog-invalid fields.
-const ENTITY_POS: u32 = 0x114;
-const UNIT_MOVE_MODE: u32 = 0x1bc;
-const UNIT_COG_INVALID: u32 = 0x20e;
+const ENTITY_POS: u32 = crate::bfentity::POSITION;
+const UNIT_MOVE_MODE: u32 = crate::ztunit::unit_offsets::MOVE_MODE;
+const UNIT_COG_INVALID: u32 = crate::ztunit::unit_offsets::COG_INVALID;
 
 /// `BFGoal` aborted flag offset.
 const GOAL_ABORTED: u32 = 0x10;

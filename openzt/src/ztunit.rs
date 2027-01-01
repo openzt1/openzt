@@ -160,18 +160,18 @@ pub mod unit_offsets {
     use std::mem::offset_of;
 
     /// `BFEntity` id, the key `ZTShowInfo::removeUnit` and `getEvents` use.
-    pub const ENTITY_ID: u32 = 0x124;
+    pub const ENTITY_ID: u32 = crate::bfentity::ID;
     /// The entity's `ZTKeeperType` (or other entity type) pointer.
     pub const ENTITY_TYPE: u32 = 0x128;
     /// `BFEntity` remove flags `setIsRemoved` writes: the flag, and a byte it clears.
-    pub const REMOVED_FLAG: u32 = 0x13c;
+    pub const REMOVED_FLAG: u32 = crate::bfentity::REMOVED;
     pub const REMOVED_FLAG_B: u32 = 0x13d;
     /// `BFEntity` wander-restart countdown `resetAI` re-rolls for the `0x1530` unit type.
     pub const RESET_COUNTDOWN: u32 = 0x14c;
     /// Height above the terrain (`BFEntity`, `i32`).
     pub const HEIGHT: u32 = 0x120;
     /// `BFEntity` position (x, y, z).
-    pub const POS_X: u32 = 0x114;
+    pub const POS_X: u32 = crate::bfentity::POSITION;
     pub const POS_Y: u32 = 0x118;
     pub const POS_Z: u32 = 0x11c;
     /// A byte `removeFromMap` tests before cancelling the unit's habitat visit.

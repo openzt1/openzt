@@ -106,16 +106,16 @@ pub(crate) const TILE_X_34: u32 = 0x34;
 pub(crate) const TILE_Y_38: u32 = 0x38;
 
 pub(crate) const ENTITY_BS_NAME_54: u32 = 0x54;
-const ENTITY_POS_X_114: u32 = 0x114;
+const ENTITY_POS_X_114: u32 = crate::bfentity::POSITION;
 pub(crate) const ENTITY_TYPE_128: u32 = 0x128;
 
-const BUILDING_TRASH_19C: u32 = 0x19c;
+const BUILDING_TRASH_19C: u32 = crate::ztbuilding::building_offsets::TYPE_STATE;
 
 /// `ZTMaintType` field at `+0x1f4` (`> 0` selects `BFMap::getAllNeighbors` instead of `BFMap::getNeighbors` in
 /// `ZTGoalSweepTrash::removeTrashFromGround`).
 const MAINT_TYPE_SWEEP_ALL_NEIGHBORS_1F4: u32 = 0x1f4;
 
-const UNIT_FLAG_20E: u32 = 0x20e;
+const UNIT_FLAG_20E: u32 = crate::ztunit::unit_offsets::COG_INVALID;
 pub(crate) const MAINT_TARGET_TILE_234: u32 = 0x234;
 
 /// `ZTMaintTask` (`0x10` bytes) field offsets.

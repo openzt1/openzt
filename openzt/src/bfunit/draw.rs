@@ -23,11 +23,11 @@ use crate::{
     vanilla_string::{self, c_string_bytes},
 };
 
-const POSITION_X: u32 = 0x114;
+const POSITION_X: u32 = crate::bfentity::POSITION;
 const POSITION_Y: u32 = 0x118;
 const ENTITY_TYPE: u32 = 0x128;
-const ID: u32 = 0x124;
-const NAME: u32 = 0x108;
+const ID: u32 = crate::bfentity::ID;
+const NAME: u32 = crate::bfentity::NAME;
 const MIXER: u32 = 0x74;
 /// The mixer's screen position.
 const SCREEN_X: u32 = 0xb4;
@@ -43,7 +43,7 @@ const HISTORY_END: u32 = 0x18;
 const STRING_SIZE: i32 = 0xc;
 const PENDING_CALL: u32 = 0xdc;
 const GOAL_MODE: u32 = 0x170;
-const FROZEN: u32 = 0x20d;
+const FROZEN: u32 = crate::ztunit::unit_offsets::FINISHED;
 const TILE_X: u32 = 0x34;
 const TILE_Y: u32 = 0x38;
 const ANIM_DATA: u32 = 0x14;
@@ -55,7 +55,7 @@ const VTABLE_SHOW_GOAL_INFO: u32 = 0x1dc;
 const AI_FROZEN_DETAIL: u32 = 0xfc;
 const AI_SHOW_ID: u32 = 0xf8;
 const AI_SHOW_CALLS: u32 = 0x108;
-const AI_SHOW_ANIM: u32 = 0x114;
+const AI_SHOW_ANIM: u32 = crate::bfentity::POSITION;
 const AI_SHOW_GOAL: u32 = 0x118;
 
 pub(crate) const AI_MGR_RVA: u32 = 0x0023_8098;

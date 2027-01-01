@@ -18,7 +18,7 @@ use crate::ztanimal::ZTAnimal;
 use crate::ztunit::ZTUnit;
 
 /// The position and the height above the terrain, four words.
-const ENTITY_POSITION: u32 = 0x114;
+const ENTITY_POSITION: u32 = crate::bfentity::POSITION;
 /// Where the position is drawn, three words.
 const ENTITY_VIRTUAL_POSITION: u32 = 0xb4;
 /// Set while the move tool holds an entity.

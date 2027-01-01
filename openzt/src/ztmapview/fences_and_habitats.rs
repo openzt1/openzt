@@ -77,9 +77,9 @@ const MAPVIEW_MERGE_CONFIRM_LIST: u32 = 0x510;
 
 const ENTITY_MIXER: u32 = 0x74;
 const ENTITY_VIRTUAL_POS: u32 = 0xb4;
-const ENTITY_WORLD_POS: u32 = 0x114;
+const ENTITY_WORLD_POS: u32 = crate::bfentity::POSITION;
 const ENTITY_TYPE: u32 = 0x128;
-const ENTITY_ROTATION: u32 = 0x12c;
+const ENTITY_ROTATION: u32 = crate::bfentity::ROTATION;
 
 const TYPE_VT_GET_CLASS: u32 = 0x14;
 const TYPE_VT_CREATE: u32 = 0x24;

@@ -61,7 +61,6 @@ const VTABLE_BFENTITY: u32 = 0x0062_d4b4;
 const EMBEDDED_SET: u32 = 0x14;
 const MIXER: u32 = 0x74;
 const BS_CALL: u32 = 0xdc;
-const NAME_VECTOR: u32 = 0x108;
 
 unsafe fn write<T>(address: u32, value: T) {
     unsafe { (address as *mut T).write_volatile(value) };
@@ -90,24 +89,24 @@ pub(crate) unsafe fn construct_entity(this: u32, entity_type: u32) {
         write(this + 0xf4, 0u32);
         write(this + 0xf8, 0u8);
         write(this + 0xf9, 1u8);
-        for offset in [0xfcu32, 0x100, 0x104] {
+        for offset in [COLOUR_CHOICES, COLOUR_CHOICES + 4, COLOUR_CHOICES + 8] {
             write(this + offset, 0u32);
         }
 
         // The name is an empty byte string of capacity 8 with a Rust-owned buffer; `set_name` and `load` are its only
         // writers.
-        string_construct((this + NAME_VECTOR) as StringSlot, 8);
+        string_construct((this + NAME) as StringSlot, 8);
 
-        for offset in [0x114u32, 0x118, 0x11c, 0x120] {
+        for offset in [POSITION, POSITION + 4, POSITION + 8, 0x120] {
             write(this + offset, 0u32);
         }
         write(this + 0x128, entity_type);
         write(this + 0x130, 0u32);
-        write(this + 0x138, 0u32);
-        for offset in [0x13cu32, 0x13d, 0x142, 0x143, 0x144, 0x145, 0x146] {
+        write(this + AI_CLOCK_STAMP, 0u32);
+        for offset in [REMOVED, 0x13d, 0x142, 0x143, 0x144, 0x145, 0x146] {
             write(this + offset, 0u8);
         }
-        for offset in [0x13eu32, 0x13f, 0x140] {
+        for offset in [0x13eu32, VISIBLE, 0x140] {
             write(this + offset, 1u8);
         }
         write(this, VTABLE_BFENTITY);
@@ -146,9 +145,9 @@ pub(crate) unsafe fn destroy_entity(this: u32) {
     unsafe {
         write(this, VTABLE_BFENTITY);
 
-        string_release((this + NAME_VECTOR) as StringSlot);
-        let begin = read(this + 0xfc);
-        crate::vanilla_pool::free(begin, read(this + 0x104).wrapping_sub(begin));
+        string_release((this + NAME) as StringSlot);
+        let begin = read(this + COLOUR_CHOICES);
+        crate::vanilla_pool::free(begin, read(this + COLOUR_CHOICES + 8).wrapping_sub(begin));
 
         string_release((this + BS_CALL) as StringSlot);
 
@@ -306,18 +305,9 @@ pub(crate) unsafe fn set_queued_call_new(this: u32, name: RawString, call_flag: 
     queued
 }
 
-pub(crate) const POSITION: u32 = 0x114;
-const ID: u32 = 0x124;
-pub(crate) const ENTITY_TYPE: u32 = 0x128;
-pub(crate) const ROTATION: u32 = 0x12c;
-const AI_CLOCK_STAMP: u32 = 0x138;
-const REMOVED: u32 = 0x13c;
-const VISIBLE: u32 = 0x13f;
+pub(crate) use crate::ztworld::entity::entity_offsets::{AI_CLOCK_STAMP, COLOUR_CHOICES, ENTITY_TYPE, ID, NAME, POSITION, REMOVED, ROTATION, VISIBLE};
 const ID_BUCKET: u32 = 0x148;
 const ID_BUCKET_RESERVED: u32 = 0x14c;
-/// The colour choices, a byte vector `{begin, end, capacity}` with one palette index per replaceable colour set of the
-/// type; saved from version `0x43`.
-const COLOUR_CHOICES: u32 = 0xfc;
 /// `GLOBAL_ZTAIMgr`, `GLOBAL_ZTApp`'s lazily set word, the app object, and the counter that numbers entities of
 /// pre-`0xb` saves.
 const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
@@ -336,7 +326,7 @@ pub(crate) unsafe fn save_entity(this: u32, file: *const i8) -> bool {
     let mut ok = write(this + POSITION, 0xc);
     ok &= write(this + ROTATION, 4);
     ok &= write(this + ID, 4);
-    ok &= unsafe { write_file_string(file, (this + NAME_VECTOR) as *const RawString) };
+    ok &= unsafe { write_file_string(file, (this + NAME) as *const RawString) };
     ok &= write(this + VISIBLE, 1);
     ok &= write(this + AI_CLOCK_STAMP, 4);
     ok &= write(this + REMOVED, 1);
@@ -444,7 +434,7 @@ pub(crate) unsafe fn load_entity(this: u32, file: *const u8, version: u32) -> bo
             write(APP_GUARD, APP_GUARD_INIT);
         }
         if get_from_memory::<u8>(APP + APP_KEEP_NAME_FLAG) != 0 {
-            string_assign((this + NAME_VECTOR) as StringSlot, &name);
+            string_assign((this + NAME) as StringSlot, &name);
         }
     }
 
@@ -523,8 +513,8 @@ pub(crate) unsafe fn set_name(this: u32, name: u32) {
         |byte| unsafe { CRT_ISMBCGRAPH.original()(byte as i8 as i32 as u32) } != 0,
         || unsafe { windows::Win32::Globalization::GetACP() },
     );
-    if accepted && name != this + NAME_VECTOR {
-        unsafe { string_assign((this + NAME_VECTOR) as StringSlot, &text) };
+    if accepted && name != this + NAME {
+        unsafe { string_assign((this + NAME) as StringSlot, &text) };
     }
 }
 

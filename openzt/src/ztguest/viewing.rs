@@ -52,16 +52,16 @@ const HABITAT_MGR_COLUMNS: u32 = 0x28;
 const WORLD_MGR_RVA: u32 = 0x0023_8040;
 
 mod guest_fields {
-    pub const ENTITY_ID: u32 = 0x124;
-    pub const GOAL_ID: u32 = 0x170;
+    pub const ENTITY_ID: u32 = crate::bfentity::ID;
+    pub const GOAL_ID: u32 = crate::ztunit::unit_offsets::GOAL_ID;
     /// A guide's destination tile.
     pub const GUIDE_DESTINATION: u32 = 0x180;
-    pub const BUILDING: u32 = 0x244;
-    pub const VISIBLE: u32 = 0x13f;
+    pub const BUILDING: u32 = crate::ztunit::unit_offsets::BUILDING_TILE;
+    pub const VISIBLE: u32 = crate::bfentity::VISIBLE;
     /// The animation name `{begin, end}` the unit is playing.
     pub const ANIMATION_BEGIN: u32 = 0x54;
     pub const ANIMATION_END: u32 = 0x58;
-    pub const POSITION_RECORD: u32 = 0x214;
+    pub const POSITION_RECORD: u32 = crate::ztunit::unit_offsets::BUILDING_OFFSET;
 }
 
 mod viewing_slots {

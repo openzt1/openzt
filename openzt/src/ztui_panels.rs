@@ -85,7 +85,7 @@ const HABITAT_NAME_ELEMENT: i32 = 0x10d0;
 const HABITAT_PANEL_ELEMENT: i32 = 0x2bc;
 const HABITAT_TAB_ELEMENTS: [i32; 3] = [0x2bd, 0x2be, 0x2bf];
 /// A habitat's name string, and the byte that keeps it from being edited.
-const HABITAT_NAME: u32 = 0x154;
+const HABITAT_NAME: u32 = crate::zthabitat::habitat::habitat_offsets::NAME;
 const HABITAT_UNNAMED: u32 = 0x2c;
 const ELEMENT_FLAGS: u32 = 0x7c;
 /// The label's `setText(string, flag)` slot; its enable and disable slots.

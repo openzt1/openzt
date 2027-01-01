@@ -109,22 +109,22 @@ const TILE_X_34: u32 = 0x34;
 const TILE_Y_38: u32 = 0x38;
 const TILE_Z_3C: u32 = 0x3c;
 
-const ENTITY_NAME_CSTR_108: u32 = 0x108;
-const ENTITY_ID_124: u32 = 0x124;
+const ENTITY_NAME_CSTR_108: u32 = crate::bfentity::NAME;
+const ENTITY_ID_124: u32 = crate::bfentity::ID;
 const ENTITY_TYPE_128: u32 = 0x128;
-const ENTITY_ROTATION_12C: u32 = 0x12c;
+const ENTITY_ROTATION_12C: u32 = crate::bfentity::ROTATION;
 
-const UNIT_FLAG_20D: u32 = 0x20d;
+const UNIT_FLAG_20D: u32 = crate::ztunit::unit_offsets::FINISHED;
 const UNIT_GOAL_TILE_234: u32 = 0x234;
-const ANIMAL_GOING_TO_SHOW_24F: u32 = 0x24f;
-const ANIMAL_RETURNING_FROM_SHOW_250: u32 = 0x250;
-const ANIMAL_SHOW_STAGE_252: u32 = 0x252;
-const ANIMAL_SHOW_ID_254: u32 = 0x254;
+const ANIMAL_GOING_TO_SHOW_24F: u32 = crate::ztunit::unit_offsets::DUE_AT_SHOW;
+const ANIMAL_RETURNING_FROM_SHOW_250: u32 = crate::ztunit::unit_offsets::DUE_BACK_FROM_SHOW;
+const ANIMAL_SHOW_STAGE_252: u32 = crate::ztunit::unit_offsets::TRICK_TYPE;
+const ANIMAL_SHOW_ID_254: u32 = crate::ztunit::unit_offsets::SHOW_INFO_ID;
 
 const HABITAT_IS_SHOW_FLAG_04: u32 = 0x4;
 const HABITAT_TILES_HEAD_40: u32 = 0x40;
-const HABITAT_NAME_CSTR_154: u32 = 0x154;
-const HABITAT_TANK_DEPTH_188: u32 = 0x188;
+const HABITAT_NAME_CSTR_154: u32 = crate::zthabitat::habitat::habitat_offsets::NAME;
+const HABITAT_TANK_DEPTH_188: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
 
 
 /// UI message string IDs for portal failure notifications.

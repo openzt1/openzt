@@ -81,14 +81,14 @@ const NODE_P9: u32 = 0x30;
 const NODE_P10: u32 = 0x34;
 const NODE_STRING: u32 = 0x38;
 
-const ENTITY_NAME_BEGIN: u32 = 0x108;
+const ENTITY_NAME_BEGIN: u32 = crate::bfentity::NAME;
 const ENTITY_TYPE: u32 = 0x128;
-const ENTITY_ROTATION: u32 = 0x12c;
+const ENTITY_ROTATION: u32 = crate::bfentity::ROTATION;
 
 
-const TANK_WATER_LEVEL_18C: u32 = 0x18c;
-const TANK_WATER_LEVEL_190: u32 = 0x190;
-const TANK_IS_FILLED: u32 = 0x198;
+const TANK_CURRENT_WATER_TYPE: u32 = crate::zthabitat::tank_exhibit::tank_offsets::CURRENT_WATER_TYPE;
+const TANK_PENDING_WATER_TYPE: u32 = crate::zthabitat::tank_exhibit::tank_offsets::PENDING_WATER_TYPE;
+const TANK_IS_FILLED: u32 = crate::zthabitat::tank_exhibit::tank_offsets::FILLED;
 
 const HABITAT_EXTERIOR_FLAG: u32 = 0x2c;
 const ZOO_STATUS_OFFSET: u32 = 0x10;
@@ -326,8 +326,8 @@ fn undo_last_action_inner(map_view: u32) {
                         4 => tank.set_tank_height(val as i32),
                         5 => tank.set_base_level(val as i32),
                         6 => {
-                            save_to_memory::<u32>(tank_ptr + TANK_WATER_LEVEL_18C, val);
-                            save_to_memory::<u32>(tank_ptr + TANK_WATER_LEVEL_190, val);
+                            save_to_memory::<u32>(tank_ptr + TANK_CURRENT_WATER_TYPE, val);
+                            save_to_memory::<u32>(tank_ptr + TANK_PENDING_WATER_TYPE, val);
                         }
                         7 => tank.set_water_purity(val as i32),
                         8 => {

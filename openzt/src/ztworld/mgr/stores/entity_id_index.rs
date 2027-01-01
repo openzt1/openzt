@@ -27,7 +27,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use crate::util::get_from_memory;
 
 /// Offset of `BFEntity::id` (`u32` / `i32`).
-const BFENTITY_ID_OFFSET: u32 = 0x124;
+const BFENTITY_ID_OFFSET: u32 = crate::bfentity::ID;
 
 struct WorldEntityIndex {
     array_start: u32,

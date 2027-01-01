@@ -34,8 +34,8 @@ const BUILD_STRING_1: FunctionDef<unsafe extern "cdecl" fn(u32, *mut [u32; 3], u
 use openzt_detour::generated::ztui_habitatinfo::REMOVE_SELECTION;
 
 const ENTITY_TYPE: u32 = 0x128;
-const ENTITY_ROTATION: u32 = 0x12c;
-const ENTITY_NAME_ID: u32 = 0x108;
+const ENTITY_ROTATION: u32 = crate::bfentity::ROTATION;
+const ENTITY_NAME_ID: u32 = crate::bfentity::NAME;
 const HELI_STAFF_ID_PTR: u32 = 0x158;
 const FENCE_TAG_RVA: u32 = 0x0023_8660;
 const SCENERY_TAG_RVA: u32 = 0x0023_8670;

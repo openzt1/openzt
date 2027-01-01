@@ -61,11 +61,11 @@ use crate::{
 
 /// `BFEntity` fields: the time of the next random use animation, the mixer, its queue of animation chains, the on-screen
 /// position and the rotation.
-const NEXT_USE_ANIM_TIME: u32 = 0x138;
+const NEXT_USE_ANIM_TIME: u32 = crate::bfentity::AI_CLOCK_STAMP;
 const MIXER: u32 = 0x74;
 const QUEUE: u32 = 0x8c;
 const VIRTUAL_POS: u32 = 0xb4;
-const ROTATION: u32 = 0x12c;
+const ROTATION: u32 = crate::bfentity::ROTATION;
 /// The queue's `finish` iterator `{cur, first, last, node}`, and the size of its blocks and elements.
 const QUEUE_FINISH: u32 = 0x10;
 const QUEUE_BLOCK_BYTES: u32 = 0x1f8;

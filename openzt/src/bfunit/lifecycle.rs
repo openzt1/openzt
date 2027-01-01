@@ -44,9 +44,9 @@ const EVENTS: u32 = 0x4;
 const EVENT_SIZE: i32 = 0x1c;
 const EVENTS_RESERVED: u32 = 100;
 const MIXER: u32 = 0x74;
-const ENTITY_NAME_BEGIN: u32 = 0x108;
+const ENTITY_NAME_BEGIN: u32 = crate::bfentity::NAME;
 const ENTITY_NAME_END: u32 = 0x10c;
-const ENTITY_ID: u32 = 0x124;
+const ENTITY_ID: u32 = crate::bfentity::ID;
 /// The footprint's tile count, written by `addToMap`.
 const FOOTPRINT_AREA: u32 = 0x150;
 /// The entity type's ambient list, its config block and the word that says the block is there.

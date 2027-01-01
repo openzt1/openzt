@@ -109,13 +109,13 @@ const RVA_HEAL_MORPH_EASTER_EGG: u32 = 0x0024_e83a;
 
 /// Entity / unit / animal / keeper / tile / habitat field offsets.
 const ENTITY_BS_NAME_54: u32 = 0x54;
-const ENTITY_NAME_108: u32 = 0x108;
-const ENTITY_ID_124: u32 = 0x124;
+const ENTITY_NAME_108: u32 = crate::bfentity::NAME;
+const ENTITY_ID_124: u32 = crate::bfentity::ID;
 const ENTITY_TYPE_128: u32 = 0x128;
 const ENTITY_TYPE_SUBTYPE_STR_A4: u32 = 0xa4;
 const ANIMAL_TYPE_CAN_MORPH_404: u32 = 0x404;
 const ANIMAL_TYPE_HAS_SICK_BS_44D: u32 = 0x44d;
-const ANIMAL_HEAL_LOCK_20D: u32 = 0x20d;
+const ANIMAL_HEAL_LOCK_20D: u32 = crate::ztunit::unit_offsets::FINISHED;
 const KEEPER_GOAL_TILE_234: u32 = 0x234;
 const TILE_DIRT_ENTITY_10: u32 = 0x10;
 const HABITAT_DIRTY_FLAG_31: u32 = 0x31;
@@ -133,7 +133,7 @@ const ENTITY_MORPH_7C: u32 = 0x7c;
 const ENTITY_SET_IS_REMOVED_A8: u32 = 0xa8;
 const ENTITY_SET_VISIBLE_CC: u32 = 0xcc;
 const UNIT_STOP_OR_FACE_198: u32 = 0x198;
-const UNIT_GET_HABITAT_24C: u32 = 0x24c;
+const UNIT_GET_HABITAT_24C: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
 const KEEPER_SET_GOAL_TILE_2D8: u32 = 0x2d8;
 const KEEPER_IS_DIRT_PILE_324: u32 = 0x324;
 

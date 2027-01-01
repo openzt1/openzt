@@ -69,7 +69,7 @@ const RVA_TAG_ZTGUIDE: u32 = 0x0023_8770;
 const ENTITY_BS_NAME: u32 = 0x54;
 const ENTITY_TYPE: u32 = 0x128;
 
-const UNIT_FLAG_20C: u32 = 0x20c;
+const UNIT_FLAG_20C: u32 = crate::ztunit::unit_offsets::MOVING;
 
 const VA_TILES_BEGIN_40: u32 = 0x40;
 const VA_TILES_END_44: u32 = 0x44;

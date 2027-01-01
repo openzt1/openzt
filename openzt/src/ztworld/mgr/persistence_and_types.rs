@@ -645,8 +645,15 @@ impl BFWorldMgr {
 impl ZTWorldMgr {
     /// `ZTWorldMgr::save` (`0x0047704c`), then OpenZT's trailer after everything vanilla reads.
     pub fn save_world(&self, file: *const u32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if crate::atomic_save::live_support::take_forced_world_save_failure() {
+            crate::atomic_save::note_world_save(file, false);
+            return false;
+        }
         let (ok, trailer) = save_trailer::collect(|| self.save_world_data(file));
-        ok && trailer.is_none_or(|bytes| unsafe { write_bytes(bytes.as_ptr(), bytes.len() as u32, file) })
+        let saved = ok && trailer.is_none_or(|bytes| unsafe { write_bytes(bytes.as_ptr(), bytes.len() as u32, file) });
+        crate::atomic_save::note_world_save(file, saved);
+        saved
     }
 
     fn save_world_data(&self, file: *const u32) -> bool {

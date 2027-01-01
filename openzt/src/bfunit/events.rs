@@ -22,7 +22,7 @@ use crate::{
 /// `BFEntity` fields: the event vector (begin, end), the entity id and the selected byte.
 const EVENTS_BEGIN: u32 = 0x4;
 const EVENTS_END: u32 = 0x8;
-const ENTITY_ID: u32 = 0x124;
+const ENTITY_ID: u32 = crate::bfentity::ID;
 const ENTITY_SELECTED: u32 = 0x141;
 /// The source tag a unit's event requests carry.
 const UNIT_EVENT_SOURCE_TAG: u32 = 0x55;

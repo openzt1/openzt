@@ -50,8 +50,8 @@ const RVA_TAG_ZTANIMAL: u32 = 0x0023_8690;
 /// Entity / unit / animal field offsets.
 const ENTITY_BS_NAME: u32 = 0x54;
 const ENTITY_TYPE: u32 = 0x128;
-const UNIT_LOCKED_FLAG_20D: u32 = 0x20d;
-const UNIT_DEFENSE_FLAG_24C: u32 = 0x24c;
+const UNIT_LOCKED_FLAG_20D: u32 = crate::ztunit::unit_offsets::FINISHED;
+const UNIT_DEFENSE_FLAG_24C: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
 
 /// Virtual slots on `BFEntityType` and `ZTUnit`.
 const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;

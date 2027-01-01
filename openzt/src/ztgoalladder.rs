@@ -131,20 +131,20 @@ const RVA_TAG_ZTUNIT: u32 = 0x0023_86b0;
 const RVA_TAG_ZTGUEST: u32 = 0x0023_8700;
 
 /// Entity / unit / tile / habitat field offsets.
-const ENTITY_POS_X: u32 = 0x114;
+const ENTITY_POS_X: u32 = crate::bfentity::POSITION;
 const ENTITY_POS_Y: u32 = 0x118;
 const ENTITY_POS_Z: u32 = 0x11c;
 const ENTITY_TYPE: u32 = 0x128;
-const ENTITY_DIRECTION: u32 = 0x12c;
-const UNIT_GOAL_ID: u32 = 0x170;
-const UNIT_MOVEMENT_STATE: u32 = 0x1bc;
+const ENTITY_DIRECTION: u32 = crate::bfentity::ROTATION;
+const UNIT_GOAL_ID: u32 = crate::ztunit::unit_offsets::GOAL_ID;
+const UNIT_MOVEMENT_STATE: u32 = crate::ztunit::unit_offsets::MOVE_MODE;
 const UNIT_HABITAT_ID: u32 = 0x234;
 
 const TILE_GRID_X: u32 = 0x34;
 const TILE_GRID_Y: u32 = 0x38;
 const TILE_GRID_Z: u32 = 0x3c;
 
-const HABITAT_WATER_LEVEL: u32 = 0x188;
+const HABITAT_WATER_LEVEL: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
 const HABITAT_MGR_COLUMNS: u32 = 0x28;
 
 /// Vtable slot offsets on `BFEntityType`, `ZTHabitat`, and `BFUnit`/`ZTUnit`.

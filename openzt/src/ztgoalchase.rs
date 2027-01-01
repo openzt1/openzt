@@ -144,16 +144,16 @@ const RVA_TAG_ZTGUEST: u32 = 0x0023_8700;
 const RVA_TAG_ZTSTAFF: u32 = 0x0023_8710;
 
 const ENTITY_BS_NAME: u32 = 0x54;
-const ENTITY_WORLD_POS: u32 = 0x114;
-const ENTITY_ID: u32 = 0x124;
+const ENTITY_WORLD_POS: u32 = crate::bfentity::POSITION;
+const ENTITY_ID: u32 = crate::bfentity::ID;
 const ENTITY_TYPE: u32 = 0x128;
-const ENTITY_ROTATION: u32 = 0x12c;
-const ENTITY_CHASE_TIME: u32 = 0x138;
-const UNIT_RANDOM_WALK_POS: u32 = 0x1dc;
-const UNIT_FLAG_20D: u32 = 0x20d;
-const UNIT_CHASER_ID_22C: u32 = 0x22c;
-const UNIT_AVOID_FLAG_24C: u32 = 0x24c;
-const UNIT_CAUGHT_FLAG_25C: u32 = 0x25c;
+const ENTITY_ROTATION: u32 = crate::bfentity::ROTATION;
+const ENTITY_CHASE_TIME: u32 = crate::bfentity::AI_CLOCK_STAMP;
+const UNIT_RANDOM_WALK_POS: u32 = crate::bfunit::bfunit_offsets::DESTINATION;
+const UNIT_FLAG_20D: u32 = crate::ztunit::unit_offsets::FINISHED;
+const UNIT_CHASER_ID_22C: u32 = crate::ztunit::unit_offsets::PREDATOR;
+const UNIT_AVOID_FLAG_24C: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
+const UNIT_CAUGHT_FLAG_25C: u32 = crate::ztunit::unit_offsets::BUSY;
 const STAFF_TYPE_RANGE_1EC: u32 = 0x1ec;
 const ANIMAL_TYPE_CARRY_GUEST_3D8: u32 = 0x3d8;
 

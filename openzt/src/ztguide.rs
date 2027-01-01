@@ -96,7 +96,7 @@ const INFORM_ARMED_OFFSET: u32 = 0x20c;
 const VIEWING_TILE_OFFSET: u32 = 0x180;
 /// `ZTHabitat`: the flag of the world habitat and the name string's characters.
 const HABITAT_IS_WORLD_OFFSET: u32 = 0x2c;
-const HABITAT_NAME_OFFSET: u32 = 0x154;
+const HABITAT_NAME_OFFSET: u32 = crate::zthabitat::habitat::habitat_offsets::NAME;
 
 /// `getGoalText`'s game strings.
 mod goal_strings {

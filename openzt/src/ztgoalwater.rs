@@ -132,8 +132,8 @@ const MAP_OFFSET_IN_WORLDMGR: u32 = 0x8;
 const MAP_WIDTH: u32 = 0x2c;
 const MAP_HEIGHT: u32 = 0x30;
 const MAP_TILES: u32 = 0x38;
-const UNIT_FIELD_22C: u32 = 0x22c;
-const UNIT_FLAG_24C: u32 = 0x24c;
+const UNIT_FIELD_22C: u32 = crate::ztunit::unit_offsets::PREDATOR;
+const UNIT_FLAG_24C: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
 const ANIMAL_TYPE_MAX_BREATH: u32 = 0x208;
 
 /// Vtable slot offsets on `BFEntityType` and `BFUnit`/`ZTUnit`/`ZTAnimal`/`ZTGuest`.

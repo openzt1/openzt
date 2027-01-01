@@ -39,7 +39,7 @@ use crate::{
 };
 
 const SHADOW_PENDING: u32 = 0x10;
-const VISIBLE: u32 = 0x13f;
+const VISIBLE: u32 = crate::bfentity::VISIBLE;
 const DRAW_SELECTION: u32 = 0x145;
 const DRAWN_WORD: u32 = 0x130;
 

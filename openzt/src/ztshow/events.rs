@@ -228,12 +228,12 @@ pub fn clear_unit_goals(this: u32) {
         let unit = get_unit(world, get_from_memory(node + 0x8));
         if unit != 0
             && unsafe { entity_type_matches(unit, RVA_SHOW_TRICK_TYPE_CHECK) }
-            && get_from_memory::<u16>(unit + 0x254) == get_from_memory::<u16>(this + show_offsets::SHOW_INFO_ID)
+            && get_from_memory::<u16>(unit + crate::ztunit::unit_offsets::SHOW_INFO_ID) == get_from_memory::<u16>(this + show_offsets::SHOW_INFO_ID)
         {
             let clear_goal = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(unit, UNIT_SLOT_CLEAR_GOAL) };
             unsafe { clear_goal(unit) };
-            save_to_memory(unit + 0x250, 1u8);
-            save_to_memory(unit + 0x24f, 0u8);
+            save_to_memory(unit + crate::ztunit::unit_offsets::DUE_BACK_FROM_SHOW, 1u8);
+            save_to_memory(unit + crate::ztunit::unit_offsets::DUE_AT_SHOW, 0u8);
         }
         node = get_from_memory(node);
     }

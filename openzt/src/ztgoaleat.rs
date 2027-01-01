@@ -145,15 +145,15 @@ const RVA_ITEM_FOOD_STRING: u32 = 0x0024_ebd8;
 /// Entity / tile / unit / guest / animal field offsets.
 const ENTITY_BS_NAME: u32 = 0x54;
 const ENTITY_QUEUED_BS_NAME: u32 = 0xdc;
-const ENTITY_X_COORD: u32 = 0x114;
+const ENTITY_X_COORD: u32 = crate::bfentity::POSITION;
 const ENTITY_Y_COORD: u32 = 0x118;
 const ENTITY_Z_COORD: u32 = 0x11c;
-const ENTITY_ID: u32 = 0x124;
+const ENTITY_ID: u32 = crate::bfentity::ID;
 const ENTITY_TYPE: u32 = 0x128;
 const TILE_GRID_POS: u32 = 0x34;
 const TILE_WATER_FLAGS: u32 = 0x83;
-const UNIT_BUILDING_SUB_POS: u32 = 0x214;
-const UNIT_NEED_INDEX: u32 = 0x24e;
+const UNIT_BUILDING_SUB_POS: u32 = crate::ztunit::unit_offsets::BUILDING_OFFSET;
+const UNIT_NEED_INDEX: u32 = crate::ztunit::unit_offsets::NEED_INDEX;
 const GUEST_TYPE_FIELD_2AC: u32 = 0x2ac;
 
 /// Vtable slot offsets on `BFEntityType`, `BFUnit`/`ZTUnit`, `ZTGuest`, and `ZTAnimal`.

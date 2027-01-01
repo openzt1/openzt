@@ -110,16 +110,16 @@ const RVA_TAG_ZTGUEST: u32 = 0x0023_8700;
 
 /// Entity / unit / building / tile / map field offsets.
 const ENTITY_MIXER: u32 = 0x74;
-const ENTITY_POS: u32 = 0x114;
-const ENTITY_ID: u32 = 0x124;
+const ENTITY_POS: u32 = crate::bfentity::POSITION;
+const ENTITY_ID: u32 = crate::bfentity::ID;
 const ENTITY_TYPE: u32 = 0x128;
-const ENTITY_DIRECTION: u32 = 0x12c;
-const ENTITY_TIME_STAMP: u32 = 0x138;
+const ENTITY_DIRECTION: u32 = crate::bfentity::ROTATION;
+const ENTITY_TIME_STAMP: u32 = crate::bfentity::AI_CLOCK_STAMP;
 const UNIT_STEEP_CLIMB_LIMIT: u32 = 0x150;
 const UNIT_BUILDING_EXIT_FLAG: u32 = 0x210;
-const UNIT_TARGET_SUBPOS: u32 = 0x214;
-const UNIT_SHOW_TIMER: u32 = 0x230;
-const UNIT_TARGET_TILE: u32 = 0x244;
+const UNIT_TARGET_SUBPOS: u32 = crate::ztunit::unit_offsets::BUILDING_OFFSET;
+const UNIT_SHOW_TIMER: u32 = crate::ztunit::unit_offsets::NON_PATH_COST;
+const UNIT_TARGET_TILE: u32 = crate::ztunit::unit_offsets::BUILDING_TILE;
 const UNIT_BUILDING_SLOT: u32 = 0x24d;
 
 const BUILDING_SLOT_LIST_HEAD: u32 = 0x18c;

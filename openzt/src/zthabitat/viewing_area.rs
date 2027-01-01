@@ -102,7 +102,7 @@ const OA_SPECIES_IDS: u32 = 0x24;
 /// Already-counted animal ids (`entity+0x124`), a scratch `vector<int>` rebuilt on every recalculation.
 const OA_SEEN_ANIMALS: u32 = 0x30;
 
-const ENTITY_ID_OFFSET: u32 = 0x124;
+const ENTITY_ID_OFFSET: u32 = crate::bfentity::ID;
 /// Vtable slot `+0x20` of an animal's type object: the species id, no arguments.
 const VTABLE_SPECIES_ID_SLOT: u32 = 0x20;
 /// `CAST_ZTAnimal` (`0x00638690`).

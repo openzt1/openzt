@@ -30,7 +30,7 @@ const FORMAT_LOG_MESSAGE_ADDRESS: u32 = 0x0040_667d;
 const SELL_FACTOR_RVA: u32 = 0x0023_4eb8;
 
 /// Unit and type fields.
-const NAME_BEGIN: u32 = 0x108;
+const NAME_BEGIN: u32 = crate::bfentity::NAME;
 /// `BFEntityType`'s second name string (`{begin, end}`); its first byte `f` selects the feminine message.
 const TYPE_GENDER_STRING: u32 = 0xa4;
 const FEMININE_MESSAGE_OFFSET: u32 = 30000;

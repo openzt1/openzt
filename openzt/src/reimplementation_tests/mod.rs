@@ -216,6 +216,7 @@ pub fn init() {
         crate::string_registry::init();
         crate::save_trailer::init();
         crate::missing_content::init();
+        crate::atomic_save::init();
         // Registers the console's own commands (`ping`, `help`, ...), which SCRIPTING_LUAU_LIVE calls.
         crate::scripting::init();
         crate::scripting::sources::init();

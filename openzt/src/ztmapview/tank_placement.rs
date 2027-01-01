@@ -78,8 +78,8 @@ const TYPE_SHOW: u32 = 0x6f;
 const TYPE_UNDERWATER: u32 = 0x130;
 const TYPE_SURFACE: u32 = 0x131;
 /// `ZTTankExhibit` fields: the water level and whether the tank is filled.
-const TANK_WATER_LEVEL: u32 = 0x188;
-const TANK_FILLED: u32 = 0x198;
+const TANK_WATER_LEVEL: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
+const TANK_FILLED: u32 = crate::zthabitat::tank_exhibit::tank_offsets::FILLED;
 
 /// `ZTUnitType`: whether the unit lives in water.
 const TYPE_VT_IS_UNDERWATER: u32 = 0xc4;

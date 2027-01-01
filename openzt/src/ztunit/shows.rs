@@ -70,7 +70,7 @@ const KIND_FOOD: u32 = 3;
 /// item's minimum.
 const HABITAT_OWNER: u32 = 0x4;
 const HABITAT_WORLD_FLAG: u32 = 0x2c;
-const HABITAT_LEVEL: u32 = 0x188;
+const HABITAT_LEVEL: u32 = crate::zthabitat::tank_exhibit::tank_offsets::WATER_LEVEL;
 /// The farthest a toy may be from the unit (squared tile distance, `DAT_0xb504`).
 const TOY_RANGE: i32 = 0xb504;
 

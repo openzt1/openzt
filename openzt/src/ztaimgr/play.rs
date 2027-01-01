@@ -215,7 +215,7 @@ pub(super) const F_PLAY_SPECIAL_VANILLA_OPS: FPlaySpecialOps = FPlaySpecialOps {
 
 /// `BFAIMgr` field the play handlers use as their loop cursor: the pointer to the parameter being resolved.
 pub(super) const AI_PARAM_CURSOR: u32 = 0xcc;
-pub(super) const UNIT_DIRECTION: u32 = 0x12c;
+pub(super) const UNIT_DIRECTION: u32 = crate::bfentity::ROTATION;
 pub(super) const ENTITY_VT_DIR_TO_SET: u32 = 0x80;
 pub(super) const MIXER_COUNT_A: u32 = 0x28;
 pub(super) const MIXER_COUNT_B: u32 = 0x18;

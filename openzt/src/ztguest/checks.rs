@@ -90,8 +90,8 @@ const CROWD_SCALE_RVA: u32 = 0x0023_0d60;
 mod fields {
     /// `ZTUnit` bytes.
     pub const TARGET_FLAG: u32 = 0x20c;
-    pub const FLEEING: u32 = 0x24c;
-    pub const NEED_INDEX: u32 = 0x24e;
+    pub const FLEEING: u32 = crate::ztunit::unit_offsets::PREDATOR_CHECK_PENDING;
+    pub const NEED_INDEX: u32 = crate::ztunit::unit_offsets::NEED_INDEX;
 }
 
 /// Vtable slots the checks dispatch.
@@ -172,7 +172,7 @@ const TARGET_ACTIVE_OFFSET: u32 = 0x2c;
 /// `doTrashCheck` compares a trash can's trash count with this.
 const TRASH_TARGET_RANGE: i32 = 0x18;
 /// Offsets a building contributes to the guest's position record.
-const BUILDING_POSITION_X: u32 = 0x114;
+const BUILDING_POSITION_X: u32 = crate::bfentity::POSITION;
 const BUILDING_POSITION_Y: u32 = 0x118;
 const BUILDING_POSITION_Z: u32 = 0x11c;
 

@@ -29,7 +29,7 @@ use super::{
     clear_bs, clear_queue,
     geometry::{footprint_of, world_manager, world_map},
     read, string_bytes, write, APP, APP_GUARD, APP_GUARD_INIT, BS_CALL, COLOUR_CHOICES, GLOBAL_ZTAIMGR, ID, ID_BUCKET, ID_BUCKET_RESERVED, ENTITY_ID_COUNTER, ENTITY_TYPE, REMOVED,
-    NAME_VECTOR, ROTATION,
+    NAME, ROTATION,
 };
 use crate::{
     bfbehaviorset::clear_string,
@@ -87,7 +87,7 @@ pub(crate) unsafe fn init(this: u32) {
         write(this + ROTATION, 4u32);
         clear_string((this + BS_CALL) as *const RawString);
         write(this + BS_CALL + 0xc, 1u8);
-        clear_string((this + NAME_VECTOR) as *const RawString);
+        clear_string((this + NAME) as *const RawString);
 
         let init_status_vars: unsafe extern "thiscall" fn(u32) -> u32 = virtual_method(this, VTABLE_INIT_STATUS_VARS);
         init_status_vars(this);
@@ -188,7 +188,7 @@ pub(crate) unsafe fn create_name(this: u32) {
 /// to the world map. False when the map refuses it, or there is no world.
 pub(crate) unsafe fn add_to_map(this: u32) -> bool {
     unsafe {
-        if string_bytes(read(this + NAME_VECTOR), read(this + NAME_VECTOR + 4)) == c_string_bytes(DEFAULT_NAME) {
+        if string_bytes(read(this + NAME), read(this + NAME + 4)) == c_string_bytes(DEFAULT_NAME) {
             let create_name: unsafe extern "thiscall" fn(u32) = virtual_method(this, VTABLE_CREATE_NAME);
             create_name(this);
         }

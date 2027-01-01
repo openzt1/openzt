@@ -20,12 +20,12 @@ use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::ztitem::ZTItem;
 use crate::ztworld::mgr::BFWorldMgr;
 
-const ENTITY_NAME: u32 = 0x108;
-const ENTITY_POSITION: u32 = 0x114;
-pub(super) const ENTITY_ID: u32 = 0x124;
+const ENTITY_NAME: u32 = crate::bfentity::NAME;
+const ENTITY_POSITION: u32 = crate::bfentity::POSITION;
+pub(super) const ENTITY_ID: u32 = crate::bfentity::ID;
 pub(super) const ENTITY_TYPE: u32 = 0x128;
-pub(super) const ENTITY_ROTATION: u32 = 0x12c;
-const ENTITY_VISIBLE: u32 = 0x13f;
+pub(super) const ENTITY_ROTATION: u32 = crate::bfentity::ROTATION;
+const ENTITY_VISIBLE: u32 = crate::bfentity::VISIBLE;
 pub(super) const TILE_POSITION: u32 = 0x34;
 /// Set for the types of effects, such as water ripples, which are not saved and are not game objects to a script.
 const TYPE_IS_TRANSIENT: u32 = 0x6d;

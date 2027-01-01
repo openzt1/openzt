@@ -24,7 +24,7 @@ const SALT_COST_RVA: u32 = 0x0023_e468;
 
 const TANK_OWNED_TILES: u32 = 0x40;
 const TANK_HEIGHT: u32 = 0x184;
-const TANK_FILLED: u32 = 0x198;
+const TANK_FILLED: u32 = crate::zthabitat::tank_exhibit::tank_offsets::FILLED;
 const TANK_WALL_TYPE: u32 = 0x1a8;
 
 fn first_tile_base_level(tank_ptr: u32) -> i32 {

@@ -37,8 +37,8 @@ pub struct FlyCoreOps {
 }
 
 /// A flying unit's position and destination words (`+0x114..` and `+0x1dc..`).
-pub(super) const UNIT_FLY_POSITION: u32 = 0x114;
-pub(super) const UNIT_FLY_TARGET: u32 = 0x1dc;
+pub(super) const UNIT_FLY_POSITION: u32 = crate::bfentity::POSITION;
+pub(super) const UNIT_FLY_TARGET: u32 = crate::bfunit::bfunit_offsets::DESTINATION;
 
 /// `BFAIMgr::fFly(unit, name, value, extra, done, reverse, limit)`.
 ///

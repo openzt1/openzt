@@ -214,7 +214,7 @@ const GATE_FIND_TYPES_RVA: u32 = 0x0023_b95c;
 const FENCE_NAME_MARK: u8 = b'f';
 const WORLD_VTABLE_FIND_TYPES: u32 = 0x14;
 /// The entity's name string.
-const ENTITY_NAME: u32 = 0x108;
+const ENTITY_NAME: u32 = crate::bfentity::NAME;
 /// The tile's flag byte whose bit `2` marks it for a redraw, and the byte whose low two bits mark water.
 const TILE_REDRAW: u32 = 0x85;
 const TILE_REDRAW_BIT: u8 = 0x2;

@@ -212,9 +212,9 @@ const HABITAT_MGR_GRID_OFFSET: u32 = 0x28;
 /// and `findClosestEntity`. Confirmed from `zoo.exe` VA `0x0063949c`: `"objectsotherpoo\0"`.
 const POO_OBJECT_LIST_NAME: &[u8] = b"objectsotherpoo";
 /// `BFEntity` world position coordinates (`+0x114` / `+0x118`) and rotation (`+0x12c`).
-const ENTITY_POS_X_OFFSET: u32 = 0x114;
+const ENTITY_POS_X_OFFSET: u32 = crate::bfentity::POSITION;
 const ENTITY_POS_Y_OFFSET: u32 = 0x118;
-const ENTITY_ROTATION_OFFSET: u32 = 0x12c;
+const ENTITY_ROTATION_OFFSET: u32 = crate::bfentity::ROTATION;
 /// Initial running minimum squared distance in `ZTMaint::findClosestEntity` (`3200^2`).
 const FIND_CLOSEST_INITIAL_DIST_SQ: i32 = 0x9c_4000;
 /// Distance slack added to the minimum distance in Pass 3 of `ZTMaint::findClosestEntity` (`DAT_00636180` = `640.0`).
@@ -774,7 +774,7 @@ impl ZTMaint {
 }
 
 /// `ZTBuilding`'s trash count.
-const BUILDING_TRASH_OFFSET: u32 = 0x19c;
+const BUILDING_TRASH_OFFSET: u32 = crate::ztbuilding::building_offsets::TYPE_STATE;
 
 /// `ZTMaint::trashInTile` (`0x0052d2b8`): the trash held by the buildings on `tile`'s four quarter cells.
 ///
@@ -843,10 +843,10 @@ pub fn update_fence_list(force: bool) {
         }
         let entity: u32 = get_from_memory(slot);
         if entity != 0 && unsafe { entity_type_matches(entity, MAINT_TYPE_TAG_RVA) } {
-            let begin1: u32 = get_from_memory(entity + 0x270);
-            save_to_memory(entity + 0x274, begin1);
-            let begin2: u32 = get_from_memory(entity + 0x27c);
-            save_to_memory(entity + 0x280, begin2);
+            let begin1: u32 = get_from_memory(entity + crate::ztguest::guest_offsets::ITEMS + 4);
+            save_to_memory(entity + crate::ztguest::guest_offsets::ITEMS + 8, begin1);
+            let begin2: u32 = get_from_memory(entity + crate::ztguest::guest_offsets::SAVED_IDS + 4);
+            save_to_memory(entity + crate::ztguest::guest_offsets::SAVED_IDS + 8, begin2);
         }
         slot = slot.wrapping_add(4);
     }

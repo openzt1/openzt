@@ -18,6 +18,7 @@ pub(crate) mod scripting_types;
 pub(crate) mod string_ids;
 pub(crate) mod load_string;
 pub(crate) mod missing_content;
+pub(crate) mod atomic_save;
 pub(crate) mod synthetic_config;
 pub(crate) mod lazyresourcemap;
 pub(crate) mod type_snapshot;
