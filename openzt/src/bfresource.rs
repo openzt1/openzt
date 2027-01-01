@@ -193,23 +193,13 @@ fn alloc_c_string_parts(prefix: &[u8], body: &[u8]) -> u32 {
     ptr
 }
 
-/// Lowercases `bytes` in place using vanilla's lowercase lookup table (`DAT_006347e4`).
+/// Lowercases `bytes` in place using `encoding_utils`'s 256-entry lowercase lookup table
+/// (with an unsigned byte index, matching `bugfix.rs`'s patch of vanilla `dirSearch`).
 fn lowercase_in_place(bytes: &mut [u8]) {
     let lower_table = crate::encoding_utils::get_lowercase_table_ptr();
     for b in bytes.iter_mut() {
         *b = get_from_memory::<u8>(lower_table + u32::from(*b));
     }
-}
-
-/// Converts a directory entry's OS filename to single-byte ANSI-compatible bytes and lowercases it.
-fn entry_name_lowered(name: &std::ffi::OsStr) -> Vec<u8> {
-    let mut bytes: Vec<u8> = name
-        .to_string_lossy()
-        .chars()
-        .map(|c| if (c as u32) <= 0xff { c as u8 } else { b'?' })
-        .collect();
-    lowercase_in_place(&mut bytes);
-    bytes
 }
 
 /// `splitPath` (`0x0052b6d0`): splits a `;`-delimited vanilla `std::string` into a vanilla
@@ -230,7 +220,16 @@ pub(crate) fn split_path(out_vec: u32, in_str: u32) -> u32 {
 
 /// Core BFS directory walk shared by `BFResourceDir::treeSearch`, `BFResourceDir::BFResourceDir`,
 /// and `BFResourceMgr::addPath`.
+///
+/// Keeps all paths as raw ANSI bytes end-to-end via `FindFirstFileA`/`FindNextFileA` and tests
+/// directories solely via `FILE_ATTRIBUTE_DIRECTORY` (matching vanilla `dirSearch`, so junctions
+/// and directory symlinks are walked and hidden/system files are not filtered).
 pub(crate) fn tree_search_collect(base_dir: &[u8], recursive: bool, suffix: Option<&[u8]>) -> Vec<Vec<u8>> {
+    use windows::core::PCSTR;
+    use windows::Win32::Storage::FileSystem::{
+        FindClose, FindFirstFileA, FindNextFileA, FILE_ATTRIBUTE_DIRECTORY, WIN32_FIND_DATAA,
+    };
+
     let mut results: Vec<Vec<u8>> = Vec::new();
     let mut dirs: Vec<Vec<u8>> = vec![Vec::new()];
     let mut idx = 0;
@@ -239,11 +238,12 @@ pub(crate) fn tree_search_collect(base_dir: &[u8], recursive: bool, suffix: Opti
         let rel_dir = dirs[idx].clone();
         idx += 1;
 
-        let mut search_bytes = Vec::with_capacity(base_dir.len() + 1 + rel_dir.len());
-        search_bytes.extend_from_slice(base_dir);
-        search_bytes.push(b'/');
-        search_bytes.extend_from_slice(&rel_dir);
-        let search_str = String::from_utf8_lossy(&search_bytes);
+        // Matches vanilla: treeSearch builds `base_dir + "/" + rel_dir`, dirSearch appends `/*`.
+        let mut pattern = Vec::with_capacity(base_dir.len() + 1 + rel_dir.len() + 3);
+        pattern.extend_from_slice(base_dir);
+        pattern.push(b'/');
+        pattern.extend_from_slice(&rel_dir);
+        pattern.extend_from_slice(b"/*\0");
 
         let mut prefix = Vec::with_capacity(if rel_dir.is_empty() { 0 } else { rel_dir.len() + 1 });
         if !rel_dir.is_empty() {
@@ -251,36 +251,44 @@ pub(crate) fn tree_search_collect(base_dir: &[u8], recursive: bool, suffix: Opti
             prefix.push(b'/');
         }
 
-        let Ok(read_dir) = std::fs::read_dir(search_str.as_ref()) else {
+        let mut find_data = WIN32_FIND_DATAA::default();
+        let Ok(handle) = (unsafe { FindFirstFileA(PCSTR(pattern.as_ptr()), &mut find_data) }) else {
             continue;
         };
 
-        for entry in read_dir.flatten() {
-            let name = entry_name_lowered(&entry.file_name());
-            if name == b"." || name == b".." {
-                continue;
+        loop {
+            let raw_name = &find_data.cFileName;
+            let name_len = raw_name.iter().position(|&c| c == 0).unwrap_or(raw_name.len());
+            let mut name: Vec<u8> = raw_name[..name_len].iter().map(|&c| c as u8).collect();
+            if name != b"." && name != b".." {
+                lowercase_in_place(&mut name);
+                let is_dir = (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0) != 0;
+                if is_dir {
+                    if recursive {
+                        let mut next = Vec::with_capacity(prefix.len() + name.len());
+                        next.extend_from_slice(&prefix);
+                        next.extend_from_slice(&name);
+                        dirs.push(next);
+                    }
+                } else {
+                    let matches = match suffix {
+                        None => true,
+                        Some(sfx) => name.ends_with(sfx),
+                    };
+                    if matches {
+                        let mut full = Vec::with_capacity(prefix.len() + name.len());
+                        full.extend_from_slice(&prefix);
+                        full.extend_from_slice(&name);
+                        results.push(full);
+                    }
+                }
             }
-            let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
-            if is_dir {
-                if recursive {
-                    let mut next = Vec::with_capacity(prefix.len() + name.len());
-                    next.extend_from_slice(&prefix);
-                    next.extend_from_slice(&name);
-                    dirs.push(next);
-                }
-            } else {
-                let matches = match suffix {
-                    None => true,
-                    Some(sfx) => name.ends_with(sfx),
-                };
-                if matches {
-                    let mut full = Vec::with_capacity(prefix.len() + name.len());
-                    full.extend_from_slice(&prefix);
-                    full.extend_from_slice(&name);
-                    results.push(full);
-                }
+            if unsafe { FindNextFileA(handle, &mut find_data) }.is_err() {
+                break;
             }
         }
+
+        let _ = unsafe { FindClose(handle) };
     }
 
     results
@@ -321,11 +329,15 @@ pub(crate) fn bf_resource_dir_constructor(dir: u32, path: u32) -> u32 {
         return dir;
     }
 
+    let dir_cstr = alloc_c_string_parts(b"", &path_bytes);
     save_to_memory(dir + 8, alloc_c_string_parts(b"file::", &path_bytes));
-    save_to_memory(dir + 0xc, alloc_c_string_parts(b"", &path_bytes));
+    save_to_memory(dir + 0xc, dir_cstr);
 
-    let path_str = String::from_utf8_lossy(&path_bytes);
-    let is_dir = std::path::Path::new(path_str.as_ref()).is_dir();
+    let attrs = unsafe {
+        windows::Win32::Storage::FileSystem::GetFileAttributesA(windows::core::PCSTR(dir_cstr as *const u8))
+    };
+    let is_dir = attrs != windows::Win32::Storage::FileSystem::INVALID_FILE_ATTRIBUTES
+        && (attrs & windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY.0) != 0;
     save_to_memory(dir + 4, u8::from(is_dir));
     if !is_dir {
         return dir;
@@ -521,32 +533,73 @@ pub(crate) fn bf_resource_dir_find_file(dir: u32, res_ptr: u32, hash: u32) -> u3
     0
 }
 
-/// `BFResourceDir::load` (`0x00403b82`): finds the file in `dir`, reads its bytes from disk,
-/// and populates `res_ptr`.
+/// `BFResourceDir::load` (`0x00403b82`): finds the file in `dir`, reads its bytes from disk
+/// via `CreateFileA` using raw ANSI bytes end-to-end, and populates `res_ptr`.
 pub(crate) fn bf_resource_dir_load(dir: u32, res_ptr: u32, hash: u32) -> bool {
+    use windows::core::PCSTR;
+    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ};
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileA, GetFileSize, ReadFile, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        INVALID_FILE_SIZE, OPEN_EXISTING,
+    };
+
     let found_name = bf_resource_dir_find_file(dir, res_ptr, hash);
     if found_name == 0 {
         return false;
     }
-    let dir_path = String::from_utf8_lossy(&c_string_bytes(get_from_memory::<u32>(dir + 0xc))).into_owned();
-    let rel_name = String::from_utf8_lossy(&c_string_bytes(get_from_memory::<u32>(res_ptr + 8))).into_owned();
-    let full_path = format!("{dir_path}/{rel_name}");
-    let Ok(bytes) = std::fs::read(&full_path) else {
+    let dir_path = c_string_bytes(get_from_memory::<u32>(dir + 0xc));
+    let rel_name = c_string_bytes(get_from_memory::<u32>(res_ptr + 8));
+    let mut full_path = Vec::with_capacity(dir_path.len() + 1 + rel_name.len() + 1);
+    full_path.extend_from_slice(&dir_path);
+    full_path.push(b'/');
+    full_path.extend_from_slice(&rel_name);
+    full_path.push(0);
+
+    let Ok(handle) = (unsafe {
+        CreateFileA(
+            PCSTR(full_path.as_ptr()),
+            GENERIC_READ.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+    }) else {
         return false;
     };
+
+    let mut high_size = 0u32;
+    let size = unsafe { GetFileSize(handle, Some(&mut high_size)) };
+    if size == INVALID_FILE_SIZE || high_size != 0 || size > i32::MAX as u32 {
+        let _ = unsafe { CloseHandle(handle) };
+        return false;
+    }
+
     save_to_memory(res_ptr + 4, get_from_memory::<u32>(dir + 8));
     save_to_memory(res_ptr + 8, found_name);
-    if !bytes.is_empty() {
-        bf_resource_ptr_allocate(res_ptr, bytes.len() as i32);
+    if size > 0 {
+        bf_resource_ptr_allocate(res_ptr, size as i32);
         let data_ptr = get_from_memory::<u32>(res_ptr + 0xc);
         if data_ptr == 0 {
             bf_resource_ptr_deallocate(res_ptr);
+            let _ = unsafe { CloseHandle(handle) };
             return false;
         }
-        unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), data_ptr as *mut u8, bytes.len());
+        let dst = unsafe { std::slice::from_raw_parts_mut(data_ptr as *mut u8, size as usize) };
+        let mut total_read = 0usize;
+        while total_read < dst.len() {
+            let mut chunk_read = 0u32;
+            let ok = unsafe { ReadFile(handle, Some(&mut dst[total_read..]), Some(&mut chunk_read), None) }.is_ok();
+            if !ok || chunk_read == 0 {
+                bf_resource_ptr_deallocate(res_ptr);
+                let _ = unsafe { CloseHandle(handle) };
+                return false;
+            }
+            total_read += chunk_read as usize;
         }
     }
+    let _ = unsafe { CloseHandle(handle) };
     true
 }
 

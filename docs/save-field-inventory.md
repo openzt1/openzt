@@ -25,12 +25,13 @@ table is in write order.
 | Status | Meaning |
 |---|---|
 | named | a vanilla reader or writer shows what the field is |
-| port | the name is the one the port uses; the evidence for it has not been checked |
 | unused | saved, and no vanilla reader other than save and load was found |
 | never set | has a reader, but no vanilla writer of a non-zero value other than load was found |
 
 "Load" is the stream version from which `load` reads the field. Some sections check versions against the decompiled
 `load` and others take them from the port; each says which.
+
+The write order, offset and size of every field are checked against the vanilla save functions.
 
 ## How fields are surveyed
 
@@ -41,22 +42,21 @@ searches every function.
 
 Ghidra prefixes most methods with `OOAnalyzer::`, so the regex must not be anchored at the start. A class-name regex
 misses free functions such as `updateInfo`, so an **unused** status is only complete after a scan of every function
-(regex `.*`). How far the fields marked unused or never set have been scanned:
+(regex `.*`). A common offset such as `+0x14` gives too many hits for that, so those were scanned in the class's methods,
+their direct callers and the functions that reference its global, with each hit attributed by hand. How the fields
+marked unused or never set have been scanned:
 
 | Fields | Scan |
 |---|---|
 | animal, behaviour call, behavior set, function call and guest fields, `ZTUnit+0x220`, the habitat guest counts, event `+0x1a` | every function |
-| `BFEntity` and the tank fields | by class name |
-| show and show state | the show classes, the show UI and the direct callers of their methods |
-| `ZooStatus+0x50`, `+0x54` | see "Game manager and zoo status" |
-| other sections | not recorded |
+| staff `+0x288`, `+0x298`, `+0x2a0` of keepers, maintenance workers and guides, building `+0x1a4` | every function |
+| show `+0x14`, show state `+0x04`, show script `+0x08`, `ZooStatus+0x50`, `+0x54` | methods, callers and users of the global |
 
 The scan does not see computed offsets, bulk copies, a wider access that starts at a lower offset, or a read relative to
 another base pointer. **unused** is subject to that. The decompiler can also show a field as an indexed access on a
 smaller class: animal `+0x374` appears as `[2].field_0xcc` of a `BFEntity`.
 
-For the animal fields, offsets and order come from the port's `save_layout` in `openzt/src/ztanimal.rs`, and accessors
-also from the constructor (`0x00453cc6`) and `initStatusVars`.
+The accessors of the animal fields also come from the constructor (`0x00453cc6`) and `initStatusVars`.
 
 ## File header (`saveGame`, `0x004769ac`; `loadFile`, `0x00453000`)
 
@@ -106,7 +106,7 @@ decompiled `ZTHabitatMgr::load`.
 | (tile) | 4, 4 | zoo entrance tile x, y, `+0x10` and `+0x14` (`ZTScenery::addToMap` sets it, `getZooEntranceTile` reads it) | named | all |
 | | 4 | exhibit count | named | `0xd` |
 | | | that many habitat records | | `0xd` |
-| `+0x68` | 4 | next exhibit number; load reads it, then sets 1 | unused | `0x40` |
+| `+0x68` | 4 | next exhibit number, used in a new exhibit's default name (`ZTHabitat::createName`); `load` reads it, then sets 1 | named | `0x40` |
 
 `save` takes the map size from `ZTWorldMgr`, not from `+0x8` and `+0xc`, and the entrance position from the tile
 `getZooEntranceTile` returns. `createWorldHabitat` is also given all four manager fields. The readers come from a
@@ -181,7 +181,7 @@ higher for the per-species record; show and show state offsets are the same.
 | `+0xa4` | 4 | index of the next species to perform (`incrementShowIndex`) | named | all |
 | `+0x50` | 4, then 4 each | species type ids with a show (`addShow`, `removeShow`) | named | all |
 | `+0x44` | 4, then a record each | per-species records, see below | named | all |
-| `+0x5c` | 4, then an event each | pending events (`BFEvent`, see the AI manager section) | port | `0x61` |
+| `+0x5c` | 4, then an event each | pending events (`BFEvent`, see the AI manager section) | named | `0x61` |
 | `+0x6c` | 4 | AI clock time of the next show (`getNextScheduledTime`) | named | `0x61` |
 | `+0x70` | 2 | show info id (`setShowInfoID`) | named | `0x61` |
 | `+0x88` | 4, float | show upkeep this month (the grandstands'; `update`) | named | `0x69` |
@@ -325,8 +325,8 @@ every version. `load` clears each tile before reading it.
 
 | Offset | Size | Name | Status |
 |---|---|---|---|
-| `+0x3c` | 4 | elevation | port |
-| `+0x81` | 1 | slope | port |
+| `+0x3c` | 4 | elevation, the base height of the tile's corners (`getCornerElevation`) | named |
+| `+0x81` | 1 | slope: each corner's height above the base, two bits each (`setCornerElevation`) | named |
 | `+0x80` | 1 | terrain type | named |
 | `+0x82` | 4 | edge flags: four two-bit fields in one byte, written as a word with their order reversed | named |
 
@@ -529,7 +529,7 @@ not been observed in a running game.
 
 Shared by animals, guests and staff. It follows the animal's own fields. `BFUnit::save` follows it.
 
-"Load" is the stream version from which `ZTUnit::load` reads the field, taken from the port.
+"Load" is the stream version from which `ZTUnit::load` reads the field, checked against its decompile.
 
 | Offset | Size | Name | Status | Load |
 |---|---|---|---|---|
@@ -555,7 +555,8 @@ Versions `0x10`..`0x39` also carry one extra byte first. Below `0x5b` the target
 
 It follows the `ZTUnit` fields. `BFEntity::save` follows it.
 
-"Load" is the stream version from which the field is read, taken from the port (`openzt/src/bfunit/`, `bfgoal.rs`).
+"Load" is the stream version from which the field is read, checked against the decompiled `BFUnit`, `BFCogGoal`,
+`BFMoveMod` and `BF3DPathMove` loads.
 
 | Offset | Size | Name | Status | Load |
 |---|---|---|---|---|
@@ -647,7 +648,7 @@ of the last four rows and resets the object.
 
 The base of every entity record. It follows the `BFUnit` fields of a unit.
 
-"Load" is the stream version from which the field is read, taken from the port (`openzt/src/bfentity.rs`).
+"Load" is the stream version from which the field is read, checked against the decompiled `BFEntity::load`.
 
 | Offset | Size | Name | Status | Load |
 |---|---|---|---|---|
@@ -661,7 +662,8 @@ The base of every entity record. It follows the `BFUnit` fields of a unit.
 | `+0x14` | | behavior set, see below | | `0x3f` |
 | `+0xfc` | 4, then 1 each | colour choices: a count, then one palette index per replaceable colour set of the type | named | `0x43` |
 
-Below `0x3f` a behaviour name string follows the entity name. Load runs it through `setBS`.
+Below `0x3f` a behaviour name string follows the entity name. Load runs it through `setBS`; below `0x17`,
+`bAvoidPredator` is first replaced by `bRunFromPredator`.
 
 Below `0xb` load replaces the id of a typed entity with the next value of the counter.
 
@@ -1021,7 +1023,7 @@ Offsets are from the `ZooStatus`; add `0x10` for the game manager. The order and
 | `+0x48` | 4 | admission price tier, 0 to 4 (`newguestChecks`) | named | `0xd` |
 | `+0x50` | 4 | none; only zeroed by `init` | unused | `0xd` |
 | `+0x54` | 4 | none; only zeroed by `init` | unused | `0xd` |
-| `+0x120` | 4, float | donations counted this period (`fGrantDonation`) | port | `0xd` |
+| `+0x120` | 4, float | donations counted this period (`fGrantDonation`) | named | `0xd` |
 | `+0x14c` | 4 | current month column, 1 to 12 | named | `0x17` |
 | `+0x150` | 4 | current year column, 0 to 19 | named | `0x17` |
 | | 4 | category count, 31 | named | `0x17` |
@@ -1029,19 +1031,16 @@ Offsets are from the `ZooStatus`; add `0x10` for the game manager. The order and
 | `+0x154` | `31 * 12` floats | monthly history | named | `0x17` |
 | `+0x724` | `31 * 20` floats | yearly history | named | `0x17` |
 | `+0x10d4` | 31 floats | all-time totals | named | `0x17` |
-| `+0x1150` | 4, float | admission price; 49 below `0x27` | port | `0x27` |
-| `+0x1178` | 8 | date of the last animal escape | port | `0x47` |
+| `+0x1150` | 4, float | adult admission price (`setAdultAdmissionPrice`); 49 below `0x27` | named | `0x27` |
+| `+0x1178` | 8 | date of the last animal escape (`animalEscaped`) | named | `0x47` |
 
 `+0x48` is computed again from the price before `newguestChecks` reads it, so the loaded value has no effect.
-
-The `+0x50` and `+0x54` scans covered the `ZooStatus`, `ZTGameMgr` and `ZTUI` functions, and every access at `+0x60` or
-`+0x64` shortly after a load of the game manager global. A read further from that load would not show.
 
 Below `0x17` `+0x18` is derived from a 4-byte count. Below `0x18` one extra value follows `+0x54` and is dropped. Below
 `0x26` the history values are integers, and below `0x19` `load` also adjusts category 14 from the others.
 
 From `0x17`, vanilla reads as many categories and years as the two counts say, drops what does not fit, and zeroes the
-categories the save lacks (from `0x26`). The port differs from `0x47` (see "Where the ports differ").
+categories the save lacks (from `0x26`).
 
 ### History categories
 
@@ -1259,15 +1258,13 @@ reads it from `0x68`.
 
 | Offset | Size | Name | Status | Load |
 |---|---|---|---|---|
-| `+0x208` | 4 | play time, milliseconds | port | `0x3a` |
-| `+0x204` | 4 | play time, seconds | port | `0x3a` |
+| `+0x208` | 4 | play time, milliseconds (`ZTWorldMgr::update`) | named | `0x3a` |
+| `+0x204` | 4 | play time, seconds | named | `0x3a` |
 
 Both are written even when an earlier part failed to save. Below `0x43` one more word follows and is dropped.
 
 ## Where the ports differ
 
-- `ZooStatus::load` from `0x47` fails a save whose category or year count exceeds 31 or 20, or is negative. Vanilla
-  drops what does not fit and carries on.
 - A show info record of a save below `99` gets pending script id 0 in the port and `0xffff` in vanilla (see "Shows").
 
 ## Outstanding port cleanup
@@ -1322,3 +1319,15 @@ Names and comments in the ports that disagree with this document.
 ### World objects
 
 - Rename in the port: `ENTITY_ANIM_FLAGS` in `ztbuilding/lifecycle.rs` is the colour choices vector `+0xfc`.
+
+### `BFEvent`
+
+- `BFEvent`'s `field_08`, `field_10`, `field_14`, `field_18`, `field_1a` and `field_1b` are the source id, the two values,
+  the ticks left, the source tag and the audience.
+
+### Zoo status
+
+- `ZooStatus`'s `field_0x48` is the admission price tier and `field_0x4c` the zoo value; the comments calling either
+  unresolved are out of date.
+- `ZTGameMgr`'s `day_changed_flag` is `ZooStatus+0x18`: the month changed and the finance checks are due.
+

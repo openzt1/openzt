@@ -606,6 +606,119 @@ pub(crate) fn run_stage12_resource_io_live_test(failure_log: &mut Option<std::fs
         failures.push("did not find any BFResourceZip with .cfg entries to test".to_string());
     }
 
+    // 5b. Stage 16 regression coverage: ANSI high-byte (0x80..=0x9f and 0xa0..=0xff) file,
+    // subfolder, base path, and directory junction via BFResourceDir find/findFile/load.
+    {
+        use openzt_detour::generated::bfresourcedir::{
+            CONSTRUCTOR as DIR_CONSTRUCTOR, DESTRUCTOR_0 as DIR_DESTRUCTOR,
+        };
+
+        match AnsiJunctionFixture::create("stage12", false) {
+            Err(e) => failures.push(format!("stage12 ANSI/junction fixture setup failed: {e}")),
+            Ok(fixture) => {
+                let _dir_search_patch = DirSearchLowercasePatch::apply();
+                let mut dir_v = [0u32; 7];
+                let mut dir_h = [0u32; 7];
+                unsafe {
+                    DIR_CONSTRUCTOR.vanilla()(dir_v.as_mut_ptr(), fixture.base_ansi.as_ptr());
+                    DIR_CONSTRUCTOR.hooked()(dir_h.as_mut_ptr(), fixture.base_ansi.as_ptr());
+                }
+                let van_valid = unsafe { DIR_VALID.vanilla()(dir_v.as_ptr()) } != 0;
+                let port_valid = bf_resource_dir_valid(dir_h.as_ptr() as u32);
+                if !van_valid || !port_valid {
+                    failures.push(format!("stage12 ANSI/junction dir valid mismatch: van={van_valid} port={port_valid}"));
+                } else {
+                    let list1_v = take_listing(
+                        |set| unsafe { DIR_FIND_1.vanilla()(dir_v.as_ptr(), set as *const i8, cfg_c.as_ptr()); },
+                        &mut failures,
+                        "ansi dir::find_1(.cfg) van",
+                    );
+                    let list1_h = take_listing(
+                        |set| unsafe { DIR_FIND_1.hooked()(dir_h.as_ptr(), set as *const i8, cfg_c.as_ptr()); },
+                        &mut failures,
+                        "ansi dir::find_1(.cfg) hook",
+                    );
+                    let bytes1_v: Vec<Vec<u8>> = list1_v.0.iter().map(|&p| c_string_bytes(p)).collect();
+                    let bytes1_h: Vec<Vec<u8>> = list1_h.0.iter().map(|&p| c_string_bytes(p)).collect();
+                    if bytes1_v != bytes1_h || bytes1_v.len() != 3 {
+                        failures.push(format!(
+                            "stage12 ANSI/junction dir::find_1(.cfg) mismatch: van={bytes1_v:?} hooked={bytes1_h:?}"
+                        ));
+                    }
+
+                    let list0_v = take_listing(
+                        |set| unsafe {
+                            DIR_FIND_0.vanilla()(
+                                dir_v.as_ptr(),
+                                set as *const i32,
+                                fixture.sub_prefix_ansi.as_ptr() as *const u8,
+                                cfg_c.as_ptr() as *const u8,
+                            );
+                        },
+                        &mut failures,
+                        "ansi dir::find_0(sub,.cfg) van",
+                    );
+                    let list0_h = take_listing(
+                        |set| unsafe {
+                            DIR_FIND_0.hooked()(
+                                dir_h.as_ptr(),
+                                set as *const i32,
+                                fixture.sub_prefix_ansi.as_ptr() as *const u8,
+                                cfg_c.as_ptr() as *const u8,
+                            );
+                        },
+                        &mut failures,
+                        "ansi dir::find_0(sub,.cfg) hook",
+                    );
+                    let bytes0_v: Vec<Vec<u8>> = list0_v.0.iter().map(|&p| c_string_bytes(p)).collect();
+                    let bytes0_h: Vec<Vec<u8>> = list0_h.0.iter().map(|&p| c_string_bytes(p)).collect();
+                    if bytes0_v != bytes0_h || bytes0_v.len() != 1 {
+                        failures.push(format!(
+                            "stage12 ANSI/junction dir::find_0(sub,.cfg) mismatch: van={bytes0_v:?} hooked={bytes0_h:?}"
+                        ));
+                    }
+
+                    for (label, rel_c, expected_bytes) in fixture.expected_files() {
+                        let hash = bf_resource_hash_key(rel_c.as_ptr() as u32, rel_c.as_bytes().len() as u32);
+                        let mut rp_v = [0u32, 0, rel_c.as_ptr() as u32, 0, 0];
+                        let mut rp_h = [0u32, 0, rel_c.as_ptr() as u32, 0, 0];
+
+                        let ff_v = unsafe { FIND_FILE.vanilla()(dir_v.as_ptr(), rp_v.as_ptr() as i32, hash) as u32 };
+                        let ff_h = unsafe { FIND_FILE.hooked()(dir_h.as_ptr(), rp_h.as_ptr() as i32, hash) as u32 };
+                        if ff_v == 0 || ff_h == 0 || c_string_bytes(ff_v) != c_string_bytes(ff_h) {
+                            failures.push(format!("stage12 ANSI/junction findFile({label}) mismatch: van={ff_v:#x} hooked={ff_h:#x}"));
+                        }
+
+                        let ok_v = unsafe { DIR_LOAD.vanilla()(dir_v.as_ptr(), rp_v.as_ptr(), hash) };
+                        let ok_h = unsafe { DIR_LOAD.hooked()(dir_h.as_ptr(), rp_h.as_ptr(), hash) };
+                        let loaded_v = if ok_v && rp_v[3] != 0 {
+                            unsafe { std::slice::from_raw_parts(rp_v[3] as *const u8, rp_v[4] as usize).to_vec() }
+                        } else {
+                            Vec::new()
+                        };
+                        let loaded_h = if ok_h && rp_h[3] != 0 {
+                            unsafe { std::slice::from_raw_parts(rp_h[3] as *const u8, rp_h[4] as usize).to_vec() }
+                        } else {
+                            Vec::new()
+                        };
+                        if !ok_v || !ok_h || loaded_v != expected_bytes || loaded_h != expected_bytes {
+                            failures.push(format!(
+                                "stage12 ANSI/junction dir::load({label}) mismatch: ok=({ok_v},{ok_h}) van={loaded_v:?} hooked={loaded_h:?}"
+                            ));
+                        }
+                        bf_resource_ptr_deallocate(rp_v.as_mut_ptr() as u32);
+                        bf_resource_ptr_deallocate(rp_h.as_mut_ptr() as u32);
+                    }
+                }
+                unsafe {
+                    DIR_DESTRUCTOR.vanilla()(dir_v.as_ptr());
+                    DIR_DESTRUCTOR.vanilla()(dir_h.as_ptr());
+                }
+                fixture.cleanup(&mut failures);
+            }
+        }
+    }
+
     // 6. ZLibBuffer::allocate, ZLibControl::zBufferAlloc, ZLibControl::getBuffer on standalone structs.
     {
         let mut ctrl_v = [0u32; 24];
@@ -1051,5 +1164,573 @@ pub(crate) fn run_stage13_resource_indexing_live_test(failure_log: &mut Option<s
     }
 
     let _ = std::fs::remove_dir_all(&tmp_root);
+
+    // 6. Stage 16 regression coverage: ANSI high-byte (0x80..=0x9f and 0xa0..=0xff) file,
+    // subfolder, base path, and directory junction across treeSearch, BFResourceDir, and addPath.
+    match AnsiJunctionFixture::create("stage13", true) {
+        Err(e) => failures.push(format!("stage13 ANSI/junction fixture setup failed: {e}")),
+        Ok(fixture) => {
+            let _dir_search_patch = DirSearchLowercasePatch::apply();
+            let cfg_c = CString::new(".cfg").unwrap();
+            let base_bytes = fixture.base_ansi.as_bytes();
+
+            // 6a. treeSearch (recursive all, recursive .cfg, non-recursive .ztd)
+            for &(recursive, suffix_opt, expect_min) in &[
+                (1i8, None, 4usize),
+                (1i8, Some(cfg_c.as_ptr() as *const u8), 3usize),
+                (0i8, Some(ztd_c.as_ptr() as *const u8), 1usize),
+            ] {
+                let dir_vs = VanillaString::from_bytes(base_bytes);
+                let suffix_ptr = suffix_opt.unwrap_or(std::ptr::null());
+                let mut van_vec = [0u32; 3];
+                let mut hook_vec = [0u32; 3];
+                let rv = unsafe {
+                    TREE_SEARCH.vanilla()(van_vec.as_mut_ptr() as *const c_void, dir_vs.as_ptr() as *const i32, recursive, suffix_ptr) as u32
+                };
+                let rh = unsafe {
+                    TREE_SEARCH.hooked()(hook_vec.as_mut_ptr() as *const c_void, dir_vs.as_ptr() as *const i32, recursive, suffix_ptr) as u32
+                };
+                let mut van_items = take_string_vec(&mut van_vec);
+                let mut hook_items = take_string_vec(&mut hook_vec);
+                van_items.sort();
+                hook_items.sort();
+                if rv != van_vec.as_ptr() as u32 || rh != hook_vec.as_ptr() as u32 || van_items != hook_items || van_items.len() < expect_min {
+                    failures.push(format!(
+                        "stage13 ANSI/junction treeSearch(rec={recursive}) mismatch: van={van_items:?} hooked={hook_items:?}"
+                    ));
+                }
+            }
+
+            // 6b. BFResourceDir::BFResourceDir + index + load on the high-byte base path & junction
+            {
+                let mut dir_v = [0u32; 7];
+                let mut dir_h = [0u32; 7];
+                let rv = unsafe { DIR_CONSTRUCTOR.vanilla()(dir_v.as_mut_ptr(), fixture.base_ansi.as_ptr()) as u32 };
+                let rh = unsafe { DIR_CONSTRUCTOR.hooked()(dir_h.as_mut_ptr(), fixture.base_ansi.as_ptr()) as u32 };
+                let valid_v = get_from_memory::<u8>(dir_v.as_ptr() as u32 + 4);
+                let valid_h = get_from_memory::<u8>(dir_h.as_ptr() as u32 + 4);
+                let fname_v = c_string_bytes(dir_v[2]);
+                let fname_h = c_string_bytes(dir_h[2]);
+                let dpath_v = c_string_bytes(dir_v[3]);
+                let dpath_h = c_string_bytes(dir_h[3]);
+                if rv != dir_v.as_ptr() as u32
+                    || rh != dir_h.as_ptr() as u32
+                    || valid_v != 1
+                    || valid_h != 1
+                    || fname_v != fname_h
+                    || dpath_v != dpath_h
+                    || dir_v[5] != dir_h[5]
+                {
+                    failures.push(format!(
+                        "stage13 ANSI/junction BFResourceDir::ctor mismatch: valid=({valid_v},{valid_h}) count=({},{})",
+                        dir_v[5], dir_h[5]
+                    ));
+                }
+
+                let idx_v = take_listing(|set| unsafe { DIR_INDEX.vanilla()(dir_v.as_ptr(), set as *const c_void); }, &mut failures, "ansi dir::index(van)");
+                let idx_h = take_listing(|set| unsafe { DIR_INDEX.hooked()(dir_h.as_ptr(), set as *const c_void); }, &mut failures, "ansi dir::index(hook)");
+                let names_v: Vec<Vec<u8>> = idx_v.0.iter().map(|&p| c_string_bytes(p)).collect();
+                let names_h: Vec<Vec<u8>> = idx_h.0.iter().map(|&p| c_string_bytes(p)).collect();
+                if names_v != names_h || names_v.len() < 4 {
+                    failures.push(format!("stage13 ANSI/junction BFResourceDir::index mismatch: van={names_v:?} hooked={names_h:?}"));
+                }
+
+                for (label, rel_c, expected_bytes) in fixture.expected_files() {
+                    let hash = bf_resource_hash_key(rel_c.as_ptr() as u32, rel_c.as_bytes().len() as u32);
+                    let mut rp_v = [0u32, 0, rel_c.as_ptr() as u32, 0, 0];
+                    let mut rp_h = [0u32, 0, rel_c.as_ptr() as u32, 0, 0];
+                    let ok_v = unsafe { DIR_LOAD.vanilla()(dir_v.as_ptr(), rp_v.as_ptr(), hash) };
+                    let ok_h = unsafe { DIR_LOAD.hooked()(dir_h.as_ptr(), rp_h.as_ptr(), hash) };
+                    let loaded_v = if ok_v && rp_v[3] != 0 {
+                        unsafe { std::slice::from_raw_parts(rp_v[3] as *const u8, rp_v[4] as usize).to_vec() }
+                    } else {
+                        Vec::new()
+                    };
+                    let loaded_h = if ok_h && rp_h[3] != 0 {
+                        unsafe { std::slice::from_raw_parts(rp_h[3] as *const u8, rp_h[4] as usize).to_vec() }
+                    } else {
+                        Vec::new()
+                    };
+                    if !ok_v || !ok_h || loaded_v != expected_bytes || loaded_h != expected_bytes {
+                        failures.push(format!(
+                            "stage13 ANSI/junction BFResourceDir::load({label}) mismatch: ok=({ok_v},{ok_h}) van={loaded_v:?} hooked={loaded_h:?}"
+                        ));
+                    }
+                    bf_resource_ptr_deallocate(rp_v.as_mut_ptr() as u32);
+                    bf_resource_ptr_deallocate(rp_h.as_mut_ptr() as u32);
+                }
+
+                unsafe {
+                    DIR_DESTRUCTOR.vanilla()(dir_v.as_ptr());
+                    DIR_DESTRUCTOR.vanilla()(dir_h.as_ptr());
+                }
+            }
+
+            // 6c. BFResourceMgr::addPath on the high-byte base path (indexes both dir and .ztd)
+            {
+                let mut mgr_v = [0u32; 6];
+                let mut mgr_h = [0u32; 6];
+                let ok_v = unsafe { ADD_PATH.vanilla()(mgr_v.as_mut_ptr(), fixture.base_ansi.as_ptr()) };
+                let ok_h = unsafe { ADD_PATH.hooked()(mgr_h.as_mut_ptr(), fixture.base_ansi.as_ptr()) };
+                let collect_loaders = |mgr: &[u32; 6]| -> Vec<(u32, Vec<u8>)> {
+                    let count = mgr[1].wrapping_sub(mgr[0]) / 4;
+                    (0..count)
+                        .map(|i| {
+                            let obj = get_from_memory::<u32>(mgr[0] + i * 4);
+                            let vt = get_from_memory::<u32>(obj);
+                            let name = if vt == 0x0063_0aec {
+                                c_string_bytes(get_from_memory::<u32>(obj + 8))
+                            } else {
+                                c_string_bytes(get_from_memory::<u32>(obj + 0x10))
+                            };
+                            (vt, name)
+                        })
+                        .collect()
+                };
+                let loaders_v = collect_loaders(&mgr_v);
+                let loaders_h = collect_loaders(&mgr_h);
+                if !ok_v || !ok_h || loaders_v != loaders_h || loaders_v.len() != 2 {
+                    failures.push(format!(
+                        "stage13 ANSI/junction addPath mismatch: ok=({ok_v},{ok_h}) van={loaders_v:?} hooked={loaders_h:?}"
+                    ));
+                }
+                for mgr in [&mut mgr_v, &mut mgr_h] {
+                    let count = mgr[1].wrapping_sub(mgr[0]) / 4;
+                    for i in 0..count {
+                        let obj = get_from_memory::<u32>(mgr[0] + i * 4);
+                        unsafe { virtual_method::<extern "thiscall" fn(u32, u32) -> u32>(obj, 0x1c)(obj, 1) };
+                    }
+                    if mgr[0] != 0 {
+                        crate::vanilla_pool::free(mgr[0], mgr[2].wrapping_sub(mgr[0]));
+                    }
+                }
+            }
+
+            fixture.cleanup(&mut failures);
+        }
+    }
+
     finish_test(failure_log, test_name, &failures)
+}
+
+/// Code-page-aware ANSI high-byte + NTFS junction fixture created strictly via Win32 `W` APIs
+/// and torn down by removing the junction with `RemoveDirectoryW` without following it.
+struct AnsiJunctionFixture {
+    parent_w: Vec<u16>,
+    base_w: Vec<u16>,
+    sub_w: Vec<u16>,
+    target_w: Vec<u16>,
+    junction_w: Vec<u16>,
+    root_file_w: Vec<u16>,
+    sub_file_w: Vec<u16>,
+    target_file_w: Vec<u16>,
+    ztd_file_w: Option<Vec<u16>>,
+    base_ansi: CString,
+    sub_prefix_ansi: CString,
+    root_rel_ansi: CString,
+    sub_rel_ansi: CString,
+    junc_rel_ansi: CString,
+}
+
+impl AnsiJunctionFixture {
+    const ROOT_BYTES: &'static [u8] = b"ansi_root_file=1\n";
+    const SUB_BYTES: &'static [u8] = b"ansi_sub_file=1\n";
+    const JUNC_BYTES: &'static [u8] = b"linked_through_junction=1\n";
+
+    fn expected_files(&self) -> [(&'static str, &CString, &'static [u8]); 3] {
+        [
+            ("root_high_byte", &self.root_rel_ansi, Self::ROOT_BYTES),
+            ("sub_high_byte", &self.sub_rel_ansi, Self::SUB_BYTES),
+            ("junction_file", &self.junc_rel_ansi, Self::JUNC_BYTES),
+        ]
+    }
+
+    fn lower_ansi_bytes(bytes: &[u8]) -> Vec<u8> {
+        let table = crate::encoding_utils::get_lowercase_table_ptr();
+        bytes.iter().map(|&b| get_from_memory::<u8>(table + u32::from(b))).collect()
+    }
+
+    /// Picks a single ANSI byte in `range` (trying `preferred` first) that decodes cleanly in
+    /// `CP_ACP` to a filename-legal BMP UTF-16 code unit and round-trips back to the exact byte.
+    fn pick_acp_byte(range: std::ops::RangeInclusive<u8>, preferred: &[u8]) -> Option<(Vec<u8>, Vec<u16>)> {
+        use windows::Win32::Globalization::{
+            MultiByteToWideChar, WideCharToMultiByte, CP_ACP, MB_ERR_INVALID_CHARS, WC_NO_BEST_FIT_CHARS,
+        };
+        use windows::core::BOOL;
+
+        for b in preferred.iter().copied().chain(range) {
+            let src = [b];
+            let mut wbuf = [0u16; 2];
+            let wlen = unsafe { MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, &src, Some(&mut wbuf)) };
+            if wlen != 1 {
+                continue;
+            }
+            let wc = wbuf[0];
+            if wc < 0x20 || (0x7f..=0x9f).contains(&wc) || (0xd800..=0xdfff).contains(&wc) {
+                continue;
+            }
+            if matches!(wc as u8, b'\\' | b'/' | b':' | b'*' | b'?' | b'"' | b'<' | b'>' | b'|') && wc < 0x80 {
+                continue;
+            }
+            let mut mbuf = [0u8; 4];
+            let mut used_default = BOOL(0);
+            let mlen = unsafe {
+                WideCharToMultiByte(
+                    CP_ACP,
+                    WC_NO_BEST_FIT_CHARS,
+                    &wbuf[..1],
+                    Some(&mut mbuf),
+                    None,
+                    Some(&mut used_default),
+                )
+            };
+            if mlen == 1 && !used_default.as_bool() && mbuf[0] == b {
+                return Some((vec![b], vec![wc]));
+            }
+        }
+        None
+    }
+
+    fn utf16_nul(units: &[u16]) -> Vec<u16> {
+        let mut out = Vec::with_capacity(units.len() + 1);
+        out.extend_from_slice(units);
+        out.push(0);
+        out
+    }
+
+    fn join_w(dir: &[u16], name: &[u16]) -> Vec<u16> {
+        let mut out = Vec::with_capacity(dir.len() + 1 + name.len());
+        out.extend_from_slice(dir);
+        if !out.ends_with(&[b'\\' as u16]) {
+            out.push(b'\\' as u16);
+        }
+        out.extend_from_slice(name);
+        out
+    }
+
+    fn ascii_w(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    fn create_dir_w(path: &[u16]) -> Result<(), String> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::CreateDirectoryW;
+
+        let nul = Self::utf16_nul(path);
+        unsafe { CreateDirectoryW(PCWSTR(nul.as_ptr()), None) }
+            .map_err(|e| format!("CreateDirectoryW failed: {e}"))
+    }
+
+    fn write_file_w(path: &[u16], data: &[u8]) -> Result<(), String> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE};
+        use windows::Win32::Storage::FileSystem::{
+            CreateFileW, WriteFile, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+        };
+
+        let nul = Self::utf16_nul(path);
+        let handle = unsafe {
+            CreateFileW(
+                PCWSTR(nul.as_ptr()),
+                GENERIC_WRITE.0,
+                FILE_SHARE_READ,
+                None,
+                CREATE_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            )
+        }
+        .map_err(|e| format!("CreateFileW failed: {e}"))?;
+
+        let mut written = 0u32;
+        let res = unsafe { WriteFile(handle, Some(data), Some(&mut written), None) };
+        let _ = unsafe { CloseHandle(handle) };
+        res.map_err(|e| format!("WriteFile failed: {e}"))?;
+        if written as usize != data.len() {
+            return Err(format!("short write: {written} of {}", data.len()));
+        }
+        Ok(())
+    }
+
+    fn create_junction_w(junction: &[u16], target: &[u16]) -> Result<(), String> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE};
+        use windows::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_MODE, OPEN_EXISTING,
+        };
+        use windows::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
+        use windows::Win32::System::IO::DeviceIoControl;
+
+        Self::create_dir_w(junction)?;
+
+        let nul = Self::utf16_nul(junction);
+        let handle = unsafe {
+            CreateFileW(
+                PCWSTR(nul.as_ptr()),
+                GENERIC_WRITE.0,
+                FILE_SHARE_MODE(0),
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                None,
+            )
+        }
+        .map_err(|e| format!("CreateFileW(junction) failed: {e}"))?;
+
+        let mut sub_name = Self::ascii_w("\\??\\");
+        sub_name.extend_from_slice(target);
+        let sub_bytes = (sub_name.len() * 2) as u16;
+        let print_bytes = (target.len() * 2) as u16;
+        let reparse_data_len: u16 = 8 + sub_bytes + 2 + print_bytes + 2;
+
+        // REPARSE_DATA_BUFFER for IO_REPARSE_TAG_MOUNT_POINT (0xA000_0003).
+        let mut buf: Vec<u8> = Vec::with_capacity(8 + reparse_data_len as usize);
+        buf.extend_from_slice(&0xA000_0003u32.to_le_bytes()); // ReparseTag
+        buf.extend_from_slice(&reparse_data_len.to_le_bytes()); // ReparseDataLength
+        buf.extend_from_slice(&0u16.to_le_bytes()); // Reserved
+        buf.extend_from_slice(&0u16.to_le_bytes()); // SubstituteNameOffset
+        buf.extend_from_slice(&sub_bytes.to_le_bytes()); // SubstituteNameLength
+        buf.extend_from_slice(&(sub_bytes + 2).to_le_bytes()); // PrintNameOffset
+        buf.extend_from_slice(&print_bytes.to_le_bytes()); // PrintNameLength
+        for &u in &sub_name {
+            buf.extend_from_slice(&u.to_le_bytes());
+        }
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        for &u in target {
+            buf.extend_from_slice(&u.to_le_bytes());
+        }
+        buf.extend_from_slice(&0u16.to_le_bytes());
+
+        let mut returned = 0u32;
+        let res = unsafe {
+            DeviceIoControl(
+                handle,
+                FSCTL_SET_REPARSE_POINT,
+                Some(buf.as_ptr() as *const _),
+                buf.len() as u32,
+                None,
+                0,
+                Some(&mut returned),
+                None,
+            )
+        };
+        let _ = unsafe { CloseHandle(handle) };
+        res.map_err(|e| format!("DeviceIoControl(FSCTL_SET_REPARSE_POINT) failed: {e}"))
+    }
+
+    fn create(tag: &str, with_ztd: bool) -> Result<Self, String> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Globalization::{GetACP, WideCharToMultiByte, CP_ACP, CP_UTF8};
+
+        let acp = unsafe { GetACP() };
+        let ((low_a, low_w), (high_a, high_w)) = if acp == CP_UTF8 {
+            // In UTF-8 ACP, pick two Unicode characters whose UTF-8 bytes include bytes in
+            // 0x80..=0x9f and 0xa0..=0xff and are fixed points of `LOWERCASE_TABLE` so byte-wise
+            // lowercasing preserves valid UTF-8 for both vanilla `fopen` and `CreateFileA`.
+            let table = crate::encoding_utils::get_lowercase_table_ptr();
+            let mut picked: Vec<(Vec<u8>, Vec<u16>)> = Vec::new();
+            for ch in ['\u{20ac}', '\u{2122}', '\u{2192}', '\u{2605}', '\u{05d0}', '\u{2022}'] {
+                let mut u8_buf = [0u8; 4];
+                let bytes = ch.encode_utf8(&mut u8_buf).as_bytes();
+                let has_low = bytes.iter().any(|&b| (0x80..=0x9f).contains(&b));
+                let has_high = bytes.iter().any(|&b| b >= 0xa0);
+                let stable = bytes.iter().all(|&b| get_from_memory::<u8>(table + u32::from(b)) == b);
+                if has_low && has_high && stable {
+                    let mut u16_buf = [0u16; 2];
+                    let units = ch.encode_utf16(&mut u16_buf).to_vec();
+                    picked.push((bytes.to_vec(), units));
+                    if picked.len() == 2 {
+                        break;
+                    }
+                }
+            }
+            if picked.len() < 2 {
+                return Err("could not find two LOWERCASE_TABLE-stable UTF-8 test chars".to_string());
+            }
+            (picked.remove(0), picked.remove(0))
+        } else {
+            let low = Self::pick_acp_byte(0x80..=0x9f, &[0x8a, 0x8c, 0x8e, 0x80, 0x9a, 0x9c, 0x9e, 0x9f])
+                .ok_or_else(|| format!("no round-tripping 0x80..=0x9f byte in ACP {acp}"))?;
+            let high = Self::pick_acp_byte(0xa0..=0xff, &[0xc9, 0xe9, 0xc4, 0xd6, 0xf6, 0xc0, 0xe0])
+                .ok_or_else(|| format!("no round-tripping 0xa0..=0xff byte in ACP {acp}"))?;
+            (low, high)
+        };
+
+        let temp_path = std::env::temp_dir();
+        let mut temp_w: Vec<u16> = temp_path.as_os_str().encode_wide().collect();
+        while temp_w.last() == Some(&(b'\\' as u16)) {
+            temp_w.pop();
+        }
+        let parent_name = format!("openzt_{tag}_ansi_{}", std::process::id());
+        let parent_w = Self::join_w(&temp_w, &Self::ascii_w(&parent_name));
+        Self::create_dir_w(&parent_w)?;
+
+        // Base path containing both a 0xa0..=0xff byte and a 0x80..=0x9f byte.
+        let mut base_name_w = Self::ascii_w("Base_");
+        base_name_w.extend_from_slice(&high_w);
+        base_name_w.push(b'_' as u16);
+        base_name_w.extend_from_slice(&low_w);
+        let base_w = Self::join_w(&parent_w, &base_name_w);
+        Self::create_dir_w(&base_w)?;
+
+        // Convert base_w to CP_ACP ANSI bytes (with '/' separators, matching Zoo Tycoon paths).
+        let needed = unsafe { WideCharToMultiByte(CP_ACP, 0, &base_w, None, None, None) };
+        if needed <= 0 {
+            return Err("WideCharToMultiByte(base_w) failed".to_string());
+        }
+        let mut base_ansi_bytes = vec![0u8; needed as usize];
+        let written = unsafe { WideCharToMultiByte(CP_ACP, 0, &base_w, Some(&mut base_ansi_bytes), None, None) };
+        if written <= 0 {
+            return Err("WideCharToMultiByte(base_w) write failed".to_string());
+        }
+        for b in &mut base_ansi_bytes {
+            if *b == b'\\' {
+                *b = b'/';
+            }
+        }
+        let base_ansi = CString::new(base_ansi_bytes).map_err(|e| format!("base_ansi CString: {e}"))?;
+
+        // File in root with 0xa0..=0xff and 0x80..=0x9f bytes.
+        let mut root_name_w = Self::ascii_w("Root_");
+        root_name_w.extend_from_slice(&high_w);
+        root_name_w.push(b'_' as u16);
+        root_name_w.extend_from_slice(&low_w);
+        root_name_w.extend_from_slice(&Self::ascii_w(".CFG"));
+        let root_file_w = Self::join_w(&base_w, &root_name_w);
+        Self::write_file_w(&root_file_w, Self::ROOT_BYTES)?;
+
+        let mut root_rel_bytes = b"Root_".to_vec();
+        root_rel_bytes.extend_from_slice(&high_a);
+        root_rel_bytes.push(b'_');
+        root_rel_bytes.extend_from_slice(&low_a);
+        root_rel_bytes.extend_from_slice(b".CFG");
+        let root_rel_ansi = CString::new(Self::lower_ansi_bytes(&root_rel_bytes)).unwrap();
+
+        // Subfolder with 0x80..=0x9f and 0xa0..=0xff bytes, holding a nested high-byte file.
+        let mut sub_name_w = Self::ascii_w("Sub_");
+        sub_name_w.extend_from_slice(&low_w);
+        sub_name_w.push(b'_' as u16);
+        sub_name_w.extend_from_slice(&high_w);
+        let sub_w = Self::join_w(&base_w, &sub_name_w);
+        Self::create_dir_w(&sub_w)?;
+
+        let mut sub_file_name_w = Self::ascii_w("Inner_");
+        sub_file_name_w.extend_from_slice(&low_w);
+        sub_file_name_w.extend_from_slice(&Self::ascii_w(".CFG"));
+        let sub_file_w = Self::join_w(&sub_w, &sub_file_name_w);
+        Self::write_file_w(&sub_file_w, Self::SUB_BYTES)?;
+
+        let mut sub_prefix_bytes = b"Sub_".to_vec();
+        sub_prefix_bytes.extend_from_slice(&low_a);
+        sub_prefix_bytes.push(b'_');
+        sub_prefix_bytes.extend_from_slice(&high_a);
+        let sub_prefix_lower = Self::lower_ansi_bytes(&sub_prefix_bytes);
+        let sub_prefix_ansi = CString::new(sub_prefix_lower.clone()).unwrap();
+
+        let mut sub_rel_bytes = sub_prefix_lower;
+        sub_rel_bytes.push(b'/');
+        sub_rel_bytes.extend_from_slice(&Self::lower_ansi_bytes(&[b"Inner_".as_slice(), low_a.as_slice(), b".CFG".as_slice()].concat()));
+        let sub_rel_ansi = CString::new(sub_rel_bytes).unwrap();
+
+        // Sibling target folder + NTFS junction `LinkDir` inside base_w.
+        let target_w = Self::join_w(&parent_w, &Self::ascii_w("JuncTarget"));
+        Self::create_dir_w(&target_w)?;
+        let target_file_w = Self::join_w(&target_w, &Self::ascii_w("Linked.CFG"));
+        Self::write_file_w(&target_file_w, Self::JUNC_BYTES)?;
+
+        let junction_w = Self::join_w(&base_w, &Self::ascii_w("LinkDir"));
+        Self::create_junction_w(&junction_w, &target_w)?;
+        let junc_rel_ansi = CString::new("linkdir/linked.cfg").unwrap();
+
+        // Optional .ztd archive inside the high-byte base path for addPath coverage.
+        let ztd_file_w = if with_ztd {
+            let mut zname_w = Self::ascii_w("Pack_");
+            zname_w.extend_from_slice(&high_w);
+            zname_w.extend_from_slice(&Self::ascii_w(".ztd"));
+            let zpath_w = Self::join_w(&base_w, &zname_w);
+            Self::write_file_w(&zpath_w, &build_stored_zip(&[("Items/Zed.CFG", b"zed=1")]))?;
+            Some(zpath_w)
+        } else {
+            None
+        };
+
+        Ok(Self {
+            parent_w,
+            base_w,
+            sub_w,
+            target_w,
+            junction_w,
+            root_file_w,
+            sub_file_w,
+            target_file_w,
+            ztd_file_w,
+            base_ansi,
+            sub_prefix_ansi,
+            root_rel_ansi,
+            sub_rel_ansi,
+            junc_rel_ansi,
+        })
+    }
+
+    /// Removes the junction first via `RemoveDirectoryW` (without following it into `target_w`),
+    /// verifies the target file is still intact, then removes the remaining test files and folders.
+    fn cleanup(self, failures: &mut Vec<String>) {
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{
+            DeleteFileW, GetFileAttributesW, RemoveDirectoryW, INVALID_FILE_ATTRIBUTES,
+        };
+
+        let junc_nul = Self::utf16_nul(&self.junction_w);
+        if let Err(e) = unsafe { RemoveDirectoryW(PCWSTR(junc_nul.as_ptr())) } {
+            failures.push(format!("RemoveDirectoryW(junction) failed: {e}"));
+        }
+
+        // Confirm the target file survived junction removal.
+        let target_file_nul = Self::utf16_nul(&self.target_file_w);
+        if unsafe { GetFileAttributesW(PCWSTR(target_file_nul.as_ptr())) } == INVALID_FILE_ATTRIBUTES {
+            failures.push("removing junction deleted target file".to_string());
+        }
+
+        for file_w in [&self.root_file_w, &self.sub_file_w, &self.target_file_w] {
+            let nul = Self::utf16_nul(file_w);
+            let _ = unsafe { DeleteFileW(PCWSTR(nul.as_ptr())) };
+        }
+        if let Some(ztd_w) = &self.ztd_file_w {
+            let nul = Self::utf16_nul(ztd_w);
+            let _ = unsafe { DeleteFileW(PCWSTR(nul.as_ptr())) };
+        }
+        for dir_w in [&self.sub_w, &self.base_w, &self.target_w, &self.parent_w] {
+            let nul = Self::utf16_nul(dir_w);
+            let _ = unsafe { RemoveDirectoryW(PCWSTR(nul.as_ptr())) };
+        }
+    }
+}
+
+/// Temporarily applies `bugfix.rs`'s `dirSearch` lowercase-table patch (`0x00529cc7` `movsx` ->
+/// `movzx`, `0x00529ccc` -> `encoding_utils::LOWERCASE_TABLE`) during the Stage 12/13 live
+/// comparison so `TREE_SEARCH.vanilla()` runs the same patched `dirSearch` as production,
+/// restoring the original bytes on drop.
+struct DirSearchLowercasePatch {
+    orig_op: u8,
+    orig_table: u32,
+}
+
+impl DirSearchLowercasePatch {
+    const OP_ADDR: u32 = 0x0052_9cc7;
+    const TABLE_ADDR: u32 = 0x0052_9ccc;
+
+    fn apply() -> Self {
+        let orig_op = get_from_memory::<u8>(Self::OP_ADDR);
+        let orig_table = get_from_memory::<u32>(Self::TABLE_ADDR);
+        let _ = crate::util::save_to_protected_memory::<u8>(Self::OP_ADDR, 0xB6);
+        let _ = crate::util::save_to_protected_memory::<u32>(Self::TABLE_ADDR, crate::encoding_utils::get_lowercase_table_ptr());
+        Self { orig_op, orig_table }
+    }
+}
+
+impl Drop for DirSearchLowercasePatch {
+    fn drop(&mut self) {
+        let _ = crate::util::save_to_protected_memory::<u8>(Self::OP_ADDR, self.orig_op);
+        let _ = crate::util::save_to_protected_memory::<u32>(Self::TABLE_ADDR, self.orig_table);
+    }
 }
