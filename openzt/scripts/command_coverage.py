@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Porting and port-side execution coverage for Stages 2 to 10 of player-commands-plan.md.
+"""Porting and port-side execution coverage for Stages 2 to 10, 18 and 19 of player-commands-plan.md.
 
     py openzt/scripts/sim_trace.py --suite --record port   # first: refresh port-side records
-    py openzt/scripts/command_coverage.py                  # report all Stages 2 to 10
+    py openzt/scripts/command_coverage.py                  # report all Stages 2 to 10, 18 and 19
     py openzt/scripts/command_coverage.py --stage 2        # filter to one stage
     py openzt/scripts/command_coverage.py --unported-only  # show only unported targets
 
 Reads `target/sim/executed_<script>_port.tsv` for every suite script and the detoured addresses
-`dump_detoured_addresses.py` finds now. Lists, for every target in Stages 2 to 10, whether it is
-still unported and whether a port-side record enters it (during ticks, load, boot, or never),
-and writes `target/sim/command_coverage.tsv`.
+`dump_detoured_addresses.py` finds now. Lists, for every target in Stages 2 to 10, 18 and 19,
+whether it is still unported and whether a port-side record enters it (during ticks, load, boot,
+or never), and writes `target/sim/command_coverage.tsv`.
 """
 import argparse
 import csv
@@ -33,9 +33,11 @@ STAGE_TITLES = {
     8: "Bulldozing",
     9: "Habitat assignment and tank editing",
     10: "Panel commands",
+    18: "Placing entities",
+    19: "Undo",
 }
 
-# (stage, address, name) for every target in Stages 2 to 10 of player-commands-plan.md,
+# (stage, address, name) for every target in Stages 2 to 10, 18 and 19 of player-commands-plan.md,
 # including the Stage 2-10 additions from docs/function-identification.md ("Porting list").
 TARGETS = [
     # Stage 2: Selection, removal and undo
@@ -172,6 +174,12 @@ TARGETS = [
     (10, 0x00617FF2, "clickNCBuildingUpgrade"),
     (10, 0x0061A547, "ZTResearchBranch::decreaseFunding"),
     (10, 0x0061A668, "ZTMarketing::decreaseFunding"),
+    # Stage 18: Placing entities
+    (18, 0x004D9088, "ZTMapView::placeEntityOnMap"),
+    # Stage 19: Undo
+    (19, 0x004DE527, "ZTMapView::undoLastAction"),
+    (19, 0x004DE9C4, "ZTUndoBuffer::lock"),
+    (19, 0x005B6710, "ZTMapView::undoLastAction_tail_0x5b6710"),
 ]
 
 
@@ -217,7 +225,7 @@ def load_port_records():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--stage", type=int, choices=sorted(STAGE_TITLES), help="Show only one stage (2..10)")
+    parser.add_argument("--stage", type=int, choices=sorted(STAGE_TITLES), help="Show only one stage (2..10, 18, 19)")
     parser.add_argument("--unported-only", action="store_true", help="Show only unported targets")
     args = parser.parse_args()
 
@@ -270,7 +278,8 @@ def main():
                 str(stage), f"0x{addr:08x}", str(instr), state, entered, str(len(scripts)), name, detour_loc,
             ]))
 
-    print(f"\nTotal (Stages {stages[0]}..{stages[-1]}): {total_targets} targets, "
+    stage_label = f"Stage {stages[0]}" if len(stages) == 1 else "Stages 2..10, 18, 19"
+    print(f"\nTotal ({stage_label}): {total_targets} targets, "
           f"{total_ported} ported, {total_unported} unported, {total_entered} entered in port record")
 
     if not args.stage and not args.unported_only:
