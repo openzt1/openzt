@@ -3762,3 +3762,623 @@ pub(crate) fn run_ztmapview_stage18_place_entity_test(failure_log: &mut Option<s
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTMAPVIEW_STAGE19_UNDO_LAST_ACTION_LIVE`: live real-vs-port comparison for `ZTMapView::undoLastAction`
+/// (`0x004de527`, subsuming split tail `0x005b6710`) across all 11 action kinds (`1..=11`) plus the failed
+/// removal undo that displays dialog string `0x9f` and returns early without clearing the undo buffer.
+pub(crate) fn run_ztmapview_stage19_undo_last_action_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        bfmap::TILE_TO_WORLD,
+        ztmapview::UNDO_LAST_ACTION_0,
+    };
+    use crate::{
+        bfentity::geometry,
+        bfmap, bftile,
+        bfuimgr::get_element,
+        globals::{get_module_base, globals},
+        reimplementation_tests::scenario_dialog_recorder,
+        type_setters::is_cast_class,
+        util::{get_from_memory, ref_from_memory, save_to_memory, virtual_method},
+        vanilla_string::object_bytes,
+        zthabitat::tank_exhibit::ZTTankExhibit,
+        zthabitatmgr::ZTHabitat,
+        ztmapview::{
+            empty_pool_string, fences_and_habitats, is_tank_habitat, map_tile_ptr, place_entity, removal, selection,
+            tile_habitat, undo_buffer, undo_last_action,
+        },
+    };
+
+    let test_name = "ZTMAPVIEW_STAGE19_UNDO_LAST_ACTION_LIVE";
+    let mut failures = Vec::new();
+
+    let view = unsafe { openzt_detour::generated::ztui_general::GET_MAPVIEW.hooked()() } as u32;
+    if view == 0 {
+        failures.push("GET_MAPVIEW returned null".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let status = undo_last_action::detour_status();
+    if status.len() != 1 || !status[0].1 {
+        failures.push(format!("expected 1 enabled undo_last_action detour, got {status:?}"));
+    }
+
+    let base = get_module_base("zoo.exe") as u32;
+    let map: u32 = get_from_memory(view + 0x360);
+    let game_mgr: u32 = get_from_memory(base + 0x0023_8048);
+    let zoo_status: u32 = game_mgr + 0x10;
+    let world = globals().ztworldmgr_ptr() as u32;
+
+    let saved_cash: f32 = get_from_memory(game_mgr + 0xc);
+    let saved_selected: u32 = get_from_memory(view + 0x438);
+    let saved_map_sel: [i32; 4] = get_from_memory(map + 0x1c);
+
+    let snap_finance = || -> [u32; 9] {
+        [
+            get_from_memory::<f32>(game_mgr + 0xc).to_bits(),
+            get_from_memory::<f32>(zoo_status + 0x5c).to_bits(),
+            get_from_memory::<f32>(zoo_status + 0x60).to_bits(),
+            get_from_memory::<f32>(zoo_status + 0x64).to_bits(),
+            get_from_memory::<f32>(zoo_status + 0x68).to_bits(),
+            get_from_memory::<f32>(zoo_status + 0x6c).to_bits(),
+            get_from_memory::<f32>(zoo_status + 0x70).to_bits(),
+            get_from_memory::<f32>(zoo_status + 0x74).to_bits(),
+            get_from_memory::<f32>(zoo_status + 0x78).to_bits(),
+        ]
+    };
+    let restore_finance = |f: [u32; 9]| {
+        save_to_memory::<f32>(game_mgr + 0xc, f32::from_bits(f[0]));
+        save_to_memory::<f32>(zoo_status + 0x5c, f32::from_bits(f[1]));
+        save_to_memory::<f32>(zoo_status + 0x60, f32::from_bits(f[2]));
+        save_to_memory::<f32>(zoo_status + 0x64, f32::from_bits(f[3]));
+        save_to_memory::<f32>(zoo_status + 0x68, f32::from_bits(f[4]));
+        save_to_memory::<f32>(zoo_status + 0x6c, f32::from_bits(f[5]));
+        save_to_memory::<f32>(zoo_status + 0x70, f32::from_bits(f[6]));
+        save_to_memory::<f32>(zoo_status + 0x74, f32::from_bits(f[7]));
+        save_to_memory::<f32>(zoo_status + 0x78, f32::from_bits(f[8]));
+    };
+    let finance_baseline = snap_finance();
+
+    let undo_count = || -> usize {
+        let head: u32 = get_from_memory(view + 0x37c);
+        let mut count = 0usize;
+        let mut node: u32 = get_from_memory(head);
+        while node != 0 && node != head && count < 10_000 {
+            count += 1;
+            node = get_from_memory(node);
+        }
+        count
+    };
+
+    let call_pole = |pole: usize| match pole {
+        0 => unsafe { UNDO_LAST_ACTION_0.vanilla()(view as *const u32) },
+        1 => undo_last_action::undo_last_action(view),
+        _ => unsafe { UNDO_LAST_ACTION_0.hooked()(view as *const u32) },
+    };
+
+    // Find entity types (plain scenery, animal, fence, path) and live map fixtures (clear tile, tank, habitat).
+    let mut scenery_type = 0u32;
+    let mut animal_type = 0u32;
+    let mut fence_types: Vec<u32> = Vec::new();
+    let mut path_types: Vec<u32> = Vec::new();
+    let types_begin: u32 = get_from_memory(world + 0x20);
+    let types_end: u32 = get_from_memory(world + 0x24);
+    let mut cur = types_begin;
+    while cur < types_end {
+        let et: u32 = get_from_memory(cur);
+        if et != 0 {
+            let is_fence = is_cast_class(et, 0x0023_8660);
+            let is_path = is_cast_class(et, 0x0023_86a0);
+            let is_building = is_cast_class(et, 0x0023_8680);
+            let is_scenery = is_cast_class(et, 0x0023_8670);
+            let is_animal = is_cast_class(et, 0x0023_8690);
+            let is_tank_wall = is_cast_class(et, 0x0023_8720);
+            if is_scenery && !is_fence && !is_path && !is_building && scenery_type == 0 {
+                // Single-tile land scenery (no water-only flag at +0x165, footprint <= 1).
+                let is_water_only: u8 = get_from_memory(et + 0x165);
+                if is_water_only == 0 {
+                    scenery_type = et;
+                }
+            } else if is_animal && animal_type == 0 {
+                animal_type = et;
+            } else if is_fence && !is_tank_wall && fence_types.len() < 2 {
+                fence_types.push(et);
+            } else if is_path && path_types.len() < 2 {
+                path_types.push(et);
+            }
+        }
+        cur += 4;
+    }
+
+    let map_w: i32 = get_from_memory(map + 0x2c);
+    let map_h: i32 = get_from_memory(map + 0x30);
+    let mut clear_tile = 0u32;
+    let mut clear_xy = (0i32, 0i32);
+    let mut tank_ptr = 0u32;
+    let mut tank_xy = (0i32, 0i32);
+    let mut normal_hab = 0u32;
+    let mut normal_hab_xy = (0i32, 0i32);
+
+    for ty in 4..(map_h - 4) {
+        for tx in 4..(map_w - 4) {
+            let tile = map_tile_ptr(map, tx, ty);
+            if tile == 0 {
+                continue;
+            }
+            let hab = tile_habitat(tile);
+            if tank_ptr == 0 && is_tank_habitat(hab) {
+                tank_ptr = hab;
+                tank_xy = (tx, ty);
+            }
+            if normal_hab == 0 && hab != 0 && !is_tank_habitat(hab) && get_from_memory::<u8>(hab + 0x2c) == 0 {
+                normal_hab = hab;
+                normal_hab_xy = (tx, ty);
+            }
+            if clear_tile == 0 {
+                let flags: u8 = get_from_memory(tile + 0x83);
+                let slope: u8 = get_from_memory(tile + 0x81);
+                let head: u32 = get_from_memory(tile);
+                let empty_list = head == 0 || get_from_memory::<u32>(head) == head;
+                let no_fences = (0..4u32).all(|e| get_from_memory::<u32>(tile + 0x14 + e * 4) == 0);
+                if (flags & 0xb) == 0 && slope == 0 && empty_list && no_fences && hab != 0 && get_from_memory::<u8>(hab + 0x2c) != 0 {
+                    clear_tile = tile;
+                    clear_xy = (tx, ty);
+                }
+            }
+        }
+    }
+
+    let create_entity = |et: u32| -> u32 {
+        let create_fn: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(et, 0x24) };
+        unsafe { create_fn(et, 0) }
+    };
+    let place_at_tile = |ent: u32, tile: u32, rot: i32| {
+        let tile_pos: [i32; 3] = get_from_memory(tile + 0x34);
+        let snap = [32i32, 32, 0];
+        let mut world_pos = [0i32; 3];
+        unsafe { TILE_TO_WORLD.vanilla()(map as *const u32, world_pos.as_mut_ptr(), tile_pos.as_ptr(), snap.as_ptr()) };
+        unsafe { crate::bfentity::orientation::set_world_pos(ent, world_pos.as_ptr() as u32) };
+        save_to_memory::<i32>(ent + 0x12c, rot);
+    };
+
+    // --- Kind 1a: Undo normal placement (entity != 0, selected + highlighted cleared, finance refunded). ---
+    if clear_tile != 0 && scenery_type != 0 {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            restore_finance(finance_baseline);
+            undo_buffer::clear_undo_actions(view, 1);
+            let ent = create_entity(scenery_type);
+            place_at_tile(ent, clear_tile, 0);
+            let placed = place_entity::place_entity_on_map(view, ent, 50.0, false);
+            selection::set_selected_entity(view, placed, true);
+            save_to_memory::<u32>(view + 0x434, placed);
+
+            call_pole(pole);
+
+            let sel_after: u32 = get_from_memory(view + 0x438);
+            let hl_after: u32 = get_from_memory(view + 0x434);
+            let fin = snap_finance();
+            snaps.push((undo_count(), sel_after == 0, hl_after == 0, fin));
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("kind 1a (placement undo) mismatch: {snaps:?}"));
+        }
+    }
+
+    // --- Kind 1b: Undo placement skipped when selected unit has building-use goal. ---
+    if clear_tile != 0 && animal_type != 0 {
+        fn always_has_goal(_unit: u32) -> Option<bool> {
+            Some(true)
+        }
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            restore_finance(finance_baseline);
+            undo_buffer::clear_undo_actions(view, 1);
+            let ent = create_entity(animal_type);
+            place_at_tile(ent, clear_tile, 0);
+            let placed = place_entity::place_entity_on_map(view, ent, 100.0, false);
+            selection::set_selected_entity(view, placed, true);
+
+            *crate::ztunit::live_support::intercept::HAS_BUILDING_USE_GOAL.lock().unwrap() = Some(always_has_goal);
+            call_pole(pole);
+            *crate::ztunit::live_support::intercept::HAS_BUILDING_USE_GOAL.lock().unwrap() = None;
+
+            let sel_after: u32 = get_from_memory(view + 0x438);
+            let fin = snap_finance();
+            snaps.push((undo_count(), sel_after == placed, fin));
+
+            selection::set_selected_entity(view, 0, true);
+            if placed != 0 {
+                removal::remove_entity_from_map(view, placed, 0.0, 1, 0, 0);
+            }
+            undo_buffer::clear_undo_actions(view, 1);
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("kind 1b (selected unit building-use goal) mismatch: {snaps:?}"));
+        }
+    }
+
+    // --- Kind 1c: Undo replaced entity (entity == 0, path morphed from ptype_a -> ptype_b). ---
+    if clear_tile != 0 && path_types.len() >= 2 {
+        let ptype_a = path_types[0];
+        let ptype_b = path_types[1];
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            restore_finance(finance_baseline);
+            undo_buffer::clear_undo_actions(view, 1);
+            let p1 = create_entity(ptype_a);
+            place_at_tile(p1, clear_tile, 0);
+            let placed1 = place_entity::place_entity_on_map(view, p1, 0.0, true);
+            let p2 = create_entity(ptype_b);
+            place_at_tile(p2, clear_tile, 0);
+            let _placed2 = place_entity::place_entity_on_map(view, p2, 30.0, false);
+
+            call_pole(pole);
+
+            let restored_path_type: u32 = get_from_memory(clear_tile + 0x4c);
+            let fin = snap_finance();
+            snaps.push((undo_count(), restored_path_type == ptype_a, fin));
+
+            if placed1 != 0 {
+                removal::remove_entity_from_map(view, placed1, 0.0, 1, 0, 0);
+            }
+            undo_buffer::clear_undo_actions(view, 1);
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("kind 1c (entity==0 path morph undo) mismatch: {snaps:?}"));
+        }
+    }
+
+    // --- Kind 2a (successful removal undo) & Kind 2b (failed removal undo -> dialog 0x9f + early return). ---
+    if clear_tile != 0 && scenery_type != 0 {
+        let mut snaps_ok = Vec::new();
+        for pole in 0..3 {
+            restore_finance(finance_baseline);
+            undo_buffer::clear_undo_actions(view, 1);
+            let ent = create_entity(scenery_type);
+            place_at_tile(ent, clear_tile, 0);
+            let placed = place_entity::place_entity_on_map(view, ent, 0.0, true);
+            removal::remove_entity_from_map(view, placed, 40.0, 0, 0, 0);
+
+            call_pole(pole);
+
+            let tile_after = unsafe { geometry::get_tile(placed) };
+            let fin = snap_finance();
+            snaps_ok.push((undo_count(), tile_after == clear_tile, fin));
+
+            removal::remove_entity_from_map(view, placed, 0.0, 1, 0, 0);
+            undo_buffer::clear_undo_actions(view, 1);
+        }
+        if snaps_ok[0] != snaps_ok[1] || snaps_ok[0] != snaps_ok[2] {
+            failures.push(format!("kind 2a (removal undo ok) mismatch: {snaps_ok:?}"));
+        }
+
+        // Kind 2b: Failed removal undo (target tile blocked -> confirmDialog 0x9f, buffer remains non-empty & unlocked).
+        let text_id = u32::from(get_from_memory::<u16>(base + 0x0023_b944))
+            + u32::from(get_from_memory::<u16>(base + 0x0023_b950));
+        let text_elem = get_element(text_id as i32);
+        let mut snaps_fail = Vec::new();
+        for pole in 0..3 {
+            restore_finance(finance_baseline);
+            undo_buffer::clear_undo_actions(view, 1);
+            let ent_a = create_entity(scenery_type);
+            place_at_tile(ent_a, clear_tile, 0);
+            let placed_a = place_entity::place_entity_on_map(view, ent_a, 0.0, true);
+            removal::remove_entity_from_map(view, placed_a, 40.0, 0, 0, 0);
+
+            // Occupy clear_tile with a blocker using is_undo=true so ent_a stays in the undo buffer.
+            let blocker = create_entity(scenery_type);
+            place_at_tile(blocker, clear_tile, 0);
+            let placed_b = place_entity::place_entity_on_map(view, blocker, 0.0, true);
+
+            scenario_dialog_recorder::begin_capture();
+            call_pole(pole);
+            let dialogs = scenario_dialog_recorder::end_capture();
+
+            let remaining = undo_count();
+            let locked: u8 = get_from_memory(view + 0x374 + 0x4);
+            let dialog_text = if text_elem != 0 { object_bytes(text_elem + 0xc) } else { Vec::new() };
+            snaps_fail.push((dialogs, remaining, locked, dialog_text));
+
+            removal::remove_entity_from_map(view, placed_b, 0.0, 1, 0, 0);
+            undo_buffer::clear_undo_actions(view, 1);
+        }
+        if snaps_fail[0] != snaps_fail[1] || snaps_fail[0] != snaps_fail[2] {
+            failures.push(format!("kind 2b (failed removal undo 0x9f) mismatch: {snaps_fail:?}"));
+        } else if snaps_fail[0].0.is_empty() || snaps_fail[0].1 == 0 || snaps_fail[0].2 != 0 {
+            failures.push(format!(
+                "kind 2b (failed removal undo 0x9f) did not hit failure path: dialogs={:?} remaining={} locked={}",
+                snaps_fail[0].0, snaps_fail[0].1, snaps_fail[0].2
+            ));
+        }
+    }
+
+    // --- Kind 3: Terrain change undo (cost != 0.0 refund and cost == 0.0 money-text path). ---
+    if clear_tile != 0 {
+        let terrain_mgr: u32 = get_from_memory(base + 0x0023_8058);
+        let t_begin: u32 = get_from_memory(terrain_mgr + 0x10);
+        let t_end: u32 = get_from_memory(terrain_mgr + 0x14);
+        let t_count = ((t_end.wrapping_sub(t_begin)) / 0x30) as usize;
+        let orig_idx = get_from_memory::<u8>(clear_tile + 0x80) as usize;
+        let alt_idx = if orig_idx == 0 { 1 } else { 0 };
+        if orig_idx < t_count && alt_idx < t_count {
+            let orig_info = t_begin + (orig_idx as u32) * 0x30;
+            let alt_info = t_begin + (alt_idx as u32) * 0x30;
+            for &cost in &[25.0f32, 0.0f32] {
+                let mut snaps = Vec::new();
+                for pole in 0..3 {
+                    restore_finance(finance_baseline);
+                    undo_buffer::clear_undo_actions(view, 1);
+                    bftile::set_terrain_type(clear_tile, orig_info);
+                    bfmap::save_tile_terrain(map, clear_tile);
+                    bfmap::sizing::set_selection(map, clear_xy.0, clear_xy.1, 1);
+                    let _ = bfmap::painting::paint_cell(map, alt_info);
+                    let (sb, se, sc) = empty_pool_string();
+                    undo_buffer::add_undo_action(view, 3, 0, 0, 0, u32::MAX, cost.to_bits(), 0, 0, 0, 0, sb, se, sc);
+
+                    call_pole(pole);
+
+                    let restored_idx: u8 = get_from_memory(clear_tile + 0x80);
+                    let fin = snap_finance();
+                    snaps.push((undo_count(), restored_idx == orig_idx as u8, fin));
+                }
+                if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                    failures.push(format!("kind 3 (terrain undo, cost={cost}) mismatch: {snaps:?}"));
+                }
+            }
+            bftile::set_terrain_type(clear_tile, orig_info);
+        }
+    }
+
+    // --- Kinds 4, 5, 6, 7, 8: Tank exhibit undo actions. ---
+    if tank_ptr != 0 {
+        let orig_height: i32 = get_from_memory(tank_ptr + 0x184);
+        let orig_base: i32 = get_from_memory(tank_ptr + 0x188);
+        let orig_wl_18c: u32 = get_from_memory(tank_ptr + 0x18c);
+        let orig_wl_190: u32 = get_from_memory(tank_ptr + 0x190);
+        let orig_purity: i32 = get_from_memory(tank_ptr + 0x194);
+        let orig_filled: u8 = get_from_memory(tank_ptr + 0x198);
+
+        let tank_cases: &[(i32, u32, f32, &str)] = &[
+            (4, orig_height as u32, 100.0, "kind 4 (tank height)"),
+            (5, orig_base as u32, 50.0, "kind 5 (tank base level)"),
+            (6, orig_wl_18c.wrapping_add(1), 20.0, "kind 6 (tank water level)"),
+            (7, orig_purity.clamp(0, 100) as u32, 15.0, "kind 7 (tank water purity)"),
+            (8, u32::from(orig_filled != 0), 30.0, "kind 8 (tank fill/drain)"),
+        ];
+
+        for &(kind, val, cost, label) in tank_cases {
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                restore_finance(finance_baseline);
+                undo_buffer::clear_undo_actions(view, 1);
+                if kind == 6 {
+                    save_to_memory::<u32>(tank_ptr + 0x18c, orig_wl_18c);
+                    save_to_memory::<u32>(tank_ptr + 0x190, orig_wl_190);
+                } else if kind == 7 {
+                    let t = unsafe { ref_from_memory::<ZTTankExhibit>(tank_ptr) };
+                    t.set_water_purity(if orig_purity > 50 { 50 } else { 80 });
+                }
+                let (sb, se, sc) = empty_pool_string();
+                undo_buffer::add_undo_action(
+                    view,
+                    kind,
+                    0,
+                    0,
+                    0,
+                    u32::MAX,
+                    cost.to_bits(),
+                    tank_xy.0 as u32,
+                    tank_xy.1 as u32,
+                    val,
+                    0,
+                    sb,
+                    se,
+                    sc,
+                );
+
+                call_pole(pole);
+
+                let snap = (
+                    undo_count(),
+                    get_from_memory::<i32>(tank_ptr + 0x184),
+                    get_from_memory::<i32>(tank_ptr + 0x188),
+                    get_from_memory::<u32>(tank_ptr + 0x18c),
+                    get_from_memory::<u32>(tank_ptr + 0x190),
+                    get_from_memory::<i32>(tank_ptr + 0x194),
+                    get_from_memory::<u8>(tank_ptr + 0x198),
+                    snap_finance(),
+                );
+                snaps.push(snap);
+            }
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!("{label} mismatch: {snaps:?}"));
+            }
+        }
+
+        // Restore original tank fields.
+        let t = unsafe { ref_from_memory::<ZTTankExhibit>(tank_ptr) };
+        t.set_tank_height(orig_height);
+        t.set_base_level(orig_base);
+        save_to_memory::<u32>(tank_ptr + 0x18c, orig_wl_18c);
+        save_to_memory::<u32>(tank_ptr + 0x190, orig_wl_190);
+        t.set_water_purity(orig_purity);
+        if orig_filled != 0 {
+            t.fill();
+        } else {
+            t.drain();
+        }
+    }
+
+    // --- Kind 9: Fence replacement pair undo. ---
+    if clear_tile != 0 && fence_types.len() >= 2 {
+        let ftype_a = fence_types[0];
+        let ftype_b = fence_types[1];
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            restore_finance(finance_baseline);
+            undo_buffer::clear_undo_actions(view, 1);
+            let f1 = create_entity(ftype_a);
+            place_at_tile(f1, clear_tile, 0);
+            let placed1 = place_entity::place_entity_on_map(view, f1, 0.0, true);
+            let f2 = create_entity(ftype_b);
+            place_at_tile(f2, clear_tile, 0);
+            // Manually push a kind-9 pair (node2 = old fence info, node1 = current fence + cost) just as
+            // cross-class replaceFence does, then undo it.
+            let replaced = fences_and_habitats::replace_fence(view, placed1, f2, 60.0, false);
+            let destroy: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(f2, 0x18) };
+            unsafe { destroy(f2, 1) };
+            // If same-class replace_fence pushed kind 1 instead of kind 9, seed a direct kind-9 pair.
+            let had_kind_9 = crate::leaf_queries::has_undo_action(view, 9, replaced as i32);
+            if !had_kind_9 {
+                undo_buffer::clear_undo_actions(view, 1);
+                let old_clone = create_entity(ftype_a);
+                place_at_tile(old_clone, clear_tile, 0);
+                let (sb2, se2, sc2) = empty_pool_string();
+                undo_buffer::add_undo_action(view, 9, old_clone as i32, 0, 0, u32::MAX, 0, 0, 0, 0, 0, sb2, se2, sc2);
+                let (sb1, se1, sc1) = empty_pool_string();
+                undo_buffer::add_undo_action(
+                    view,
+                    9,
+                    replaced as i32,
+                    0,
+                    0,
+                    u32::MAX,
+                    60.0f32.to_bits(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    sb1,
+                    se1,
+                    sc1,
+                );
+            }
+
+            call_pole(pole);
+
+            let edge_fence: u32 = get_from_memory(clear_tile + 0x14);
+            let edge_type: u32 = if edge_fence != 0 { get_from_memory(edge_fence + 0x128) } else { 0 };
+            let fin = snap_finance();
+            snaps.push((undo_count(), edge_type == ftype_a, fin));
+
+            if edge_fence != 0 {
+                removal::remove_entity_from_map(view, edge_fence, 0.0, 1, 0, 0);
+            }
+            undo_buffer::clear_undo_actions(view, 1);
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("kind 9 (fence replacement pair undo) mismatch: {snaps:?}"));
+        }
+    }
+
+    // --- Kind 10: Fence jumpTileEdge undo. ---
+    if clear_tile != 0 && !fence_types.is_empty() {
+        let ftype = fence_types[0];
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            restore_finance(finance_baseline);
+            undo_buffer::clear_undo_actions(view, 1);
+            let f = create_entity(ftype);
+            place_at_tile(f, clear_tile, 0);
+            let placed = place_entity::place_entity_on_map(view, f, 0.0, true);
+            let (sb, se, sc) = empty_pool_string();
+            undo_buffer::add_undo_action(
+                view,
+                10,
+                0,
+                0,
+                0,
+                0,
+                0,
+                clear_xy.0 as u32,
+                clear_xy.1 as u32,
+                0,
+                0,
+                sb,
+                se,
+                sc,
+            );
+
+            call_pole(pole);
+
+            let new_tile = unsafe { geometry::get_tile(placed) };
+            let new_rot: i32 = get_from_memory(placed + 0x12c);
+            snaps.push((undo_count(), new_tile != clear_tile, new_rot));
+
+            removal::remove_entity_from_map(view, placed, 0.0, 1, 0, 0);
+            undo_buffer::clear_undo_actions(view, 1);
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("kind 10 (fence jumpTileEdge undo) mismatch: {snaps:?}"));
+        }
+    }
+
+    // --- Kind 11: Habitat name & gate restore undo. ---
+    if normal_hab != 0 {
+        let hab_name_off = std::mem::offset_of!(ZTHabitat, exhibit_name) as u32;
+        let orig_name_bytes = object_bytes(normal_hab + hab_name_off);
+        let gate_fence: u32 = unsafe { ref_from_memory::<ZTHabitat>(normal_hab) }.get_gate();
+        let (gate_rot, gx, gy) = if gate_fence != 0 {
+            let gt = unsafe { geometry::get_tile(gate_fence) };
+            let rot: i32 = get_from_memory(gate_fence + 0x12c);
+            if gt != 0 {
+                (rot, get_from_memory::<i32>(gt + 0x34), get_from_memory::<i32>(gt + 0x38))
+            } else {
+                (-1, 0, 0)
+            }
+        } else {
+            (-1, 0, 0)
+        };
+
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            restore_finance(finance_baseline);
+            undo_buffer::clear_undo_actions(view, 1);
+            // Temporarily rename habitat to a sentinel string.
+            let temp_str = b"UndoTempHab";
+            let (tb, te, tc) = undo_buffer::copy_pool_string(temp_str.as_ptr() as u32, temp_str.as_ptr() as u32 + temp_str.len() as u32);
+            let temp_vstr = [tb, te, tc];
+            unsafe { ref_from_memory::<ZTHabitat>(normal_hab) }.set_name(temp_vstr.as_ptr() as u32);
+            crate::vanilla_pool::free(tb, tc.wrapping_sub(tb));
+
+            let (sb, se, sc) = undo_buffer::copy_pool_string(
+                orig_name_bytes.as_ptr() as u32,
+                orig_name_bytes.as_ptr() as u32 + orig_name_bytes.len() as u32,
+            );
+            undo_buffer::add_undo_action(
+                view,
+                11,
+                0,
+                0,
+                0,
+                gate_rot as u32,
+                0,
+                normal_hab_xy.0 as u32,
+                normal_hab_xy.1 as u32,
+                gx as u32,
+                gy as u32,
+                sb,
+                se,
+                sc,
+            );
+
+            call_pole(pole);
+
+            let restored_name = object_bytes(normal_hab + hab_name_off);
+            let gate_after: u32 = unsafe { ref_from_memory::<ZTHabitat>(normal_hab) }.get_gate();
+            snaps.push((undo_count(), restored_name == orig_name_bytes, gate_after != 0));
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("kind 11 (habitat name & gate undo) mismatch: {snaps:?}"));
+        }
+    }
+
+    // Restore original state cleanly.
+    restore_finance(finance_baseline);
+    save_to_memory::<f32>(game_mgr + 0xc, saved_cash);
+    save_to_memory::<[i32; 4]>(map + 0x1c, saved_map_sel);
+    selection::set_selected_entity(view, saved_selected, true);
+    undo_buffer::clear_undo_actions(view, 1);
+
+    finish_test(test_name, failures, failure_log)
+}

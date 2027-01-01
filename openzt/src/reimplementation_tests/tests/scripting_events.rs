@@ -11,7 +11,7 @@ use openzt_detour::generated::{
     ztgoalleave,
     zthabitat::{self, ACCEPT_DONATION},
     zthabitatmgr::{GET_ZOO_ENTRANCE_TILE, REMOVE_HABITAT_0},
-    ztmapview::{REMOVE_SELECTED_ENTITY as DELETE_KEY, SET_SELECTED_ENTITY_0, UNDO_LAST_ACTION_0},
+    ztmapview::{REMOVE_SELECTED_ENTITY as DELETE_KEY, SET_SELECTED_ENTITY_0},
     ztui_general::REMOVE_SELECTED_ENTITY as SELL_BUTTON,
     ztshow::{CLEAR_SHOW_SCRIPT_STATES, RUN, START, STOP_1},
     ztscenariomgr::ADD_CASH as SCENARIO_ADD_CASH,
@@ -261,7 +261,7 @@ fn check_building(failures: &mut Vec<String>) {
     expect(
         failures,
         "undoing",
-        |_| unsafe { UNDO_LAST_ACTION_0.hooked()(crate::bfuimgr::map_view() as *const u32) },
+        |_| crate::ztmapview::undo_last_action::undo_last_action(crate::bfuimgr::map_view()),
         "assert(not placed:exists(), 'the animal was not removed')
         none('player_built', 'animal_bought', 'player_sold', 'player_removed')
         assert(#seen.entity_removed >= 1)",

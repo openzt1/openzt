@@ -12,7 +12,7 @@ use openzt_detour::{
         uielement::GET_SCREEN_POS,
         ztmapview::{
             HANDLE_LEFT_BUTTON_DOWN, HANDLE_LEFT_BUTTON_UP, HANDLE_MOUSE_MOVE, HANDLE_RIGHT_BUTTON_UP,
-            UNDO_LAST_ACTION_0, USE_CURSOR,
+            USE_CURSOR,
         },
     },
 };
@@ -32,7 +32,7 @@ use crate::{
     zthabitatmgr::{ZTHabitat, ZTHabitatMgr},
     ztmapview::{
         entity_is, fences_and_habitats, place_entity, placement_checks, placement_preview, selection, temp_entities,
-        undo_buffer, ErrorStringId, ZTMapView,
+        undo_buffer, undo_last_action, ErrorStringId, ZTMapView,
     },
 };
 
@@ -786,7 +786,7 @@ pub(crate) fn handle_left_button_up(map_view: u32, flags: u32, x: i32, y: i32) -
     }
 
     if get_from_memory::<u8>(map_view + MAPVIEW_CANCEL_AND_UNDO) != 0 {
-        unsafe { UNDO_LAST_ACTION_0.hooked()(map_view as *const u32) };
+        undo_last_action::undo_last_action(map_view);
     }
     0
 }

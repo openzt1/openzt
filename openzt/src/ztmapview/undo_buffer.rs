@@ -47,6 +47,11 @@ const ELEMENT_VT_ENABLE: u32 = 0x68;
 const ELEMENT_VT_DISABLE: u32 = 0x6c;
 const APP_UNDO_DISABLED: u32 = 0x441;
 
+/// `ZTUndoBuffer::lock` (`0x004de9c4`): locks or unlocks the undo buffer.
+pub(crate) fn lock(buffer: u32, locked: bool) {
+    save_to_memory::<u8>(buffer + BUFFER_LOCKED, u8::from(locked));
+}
+
 /// Unlinks the action at `node` and frees its vector and itself.
 fn erase_action(node: u32) {
     let next: u32 = get_from_memory(node);

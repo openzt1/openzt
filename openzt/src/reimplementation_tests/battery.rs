@@ -2291,6 +2291,10 @@ pub(super) mod detour_zoo_main {
                 run: tests::ztmapview::run_ztmapview_stage18_place_entity_test,
             },
             RegisteredTest {
+                name: "ZTMAPVIEW_STAGE19_UNDO_LAST_ACTION_LIVE",
+                run: tests::ztmapview::run_ztmapview_stage19_undo_last_action_test,
+            },
+            RegisteredTest {
                 name: "PANEL_COMMANDS_STAGE10_LIVE",
                 run: tests::ui_panels::run_stage10_panel_commands_live_test,
             },

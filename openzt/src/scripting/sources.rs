@@ -4,10 +4,7 @@
 
 use std::cell::Cell;
 
-use openzt_detour::generated::{
-    ztmapview::UNDO_LAST_ACTION_0,
-    standalone::{CHANGE_ANIMAL_NAME, CHANGE_GUEST_NAME, CHANGE_HABITAT_NAME, CHANGE_NCBUILDING_NAME},
-};
+use openzt_detour::generated::standalone::{CHANGE_ANIMAL_NAME, CHANGE_GUEST_NAME, CHANGE_HABITAT_NAME, CHANGE_NCBUILDING_NAME};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -43,7 +40,7 @@ use openzt_detour::generated::standalone::CHANGE_FILTER_NAME;
 
 /// What the map view is doing while money is spent on it.
 #[derive(Debug, Clone, Copy, Default)]
-struct Spending {
+pub(crate) struct Spending {
     /// Undoing places and removes things the player does not thereby build or buy.
     undoing: bool,
     placing: bool,
@@ -237,7 +234,7 @@ pub(crate) fn placing(entity: u32, place: impl FnOnce() -> *const i32) -> *const
     placed
 }
 
-fn undoing() -> Restore<Spending> {
+pub(crate) fn undoing() -> Restore<Spending> {
     let outer = SPENDING.get();
     SPENDING.set(Spending { undoing: true, ..outer });
     Restore(&SPENDING, outer)
@@ -445,12 +442,6 @@ fn renaming_selected(rename: impl FnOnce()) {
 #[detour_mod]
 mod detours {
     use super::*;
-
-    #[detour(UNDO_LAST_ACTION_0)]
-    unsafe extern "thiscall" fn undo_last_action(this: *const u32) {
-        let _undoing = undoing();
-        unsafe { UNDO_LAST_ACTION_0_DETOUR.call(this) };
-    }
 
     #[detour(CHANGE_HABITAT_NAME)]
     unsafe extern "stdcall" fn change_habitat_name() {

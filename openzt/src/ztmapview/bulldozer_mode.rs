@@ -13,7 +13,7 @@ use openzt_detour::generated::{
     },
     ztmapview::{
         HIGHLIGHT_MAP, REMOVE_HIGHLIGHTED_ENTITY, SET_BULLDOZER, SET_CURRENT_COST, SET_HIGHLIGHTED_ENTITY as MAPVIEW_SET_HIGHLIGHTED_ENTITY,
-        UNDO_LAST_ACTION_0, USE_CURSOR,
+        USE_CURSOR,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -27,7 +27,7 @@ use crate::{
     util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_rbtree::{rb_set_insert, rb_tree_clear, walk_nodes, SET_NODE_SIZE},
     ztbuilding::draw::lists_structures,
-    ztmapview::{is_cast_class, is_tank_habitat, map_tile_ptr, removal, selection},
+    ztmapview::{is_cast_class, is_tank_habitat, map_tile_ptr, removal, selection, undo_last_action},
 };
 
 // Global RVAs (`zoo.exe` base `0x0040_0000`).
@@ -845,7 +845,7 @@ pub(crate) fn handle_left_button_up(mode: u32) -> u32 {
         get_from_memory::<i32>(map_view + MAPVIEW_SAVED_SEL_SIZE),
     );
     if get_from_memory::<u8>(map_view + MAPVIEW_CANCEL_AND_UNDO) != 0 {
-        unsafe { UNDO_LAST_ACTION_0.hooked()(map_view as *const u32) };
+        undo_last_action::undo_last_action(map_view);
     }
     save_to_memory::<u8>(mode + BD_MOUSE_DOWN, 0);
     0

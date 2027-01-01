@@ -265,6 +265,7 @@ pub fn init() {
     placement_preview::init();
     fences_and_habitats::init();
     place_entity::init();
+    undo_last_action::init();
     map_clicks::init();
     terraform_mode::init();
     bulldozer_mode::init();
@@ -288,6 +289,7 @@ pub(crate) mod tank_placement;
 pub(crate) mod temp_entities;
 pub(crate) mod terraform_mode;
 pub(crate) mod undo_buffer;
+pub(crate) mod undo_last_action;
 
 pub use tank_placement::{ErrorStringId, ZTMapView};
 
