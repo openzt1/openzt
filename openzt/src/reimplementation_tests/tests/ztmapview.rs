@@ -1530,7 +1530,7 @@ pub fn run_ztmapview_stage4_placement_preview_test(failure_log: &mut Option<std:
 pub(crate) fn run_ztmapview_stage5_fences_and_habitats_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use crate::{
         bfmap,
-        globals::{get_module_base, globals},
+        globals::get_module_base,
         type_setters::{is_cast_class, FENCE_TAG_RVA},
         util::{get_from_memory, save_to_memory, virtual_method},
         vanilla_pool,
@@ -1960,7 +1960,6 @@ pub(crate) fn run_ztmapview_stage5_fences_and_habitats_test(failure_log: &mut Op
         }
     }
 
-    let _ = globals();
     finish_test(test_name, failures, failure_log)
 }
 

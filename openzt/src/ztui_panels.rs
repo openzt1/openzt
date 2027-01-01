@@ -852,6 +852,23 @@ mod detours {
         hide_object_panels(keep);
     }
 
+    #[detour(SET_MONEY_TEXT)]
+    unsafe extern "stdcall" fn set_money_text_detour() {
+        set_money_text();
+    }
+
+    #[detour(UNPAUSE_GAME)]
+    unsafe extern "stdcall" fn unpause_game_detour() {
+        unpause_game();
+    }
+}
+
+/// Stage 10 & 11 panel-command and UI-state-sync detours, initialised only when `experimental` is enabled
+/// (and from `reimplementation_tests::init()`).
+#[detour_mod]
+mod experimental_detours {
+    use super::*;
+
     #[detour(HIDE_INFO_PANELS)]
     unsafe extern "stdcall" fn hide_info_panels_detour() {
         hide_info_panels();
@@ -870,16 +887,6 @@ mod detours {
     #[detour(STOP_GAME)]
     unsafe extern "stdcall" fn stop_game_detour() {
         stop_game();
-    }
-
-    #[detour(SET_MONEY_TEXT)]
-    unsafe extern "stdcall" fn set_money_text_detour() {
-        set_money_text();
-    }
-
-    #[detour(UNPAUSE_GAME)]
-    unsafe extern "stdcall" fn unpause_game_detour() {
-        unpause_game();
     }
 
     #[detour(UNCLICK_HIRE_STAFF_LIST)]
@@ -909,6 +916,12 @@ pub fn init() {
     }
 }
 
+pub fn init_experimental() {
+    if let Err(e) = unsafe { experimental_detours::init_detours() } {
+        error!("Failed to initialise experimental ZTUI panel detours: {e:?}");
+    }
+}
+
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     /// Each answers `true` to stand in for `updateAvailableTrickList`.
@@ -922,5 +935,8 @@ pub(crate) mod live_support {
 
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()
+            .into_iter()
+            .chain(super::experimental_detours::status())
+            .collect()
     }
 }

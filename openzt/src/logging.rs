@@ -31,6 +31,7 @@ static LOGGING_INITIALIZED: LazyLock<Mutex<bool>> = LazyLock::new(|| Mutex::new(
 pub fn init_with_console(
     config: &LoggingConfig,
     #[cfg(feature = "tui")] tui_config: Option<&TuiConfig>,
+    #[cfg(not(feature = "tui"))] _tui_config: Option<()>,
 ) -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     init_console()?;
@@ -64,6 +65,7 @@ fn init_console() -> windows::core::Result<()> {
 fn init(
     config: &LoggingConfig,
     #[cfg(feature = "tui")] tui_config: Option<&TuiConfig>,
+    #[cfg(not(feature = "tui"))] _tui_config: Option<()>,
 ) -> anyhow::Result<()> {
     let mut initialized = LOGGING_INITIALIZED.lock().unwrap();
     if *initialized {
@@ -90,7 +92,7 @@ fn init(
     #[cfg(feature = "tui")]
     let use_tui = tui_config.map(|c| c.enabled).unwrap_or(false);
     #[cfg(not(feature = "tui"))]
-    let use_tui = false;
+    let _use_tui = false;
 
     // Set up file logging if enabled
     if log_to_file {

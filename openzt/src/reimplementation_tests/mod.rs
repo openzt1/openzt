@@ -258,6 +258,7 @@ pub fn init() {
         crate::ui_leaves::init();
         crate::bfuimgr::init();
         crate::ztui_panels::init();
+        crate::ztui_panels::init_experimental();
         crate::bfcategory::init();
         crate::bfconfigfile::init();
         crate::bfinifile::init();

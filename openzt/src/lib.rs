@@ -536,6 +536,7 @@ mod zoo_init {
             zoostatus::init();
             experimental::init();
             ztmapview::init();
+            ztui_panels::init_experimental();
             zthabitatmgr::init();
             ztresearch::init();
             ztmarketing::init();
