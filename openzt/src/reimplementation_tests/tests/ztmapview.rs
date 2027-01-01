@@ -3301,3 +3301,464 @@ pub(crate) fn run_ztmapview_stage9_habitat_assign_and_tank_test(failure_log: &mu
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTMAPVIEW_STAGE18_PLACE_ENTITY_LIVE`: live real-vs-port comparison for `ZTMapView::placeEntityOnMap`
+/// (`0x004d9088`) across new scenery/animal/staff placements, undo refunds, fence replacement, path over water,
+/// path over existing path, and putting down moved entities (animal + building rotation adjustment).
+pub(crate) fn run_ztmapview_stage18_place_entity_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        bfmap::TILE_TO_WORLD,
+        ztmapview::PLACE_ENTITY_ON_MAP,
+    };
+    use crate::{
+        bfentity::geometry,
+        bfmap, bftile,
+        globals::{get_module_base, globals},
+        leaf_queries,
+        type_setters::is_cast_class,
+        util::{get_from_memory, save_to_memory, virtual_method},
+        ztmapview::{place_entity, placement_preview, removal, selection, undo_buffer},
+    };
+
+    let test_name = "ZTMAPVIEW_STAGE18_PLACE_ENTITY_LIVE";
+    let mut failures = Vec::new();
+
+    let view = unsafe { openzt_detour::generated::ztui_general::GET_MAPVIEW.hooked()() } as u32;
+    if view == 0 {
+        failures.push("GET_MAPVIEW returned null".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let status = place_entity::detour_status();
+    if status.len() != 1 || !status[0].1 {
+        failures.push(format!("expected 1 enabled place_entity detour, got {status:?}"));
+    }
+
+    let base = get_module_base("zoo.exe") as u32;
+    let map: u32 = get_from_memory(view + 0x360);
+    let game_mgr: u32 = get_from_memory(base + 0x0023_8048);
+    let zoo_status: u32 = game_mgr + 0x10;
+    let world = globals().ztworldmgr_ptr() as u32;
+
+    let saved_cash: f32 = get_from_memory(game_mgr + 0xc);
+    let saved_selected: u32 = get_from_memory(view + 0x438);
+    let saved_is_moving: u8 = get_from_memory(view + 0x40c);
+    let saved_map_dir_field: i32 = get_from_memory(view + 0x420);
+    let saved_map_sel: [i32; 4] = get_from_memory(map + 0x1c);
+
+    let snap_finance = || -> [u32; 9] {
+        [
+            get_from_memory::<f32>(game_mgr + 0xc).to_bits(),
+            get_from_memory::<f32>(zoo_status + 0x10dc).to_bits(), // buy_animal
+            get_from_memory::<f32>(zoo_status + 0x10e0).to_bits(), // spend_construction
+            get_from_memory::<f32>(zoo_status + 0x10f8).to_bits(), // refund_construction
+            get_from_memory::<f32>(zoo_status + 0x10fc).to_bits(), // refund_animal_cost
+            get_from_memory::<f32>(zoo_status + 0x1100).to_bits(), // spend_keeper_wages
+            get_from_memory::<f32>(zoo_status + 0x1104).to_bits(), // spend_guide_wages
+            get_from_memory::<f32>(zoo_status + 0x1108).to_bits(), // spend_maint_wages
+            get_from_memory::<f32>(zoo_status + 0x110c).to_bits(), // shared net
+        ]
+    };
+
+    let restore_finance = |snap: [u32; 9]| {
+        save_to_memory::<f32>(game_mgr + 0xc, f32::from_bits(snap[0]));
+        save_to_memory::<f32>(zoo_status + 0x10dc, f32::from_bits(snap[1]));
+        save_to_memory::<f32>(zoo_status + 0x10e0, f32::from_bits(snap[2]));
+        save_to_memory::<f32>(zoo_status + 0x10f8, f32::from_bits(snap[3]));
+        save_to_memory::<f32>(zoo_status + 0x10fc, f32::from_bits(snap[4]));
+        save_to_memory::<f32>(zoo_status + 0x1100, f32::from_bits(snap[5]));
+        save_to_memory::<f32>(zoo_status + 0x1104, f32::from_bits(snap[6]));
+        save_to_memory::<f32>(zoo_status + 0x1108, f32::from_bits(snap[7]));
+        save_to_memory::<f32>(zoo_status + 0x110c, f32::from_bits(snap[8]));
+    };
+
+    let finance_baseline = snap_finance();
+
+    let call_pole = |pole: usize, ent: u32, cost: f32, is_undo: bool| -> u32 {
+        match pole {
+            0 => unsafe { PLACE_ENTITY_ON_MAP.vanilla()(view as *const u32, ent as *const u32, cost, i32::from(is_undo)) as u32 },
+            1 => place_entity::place_entity_on_map(view, ent, cost, is_undo),
+            _ => unsafe { PLACE_ENTITY_ON_MAP.hooked()(view as *const u32, ent as *const u32, cost, i32::from(is_undo)) as u32 },
+        }
+    };
+
+    let create_entity = |etype: u32| -> u32 {
+        let create: unsafe extern "thiscall" fn(u32, u8) -> u32 = unsafe { virtual_method(etype, 0x24) };
+        unsafe { create(etype, 0) }
+    };
+
+    let place_at_tile = |ent: u32, tile: u32, rot: i32| {
+        let centre = [32i32, 32, 0];
+        let mut world_pos = [0i32; 3];
+        unsafe {
+            TILE_TO_WORLD.vanilla()(
+                map as *const u32,
+                world_pos.as_mut_ptr(),
+                (tile + 0x34) as *const i32,
+                centre.as_ptr(),
+            );
+        }
+        save_to_memory::<[i32; 3]>(ent + 0x114, world_pos);
+        save_to_memory::<i32>(ent + 0x12c, rot);
+    };
+
+    // Find a clear flat in-zoo land tile with no entities, no fences, no path, not in water/tank.
+    let width: i32 = get_from_memory(map + 0x2c);
+    let height: i32 = get_from_memory(map + 0x30);
+    let mut clear_tile = 0u32;
+    'find_tile: for ty in 4..(height - 4) {
+        for tx in 4..(width - 4) {
+            let t = geometry::tile_at(map, tx, ty);
+            if t == 0 {
+                continue;
+            }
+            let in_zoo = bftile::is_in_zoo(t, false);
+            let flags: u8 = get_from_memory(t + 0x83);
+            let hab_flags: u8 = get_from_memory(t + 0x85);
+            let slope: u8 = get_from_memory(t + 0x81);
+            let paintable: u8 = get_from_memory(t + 0x86);
+            let occ0: u32 = get_from_memory(t + 0x4);
+            let occ1: u32 = get_from_memory(t + 0x8);
+            let occ2: u32 = get_from_memory(t + 0xc);
+            let occ3: u32 = get_from_memory(t + 0x10);
+            let f0: u32 = get_from_memory(t + 0x14);
+            let f1: u32 = get_from_memory(t + 0x18);
+            let f2: u32 = get_from_memory(t + 0x1c);
+            let f3: u32 = get_from_memory(t + 0x20);
+            let head: u32 = get_from_memory(t);
+            let empty_units = head == 0 || get_from_memory::<u32>(head) == head;
+            if in_zoo
+                && (flags & 0xb) == 0
+                && (hab_flags & 0x20) == 0
+                && slope == 0
+                && paintable != 0
+                && (occ0 | occ1 | occ2 | occ3 | f0 | f1 | f2 | f3) == 0
+                && empty_units
+            {
+                clear_tile = t;
+                break 'find_tile;
+            }
+        }
+    }
+
+    // Collect representative entity types and live entities from the loaded zoo.
+    let ent_begin: u32 = get_from_memory(world + 0x80);
+    let ent_end: u32 = get_from_memory(world + 0x84);
+    let mut scenery_type = 0u32;
+    let mut animal_type = 0u32;
+    let mut staff_type = 0u32;
+    let mut fence_type = 0u32;
+    let mut path_types = Vec::new();
+    let mut live_animal = 0u32;
+    let mut live_building = 0u32;
+
+    let mut cur = ent_begin;
+    while cur < ent_end {
+        let ent: u32 = get_from_memory(cur);
+        if ent != 0 {
+            let etype: u32 = get_from_memory(ent + 0x128);
+            if etype != 0 {
+                if scenery_type == 0
+                    && is_cast_class(etype, 0x0023_8670)
+                    && !is_cast_class(etype, 0x0023_8660)
+                    && !is_cast_class(etype, 0x0023_86a0)
+                    && !is_cast_class(etype, 0x0023_8680)
+                    && get_from_memory::<u8>(etype + 0x129) != 0
+                {
+                    scenery_type = etype;
+                }
+                if animal_type == 0 && is_cast_class(etype, 0x0023_8690) {
+                    animal_type = etype;
+                    live_animal = ent;
+                }
+                if staff_type == 0
+                    && is_cast_class(etype, 0x0023_8710)
+                    && !is_cast_class(etype, 0x0023_8790)
+                {
+                    staff_type = etype;
+                }
+                if fence_type == 0
+                    && is_cast_class(etype, 0x0023_8660)
+                    && get_from_memory::<u8>(etype + 0x193) == 0
+                    && !is_cast_class(etype, 0x0023_8720)
+                {
+                    fence_type = etype;
+                }
+                if is_cast_class(etype, 0x0023_86a0) && !path_types.contains(&etype) {
+                    path_types.push(etype);
+                }
+                if live_building == 0
+                    && is_cast_class(etype, 0x0023_8680)
+                    && get_from_memory::<u8>(etype + 0x129) != 0
+                {
+                    live_building = ent;
+                }
+            }
+        }
+        cur += 4;
+    }
+
+    if clear_tile == 0 {
+        failures.push("could not find a clear in-zoo land tile".to_string());
+    }
+
+    // 1. New scenery (is_undo=false, cost=123.0) and undo refund (is_undo=true, cost=75.0).
+    if clear_tile != 0 && scenery_type != 0 {
+        for &(label, cost, is_undo) in &[("scenery_new", 123.0f32, false), ("scenery_undo", 75.0f32, true)] {
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                restore_finance(finance_baseline);
+                undo_buffer::clear_undo_actions(view, 1);
+                let ent = create_entity(scenery_type);
+                place_at_tile(ent, clear_tile, 0);
+                let placed = call_pole(pole, ent, cost, is_undo);
+                let has_undo = leaf_queries::has_undo_action(view, 1, placed as i32);
+                let fin = snap_finance();
+                snaps.push((placed == ent, has_undo, fin));
+                if placed != 0 {
+                    removal::remove_entity_from_map(view, placed, 0.0, 1, 0, 0);
+                }
+                undo_buffer::clear_undo_actions(view, 1);
+            }
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!("{label} mismatch: {snaps:?}"));
+            }
+        }
+    }
+
+    // 2. Animal buy (is_undo=false, cost=250.0) and animal undo refund (is_undo=true, cost=250.0).
+    if clear_tile != 0 && animal_type != 0 {
+        for &(label, cost, is_undo) in &[("animal_buy", 250.0f32, false), ("animal_undo", 250.0f32, true)] {
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                restore_finance(finance_baseline);
+                undo_buffer::clear_undo_actions(view, 1);
+                let ent = create_entity(animal_type);
+                place_at_tile(ent, clear_tile, 0);
+                let placed = call_pole(pole, ent, cost, is_undo);
+                let has_undo = leaf_queries::has_undo_action(view, 1, placed as i32);
+                let fin = snap_finance();
+                snaps.push((placed == ent, has_undo, fin));
+                if placed != 0 {
+                    removal::remove_entity_from_map(view, placed, 0.0, 1, 0, 0);
+                }
+                undo_buffer::clear_undo_actions(view, 1);
+            }
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!("{label} mismatch: {snaps:?}"));
+            }
+        }
+    }
+
+    // 3. Staff hire (clears undo, charges wages) and staff undo (no refund).
+    if clear_tile != 0 && staff_type != 0 {
+        for &(label, cost, is_undo) in &[("staff_hire", 100.0f32, false), ("staff_undo", 100.0f32, true)] {
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                restore_finance(finance_baseline);
+                undo_buffer::clear_undo_actions(view, 1);
+                // Seed an undo entry to verify staff hire clears it.
+                let (sb, se, sc) = crate::ztmapview::empty_pool_string();
+                undo_buffer::add_undo_action(view, 3, 0, 0, 0, u32::MAX, 0, 0, 0, 0, 0, sb, se, sc);
+                let ent = create_entity(staff_type);
+                place_at_tile(ent, clear_tile, 0);
+                let placed = call_pole(pole, ent, cost, is_undo);
+                let still_has_seed = leaf_queries::has_undo_action(view, 3, 0);
+                let fin = snap_finance();
+                snaps.push((placed == ent, still_has_seed, fin));
+                if placed != 0 {
+                    removal::remove_entity_from_map(view, placed, 0.0, 1, 0, 0);
+                }
+                undo_buffer::clear_undo_actions(view, 1);
+            }
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!("{label} mismatch: {snaps:?}"));
+            }
+        }
+    }
+
+    // 4. Fence replacement: place an existing fence on edge 0, then place a second fence on edge 0.
+    if clear_tile != 0 && fence_type != 0 {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            restore_finance(finance_baseline);
+            undo_buffer::clear_undo_actions(view, 1);
+            let f1 = create_entity(fence_type);
+            place_at_tile(f1, clear_tile, 0);
+            let placed1 = place_entity::place_entity_on_map(view, f1, 0.0, true);
+
+            restore_finance(finance_baseline);
+            undo_buffer::clear_undo_actions(view, 1);
+            let f2 = create_entity(fence_type);
+            place_at_tile(f2, clear_tile, 0);
+            let placed2 = call_pole(pole, f2, 40.0, false);
+            let fin = snap_finance();
+            snaps.push((placed2 == placed1, placed2 != f2, fin));
+
+            if placed2 != 0 {
+                removal::remove_entity_from_map(view, placed2, 0.0, 1, 0, 0);
+            } else if placed1 != 0 {
+                removal::remove_entity_from_map(view, placed1, 0.0, 1, 0, 0);
+            }
+            undo_buffer::clear_undo_actions(view, 1);
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("fence_replace mismatch: {snaps:?}"));
+        }
+    }
+
+    // 5. Path over water (paints water -> land, adds undo kind 3) and path over existing path (morphs existing path).
+    if clear_tile != 0 && !path_types.is_empty() {
+        let ptype_a = path_types[0];
+        let ptype_b = *path_types.get(1).unwrap_or(&ptype_a);
+        let terrain_mgr: u32 = get_from_memory(base + 0x0023_8058);
+        let t_begin: u32 = get_from_memory(terrain_mgr + 0x10);
+        let t_end: u32 = get_from_memory(terrain_mgr + 0x14);
+        let t_count = ((t_end.wrapping_sub(t_begin)) / 0x30) as usize;
+        let orig_terrain_idx = get_from_memory::<u8>(clear_tile + 0x80) as usize;
+        let orig_terrain_info = if orig_terrain_idx < t_count {
+            t_begin + (orig_terrain_idx as u32) * 0x30
+        } else {
+            0
+        };
+        // Find a water terrain type info (water_depth at +0x10 != 0).
+        let mut water_info = 0u32;
+        for idx in 0..t_count {
+            let info = t_begin + (idx as u32) * 0x30;
+            if get_from_memory::<u32>(info + 0x10) != 0 {
+                water_info = info;
+                break;
+            }
+        }
+
+        if water_info != 0 && orig_terrain_info != 0 {
+            let mut snaps = Vec::new();
+            for pole in 0..3 {
+                restore_finance(finance_baseline);
+                undo_buffer::clear_undo_actions(view, 1);
+                bftile::set_terrain_type(clear_tile, water_info);
+                let sel_before = bfmap::selection(map);
+
+                let p1 = create_entity(ptype_a);
+                place_at_tile(p1, clear_tile, 0);
+                let placed1 = call_pole(pole, p1, 20.0, false);
+                let flags_after_water: u8 = get_from_memory(clear_tile + 0x83);
+                let sel_after = bfmap::selection(map);
+                let has_terrain_undo = leaf_queries::has_undo_action(view, 3, 0);
+                let fin1 = snap_finance();
+
+                // Now place a second path over the existing path.
+                undo_buffer::clear_undo_actions(view, 1);
+                let p2 = create_entity(ptype_b);
+                place_at_tile(p2, clear_tile, 0);
+                let placed2 = call_pole(pole, p2, 30.0, false);
+                let tile_path_type: u32 = get_from_memory(clear_tile + 0x4c);
+                let fin2 = snap_finance();
+
+                snaps.push((
+                    placed1 == p1,
+                    flags_after_water & 0x3,
+                    flags_after_water & 0x8,
+                    sel_before == sel_after,
+                    has_terrain_undo,
+                    fin1,
+                    placed2 == placed1,
+                    tile_path_type == ptype_b,
+                    fin2,
+                ));
+
+                if placed1 != 0 {
+                    removal::remove_entity_from_map(view, placed1, 0.0, 1, 0, 0);
+                }
+                bftile::set_terrain_type(clear_tile, orig_terrain_info);
+                undo_buffer::clear_undo_actions(view, 1);
+            }
+            if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+                failures.push(format!("path_water_and_replace mismatch: {snaps:?}"));
+            }
+        }
+    }
+
+    // 6. Putting down a moved entity (animal: clears +0x143, re-selects; building: adjusts rotation).
+    if live_animal != 0 {
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            restore_finance(finance_baseline);
+            selection::set_selected_entity(view, 0, true);
+            let remove_from_map: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(live_animal, 0x78) };
+            unsafe { remove_from_map(live_animal, 0) };
+            save_to_memory::<u8>(live_animal + 0x143, 1);
+            placement_preview::set_temp_entity(view, live_animal, 0, false, false, false);
+            save_to_memory::<u8>(view + 0x40c, 1);
+
+            let placed = call_pole(pole, live_animal, 0.0, false);
+            let picked_up: u8 = get_from_memory(live_animal + 0x143);
+            let sel: u32 = get_from_memory(view + 0x438);
+            let fin = snap_finance();
+            snaps.push((placed == live_animal, picked_up, sel == live_animal, fin));
+
+            // Clear temp slot without destroying live_animal.
+            let head: u32 = get_from_memory(view + 0x36c);
+            let first: u32 = get_from_memory(head);
+            if first != head {
+                let item: u32 = get_from_memory(first + 8);
+                if item != 0 {
+                    save_to_memory::<u32>(item + 0x10, 0);
+                }
+            }
+            save_to_memory::<u8>(view + 0x40c, 0);
+            placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+        }
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("moved_animal mismatch: {snaps:?}"));
+        }
+    }
+
+    if live_building != 0 {
+        let orig_rot: i32 = get_from_memory(live_building + 0x12c);
+        let map_dir: i32 = get_from_memory(map + 0x10);
+        let mut snaps = Vec::new();
+        for pole in 0..3 {
+            restore_finance(finance_baseline);
+            save_to_memory::<i32>(live_building + 0x12c, orig_rot);
+            let remove_from_map: unsafe extern "thiscall" fn(u32, u32) =
+                unsafe { virtual_method(live_building, 0x78) };
+            unsafe { remove_from_map(live_building, 1) };
+            save_to_memory::<u8>(live_building + 0x143, 1);
+            placement_preview::set_temp_entity(view, live_building, 0, false, false, false);
+            save_to_memory::<u8>(view + 0x40c, 1);
+            save_to_memory::<i32>(view + 0x420, map_dir.wrapping_add(1));
+
+            let placed = call_pole(pole, live_building, 0.0, false);
+            let new_rot: i32 = get_from_memory(live_building + 0x12c);
+            let picked_up: u8 = get_from_memory(live_building + 0x143);
+            snaps.push((placed == live_building, new_rot, picked_up));
+
+            let head: u32 = get_from_memory(view + 0x36c);
+            let first: u32 = get_from_memory(head);
+            if first != head {
+                let item: u32 = get_from_memory(first + 8);
+                if item != 0 {
+                    save_to_memory::<u32>(item + 0x10, 0);
+                }
+            }
+            save_to_memory::<u8>(view + 0x40c, 0);
+            placement_preview::set_temp_entity(view, 0, 0, false, true, true);
+        }
+        save_to_memory::<i32>(live_building + 0x12c, orig_rot);
+        if snaps[0] != snaps[1] || snaps[0] != snaps[2] {
+            failures.push(format!("moved_building mismatch: {snaps:?}"));
+        }
+    }
+
+    // Restore original state cleanly.
+    restore_finance(finance_baseline);
+    save_to_memory::<f32>(game_mgr + 0xc, saved_cash);
+    save_to_memory::<u8>(view + 0x40c, saved_is_moving);
+    save_to_memory::<i32>(view + 0x420, saved_map_dir_field);
+    save_to_memory::<[i32; 4]>(map + 0x1c, saved_map_sel);
+    selection::set_selected_entity(view, saved_selected, true);
+    undo_buffer::clear_undo_actions(view, 1);
+
+    finish_test(test_name, failures, failure_log)
+}

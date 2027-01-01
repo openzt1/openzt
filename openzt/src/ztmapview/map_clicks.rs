@@ -12,7 +12,7 @@ use openzt_detour::{
         uielement::GET_SCREEN_POS,
         ztmapview::{
             HANDLE_LEFT_BUTTON_DOWN, HANDLE_LEFT_BUTTON_UP, HANDLE_MOUSE_MOVE, HANDLE_RIGHT_BUTTON_UP,
-            PLACE_ENTITY_ON_MAP, UNDO_LAST_ACTION_0, USE_CURSOR,
+            UNDO_LAST_ACTION_0, USE_CURSOR,
         },
     },
 };
@@ -31,8 +31,8 @@ use crate::{
     ztanimal::ZTAnimal,
     zthabitatmgr::{ZTHabitat, ZTHabitatMgr},
     ztmapview::{
-        entity_is, fences_and_habitats, placement_checks, placement_preview, selection, temp_entities, undo_buffer,
-        ErrorStringId, ZTMapView,
+        entity_is, fences_and_habitats, place_entity, placement_checks, placement_preview, selection, temp_entities,
+        undo_buffer, ErrorStringId, ZTMapView,
     },
 };
 
@@ -544,9 +544,7 @@ pub(crate) fn handle_left_button_up(map_view: u32, flags: u32, x: i32, y: i32) -
                     {
                         hired_staff = true;
                     }
-                    let placed =
-                        unsafe { PLACE_ENTITY_ON_MAP.hooked()(map_view as *const u32, ent as *const u32, cost, 0) }
-                            as u32;
+                    let placed = place_entity::place_entity_on_map(map_view, ent, cost, false);
                     if placed != 0 {
                         any_placed = true;
                         last_placed_pos = get_from_memory(placed + ENTITY_WORLD_POS);

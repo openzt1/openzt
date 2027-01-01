@@ -264,6 +264,7 @@ pub fn init() {
     placement_checks::init();
     placement_preview::init();
     fences_and_habitats::init();
+    place_entity::init();
     map_clicks::init();
     terraform_mode::init();
     bulldozer_mode::init();
@@ -276,6 +277,7 @@ pub(crate) mod assign_habitat_mode;
 pub(crate) mod bulldozer_mode;
 pub(crate) mod fences_and_habitats;
 pub(crate) mod map_clicks;
+pub(crate) mod place_entity;
 pub(crate) mod placement_checks;
 pub(crate) mod placement_preview;
 pub(crate) mod removal;

@@ -5,7 +5,7 @@
 use std::cell::Cell;
 
 use openzt_detour::generated::{
-    ztmapview::{PLACE_ENTITY_ON_MAP, UNDO_LAST_ACTION_0},
+    ztmapview::UNDO_LAST_ACTION_0,
     standalone::{CHANGE_ANIMAL_NAME, CHANGE_GUEST_NAME, CHANGE_HABITAT_NAME, CHANGE_NCBUILDING_NAME},
 };
 use openzt_detour_macro::detour_mod;
@@ -217,7 +217,7 @@ pub(crate) fn player_removing(entity: u32, remove: impl FnOnce()) {
 }
 
 /// Runs the map view's placing of `entity`, and reports what was paid for it.
-fn placing(entity: u32, place: impl FnOnce() -> *const i32) -> *const i32 {
+pub(crate) fn placing(entity: u32, place: impl FnOnce() -> *const i32) -> *const i32 {
     let outer = SPENDING.get();
     SPENDING.set(Spending { undoing: outer.undoing, placing: true, built: 0.0, bought: 0.0 });
     let placed = place();
@@ -445,14 +445,6 @@ fn renaming_selected(rename: impl FnOnce()) {
 #[detour_mod]
 mod detours {
     use super::*;
-
-    #[detour(PLACE_ENTITY_ON_MAP)]
-    unsafe extern "thiscall" fn place_entity_on_map(this: *const u32, entity: *const u32, cost: f32, no_undo: i32) -> *const i32 {
-        // SAFETY: the arguments are the caller's.
-        let placed = placing(entity as u32, || unsafe { PLACE_ENTITY_ON_MAP_DETOUR.call(this, entity, cost, no_undo) });
-        crate::roofs::entity_placed(entity as u32, placed as u32);
-        placed
-    }
 
     #[detour(UNDO_LAST_ACTION_0)]
     unsafe extern "thiscall" fn undo_last_action(this: *const u32) {

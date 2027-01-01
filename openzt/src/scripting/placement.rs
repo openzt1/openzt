@@ -3,7 +3,7 @@
 
 use openzt_detour::generated::{
     bfmap::TILE_TO_WORLD,
-    ztmapview::{PLACE_ENTITY_ON_MAP, SET_CURRENT_COST},
+    ztmapview::SET_CURRENT_COST,
 };
 
 use super::behaviors::{self, Removal};
@@ -247,9 +247,8 @@ pub(super) fn make_on(entity_type: u32, class: &str, [x, y]: [i32; 2], cost: f32
     };
     pose.apply(entity);
     // A cost of zero charges nothing, and the last argument leaves out the undo record.
-    // SAFETY: the view and the entity are live, and this runs on the game thread between ticks.
-    let placed = unsafe { PLACE_ENTITY_ON_MAP.hooked()(view as *const u32, entity as *const u32, cost, i32::from(cost == 0.0)) };
-    if placed.is_null() {
+    let placed = crate::ztmapview::place_entity::place_entity_on_map(view, entity, cost, cost == 0.0);
+    if placed == 0 {
         destroy();
         return Ok(None);
     }

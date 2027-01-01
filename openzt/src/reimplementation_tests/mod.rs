@@ -309,6 +309,7 @@ pub fn init() {
         crate::ztmapview::placement_checks::init();
         crate::ztmapview::placement_preview::init();
         crate::ztmapview::fences_and_habitats::init();
+        crate::ztmapview::place_entity::init();
         crate::ztmapview::map_clicks::init();
         crate::ztmapview::terraform_mode::init();
         crate::ztmapview::bulldozer_mode::init();
