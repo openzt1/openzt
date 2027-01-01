@@ -76,6 +76,7 @@ pub(crate) unsafe fn start_new_game(scenario_path: *const i8, start_cash: i32) {
     let mute = crate::scripting::events::mute();
     // Before the scenario begins, which loads its save.
     crate::scripting::saved::reset();
+    crate::save_trailer::reset();
 
     // 1. Clear the global per-codename counter map (`DAT_0063e260`).
     counter_map::clear();

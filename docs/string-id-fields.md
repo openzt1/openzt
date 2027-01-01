@@ -125,15 +125,22 @@ Checked by the live test `TYPE_PROVENANCE_LIVE` (every loaded type has a source)
 ## Save trailer
 
 With the `experimental` feature, the port's `ZTWorldMgr::save` appends a trailer after the world data
-(`openzt/src/save_trailer.rs`, which documents the byte layout). It lists:
+(`openzt/src/save_trailer.rs`, which documents the byte layout). Saves are written in payload format 3 (sectioned;
+format 1 stays readable). Each section carries a 4-byte tag, `u16` version, `u16` flags (bit 0 = required), `u32`
+length, `u32` CRC-32 and body, and is omitted when empty:
 
-- each allocated or user-content ID written to a field below, with its key (a `string_ids` key, or the name vanilla's
-  user-type map at `0x006435a0` gives the ID);
-- the type key and source of each entity in the world whose type no stock ztd defines (the list is in `provenance.rs`,
-  compiled from the Complete Collection install);
-- the selected custom expansion, by key. The shared `saveGame` detour (`roofs.rs`) puts `0` in the header meanwhile;
-- every enabled OpenZT mod's ID and version;
-- mods' saved script state (`scripting/saved.rs`), which holds no string IDs.
+- `SIDS`: each allocated or user-content ID written to a field below, with its key (a `string_ids` key, or the name
+  vanilla's user-type map at `0x006435a0` gives the ID);
+- `CONT`: the type key and source of each entity in the world whose type no stock ztd defines (the list is in
+  `provenance.rs`, compiled from the Complete Collection install);
+- `EXPN`: the selected custom expansion, by key. The shared `saveGame` detour (`roofs.rs`) puts `0` in the header
+  meanwhile;
+- `MODS`: every enabled OpenZT mod's ID and version;
+- `SCRP`: mods' saved script state (`scripting/saved.rs`), which holds no string IDs.
+
+An unknown optional section (or a known tag with a newer version and flags bit 0 clear) is kept as bytes and written
+back by later saves of that zoo, and cleared by a new game or the next load. An unknown required section (flags bit 0
+set) refuses the load on the same load paths as missing content, telling the player the save needs a newer OpenZT.
 
 A zoo saved with no mod enabled and none of the rest gets no trailer and saves byte-identically to vanilla. Every write site calls
 `save_trailer::note(id)`; a new ID field needs one too. A derived ID (`N + 30000`, `N + 55000`) is not recognised.

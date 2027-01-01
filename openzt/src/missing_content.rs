@@ -109,6 +109,21 @@ pub(crate) fn show_listing(intro: &str, names: &[String], outro: &str) {
     show(message_id(listing(intro, names.iter(), outro)));
 }
 
+/// The string ID of the message refusing a save that requires a newer OpenZT.
+pub(crate) fn newer_openzt_refusal() -> u32 {
+    let text = "This zoo was saved by a newer version of OpenZT and cannot be loaded.".to_string();
+    error!("Refusing to load: {text}");
+    message_id(text)
+}
+
+/// The string ID of the message refusing `trailer`, or `None` if this build can load it.
+pub(crate) fn refusal_for_trailer(trailer: &save_trailer::Trailer) -> Option<u32> {
+    if trailer.has_unknown_required() {
+        return Some(newer_openzt_refusal());
+    }
+    refusal(&trailer.content)
+}
+
 /// The string ID of the message refusing a save that lists `content`, or `None` if all of it is installed.
 pub(crate) fn refusal(content: &BTreeMap<Vec<u8>, Source>) -> Option<u32> {
     if content.is_empty() {
@@ -155,7 +170,7 @@ fn refusal_for_file(path: u32) -> Option<u32> {
     if file.is_null() {
         return None;
     }
-    let id = save_trailer::read_trailer(file as *const u8).and_then(|trailer| refusal(&trailer.content));
+    let id = save_trailer::read_trailer(file as *const u8).and_then(|trailer| refusal_for_trailer(&trailer));
     unsafe { FCLOSE.hooked()(file) };
     id
 }

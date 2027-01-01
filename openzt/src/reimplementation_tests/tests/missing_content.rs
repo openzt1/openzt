@@ -12,7 +12,7 @@ use openzt_detour::generated::{
     standalone::{CLICK_GO, FCLOSE, FOPEN},
     ztscenariomgr::BEGIN_SCENARIO,
     ztui::CLICK_CONTINUE,
-    ztui_gameopts::LOAD_FILE,
+    ztui_gameopts::{LOAD_FILE, START_NEW_GAME},
     ztui_startup::TRIGGER_LOAD,
 };
 
@@ -26,7 +26,7 @@ use crate::{
         battery::detour_zoo_main::run_load_live_zoo, harness::finish_test, scenario_dialog_recorder, sim_script, synthetic_config::SyntheticConfig,
         vanilla_sizes::ZT_SCENARIO_MGR,
     },
-    save_trailer::{self, Trailer},
+    save_trailer::{self, Trailer, UnknownSection, FLAG_REQUIRED},
     string_registry::GLOBAL_BFAPP,
     util::{get_from_memory, low_byte_bool, save_to_memory, save_to_protected_memory},
     vanilla_string::{c_string_bytes, VanillaString},
@@ -245,4 +245,119 @@ pub(crate) fn run_missing_content_detours_enabled_test(failure_log: &mut Option<
     let disabled: Vec<&'static str> = missing_content::detour_status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     let failures = if disabled.is_empty() { Vec::new() } else { vec![format!("detours not enabled: {disabled:?}")] };
     finish_test("MISSING_CONTENT_DETOURS_ENABLED", failures, failure_log)
+}
+
+fn write_with_trailer(saved: &[u8], trailer: &Trailer, path: &Path) -> Result<(), String> {
+    let mut file = saved[..save_trailer::world_data_length(saved)].to_vec();
+    if let Some(encoded) = trailer.encode() {
+        file.extend(encoded);
+    }
+    std::fs::write(path, file).map_err(|e| e.to_string())
+}
+
+fn check_sectioned_trailer(
+    required_path: &Path,
+    optional_path: &Path,
+    resaved_path: &Path,
+    plain_path: &Path,
+    failures: &mut Vec<String>,
+) -> Result<(), String> {
+    sim_script::save_zoo_file(plain_path)?;
+    let saved = std::fs::read(plain_path).map_err(|e| e.to_string())?;
+
+    // 1. An unknown required section refuses every load path without touching the running zoo or scenario.
+    let required_trailer = Trailer {
+        unknown_sections: vec![UnknownSection { tag: *b"FUTR", version: 1, flags: FLAG_REQUIRED, data: b"future-required".to_vec() }],
+        ..Trailer::default()
+    };
+    write_with_trailer(&saved, &required_trailer, required_path)?;
+
+    let message = missing_content::refusal_for_trailer(&required_trailer).ok_or("unknown required section was not refused")?;
+    let text = game_string(message);
+    if !text.contains("newer version of OpenZT") {
+        failures.push(format!("the newer-OpenZT refusal message didn't mention newer OpenZT: {text:?}"));
+    }
+    let expected = [format!("confirm {message} 1")];
+
+    let scenario_mgr: u32 = get_from_memory(base() + SCENARIO_MGR_RVA);
+    let state: u32 = get_from_memory(scenario_mgr + SCENARIO_STATE);
+    save_to_memory(scenario_mgr + SCENARIO_STATE, 0u32);
+    let before = running_game()?;
+
+    take_load_error();
+    let result = check_load_file(required_path, message, failures).and_then(|()| check_load_button(required_path, &expected, failures)).map(|()| {
+        check_continue_button(required_path, &expected, failures);
+        check_new_game(required_path, message, &expected, failures);
+    });
+    let after = running_game();
+    save_to_memory(scenario_mgr + SCENARIO_STATE, state);
+    result?;
+    let after = after?;
+    if after.0 != before.0 {
+        failures.push(format!("refusing a required section changed the zoo: {} bytes before, {} after", before.0.len(), after.0.len()));
+    }
+    if after.1 != before.1 {
+        failures.push(format!("refusing a required section changed the scenario manager from {:x?} to {:x?}", before.1, after.1));
+    }
+
+    // 2. Unknown optional sections (and newer versions of known tags) are kept across saves.
+    let optional_sections = vec![
+        UnknownSection { tag: *b"FUTR", version: 1, flags: 0, data: b"keep-me".to_vec() },
+        UnknownSection { tag: *b"EXPN", version: 2, flags: 0, data: b"newer-expn".to_vec() },
+    ];
+    let optional_trailer = Trailer { unknown_sections: optional_sections.clone(), ..Trailer::default() };
+    write_with_trailer(&saved, &optional_trailer, optional_path)?;
+    sim_script::load_zoo_file(optional_path).map_err(|e| format!("failed to load save with unknown optional sections: {e}"))?;
+    sim_script::save_zoo_file(resaved_path)?;
+    let resaved = std::fs::read(resaved_path).map_err(|e| e.to_string())?;
+    let (_, decoded) = save_trailer::decode(&resaved).ok_or("resaved zoo lost its trailer")?;
+    if decoded.unknown_sections != optional_sections {
+        failures.push(format!("resaved unknown sections {:?}, expected {optional_sections:?}", decoded.unknown_sections));
+    }
+
+    // 3. Loading another save without unknown sections clears them.
+    write_with_trailer(&saved, &Trailer::default(), plain_path)?;
+    sim_script::load_zoo_file(plain_path).map_err(|e| format!("failed to load plain save: {e}"))?;
+    sim_script::save_zoo_file(resaved_path)?;
+    let resaved_plain = std::fs::read(resaved_path).map_err(|e| e.to_string())?;
+    let unknown_after_load = save_trailer::decode(&resaved_plain).map(|(_, t)| t.unknown_sections).unwrap_or_default();
+    if !unknown_after_load.is_empty() {
+        failures.push(format!("loading a plain save left unknown sections {unknown_after_load:?}"));
+    }
+
+    // 4. Starting a new game clears kept unknown sections.
+    sim_script::load_zoo_file(optional_path).map_err(|e| format!("failed to reload optional save: {e}"))?;
+    unsafe { START_NEW_GAME.hooked()(c"freeform/beach.scn".as_ptr(), 75_000) };
+    sim_script::save_zoo_file(resaved_path)?;
+    let resaved_new = std::fs::read(resaved_path).map_err(|e| e.to_string())?;
+    let unknown_after_new = save_trailer::decode(&resaved_new).map(|(_, t)| t.unknown_sections).unwrap_or_default();
+    if !unknown_after_new.is_empty() {
+        failures.push(format!("starting a new game left unknown sections {unknown_after_new:?}"));
+    }
+
+    Ok(())
+}
+
+/// `SECTIONED_TRAILER_LIVE`: an unknown required format-3 section refuses every load path leaving the running zoo
+/// intact; unknown optional sections (and newer versions of known tags) are preserved across saves and cleared on the
+/// next load or new game.
+pub(crate) fn run_sectioned_trailer_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SECTIONED_TRAILER_LIVE";
+    let mut failures = Vec::new();
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not load the test zoo".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let paths: [PathBuf; 4] = ["req", "opt", "resaved", "plain"]
+        .map(|name| std::env::temp_dir().join(format!("openzt_sectioned_{name}_{}.zoo", std::process::id())));
+    if let Err(e) = check_sectioned_trailer(&paths[0], &paths[1], &paths[2], &paths[3], &mut failures) {
+        failures.push(e);
+    }
+    paths.iter().for_each(|path| {
+        let _ = std::fs::remove_file(path);
+    });
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not reload the test zoo".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
 }
