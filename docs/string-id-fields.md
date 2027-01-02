@@ -139,7 +139,11 @@ length, `u32` CRC-32 and body, and is omitted when empty:
 - `SCRP`: mods' saved script state (`scripting/saved.rs`), which holds no string IDs;
 - `CHKS`: optional `u32` length and `u32` IEEE CRC-32 of everything before the trailer (header included), written when a
   trailer is written anyway and the save stream is readable (e.g. `atomic_save`'s `"w+b"` temp file; write-only callers
-  omit it).
+  omit it);
+- `NAME`: entity IDs (`u32`) and exhibits by seed tile (`i32`, `i32`) whose saved name is not a default name in the
+  saving language. When loaded in a different language (`0x00638618 == 0`), `BFEntity::load` and
+  `ZTHabitatMgr::nameLoadedHabitats` apply the saved name for those listed and let vanilla discard the rest; when a save
+  has no `NAME` section (vanilla or older saves), every saved name is applied instead.
 
 An unknown optional section (or a known tag with a newer version and flags bit 0 clear) is kept as bytes and written
 back by later saves of that zoo, and cleared by a new game or the next load. An unknown required section (flags bit 0

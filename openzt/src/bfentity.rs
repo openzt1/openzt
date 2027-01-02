@@ -327,6 +327,10 @@ pub(crate) unsafe fn save_entity(this: u32, file: *const i8) -> bool {
     ok &= write(this + ROTATION, 4);
     ok &= write(this + ID, 4);
     ok &= unsafe { write_file_string(file, (this + NAME) as *const RawString) };
+    if cfg!(feature = "experimental") {
+        let name = unsafe { string_bytes(read(this + NAME), read(this + NAME + 4)) };
+        crate::save_trailer::note_entity_name(unsafe { read(this + ID) }, unsafe { read(this + ENTITY_TYPE) }, &name);
+    }
     ok &= write(this + VISIBLE, 1);
     ok &= write(this + AI_CLOCK_STAMP, 4);
     ok &= write(this + REMOVED, 1);
@@ -433,7 +437,9 @@ pub(crate) unsafe fn load_entity(this: u32, file: *const u8, version: u32) -> bo
         if read(APP_GUARD) == 0 {
             write(APP_GUARD, APP_GUARD_INIT);
         }
-        if get_from_memory::<u8>(APP + APP_KEEP_NAME_FLAG) != 0 {
+        let keep_name = get_from_memory::<u8>(APP + APP_KEEP_NAME_FLAG) != 0
+            || (cfg!(feature = "experimental") && crate::save_trailer::keep_entity_name(read(this + ID)));
+        if keep_name {
             string_assign((this + NAME) as StringSlot, &name);
         }
     }

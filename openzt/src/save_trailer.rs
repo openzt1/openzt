@@ -22,6 +22,8 @@
 //!                          u8 has guest cap, [u32 most guests] }                 the mods' saved state
 //!             u32 count, { u32 exhibit identity, u32 tile x, u32 tile y }
 //!     "CHKS": u32 length, u32 crc32                                              header + world data before trailer
+//!     "NAME": u32 entity count, { u32 entity id },
+//!             u32 exhibit count, { i32 seed x, i32 seed y }                      non-default entity and exhibit names
 //!
 //! "CHKS" is written only when a trailer is written anyway and the save stream is readable (opened with `"w+b"`).
 //! A save without a trailer, or one truncated so far that its footer is gone, has no checksum or section CRCs to
@@ -41,16 +43,23 @@ use std::{
     sync::Mutex,
 };
 
-use openzt_detour::generated::{msvc_crt::FREAD as READ_BYTES_FROM_FILE, standalone::{FSEEK, FTELL}};
+use openzt_detour::generated::{
+    bfapp::LOAD_STRING,
+    msvc_crt::FREAD as READ_BYTES_FROM_FILE,
+    standalone::{FSEEK, FTELL},
+};
 use openzt_detour_macro::detour_mod;
 use tracing::{error, info, warn};
 
 use crate::{
-    expansions, missing_content,
+    expansions,
+    globals::get_module_base,
+    missing_content,
     provenance::{self, Source},
     scripting::saved::{self, ModData, SavedState},
     string_ids,
-    util::low_byte_bool,
+    util::{get_from_memory, low_byte_bool, save_to_memory},
+    vanilla_string::c_string_bytes,
     ztscenerytype_config::user_type_names,
 };
 
@@ -73,7 +82,22 @@ const TAG_EXPANSION: [u8; 4] = *b"EXPN";
 const TAG_MODS: [u8; 4] = *b"MODS";
 const TAG_SCRIPT_STATE: [u8; 4] = *b"SCRP";
 const TAG_CHECKSUM: [u8; 4] = *b"CHKS";
+const TAG_CUSTOM_NAMES: [u8; 4] = *b"NAME";
 const HASH_CHUNK_SIZE: usize = 16 * 1024;
+
+const APP_RVA: u32 = 0x0023_8148;
+const APP_GUARD_RVA: u32 = 0x0023_8154;
+const APP_GUARD_INIT_RVA: u32 = 0x0004_1880;
+const NAME_SEPARATOR_RVA: u32 = 0x0023_9110;
+const BUILDING_TAG_RVA: u32 = 0x0023_8680;
+const UNIT_TAG_RVA: u32 = 0x0023_86b0;
+const GUEST_TAG_RVA: u32 = 0x0023_8700;
+const TYPE_VTABLE_IS_CAST_CLASS: u32 = 0x1c;
+const TYPE_VTABLE_NAME_ID: u32 = 0x20;
+const TYPE_NUMBERED_NAMES: u32 = 0x5b;
+const GUEST_NAME_STRING_ID: u32 = 0x2523;
+const HABITAT_NAME_STRING_IDS: [u32; 3] = [0x1840, 0x1841, 0x1842];
+const NAME_BUFFER_SIZE: usize = 520;
 
 const CRC32_TABLE: [u32; 256] = {
     let mut table = [0u32; 256];
@@ -128,6 +152,19 @@ pub(crate) struct WorldChecksum {
     pub crc32: u32,
 }
 
+/// Entity IDs and exhibits (by seed tile) whose saved name is not a default name in the saving language.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct CustomNames {
+    pub entities: BTreeSet<u32>,
+    pub exhibits: BTreeSet<(i32, i32)>,
+}
+
+impl CustomNames {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entities.is_empty() && self.exhibits.is_empty()
+    }
+}
+
 /// Result of reading and verifying a save file's trailer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TrailerRead {
@@ -176,6 +213,8 @@ pub(crate) struct Trailer {
     pub unknown_sections: Vec<UnknownSection>,
     /// Optional checksum of everything before the trailer (header included), written when the stream is readable.
     pub checksum: Option<WorldChecksum>,
+    /// Non-default entity and exhibit names in the saving language (`NAME` section); `None` when absent.
+    pub custom_names: Option<CustomNames>,
 }
 
 impl Trailer {
@@ -186,6 +225,7 @@ impl Trailer {
             || !self.mods.is_empty()
             || self.state != SavedState::default()
             || !self.unknown_sections.is_empty()
+            || self.custom_names.as_ref().is_some_and(|names| !names.is_empty())
     }
 
     pub(crate) fn has_unknown_required(&self) -> bool {
@@ -197,6 +237,18 @@ impl Trailer {
 struct Noted {
     ids: BTreeSet<u32>,
     types: BTreeSet<u32>,
+    custom_names: CustomNames,
+}
+
+#[derive(Default)]
+enum LoadedCustomNames {
+    /// Not inside `save_trailer::load` — follow vanilla's `0x00638618` flag.
+    #[default]
+    Inactive,
+    /// Loading a save with no `NAME` section (vanilla or older save) — keep every saved name.
+    KeepAll,
+    /// Loading a save with a `NAME` section — keep only the listed entities and exhibits.
+    KeepListed(CustomNames),
 }
 
 /// What the running world save has written so far; `None` outside one.
@@ -209,6 +261,8 @@ static REMAP: Mutex<BTreeMap<u32, u32>> = Mutex::new(BTreeMap::new());
 static STAND_INS: Mutex<BTreeMap<u32, IdKey>> = Mutex::new(BTreeMap::new());
 /// Unknown optional format-3 sections kept from the loaded zoo, written back by later saves.
 static UNKNOWN_SECTIONS: Mutex<Vec<UnknownSection>> = Mutex::new(Vec::new());
+/// Custom-name filter active during `save_trailer::load`.
+static LOADED_CUSTOM_NAMES: Mutex<LoadedCustomNames> = Mutex::new(LoadedCustomNames::Inactive);
 
 /// Clears unknown sections kept from the previous zoo (called on new game and world teardown).
 pub(crate) fn reset() {
@@ -226,6 +280,138 @@ pub(crate) fn note(id: u32) {
 pub(crate) fn note_type(entity_type: u32) {
     if let Some(noted) = NOTED.lock().unwrap().as_mut() {
         noted.types.insert(entity_type);
+    }
+}
+
+/// Whether `name` matches a default name built from `base`, with `separator` and unsigned ASCII digits when
+/// `numbered` is true (matching `bfinternat::getNumberText(n, false)` with grouping disabled).
+pub(crate) fn is_default_name(name: &[u8], base: &[u8], separator: &[u8], numbered: bool) -> bool {
+    if name.is_empty() {
+        return true;
+    }
+    if base.is_empty() {
+        return false;
+    }
+    if numbered {
+        let Some(rest) = name.strip_prefix(base) else {
+            return false;
+        };
+        let Some(digits) = rest.strip_prefix(separator) else {
+            return false;
+        };
+        !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)
+    } else {
+        name == base
+    }
+}
+
+/// Whether an exhibit's saved `name` is a default name in the current language: empty, `"World"`, or
+/// `<base><separator><digits>` for any of `0x1840` (Exhibit), `0x1841` (Tank), or `0x1842` (Show Tank).
+pub(crate) fn is_default_exhibit_name(name: &[u8], bases: &[&[u8]], separator: &[u8]) -> bool {
+    if name.is_empty() || name == b"World" {
+        return true;
+    }
+    bases.iter().any(|base| is_default_name(name, base, separator, true))
+}
+
+fn is_collecting() -> bool {
+    NOTED.lock().unwrap().is_some()
+}
+
+fn load_game_string(base: u32, id: u32) -> Vec<u8> {
+    if get_from_memory::<u32>(base + APP_GUARD_RVA) == 0 {
+        save_to_memory(base + APP_GUARD_RVA, base + APP_GUARD_INIT_RVA);
+    }
+    let mut buffer = [0u8; NAME_BUFFER_SIZE];
+    unsafe { LOAD_STRING.hooked()((base + APP_RVA) as *const u32, id as *const u32, buffer.as_mut_ptr()) };
+    let len = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
+    buffer[..len].to_vec()
+}
+
+unsafe fn entity_type_is_cast_class(entity_type: u32, tag_addr: u32) -> bool {
+    let vtable: u32 = get_from_memory(entity_type);
+    let func_addr: u32 = get_from_memory(vtable + TYPE_VTABLE_IS_CAST_CLASS);
+    let func: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { std::mem::transmute(func_addr) };
+    low_byte_bool(unsafe { func(entity_type, tag_addr) })
+}
+
+unsafe fn entity_type_name_id(entity_type: u32) -> u32 {
+    let vtable: u32 = get_from_memory(entity_type);
+    let func_addr: u32 = get_from_memory(vtable + TYPE_VTABLE_NAME_ID);
+    let func: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { std::mem::transmute(func_addr) };
+    unsafe { func(entity_type) }
+}
+
+/// Checks an entity's saved name during a world save and records its ID if it is not a default name in the saving
+/// language. Only `ZTUnit` (animals, staff, guests, helicopter) and `ZTBuilding` (buildings, tank filters) are
+/// renameable in the UI; non-renameable classes (fences whose gate copies its exhibit name, food, poo, rubble) are
+/// skipped so a vanilla zoo with no custom names stays trailer-free.
+pub(crate) fn note_entity_name(id: u32, entity_type: u32, name: &[u8]) {
+    if !cfg!(feature = "experimental") || name.is_empty() || entity_type == 0 || !is_collecting() {
+        return;
+    }
+    let base = get_module_base("zoo.exe") as u32;
+    let is_guest = unsafe { entity_type_is_cast_class(entity_type, base + GUEST_TAG_RVA) };
+    let is_unit = is_guest || unsafe { entity_type_is_cast_class(entity_type, base + UNIT_TAG_RVA) };
+    let is_building = !is_unit && unsafe { entity_type_is_cast_class(entity_type, base + BUILDING_TAG_RVA) };
+    if !is_unit && !is_building {
+        return;
+    }
+    let numbered = get_from_memory::<u8>(entity_type + TYPE_NUMBERED_NAMES) != 0;
+    let separator = c_string_bytes(base + NAME_SEPARATOR_RVA);
+    let default = if is_guest {
+        let guest_base = load_game_string(base, GUEST_NAME_STRING_ID);
+        if !guest_base.is_empty() {
+            is_default_name(name, &guest_base, &separator, numbered)
+        } else {
+            let type_base = load_game_string(base, unsafe { entity_type_name_id(entity_type) });
+            is_default_name(name, &type_base, &separator, false)
+        }
+    } else {
+        let type_base = load_game_string(base, unsafe { entity_type_name_id(entity_type) });
+        is_default_name(name, &type_base, &separator, numbered)
+    };
+    if !default
+        && let Some(noted) = NOTED.lock().unwrap().as_mut()
+    {
+        noted.custom_names.entities.insert(id);
+    }
+}
+
+/// Checks an exhibit's saved name during a world save and records its seed tile if it is not a default name in the
+/// saving language.
+pub(crate) fn note_exhibit_name(seed_x: i32, seed_y: i32, name: &[u8]) {
+    if !cfg!(feature = "experimental") || name.is_empty() || !is_collecting() {
+        return;
+    }
+    let base = get_module_base("zoo.exe") as u32;
+    let bases = HABITAT_NAME_STRING_IDS.map(|id| load_game_string(base, id));
+    let slices: [&[u8]; 3] = [bases[0].as_slice(), bases[1].as_slice(), bases[2].as_slice()];
+    let separator = c_string_bytes(base + NAME_SEPARATOR_RVA);
+    if !is_default_exhibit_name(name, &slices, &separator)
+        && let Some(noted) = NOTED.lock().unwrap().as_mut()
+    {
+        noted.custom_names.exhibits.insert((seed_x, seed_y));
+    }
+}
+
+/// Whether `BFEntity::load` should keep the saved name for `entity_id` when the header language differs from the
+/// running game (`0x00638618 == 0`). Returns `false` outside `save_trailer::load` so standalone callers match vanilla.
+pub(crate) fn keep_entity_name(entity_id: u32) -> bool {
+    match &*LOADED_CUSTOM_NAMES.lock().unwrap() {
+        LoadedCustomNames::Inactive => false,
+        LoadedCustomNames::KeepAll => true,
+        LoadedCustomNames::KeepListed(names) => names.entities.contains(&entity_id),
+    }
+}
+
+/// Whether `ZTHabitatMgr::nameLoadedHabitats` should keep the saved name for the exhibit at `(seed_x, seed_y)` when
+/// the header language differs from the running game (`0x00638618 == 0`). Returns `false` outside `save_trailer::load`.
+pub(crate) fn keep_exhibit_name(seed_x: i32, seed_y: i32) -> bool {
+    match &*LOADED_CUSTOM_NAMES.lock().unwrap() {
+        LoadedCustomNames::Inactive => false,
+        LoadedCustomNames::KeepAll => true,
+        LoadedCustomNames::KeepListed(names) => names.exhibits.contains(&(seed_x, seed_y)),
     }
 }
 
@@ -298,7 +484,12 @@ fn load(file: *const u8, load_file: impl FnOnce() -> u32) -> u32 {
     remapping.retain(|id, _| !trailer.ids.contains_key(id));
     remapping.extend(resolve(&trailer.ids));
     *REMAP.lock().unwrap() = remapping;
+    *LOADED_CUSTOM_NAMES.lock().unwrap() = match trailer.custom_names.take() {
+        Some(names) => LoadedCustomNames::KeepListed(names),
+        None => LoadedCustomNames::KeepAll,
+    };
     let result = load_file();
+    *LOADED_CUSTOM_NAMES.lock().unwrap() = LoadedCustomNames::Inactive;
     REMAP.lock().unwrap().clear();
     if low_byte_bool(result) {
         *UNKNOWN_SECTIONS.lock().unwrap() = std::mem::take(&mut trailer.unknown_sections);
@@ -492,7 +683,8 @@ fn build(noted: Noted) -> Trailer {
     let replaced = REPLACED_EXPANSION.lock().unwrap().clone();
     let expansion = replaced.or_else(|| expansions::selected_custom().map(|(_, key)| key));
     let unknown_sections = UNKNOWN_SECTIONS.lock().unwrap().clone();
-    Trailer { ids, content, expansion, mods: saved::enabled_mods(), state: saved::to_save(), unknown_sections, checksum: None }
+    let custom_names = (!noted.custom_names.is_empty()).then_some(noted.custom_names);
+    Trailer { ids, content, expansion, mods: saved::enabled_mods(), state: saved::to_save(), unknown_sections, checksum: None, custom_names }
 }
 
 fn put_u16(out: &mut Vec<u8>, value: u16) {
@@ -566,6 +758,18 @@ fn encode_state(out: &mut Vec<u8>, state: &SavedState) {
     }
 }
 
+fn encode_custom_names(out: &mut Vec<u8>, names: &CustomNames) {
+    put_u32(out, names.entities.len() as u32);
+    for &id in &names.entities {
+        put_u32(out, id);
+    }
+    put_u32(out, names.exhibits.len() as u32);
+    for &(x, y) in &names.exhibits {
+        put_u32(out, x as u32);
+        put_u32(out, y as u32);
+    }
+}
+
 impl Trailer {
     /// The bytes to append to the save, or `None` if there is nothing to record.
     pub(crate) fn encode(&self) -> Option<Vec<u8>> {
@@ -603,6 +807,13 @@ impl Trailer {
             put_u32(&mut body, checksum.length);
             put_u32(&mut body, checksum.crc32);
             sections.push((TAG_CHECKSUM, SECTION_VERSION_1, 0, body));
+        }
+        if let Some(names) = &self.custom_names
+            && !names.is_empty()
+        {
+            let mut body = Vec::new();
+            encode_custom_names(&mut body, names);
+            sections.push((TAG_CUSTOM_NAMES, SECTION_VERSION_1, 0, body));
         }
         for section in &self.unknown_sections {
             sections.push((section.tag, section.version, section.flags, section.data.clone()));
@@ -703,6 +914,19 @@ impl<'a> Reader<'a> {
         Some(state)
     }
 
+    fn custom_names(&mut self) -> Option<CustomNames> {
+        let mut names = CustomNames::default();
+        for _ in 0..self.u32()? {
+            names.entities.insert(self.u32()?);
+        }
+        for _ in 0..self.u32()? {
+            let x = self.u32()? as i32;
+            let y = self.u32()? as i32;
+            names.exhibits.insert((x, y));
+        }
+        Some(names)
+    }
+
     fn trailer_v1(&mut self) -> Option<Trailer> {
         let mut trailer = Trailer::default();
         self.ids(&mut trailer.ids)?;
@@ -773,7 +997,14 @@ impl<'a> Reader<'a> {
                     }
                     trailer.checksum = Some(WorldChecksum { length, crc32 });
                 }
-                (TAG_IDS | TAG_CONTENT | TAG_EXPANSION | TAG_MODS | TAG_SCRIPT_STATE | TAG_CHECKSUM, 0) => {
+                (TAG_CUSTOM_NAMES, SECTION_VERSION_1) => {
+                    let names = section.custom_names()?;
+                    if !section.0.is_empty() {
+                        return None;
+                    }
+                    trailer.custom_names = Some(names);
+                }
+                (TAG_IDS | TAG_CONTENT | TAG_EXPANSION | TAG_MODS | TAG_SCRIPT_STATE | TAG_CHECKSUM | TAG_CUSTOM_NAMES, 0) => {
                     return None;
                 }
                 _ => {
@@ -912,6 +1143,7 @@ mod tests {
             state: SavedState::default(),
             unknown_sections: Vec::new(),
             checksum: None,
+            custom_names: None,
         }
     }
 
@@ -1122,5 +1354,49 @@ mod tests {
             assert_eq!(decode(&longer_than_the_file), None);
         }
         assert_eq!(decode(b"world data"), None);
+    }
+
+    #[test]
+    fn custom_names_section_round_trips_and_omits_when_empty() {
+        let names = CustomNames {
+            entities: BTreeSet::from([7, 42, 1001]),
+            exhibits: BTreeSet::from([(-1, 5), (12, 34)]),
+        };
+        let trailer = Trailer { custom_names: Some(names.clone()), ..Trailer::default() };
+        let encoded = trailer.encode().expect("custom names alone should produce a trailer");
+        assert_eq!(encoded[..4], FORMAT_3.to_le_bytes());
+        assert_eq!(encoded[4..8], 1u32.to_le_bytes());
+        assert_eq!(decode(&encoded), Some((0, trailer)));
+
+        // An empty `Some(CustomNames::default())` encodes nothing.
+        let empty = Trailer { custom_names: Some(CustomNames::default()), ..Trailer::default() };
+        assert_eq!(empty.encode(), None);
+    }
+
+    #[test]
+    fn default_name_classification_matches_vanilla_patterns() {
+        assert!(is_default_name(b"", b"Bengal Tiger", b" ", true));
+        assert!(is_default_name(b"Bengal Tiger 1", b"Bengal Tiger", b" ", true));
+        assert!(is_default_name(b"Bengal Tiger 420", b"Bengal Tiger", b" ", true));
+        assert!(!is_default_name(b"Bengal Tiger", b"Bengal Tiger", b" ", true));
+        assert!(!is_default_name(b"Bengal Tiger ", b"Bengal Tiger", b" ", true));
+        assert!(!is_default_name(b"Bengal Tiger 1a", b"Bengal Tiger", b" ", true));
+        assert!(!is_default_name(b"Bengal Tiger -1", b"Bengal Tiger", b" ", true));
+        assert!(!is_default_name(b"Fluffy", b"Bengal Tiger", b" ", true));
+
+        assert!(is_default_name(b"Rock", b"Rock", b" ", false));
+        assert!(!is_default_name(b"Rock 1", b"Rock", b" ", false));
+        assert!(!is_default_name(b"My Rock", b"Rock", b" ", false));
+        assert!(!is_default_name(b"Something", b"", b" ", false));
+
+        let bases: [&[u8]; 3] = [b"Exhibit", b"Tank", b"Show Tank"];
+        assert!(is_default_exhibit_name(b"", &bases, b" "));
+        assert!(is_default_exhibit_name(b"World", &bases, b" "));
+        assert!(is_default_exhibit_name(b"Exhibit 1", &bases, b" "));
+        assert!(is_default_exhibit_name(b"Tank 12", &bases, b" "));
+        assert!(is_default_exhibit_name(b"Show Tank 3", &bases, b" "));
+        assert!(!is_default_exhibit_name(b"Exhibit", &bases, b" "));
+        assert!(!is_default_exhibit_name(b"Exhibit 1a", &bases, b" "));
+        assert!(!is_default_exhibit_name(b"Tiger Den", &bases, b" "));
     }
 }

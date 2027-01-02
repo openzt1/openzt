@@ -2,7 +2,7 @@
 //! it, leaving the running zoo and scenario as they were.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -29,11 +29,12 @@ use crate::{
         battery::detour_zoo_main::run_load_live_zoo, harness::finish_test, scenario_dialog_recorder, sim_script, synthetic_config::SyntheticConfig,
         vanilla_sizes::ZT_SCENARIO_MGR,
     },
-    save_trailer::{self, IdKey, Trailer, UnknownSection, WorldChecksum, FLAG_REQUIRED},
+    save_trailer::{self, CustomNames, IdKey, Trailer, UnknownSection, WorldChecksum, FLAG_REQUIRED},
     scripting::saved::{ModData, SavedState},
     string_registry::GLOBAL_BFAPP,
-    util::{get_from_memory, low_byte_bool, save_to_memory, save_to_protected_memory},
-    vanilla_string::{c_string_bytes, VanillaString},
+    util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, save_to_protected_memory},
+    vanilla_string::{c_string_bytes, object_bytes, VanillaString},
+    zthabitat::{habitat::ZTHabitat, support::RVA_APP_INIT_SUCCESS_BASE},
 };
 
 const GET_OPEN_FILE_NAME_IMPORT_RVA: u32 = 0x0022_d354;
@@ -366,6 +367,173 @@ pub(crate) fn run_sectioned_trailer_test(failure_log: &mut Option<std::fs::File>
     finish_test(test_name, failures, failure_log)
 }
 
+fn find_entity_by_id(id: u32) -> Option<u32> {
+    live_entities(crate::ztunit::UNIT_TYPE_TAG_RVA).into_iter().find(|&entity| get_from_memory::<u32>(entity + crate::bfentity::ID) == id)
+}
+
+fn habitat_seed_tile(habitat: &ZTHabitat) -> (i32, i32) {
+    let head_node: u32 = get_from_memory(habitat.owned_tiles_ptr);
+    let seed_tile_ptr: u32 = get_from_memory(head_node + 8);
+    (get_from_memory(seed_tile_ptr + 0x34), get_from_memory(seed_tile_ptr + 0x38))
+}
+
+fn find_habitat_by_seed(seed: (i32, i32)) -> Option<u32> {
+    let mgr = crate::globals::globals().zthabitatmgr();
+    (0..mgr.exhibit_array.len())
+        .map(|i| mgr.exhibit_array.get_ptr(i))
+        .find(|&ptr| habitat_seed_tile(unsafe { ref_from_memory::<ZTHabitat>(ptr) }) == seed)
+}
+
+/// Patches the saved header language ID (bytes `8..12`) to a different non-zero ID so `loadFile` sets
+/// `DAT_00638618 = 0`.
+fn with_other_language(mut bytes: Vec<u8>) -> Vec<u8> {
+    let current = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    let other: u32 = if current == 0x0407 { 0x040c } else { 0x0407 };
+    bytes[8..12].copy_from_slice(&other.to_le_bytes());
+    bytes
+}
+
+fn check_keep_names_across_languages(
+    saved_path: &Path,
+    other_lang_path: &Path,
+    exhibit_only_path: &Path,
+    vanilla_other_lang_path: &Path,
+    failures: &mut Vec<String>,
+) -> Result<(), String> {
+    const CUSTOM_ENTITY_NAME: &[u8] = b"Custom Tiger Name";
+    const CUSTOM_EXHIBIT_NAME: &[u8] = b"Custom Exhibit Name";
+
+    let units = live_entities(crate::ztunit::UNIT_TYPE_TAG_RVA);
+    let entity = *units.first().ok_or("the test zoo has no units")?;
+    let entity_id: u32 = get_from_memory(entity + crate::bfentity::ID);
+    let default_entity = units.iter().copied().find(|&u| u != entity);
+    let default_entity_id = default_entity.map(|u| get_from_memory::<u32>(u + crate::bfentity::ID));
+
+    let mgr = crate::globals::globals().zthabitatmgr();
+    if mgr.exhibit_array.len() == 0 {
+        return Err("the test zoo has no exhibits".to_string());
+    }
+    let exhibit_ptr = mgr.exhibit_array.get_ptr(0);
+    let exhibit = unsafe { ref_from_memory::<ZTHabitat>(exhibit_ptr) };
+    let exhibit_seed = habitat_seed_tile(exhibit);
+    let default_exhibit_seed = (mgr.exhibit_array.len() > 1).then(|| {
+        let ptr = mgr.exhibit_array.get_ptr(1);
+        let default_exhibit = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
+        // Give the second exhibit a generated default name (the test zoo's own exhibits are custom-named).
+        default_exhibit.create_name();
+        habitat_seed_tile(default_exhibit)
+    });
+
+    // Rename one unit and one exhibit, leaving the rest with their default names.
+    let entity_name = VanillaString::from_bytes(CUSTOM_ENTITY_NAME);
+    let vtable: u32 = get_from_memory(entity);
+    let set_name_fn: unsafe extern "thiscall" fn(u32, *const u32) = unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + 0x1c)) };
+    unsafe { set_name_fn(entity, entity_name.as_ptr()) };
+
+    let exhibit_name = VanillaString::from_bytes(CUSTOM_EXHIBIT_NAME);
+    exhibit.set_name(exhibit_name.as_ptr() as u32);
+
+    // 1. Save and verify the trailer's `NAME` section lists only the custom-named entity and exhibit.
+    sim_script::save_zoo_file(saved_path)?;
+    let saved = std::fs::read(saved_path).map_err(|e| e.to_string())?;
+    let (world_len, trailer) = save_trailer::decode(&saved).ok_or("save with custom names had no trailer")?;
+    let names = trailer.custom_names.as_ref().ok_or("save with custom names had no NAME section")?;
+    if !names.entities.contains(&entity_id) {
+        failures.push(format!("NAME section missed renamed entity {entity_id}: {names:?}"));
+    }
+    if let Some(id) = default_entity_id {
+        if names.entities.contains(&id) {
+            failures.push(format!("NAME section wrongly listed default-named entity {id}: {names:?}"));
+        }
+    }
+    if !names.exhibits.contains(&exhibit_seed) {
+        failures.push(format!("NAME section missed renamed exhibit {exhibit_seed:?}: {names:?}"));
+    }
+    if let Some(seed) = default_exhibit_seed {
+        if names.exhibits.contains(&seed) {
+            failures.push(format!("NAME section wrongly listed default-named exhibit {seed:?}: {names:?}"));
+        }
+    }
+
+    // 2. Change the saved header language ID and load: both custom names survive even with 0x00638618 == 0.
+    let other_lang = with_other_language(saved.clone());
+    std::fs::write(other_lang_path, &other_lang).map_err(|e| e.to_string())?;
+    sim_script::load_zoo_file(other_lang_path)?;
+    let keep_flag = get_from_memory::<u8>(base() + RVA_APP_INIT_SUCCESS_BASE + 0x4d0);
+    if keep_flag != 0 {
+        failures.push(format!("expected 0x00638618 == 0 after language change, got {keep_flag}"));
+    }
+    let loaded_entity = find_entity_by_id(entity_id).ok_or("renamed entity missing after reload")?;
+    let loaded_entity_name = object_bytes(loaded_entity + crate::bfentity::NAME);
+    if loaded_entity_name != CUSTOM_ENTITY_NAME {
+        failures.push(format!("entity custom name lost across language change: got {:?}", String::from_utf8_lossy(&loaded_entity_name)));
+    }
+    let loaded_exhibit_ptr = find_habitat_by_seed(exhibit_seed).ok_or("renamed exhibit missing after reload")?;
+    let loaded_exhibit_name = object_bytes(loaded_exhibit_ptr + 0x154);
+    if loaded_exhibit_name != CUSTOM_EXHIBIT_NAME {
+        failures.push(format!("exhibit custom name lost across language change: got {:?}", String::from_utf8_lossy(&loaded_exhibit_name)));
+    }
+
+    // 3. With a `NAME` section that lists ONLY the exhibit (omitting the entity), loading in another language keeps
+    //    the exhibit's custom name and lets vanilla discard the unlisted entity's name.
+    let mut exhibit_only_trailer = trailer;
+    exhibit_only_trailer.custom_names = Some(CustomNames { entities: BTreeSet::new(), exhibits: BTreeSet::from([exhibit_seed]) });
+    let mut exhibit_only_bytes = with_other_language(saved[..world_len].to_vec());
+    exhibit_only_bytes.extend(exhibit_only_trailer.encode().ok_or("exhibit-only trailer encoded to None")?);
+    std::fs::write(exhibit_only_path, &exhibit_only_bytes).map_err(|e| e.to_string())?;
+    sim_script::load_zoo_file(exhibit_only_path)?;
+    let unlisted_entity = find_entity_by_id(entity_id).ok_or("entity missing after exhibit-only reload")?;
+    let unlisted_entity_name = object_bytes(unlisted_entity + crate::bfentity::NAME);
+    if unlisted_entity_name == CUSTOM_ENTITY_NAME {
+        failures.push("unlisted entity name was not discarded when NAME section was present".to_string());
+    }
+    let listed_exhibit = find_habitat_by_seed(exhibit_seed).ok_or("exhibit missing after exhibit-only reload")?;
+    let listed_exhibit_name = object_bytes(listed_exhibit + 0x154);
+    if listed_exhibit_name != CUSTOM_EXHIBIT_NAME {
+        failures.push(format!("listed exhibit name lost on exhibit-only reload: got {:?}", String::from_utf8_lossy(&listed_exhibit_name)));
+    }
+
+    // 4. With no trailer (vanilla/older save) and a different language ID, every saved name is kept.
+    let vanilla_other_lang = with_other_language(saved[..world_len].to_vec());
+    std::fs::write(vanilla_other_lang_path, &vanilla_other_lang).map_err(|e| e.to_string())?;
+    sim_script::load_zoo_file(vanilla_other_lang_path)?;
+    let vanilla_entity = find_entity_by_id(entity_id).ok_or("entity missing after vanilla reload")?;
+    let vanilla_entity_name = object_bytes(vanilla_entity + crate::bfentity::NAME);
+    if vanilla_entity_name != CUSTOM_ENTITY_NAME {
+        failures.push(format!("vanilla save entity name lost across language change: got {:?}", String::from_utf8_lossy(&vanilla_entity_name)));
+    }
+    let vanilla_exhibit = find_habitat_by_seed(exhibit_seed).ok_or("exhibit missing after vanilla reload")?;
+    let vanilla_exhibit_name = object_bytes(vanilla_exhibit + 0x154);
+    if vanilla_exhibit_name != CUSTOM_EXHIBIT_NAME {
+        failures.push(format!("vanilla save exhibit name lost across language change: got {:?}", String::from_utf8_lossy(&vanilla_exhibit_name)));
+    }
+    Ok(())
+}
+
+/// `KEEP_NAMES_ACROSS_LANGUAGES_LIVE`: saving with custom entity and exhibit names records them in the `NAME` section;
+/// loading with a different header language ID preserves listed names, discards unlisted ones, and preserves all saved
+/// names when no `NAME` section is present.
+pub(crate) fn run_keep_names_across_languages_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "KEEP_NAMES_ACROSS_LANGUAGES_LIVE";
+    let mut failures = Vec::new();
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not load the test zoo".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let paths: [PathBuf; 4] = ["saved", "other_lang", "exhibit_only", "vanilla_other_lang"]
+        .map(|name| std::env::temp_dir().join(format!("openzt_keep_names_{name}_{}.zoo", std::process::id())));
+    if let Err(e) = check_keep_names_across_languages(&paths[0], &paths[1], &paths[2], &paths[3], &mut failures) {
+        failures.push(e);
+    }
+    paths.iter().for_each(|path| {
+        let _ = std::fs::remove_file(path);
+    });
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not reload the test zoo".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
 const DAMAGED_FILE_STRING_ID: u32 = 0x133;
 
 fn check_damaged_save(write_only_path: &Path, saved_path: &Path, damaged_path: &Path, failures: &mut Vec<String>) -> Result<(), String> {
@@ -421,6 +589,7 @@ fn check_damaged_save(write_only_path: &Path, saved_path: &Path, damaged_path: &
             },
             unknown_sections: vec![UnknownSection { tag: *b"FUTR", version: 1, flags: 0, data: b"future".to_vec() }],
             checksum: Some(expected_checksum),
+            custom_names: Some(CustomNames { entities: BTreeSet::from([1]), exhibits: BTreeSet::from([(10, 20)]) }),
         };
         let encoded = full_trailer.encode().ok_or("full trailer encoded to None")?;
         let mut full_file = saved[..world_len].to_vec();
@@ -428,8 +597,8 @@ fn check_damaged_save(write_only_path: &Path, saved_path: &Path, damaged_path: &
 
         let mut cursor = world_len + 4;
         let section_count = u32::from_le_bytes(full_file[cursor..cursor + 4].try_into().unwrap());
-        if section_count != 7 {
-            failures.push(format!("expected 7 sections in full trailer, got {section_count}"));
+        if section_count != 8 {
+            failures.push(format!("expected 8 sections in full trailer, got {section_count}"));
         }
         cursor += 4;
         for index in 0..section_count {

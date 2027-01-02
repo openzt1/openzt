@@ -377,7 +377,11 @@ impl ZTHabitatMgr {
 }
 
 fn apply_record_to_habitat(base: u32, habitat_ptr: u32, record: u32) {
-    if get_from_memory::<u8>(base + RVA_APP_INIT_SUCCESS_BASE + 0x4d0) != 0 {
+    let seed_x: i32 = get_from_memory(record);
+    let seed_y: i32 = get_from_memory(record + 4);
+    let keep_name = get_from_memory::<u8>(base + RVA_APP_INIT_SUCCESS_BASE + 0x4d0) != 0
+        || (cfg!(feature = "experimental") && crate::save_trailer::keep_exhibit_name(seed_x, seed_y));
+    if keep_name {
         unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) }.set_name(record + OFFSET_NAME);
     }
 

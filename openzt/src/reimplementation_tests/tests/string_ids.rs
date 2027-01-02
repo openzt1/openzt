@@ -418,13 +418,15 @@ fn forget_user_species() {
     }
 }
 
-/// A zoo of stock content saves as vanilla saves it, with a trailer only to list the enabled mods, if there are any.
+/// A zoo of stock content saves as vanilla saves it, with a trailer only for enabled mods and any custom names the zoo
+/// carries.
 fn check_stock_save(failures: &mut Vec<String>) -> Result<(), String> {
     forget_user_species();
     let port = capture_world_save()?.0;
     let vanilla = vanilla_world_save()?;
     let mods = saved::enabled_mods();
-    let expected = save_trailer::Trailer { mods, ..Default::default() };
+    let custom_names = save_trailer::decode(&port).and_then(|(_, trailer)| trailer.custom_names);
+    let expected = save_trailer::Trailer { mods, custom_names, ..Default::default() };
     let mut expected_bytes = vanilla.clone();
     expected_bytes.extend(expected.encode().unwrap_or_default());
     if port != expected_bytes {

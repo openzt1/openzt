@@ -7582,6 +7582,10 @@ impl ZTHabitat {
             ok &= write_bytes_to_file(&name_len, file);
             if name_len != 0 {
                 ok &= write_raw_bytes(name_start, name_len, file);
+                if cfg!(feature = "experimental") {
+                    let bytes = unsafe { std::slice::from_raw_parts(name_start as *const u8, name_len as usize) };
+                    crate::save_trailer::note_exhibit_name(seed_x, seed_y, bytes);
+                }
             }
         } else {
             ok = false;
