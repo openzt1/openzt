@@ -2247,6 +2247,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "SAVE_ALIASES_LIVE", run: tests::string_ids::run_save_aliases_test },
             RegisteredTest { name: "MISSING_CONTENT_LIVE", run: tests::missing_content::run_missing_content_test },
             RegisteredTest { name: "SECTIONED_TRAILER_LIVE", run: tests::missing_content::run_sectioned_trailer_test },
+            RegisteredTest { name: "DAMAGED_SAVE_LIVE", run: tests::missing_content::run_damaged_save_test },
             RegisteredTest { name: "ATOMIC_SAVE_LIVE", run: tests::atomic_save::run_atomic_save_test },
             RegisteredTest { name: "ZTWORLDMGR_PERSISTENCE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_persistence_live_test },
             RegisteredTest { name: "ZTAIMGR_ENTITY_HANDLERS_REAL_UNIT_LIVE", run: tests::real_unit::run_entity_handlers_real_unit_test },

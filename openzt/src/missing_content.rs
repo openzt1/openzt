@@ -116,6 +116,18 @@ pub(crate) fn newer_openzt_refusal() -> u32 {
     message_id(text)
 }
 
+/// The string ID of the message refusing a trailer read result, or `None` if this build can load it.
+pub(crate) fn refusal_for_read(read: &save_trailer::TrailerRead) -> Option<u32> {
+    match read {
+        save_trailer::TrailerRead::None => None,
+        save_trailer::TrailerRead::Damaged => {
+            error!("Refusing to load: save file is damaged");
+            Some(DAMAGED_FILE_STRING_ID)
+        }
+        save_trailer::TrailerRead::Valid(trailer) => refusal_for_trailer(trailer),
+    }
+}
+
 /// The string ID of the message refusing `trailer`, or `None` if this build can load it.
 pub(crate) fn refusal_for_trailer(trailer: &save_trailer::Trailer) -> Option<u32> {
     if trailer.has_unknown_required() {
@@ -161,7 +173,8 @@ fn show(id: u32) {
     unsafe { CONFIRM_DIALOG_1.hooked()(ui, id as i32, std::ptr::null(), 0, icon, 1, 0, 0, 0) };
 }
 
-/// The refusal of the save at the NUL-terminated `path`, if it opens and needs missing content.
+/// The refusal of the save at the NUL-terminated `path`, if it opens and is damaged, needs a newer OpenZT, or needs
+/// missing content.
 fn refusal_for_file(path: u32) -> Option<u32> {
     if !save_trailer::is_reading() {
         return None;
@@ -170,9 +183,9 @@ fn refusal_for_file(path: u32) -> Option<u32> {
     if file.is_null() {
         return None;
     }
-    let id = save_trailer::read_trailer(file as *const u8).and_then(|trailer| refusal_for_trailer(&trailer));
+    let read = save_trailer::read_trailer(file as *const u8);
     unsafe { FCLOSE.hooked()(file) };
-    id
+    refusal_for_read(&read)
 }
 
 /// Stands in for `loadGame`'s `fopen`: a refused save doesn't open, so the running zoo is never aborted.

@@ -225,20 +225,26 @@ mod detours {
 
     #[detour(FREAD)]
     unsafe extern "cdecl" fn deallocate(dest_ptr: *const u32, size_in_bytes: u32, count: u32, file_ptr: *const u8) -> u32 {
-        if REDIRECT_MODE.with(|mode| mode.get()) == RedirectMode::Replay && matches_target(file_ptr as usize) {
-            let total = (size_in_bytes as usize) * (count as usize);
-            let read_ok = REPLAY_CURSOR.with(|cursor| {
-                let mut cursor = cursor.borrow_mut();
-                let (bytes, pos) = &mut *cursor;
-                if *pos + total > bytes.len() {
-                    return false;
+        if matches_target(file_ptr as usize) {
+            match REDIRECT_MODE.with(|mode| mode.get()) {
+                RedirectMode::Replay => {
+                    let total = (size_in_bytes as usize) * (count as usize);
+                    let read_ok = REPLAY_CURSOR.with(|cursor| {
+                        let mut cursor = cursor.borrow_mut();
+                        let (bytes, pos) = &mut *cursor;
+                        if *pos + total > bytes.len() {
+                            return false;
+                        }
+                        let dest = unsafe { std::slice::from_raw_parts_mut(dest_ptr as *mut u8, total) };
+                        dest.copy_from_slice(&bytes[*pos..*pos + total]);
+                        *pos += total;
+                        true
+                    });
+                    return if read_ok { count } else { 0 };
                 }
-                let dest = unsafe { std::slice::from_raw_parts_mut(dest_ptr as *mut u8, total) };
-                dest.copy_from_slice(&bytes[*pos..*pos + total]);
-                *pos += total;
-                true
-            });
-            return if read_ok { count } else { 0 };
+                RedirectMode::Capture => return 0,
+                RedirectMode::Inactive => {}
+            }
         }
         unsafe { FREAD_DETOUR.call(dest_ptr, size_in_bytes, count, file_ptr) }
     }

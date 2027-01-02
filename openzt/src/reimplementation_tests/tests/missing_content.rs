@@ -16,7 +16,10 @@ use openzt_detour::generated::{
     ztui_startup::TRIGGER_LOAD,
 };
 
-use super::string_ids::{capture_world_save, live_entities};
+use super::{
+    atomic_save::drive_save_game,
+    string_ids::{capture_world_save, live_entities},
+};
 use crate::{
     bfconfigfile, bfinifile,
     globals::get_module_base,
@@ -26,7 +29,8 @@ use crate::{
         battery::detour_zoo_main::run_load_live_zoo, harness::finish_test, scenario_dialog_recorder, sim_script, synthetic_config::SyntheticConfig,
         vanilla_sizes::ZT_SCENARIO_MGR,
     },
-    save_trailer::{self, Trailer, UnknownSection, FLAG_REQUIRED},
+    save_trailer::{self, IdKey, Trailer, UnknownSection, WorldChecksum, FLAG_REQUIRED},
+    scripting::saved::{ModData, SavedState},
     string_registry::GLOBAL_BFAPP,
     util::{get_from_memory, low_byte_bool, save_to_memory, save_to_protected_memory},
     vanilla_string::{c_string_bytes, VanillaString},
@@ -359,5 +363,127 @@ pub(crate) fn run_sectioned_trailer_test(failure_log: &mut Option<std::fs::File>
     if !run_load_live_zoo(&mut None) {
         failures.push("could not reload the test zoo".to_string());
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+const DAMAGED_FILE_STRING_ID: u32 = 0x133;
+
+fn check_damaged_save(write_only_path: &Path, saved_path: &Path, damaged_path: &Path, failures: &mut Vec<String>) -> Result<(), String> {
+    // 1. A write-only caller (`"wb"`) writes a trailer without a `CHKS` section.
+    sim_script::save_zoo_file(write_only_path)?;
+    let write_only_bytes = std::fs::read(write_only_path).map_err(|e| e.to_string())?;
+    let (_, write_only_trailer) = save_trailer::decode(&write_only_bytes).ok_or("write-only save had no trailer")?;
+    if write_only_trailer.checksum.is_some() {
+        failures.push(format!("write-only save unexpectedly wrote a checksum section: {:?}", write_only_trailer.checksum));
+    }
+
+    // 2. `saveGame` (through `atomic_save`'s `"w+b"` temp file) writes a valid `CHKS` section.
+    let (saved_ok, shown) = drive_save_game(saved_path)?;
+    if !saved_ok || !shown.is_empty() {
+        return Err(format!("saveGame failed: saved={saved_ok}, dialogs={shown:?}"));
+    }
+    let saved = std::fs::read(saved_path).map_err(|e| e.to_string())?;
+    let (world_len, decoded) = save_trailer::decode(&saved).ok_or("saveGame save had no trailer")?;
+    let expected_checksum = WorldChecksum { length: world_len as u32, crc32: save_trailer::crc32(&saved[..world_len]) };
+    if decoded.checksum != Some(expected_checksum) {
+        failures.push(format!("saveGame checksum {:?}, expected {expected_checksum:?}", decoded.checksum));
+    }
+
+    let expected_dialog = [format!("confirm {DAMAGED_FILE_STRING_ID} 1")];
+    let scenario_mgr: u32 = get_from_memory(base() + SCENARIO_MGR_RVA);
+    let state: u32 = get_from_memory(scenario_mgr + SCENARIO_STATE);
+    save_to_memory(scenario_mgr + SCENARIO_STATE, 0u32);
+    let before = running_game()?;
+
+    // 3. Flipping a byte in the world data (past the 16-byte header) is refused with 0x133 on every load path.
+    let mut world_flipped = saved.clone();
+    world_flipped[16.min(world_len.saturating_sub(1))] ^= 1;
+    std::fs::write(damaged_path, &world_flipped).map_err(|e| e.to_string())?;
+
+    take_load_error();
+    let result = (|| -> Result<(), String> {
+        check_load_file(damaged_path, DAMAGED_FILE_STRING_ID, failures)?;
+        check_load_button(damaged_path, &expected_dialog, failures)?;
+        check_continue_button(damaged_path, &expected_dialog, failures);
+        check_new_game(damaged_path, DAMAGED_FILE_STRING_ID, &expected_dialog, failures);
+
+        // 4. Flipping a byte in every section of a full format-3 trailer is refused with 0x133.
+        let guest = *live_entities(crate::ztguest::GUEST_TYPE_TAG_RVA).first().ok_or("the test zoo has no guest")?;
+        let guest_type = provenance::type_key(get_from_memory(guest + crate::bfentity::ENTITY_TYPE));
+        let full_trailer = Trailer {
+            ids: BTreeMap::from([(12, IdKey::Allocated("openzt:test/id".into()))]),
+            content: BTreeMap::from([(guest_type, Source::Mod { mod_id: "openzt_damaged_test".into(), version: "1.0.0".into() })]),
+            expansion: Some("openzt:expansion/Test".into()),
+            mods: BTreeMap::from([("openzt_damaged_test".into(), "1.0.0".into())]),
+            state: SavedState {
+                mods: BTreeMap::from([("openzt_damaged_test".into(), ModData { version: "1.0.0".into(), data: vec![1, 2, 3], max_guests: Some(50) })]),
+                exhibits: BTreeMap::from([(1, [10, 20])]),
+            },
+            unknown_sections: vec![UnknownSection { tag: *b"FUTR", version: 1, flags: 0, data: b"future".to_vec() }],
+            checksum: Some(expected_checksum),
+        };
+        let encoded = full_trailer.encode().ok_or("full trailer encoded to None")?;
+        let mut full_file = saved[..world_len].to_vec();
+        full_file.extend_from_slice(&encoded);
+
+        let mut cursor = world_len + 4;
+        let section_count = u32::from_le_bytes(full_file[cursor..cursor + 4].try_into().unwrap());
+        if section_count != 7 {
+            failures.push(format!("expected 7 sections in full trailer, got {section_count}"));
+        }
+        cursor += 4;
+        for index in 0..section_count {
+            let tag = String::from_utf8_lossy(&full_file[cursor..cursor + 4]).into_owned();
+            let body_len = u32::from_le_bytes(full_file[cursor + 8..cursor + 12].try_into().unwrap()) as usize;
+            let body_at = cursor + 16;
+
+            let mut flipped = full_file.clone();
+            flipped[body_at] ^= 1;
+            std::fs::write(damaged_path, &flipped).map_err(|e| e.to_string())?;
+
+            let before_failures = failures.len();
+            check_load_file(damaged_path, DAMAGED_FILE_STRING_ID, failures)?;
+            check_load_button(damaged_path, &expected_dialog, failures)?;
+            if failures.len() != before_failures {
+                failures.push(format!("(above failure was for section #{index} '{tag}')"));
+            }
+            cursor = body_at + body_len;
+        }
+        Ok(())
+    })();
+
+    let after = running_game();
+    save_to_memory(scenario_mgr + SCENARIO_STATE, state);
+    result?;
+    let after = after?;
+    if after.0 != before.0 {
+        failures.push(format!("refusing damaged saves changed the zoo: {} bytes before, {} after", before.0.len(), after.0.len()));
+    }
+    if after.1 != before.1 {
+        failures.push(format!("refusing damaged saves changed the scenario manager from {:x?} to {:x?}", before.1, after.1));
+    }
+    Ok(())
+}
+
+/// `DAMAGED_SAVE_LIVE`: `saveGame` writes a `CHKS` section while write-only callers omit it; a flipped byte in the
+/// world data or in any trailer section is refused with vanilla's damaged-file string (`0x133`) before the running zoo
+/// or scenario is touched.
+pub(crate) fn run_damaged_save_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "DAMAGED_SAVE_LIVE";
+    let mut failures = Vec::new();
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not load the test zoo".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let paths: [PathBuf; 3] = ["writeonly", "saved", "damaged"]
+        .map(|name| std::env::temp_dir().join(format!("openzt_damaged_{name}_{}.zoo", std::process::id())));
+    if let Err(e) = check_damaged_save(&paths[0], &paths[1], &paths[2], &mut failures) {
+        failures.push(e);
+    }
+    paths.iter().for_each(|path| {
+        let _ = std::fs::remove_file(path);
+    });
+    let _ = std::fs::remove_file(format!("{}.tmp", paths[1].display()));
+    let _ = std::fs::remove_file(format!("{}.bak", paths[1].display()));
     finish_test(test_name, failures, failure_log)
 }

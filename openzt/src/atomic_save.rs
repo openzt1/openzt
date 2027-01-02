@@ -187,14 +187,15 @@ pub(crate) fn note_world_save(file: *const u32, succeeded: bool) {
     }
 }
 
-/// Replacement for `saveGame`'s `fopen`: opens `<path>.tmp` and remembers `<path>`.
-unsafe extern "cdecl" fn open_save(path: u32, mode: *const i8) -> *const u32 {
+/// Replacement for `saveGame`'s `fopen`: opens `<path>.tmp` read/write (`"w+b"`) so `save_trailer` can read back the
+/// header and world data to checksum them, and remembers `<path>`.
+unsafe extern "cdecl" fn open_save(path: u32, _mode: *const i8) -> *const u32 {
     let target = c_string_bytes(path);
     let paths = SavePaths::from_target(target);
     let Ok(temp_cstr) = CString::new(paths.temp.clone()) else {
         return std::ptr::null();
     };
-    let file = unsafe { FOPEN.hooked()(temp_cstr.as_ptr() as u32, mode) };
+    let file = unsafe { FOPEN.hooked()(temp_cstr.as_ptr() as u32, c"w+b".as_ptr()) };
     let mut state = STATE.lock().unwrap();
     if file.is_null() {
         state.active = None;

@@ -136,11 +136,17 @@ length, `u32` CRC-32 and body, and is omitted when empty:
 - `EXPN`: the selected custom expansion, by key. The shared `saveGame` detour (`roofs.rs`) puts `0` in the header
   meanwhile;
 - `MODS`: every enabled OpenZT mod's ID and version;
-- `SCRP`: mods' saved script state (`scripting/saved.rs`), which holds no string IDs.
+- `SCRP`: mods' saved script state (`scripting/saved.rs`), which holds no string IDs;
+- `CHKS`: optional `u32` length and `u32` IEEE CRC-32 of everything before the trailer (header included), written when a
+  trailer is written anyway and the save stream is readable (e.g. `atomic_save`'s `"w+b"` temp file; write-only callers
+  omit it).
 
 An unknown optional section (or a known tag with a newer version and flags bit 0 clear) is kept as bytes and written
 back by later saves of that zoo, and cleared by a new game or the next load. An unknown required section (flags bit 0
 set) refuses the load on the same load paths as missing content, telling the player the save needs a newer OpenZT.
+A damaged trailer (bad length, bad section CRC-32, or unreadable payload) or a `CHKS` length/CRC mismatch refuses the
+load on the same load paths before the running zoo is touched, showing vanilla's damaged-file message (`0x133`). A save
+without a trailer, or one truncated so far that its `OZTTRAIL` footer is gone, is not detected by this check.
 
 A zoo saved with no mod enabled and none of the rest gets no trailer and saves byte-identically to vanilla. Every write site calls
 `save_trailer::note(id)`; a new ID field needs one too. A derived ID (`N + 30000`, `N + 55000`) is not recognised.

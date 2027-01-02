@@ -650,7 +650,7 @@ impl ZTWorldMgr {
             crate::atomic_save::note_world_save(file, false);
             return false;
         }
-        let (ok, trailer) = save_trailer::collect(|| self.save_world_data(file));
+        let (ok, trailer) = save_trailer::collect(file as *const u8, || self.save_world_data(file));
         let saved = ok && trailer.is_none_or(|bytes| unsafe { write_bytes(bytes.as_ptr(), bytes.len() as u32, file) });
         crate::atomic_save::note_world_save(file, saved);
         saved

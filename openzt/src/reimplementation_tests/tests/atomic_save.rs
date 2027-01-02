@@ -59,7 +59,7 @@ fn game_string(id: u32) -> String {
     String::from_utf8_lossy(&c_string_bytes(buffer.as_ptr() as u32)).into_owned()
 }
 
-fn drive_save_game(path: &Path) -> Result<(bool, Vec<String>), String> {
+pub(super) fn drive_save_game(path: &Path) -> Result<(bool, Vec<String>), String> {
     let previous_last_save = missing_content::last_save();
     let directory = std::env::current_dir().map_err(|e| e.to_string())?;
     *PICKED.lock().unwrap() = c_path(path).into_bytes();

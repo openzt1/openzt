@@ -21,6 +21,11 @@
 //!     "SCRP": u32 count, { string mod id, string version, string data,
 //!                          u8 has guest cap, [u32 most guests] }                 the mods' saved state
 //!             u32 count, { u32 exhibit identity, u32 tile x, u32 tile y }
+//!     "CHKS": u32 length, u32 crc32                                              header + world data before trailer
+//!
+//! "CHKS" is written only when a trailer is written anyway and the save stream is readable (opened with `"w+b"`).
+//! A save without a trailer, or one truncated so far that its footer is gone, has no checksum or section CRCs to
+//! verify and is not detected as damaged before vanilla reads it.
 //!
 //! format 1 (read only, unsectioned):
 //! payload: u32 format (1)
@@ -67,6 +72,8 @@ const TAG_CONTENT: [u8; 4] = *b"CONT";
 const TAG_EXPANSION: [u8; 4] = *b"EXPN";
 const TAG_MODS: [u8; 4] = *b"MODS";
 const TAG_SCRIPT_STATE: [u8; 4] = *b"SCRP";
+const TAG_CHECKSUM: [u8; 4] = *b"CHKS";
+const HASH_CHUNK_SIZE: usize = 16 * 1024;
 
 const CRC32_TABLE: [u32; 256] = {
     let mut table = [0u32; 256];
@@ -84,13 +91,52 @@ const CRC32_TABLE: [u32; 256] = {
     table
 };
 
+/// Incremental IEEE 802.3 CRC-32 (`0xEDB88320` reflected polynomial).
+struct Crc32 {
+    state: u32,
+}
+
+impl Crc32 {
+    fn new() -> Self {
+        Self { state: 0xffff_ffff }
+    }
+
+    fn update(&mut self, bytes: &[u8]) {
+        let mut crc = self.state;
+        for &byte in bytes {
+            crc = CRC32_TABLE[((crc ^ u32::from(byte)) & 0xff) as usize] ^ (crc >> 8);
+        }
+        self.state = crc;
+    }
+
+    fn finish(self) -> u32 {
+        !self.state
+    }
+}
+
 /// Standard IEEE 802.3 CRC-32 (`0xEDB88320` reflected polynomial).
 pub(crate) fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xffff_ffffu32;
-    for &byte in bytes {
-        crc = CRC32_TABLE[((crc ^ u32::from(byte)) & 0xff) as usize] ^ (crc >> 8);
-    }
-    !crc
+    let mut hasher = Crc32::new();
+    hasher.update(bytes);
+    hasher.finish()
+}
+
+/// Length and IEEE CRC-32 of everything in the save before the trailer (header included).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WorldChecksum {
+    pub length: u32,
+    pub crc32: u32,
+}
+
+/// Result of reading and verifying a save file's trailer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TrailerRead {
+    /// No `OZTTRAIL` footer at the end of the file (vanilla save, or truncated past the footer).
+    None,
+    /// A valid trailer was decoded and its checksum (if present) matched the bytes before it.
+    Valid(Trailer),
+    /// A trailer footer was present, but the trailer was unreadable/corrupt or its checksum failed.
+    Damaged,
 }
 
 /// A format-3 section this build does not understand: an unknown tag or a known tag with a newer version.
@@ -128,9 +174,20 @@ pub(crate) struct Trailer {
     pub state: SavedState,
     /// Format-3 sections this build doesn't understand, preserved across saves when optional.
     pub unknown_sections: Vec<UnknownSection>,
+    /// Optional checksum of everything before the trailer (header included), written when the stream is readable.
+    pub checksum: Option<WorldChecksum>,
 }
 
 impl Trailer {
+    pub(crate) fn has_records(&self) -> bool {
+        !self.ids.is_empty()
+            || !self.content.is_empty()
+            || self.expansion.is_some()
+            || !self.mods.is_empty()
+            || self.state != SavedState::default()
+            || !self.unknown_sections.is_empty()
+    }
+
     pub(crate) fn has_unknown_required(&self) -> bool {
         self.unknown_sections.iter().any(UnknownSection::is_required)
     }
@@ -172,15 +229,23 @@ pub(crate) fn note_type(entity_type: u32) {
     }
 }
 
-/// Runs `save`, which writes the world data, and returns its result with the bytes to append, if any.
-pub(crate) fn collect(save: impl FnOnce() -> bool) -> (bool, Option<Vec<u8>>) {
+/// Runs `save`, which writes the world data to `file`, and returns its result with the bytes to append, if any.
+pub(crate) fn collect(file: *const u8, save: impl FnOnce() -> bool) -> (bool, Option<Vec<u8>>) {
     if !cfg!(feature = "experimental") {
         return (save(), None);
     }
     *NOTED.lock().unwrap() = Some(Noted::default());
     let saved = save();
     let noted = NOTED.lock().unwrap().take().unwrap_or_default();
-    let trailer = saved.then(|| build(noted)).and_then(|trailer| trailer.encode());
+    let trailer = saved
+        .then(|| {
+            let mut trailer = build(noted);
+            if trailer.has_records() {
+                trailer.checksum = compute_world_checksum(file);
+            }
+            trailer
+        })
+        .and_then(|trailer| trailer.encode());
     (saved, trailer)
 }
 
@@ -213,12 +278,15 @@ fn load(file: *const u8, load_file: impl FnOnce() -> u32) -> u32 {
         return load_file();
     }
     let read = read_trailer(file);
-    let had_trailer = read.is_some();
-    let mut trailer = read.unwrap_or_default();
-    if let Some(message) = missing_content::refusal_for_trailer(&trailer) {
+    if let Some(message) = missing_content::refusal_for_read(&read) {
         missing_content::report(message);
         return 0;
     }
+    let (had_trailer, mut trailer) = match read {
+        TrailerRead::Valid(trailer) => (true, trailer),
+        TrailerRead::None => (false, Trailer::default()),
+        TrailerRead::Damaged => unreachable!("refusal_for_read refuses Damaged"),
+    };
     missing_content::log_changed(&trailer.content);
     if had_trailer {
         for difference in mod_differences(&trailer.mods, &saved::enabled_mods()) {
@@ -255,8 +323,46 @@ fn mod_differences(saved: &BTreeMap<String, String>, now: &BTreeMap<String, Stri
     gone.chain(added).collect()
 }
 
-/// The trailer of the open save `file`, which is left where it was.
-pub(crate) fn read_trailer(file: *const u8) -> Option<Trailer> {
+/// Computes the CRC-32 of the first `length` bytes of `file`, leaving the file position at `restore_pos`.
+/// Returns `None` if `file` cannot be sought or read (e.g. opened write-only).
+fn hash_prefix(file: *const u8, length: u32, restore_pos: i32) -> Option<u32> {
+    let stream = file as *const c_void;
+    let result = (|| {
+        if unsafe { FSEEK.hooked()(stream, 0, SEEK_SET) } != 0 {
+            return None;
+        }
+        let mut hasher = Crc32::new();
+        let mut buf = [0u8; HASH_CHUNK_SIZE];
+        let mut remaining = length as usize;
+        while remaining > 0 {
+            let chunk = remaining.min(buf.len());
+            let read = unsafe { READ_BYTES_FROM_FILE.hooked()(buf.as_mut_ptr() as *const u32, chunk as u32, 1, file) };
+            if read != 1 {
+                return None;
+            }
+            hasher.update(&buf[..chunk]);
+            remaining -= chunk;
+        }
+        Some(hasher.finish())
+    })();
+    unsafe { FSEEK.hooked()(stream, restore_pos, SEEK_SET) };
+    result
+}
+
+/// Computes the length and CRC-32 of everything written to `file` so far, returning `None` if `file` is write-only.
+fn compute_world_checksum(file: *const u8) -> Option<WorldChecksum> {
+    if file.is_null() {
+        return None;
+    }
+    let stream = file as *const c_void;
+    let end_pos = unsafe { FTELL.hooked()(stream) };
+    let length = u32::try_from(end_pos).ok().filter(|&len| len > 0)?;
+    let crc = hash_prefix(file, length, end_pos)?;
+    Some(WorldChecksum { length, crc32: crc })
+}
+
+/// Reads and verifies the trailer of the open save `file`, which is left where it was.
+pub(crate) fn read_trailer(file: *const u8) -> TrailerRead {
     let stream = file as *const c_void;
     let position = unsafe { FTELL.hooked()(stream) };
     let read_end = |length: u32| -> Option<Vec<u8>> {
@@ -267,23 +373,53 @@ pub(crate) fn read_trailer(file: *const u8) -> Option<Trailer> {
         let read = unsafe { READ_BYTES_FROM_FILE.hooked()(bytes.as_mut_ptr() as *const u32, length, 1, file) };
         (read == 1).then_some(bytes)
     };
-    let trailer = (|| {
-        let footer = read_end(FOOTER_LENGTH)?;
-        let (length, magic) = footer.split_first_chunk::<4>()?;
+    let result = (|| {
+        let Some(footer) = read_end(FOOTER_LENGTH) else {
+            return TrailerRead::None;
+        };
+        let Some((length, magic)) = footer.split_first_chunk::<4>() else {
+            return TrailerRead::None;
+        };
         if magic != MAGIC {
-            return None;
+            return TrailerRead::None;
         }
         // The read above ended at the end of the file.
-        let file_length = u32::try_from(unsafe { FTELL.hooked()(stream) }).ok()?;
-        let length = u32::from_le_bytes(*length).checked_add(FOOTER_LENGTH).filter(|&length| length <= file_length)?;
-        let trailer = decode(&read_end(length)?).map(|(_, trailer)| trailer);
-        if trailer.is_none() {
-            warn!("The save's trailer can't be read; it is loaded as if it had none");
+        let Ok(file_length) = u32::try_from(unsafe { FTELL.hooked()(stream) }) else {
+            return TrailerRead::Damaged;
+        };
+        let Some(total_trailer_len) = u32::from_le_bytes(*length).checked_add(FOOTER_LENGTH).filter(|&len| len <= file_length) else {
+            warn!("Save trailer length exceeds file size ({file_length} bytes)");
+            return TrailerRead::Damaged;
+        };
+        let Some(trailer_bytes) = read_end(total_trailer_len) else {
+            return TrailerRead::Damaged;
+        };
+        let Some((_, trailer)) = decode(&trailer_bytes) else {
+            warn!("Save trailer is damaged and cannot be decoded");
+            return TrailerRead::Damaged;
+        };
+        let world_length = file_length - total_trailer_len;
+        if let Some(checksum) = trailer.checksum {
+            if checksum.length != world_length {
+                warn!("Save file length mismatch ({world_length} bytes before trailer, expected {})", checksum.length);
+                return TrailerRead::Damaged;
+            }
+            match hash_prefix(file, world_length, position) {
+                Some(actual_crc) if actual_crc == checksum.crc32 => {}
+                Some(actual_crc) => {
+                    warn!("Save file checksum mismatch ({actual_crc:#010x}, expected {:#010x})", checksum.crc32);
+                    return TrailerRead::Damaged;
+                }
+                None => {
+                    warn!("Could not read save file to verify checksum");
+                    return TrailerRead::Damaged;
+                }
+            }
         }
-        trailer
+        TrailerRead::Valid(trailer)
     })();
     unsafe { FSEEK.hooked()(stream, position, SEEK_SET) };
-    trailer
+    result
 }
 
 /// The new ID of each saved ID that no longer names its key.
@@ -356,7 +492,7 @@ fn build(noted: Noted) -> Trailer {
     let replaced = REPLACED_EXPANSION.lock().unwrap().clone();
     let expansion = replaced.or_else(|| expansions::selected_custom().map(|(_, key)| key));
     let unknown_sections = UNKNOWN_SECTIONS.lock().unwrap().clone();
-    Trailer { ids, content, expansion, mods: saved::enabled_mods(), state: saved::to_save(), unknown_sections }
+    Trailer { ids, content, expansion, mods: saved::enabled_mods(), state: saved::to_save(), unknown_sections, checksum: None }
 }
 
 fn put_u16(out: &mut Vec<u8>, value: u16) {
@@ -433,6 +569,9 @@ fn encode_state(out: &mut Vec<u8>, state: &SavedState) {
 impl Trailer {
     /// The bytes to append to the save, or `None` if there is nothing to record.
     pub(crate) fn encode(&self) -> Option<Vec<u8>> {
+        if !self.has_records() {
+            return None;
+        }
         let mut sections: Vec<([u8; 4], u16, u16, Vec<u8>)> = Vec::new();
         if !self.ids.is_empty() {
             let mut body = Vec::new();
@@ -459,11 +598,14 @@ impl Trailer {
             encode_state(&mut body, &self.state);
             sections.push((TAG_SCRIPT_STATE, SECTION_VERSION_1, 0, body));
         }
+        if let Some(checksum) = self.checksum {
+            let mut body = Vec::with_capacity(8);
+            put_u32(&mut body, checksum.length);
+            put_u32(&mut body, checksum.crc32);
+            sections.push((TAG_CHECKSUM, SECTION_VERSION_1, 0, body));
+        }
         for section in &self.unknown_sections {
             sections.push((section.tag, section.version, section.flags, section.data.clone()));
-        }
-        if sections.is_empty() {
-            return None;
         }
         let mut out = Vec::new();
         put_u32(&mut out, FORMAT_3);
@@ -623,7 +765,15 @@ impl<'a> Reader<'a> {
                         return None;
                     }
                 }
-                (TAG_IDS | TAG_CONTENT | TAG_EXPANSION | TAG_MODS | TAG_SCRIPT_STATE, 0) => {
+                (TAG_CHECKSUM, SECTION_VERSION_1) => {
+                    let length = section.u32()?;
+                    let crc32 = section.u32()?;
+                    if !section.0.is_empty() {
+                        return None;
+                    }
+                    trailer.checksum = Some(WorldChecksum { length, crc32 });
+                }
+                (TAG_IDS | TAG_CONTENT | TAG_EXPANSION | TAG_MODS | TAG_SCRIPT_STATE | TAG_CHECKSUM, 0) => {
                     return None;
                 }
                 _ => {
@@ -652,6 +802,32 @@ pub(crate) fn decode(file: &[u8]) -> Option<(usize, Trailer)> {
         return None;
     }
     Some((start, Reader(&rest[start..]).trailer()?))
+}
+
+/// Decodes and verifies the trailer (including any `CHKS` world checksum) at the end of `file`.
+#[cfg(test)]
+fn verify_bytes(file: &[u8]) -> TrailerRead {
+    let Some((rest, magic)) = file.split_last_chunk::<8>() else {
+        return TrailerRead::None;
+    };
+    if *magic != MAGIC {
+        return TrailerRead::None;
+    }
+    let Some((rest, length_bytes)) = rest.split_last_chunk::<4>() else {
+        return TrailerRead::Damaged;
+    };
+    let Some(start) = rest.len().checked_sub(u32::from_le_bytes(*length_bytes) as usize) else {
+        return TrailerRead::Damaged;
+    };
+    let Some(trailer) = Reader(&rest[start..]).trailer() else {
+        return TrailerRead::Damaged;
+    };
+    if let Some(checksum) = trailer.checksum {
+        if checksum.length as usize != start || crc32(&file[..start]) != checksum.crc32 {
+            return TrailerRead::Damaged;
+        }
+    }
+    TrailerRead::Valid(trailer)
 }
 
 #[detour_mod]
@@ -735,6 +911,7 @@ mod tests {
             mods: BTreeMap::new(),
             state: SavedState::default(),
             unknown_sections: Vec::new(),
+            checksum: None,
         }
     }
 
@@ -852,6 +1029,82 @@ mod tests {
     #[test]
     fn nothing_to_record_encodes_nothing() {
         assert_eq!(Trailer::default().encode(), None);
+        let checksum_only = Trailer { checksum: Some(WorldChecksum { length: 16, crc32: 0x1234_5678 }), ..Trailer::default() };
+        assert_eq!(checksum_only.encode(), None);
+    }
+
+    #[test]
+    fn checksum_section_verifies_world_and_every_section() {
+        let world = b"TZFB\x6a\x00\x00\x00header and world payload";
+        let trailer = Trailer {
+            checksum: Some(WorldChecksum { length: world.len() as u32, crc32: crc32(world) }),
+            ..with_state()
+        };
+        let encoded = trailer.encode().unwrap();
+        let mut file = world.to_vec();
+        file.extend_from_slice(&encoded);
+        assert_eq!(verify_bytes(&file), TrailerRead::Valid(trailer));
+
+        // Flip a byte in the header and in the world body.
+        for pos in [0usize, world.len() - 1] {
+            let mut damaged = file.clone();
+            damaged[pos] ^= 1;
+            assert_eq!(verify_bytes(&damaged), TrailerRead::Damaged, "world flip at {pos}");
+        }
+
+        // Insert a byte before the trailer (length mismatch).
+        let mut shifted = Vec::with_capacity(file.len() + 1);
+        shifted.push(0);
+        shifted.extend_from_slice(&file);
+        assert_eq!(verify_bytes(&shifted), TrailerRead::Damaged);
+
+        // Walk every section in the trailer and flip a byte in its CRC and in its body.
+        let mut cursor = world.len() + 4;
+        let section_count = u32::from_le_bytes(file[cursor..cursor + 4].try_into().unwrap());
+        assert_eq!(section_count, 6);
+        cursor += 4;
+        for index in 0..section_count {
+            let body_len = u32::from_le_bytes(file[cursor + 8..cursor + 12].try_into().unwrap()) as usize;
+            let crc_at = cursor + 12;
+            let body_at = cursor + 16;
+
+            let mut bad_crc = file.clone();
+            bad_crc[crc_at] ^= 1;
+            assert_eq!(verify_bytes(&bad_crc), TrailerRead::Damaged, "section {index} CRC flip");
+
+            let mut bad_body = file.clone();
+            bad_body[body_at] ^= 1;
+            assert_eq!(verify_bytes(&bad_body), TrailerRead::Damaged, "section {index} body flip");
+
+            cursor = body_at + body_len;
+        }
+    }
+
+    #[test]
+    fn missing_or_truncated_footer_is_none_and_corrupt_trailer_is_damaged() {
+        let world = b"TZFB\x6a\x00\x00\x00vanilla save";
+        assert_eq!(verify_bytes(world), TrailerRead::None);
+
+        let trailer = Trailer {
+            checksum: Some(WorldChecksum { length: world.len() as u32, crc32: crc32(world) }),
+            ..sample()
+        };
+        let mut file = world.to_vec();
+        file.extend(trailer.encode().unwrap());
+
+        // Truncating into or before the footer magic loses detection (`None`).
+        assert_eq!(verify_bytes(&file[..file.len() - 1]), TrailerRead::None);
+        assert_eq!(verify_bytes(&file[..world.len() + 4]), TrailerRead::None);
+
+        // Corrupting the footer length or payload format while keeping `OZTTRAIL` is `Damaged`.
+        let mut bad_len = file.clone();
+        let len_at = bad_len.len() - 12;
+        bad_len[len_at..len_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(verify_bytes(&bad_len), TrailerRead::Damaged);
+
+        let mut bad_fmt = file;
+        bad_fmt[world.len()] ^= 1;
+        assert_eq!(verify_bytes(&bad_fmt), TrailerRead::Damaged);
     }
 
     #[test]
